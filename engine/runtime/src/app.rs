@@ -19,6 +19,7 @@ use crate::media::accept_query;
 use crate::request::{Call, Head};
 use crate::route::Route;
 use crate::service::{Reply, Service};
+use crate::session::{SessionRule, upgrade_needed};
 use crate::web::{Asked, Compression, PendingEncode, gone_version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +199,18 @@ impl Service for App {
         self.admit_head(head, None, None, false)
     }
 
+    fn has_sessions(&self) -> bool {
+        self.routes.iter().any(|route| route.session.is_some())
+    }
+
+    fn open_session(&self, head: &Head<'_>) -> Result<(Call, Arc<SessionRule>), Response> {
+        self.opening(head)
+    }
+
+    fn still_allowed(&self, head: &Head<'_>, known: bool) -> Result<(), Response> {
+        self.rechecked(head, known)
+    }
+
     fn admit_traced(
         &self,
         head: &Head<'_>,
@@ -288,6 +301,9 @@ impl Service for App {
 }
 
 fn run_route(route: &Route, mut call: Call, body: Bytes) -> Reply {
+    if route.session.is_some() && call.session.is_none() {
+        return Reply::Now(upgrade_needed());
+    }
     if let Some(ty) = &route.body_type {
         let _validation = call
             .trace

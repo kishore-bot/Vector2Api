@@ -12,7 +12,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use tokio::sync::{Notify, oneshot};
 use v2_core::{Error, Response};
-use v2_runtime::{Call, Reply};
+use v2_runtime::{Call, Reply, SessionLink};
 use v2_schema::{Data, Value};
 use v2_security::Verified;
 
@@ -37,6 +37,8 @@ pub(crate) struct Job {
     pub events: bool,
     pub last_event_id: Option<Box<str>>,
     pub essential: bool,
+    /// Set for a session: the handler talks through it.
+    pub session: Option<Arc<SessionLink>>,
     /// How many module calls lead to it.
     pub depth: u8,
     /// Set for a module call: the end of the request that asked.
@@ -60,7 +62,7 @@ pub(crate) enum Message {
     Call(Job),
     /// The client left or the deadline passed.
     Cancel(u64),
-    /// A stream that was full can go on.
+    /// A stream that was full can go on, or a session has a message or room.
     Room(u64),
     /// The server has ended. Holds the number of requests cut off.
     Stopped(usize),
@@ -198,6 +200,7 @@ impl Inbox {
             events: call.events,
             last_event_id: call.last_event_id,
             essential: call.essential,
+            session: call.session,
             depth: call.depth,
             until: call.until,
             since: Instant::now(),

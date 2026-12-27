@@ -5689,6 +5689,7 @@ dependencies = [
 name = "v2-transport"
 version = "2.0.0-dev"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "futures-util",
  "h3",
@@ -5699,6 +5700,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
+ "log",
  "quinn",
  "quinn-proto",
  "rcgen",
@@ -5708,8 +5710,10 @@ dependencies = [
  "socket2 0.6.7",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
  "v2-core",
+ "v2-kit",
  "v2-router",
  "v2-runtime",
  "v2-schema",
@@ -5738,25 +5742,6 @@ dependencies = [
  "v2-client",
  "v2-db-use",
  "v2-sdk",
-]
-
-[[package]]
-name = "v2-websocket"
-version = "2.0.0-dev"
-dependencies = [
- "base64 0.23.1",
- "bytes",
- "futures-util",
- "http",
- "log",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "v2-core",
- "v2-kit",
- "v2-runtime",
- "v2-security",
- "v2-transport",
 ]
 
 [[package]]

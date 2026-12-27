@@ -275,7 +275,8 @@ impl Steps {
     }
 
     /// True: a command, so what it changes is one transaction. False: a query,
-    /// which only reads. None: a stream, which may write, each call for itself.
+    /// which only reads. None: a stream or a session, which may write, each call
+    /// for itself.
     #[getter]
     fn writes(&self) -> Option<bool> {
         let operation = match &self.target.as_ref()?.runs {
@@ -284,7 +285,7 @@ impl Steps {
         };
         // A query with a body is served with the method QUERY.
         let reads = matches!(operation.method.as_str(), "GET" | "QUERY");
-        (!operation.streams).then_some(!reads)
+        (!operation.live()).then_some(!reads)
     }
 
     /// The tenant of the verified caller.

@@ -3,7 +3,7 @@
 from vector2._engine import StartupError
 
 __all__ = [
-    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "NotFound", "RateLimited", "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
+    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "NotFound", "RateLimited", "SessionClosed", "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
 ]
 
 
@@ -82,3 +82,11 @@ class RateLimited(VectorError):
 
     status = 429
     code = "E_RATE_LIMIT"
+
+
+class SessionClosed(VectorError):
+    """The session is over: the client left, or it was closed. A handler may let
+    it escape, which is a normal end."""
+
+    status = 499
+    code = "E_SESSION_CLOSED"

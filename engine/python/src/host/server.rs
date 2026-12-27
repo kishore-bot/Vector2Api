@@ -23,6 +23,7 @@ use super::watch::Watchdog;
 use crate::bridge::encode::Encoder;
 use crate::bridge::inbox::{Answer, Inbox, Message};
 use crate::bridge::pipe::Sink;
+use crate::bridge::session::Session;
 use crate::declare::Operation;
 use crate::flows::{Events, States};
 
@@ -100,6 +101,8 @@ pub(super) struct Waiting {
     pub task: Py<PyAny>,
     pub handler: usize,
     pub output: Output,
+    /// The session that the handler holds, to wake what waits for it.
+    pub session: Option<Py<Session>>,
 }
 
 /// Request numbers follow each other, so one multiplication spreads them.
@@ -132,6 +135,8 @@ pub(super) struct WorkSetup {
     pub problem: bool,
     /// `[limits] drain`: the time that running work gets at a stop.
     pub drain: Duration,
+    /// `[limits] write_timeout`.
+    pub patience: Duration,
     /// The routes of an app without a port. With a port the site keeps them; the
     /// engine services hold them weakly.
     pub routes: Option<Arc<Routes>>,
@@ -156,6 +161,8 @@ pub(crate) struct Server {
     pub(super) max_wait: Duration,
     /// `request_deadline`: the end of a request, for the calls of its modules.
     pub(super) deadline: Duration,
+    /// `write_timeout`: how long `send` of a session waits, in seconds.
+    pub(super) patience: f64,
     /// A step that holds up the loop for longer is reported. Zero is off.
     slow_step: Duration,
     pub(super) encoder: Arc<Encoder>,
@@ -207,6 +214,7 @@ impl Server {
             event_loop,
             max_wait,
             deadline,
+            patience: work.patience.as_secs_f64(),
             slow_step,
             encoder: Arc::default(),
             waiting: Mutex::default(),

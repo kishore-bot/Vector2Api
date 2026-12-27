@@ -201,6 +201,12 @@ fn frame(out: &mut Vec<u8>, item: &Item, events: bool) {
     }
 }
 
+/// The flow for a session: its items as lines, which the network sends one by
+/// one as messages.
+pub(crate) fn parts(mut flow: Taken) -> Parts {
+    Parts::new(Bytes::new(), move |cx| flow.poll(cx, false))
+}
+
 pub(crate) fn response(mut flow: Taken, events: bool, mut ticket: Ticket) -> Response {
     let (content_type, quiet) = if events {
         ("text/event-stream", ":\n\n")

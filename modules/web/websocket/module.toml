@@ -1,6 +1,0 @@
-[module]
-name = "websocket"
-about = "WebSocket"
-state = "planned"
-needs = []
-gives = []

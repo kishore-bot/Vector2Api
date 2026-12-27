@@ -49,7 +49,8 @@ class Feature:
     paths. Every class of the package that makes the feature belongs to it, and
     its last part is the name (`features.orders` gives `orders`).
     `needs` names the modules that must be in use. `max_inflight` is how many
-    requests all its units take at the same time."""
+    requests all its units take at the same time. `guards` and `around` are for
+    every route of the feature."""
 
     name: str
 
@@ -59,6 +60,8 @@ class Feature:
         needs: Iterable[str] = (),
         max_inflight: int | None = None,
         name: str | None = None,
+        guards: tuple[type, ...] | None = None,
+        around: tuple[type, ...] | None = None,
     ) -> None: ...
     def __repr__(self) -> str: ...
 
@@ -70,7 +73,9 @@ class App:
     `provide` lists what units ask for by type: objects, classes, or functions that
     return or yield one. A class or function with `@provider` is found without
     being listed. `replace` puts a fake in the place of a provider, for tests.
-    `tokens` maps bearer tokens to callers, in dev only."""
+    `tokens` maps bearer tokens to callers, in dev only.
+    `guards` and `around` are classes marked `@guard` and `@around`, for every
+    route of the app."""
 
     name: str
     """The `name` of `[app]`."""
@@ -87,6 +92,8 @@ class App:
         replace: Iterable[object] | None = None,
         tokens: Mapping[str, "Caller"] | None = None,
         config: str | None = None,
+        guards: tuple[type, ...] | None = None,
+        around: tuple[type, ...] | None = None,
     ) -> None:
         """Reads and checks the application. Raises `StartupError` for any mistake."""
 
@@ -292,6 +299,22 @@ class FlowReading[T]:
     def close(self) -> None:
         """Ends this reader. A read that waits gets the end."""
 
+
+class Session[In, Out]:
+    """One client of a `@session` method. `async for message in session` reads
+    what it sends, and ends when the session is over."""
+
+    def __aiter__(self) -> AsyncIterator[In]: ...
+    def __anext__(self) -> Awaitable[In]: ...
+    def send(self, item: Out, /) -> Awaitable[None]:
+        """Waits when the client is slow. `SessionClosed` once it is over."""
+
+    def close(self, code: int = 1000) -> None:
+        """Ends the session, with 1000 or a code of 3000 to 4999."""
+
+    def follow(self, flow: Flow[Out] | FlowReading[Out] | AsyncIterator[Out], /) -> None:
+        """Gives a flow to the client. No Python runs for its items. The flow
+        ends with the session, so the method must still be running."""
 
 
 def redact(text: str) -> str:

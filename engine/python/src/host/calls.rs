@@ -16,9 +16,10 @@ use super::make::make_now;
 use super::server::{Handler, Output, Server, Waiting};
 use super::steps::{Scopes, Steps};
 use super::who::caller_object;
-use crate::bridge::inbox::{Answer, Job};
+use crate::bridge::inbox::{Answer, Job, Message};
 use crate::bridge::invoke;
 use crate::bridge::pipe::Sink;
+use crate::bridge::session::Session;
 use crate::declare::Source;
 use crate::values::{ClientAddress, LastEventId};
 
@@ -37,6 +38,7 @@ struct Input {
     data: Option<Data>,
     client: Option<Box<IpAddr>>,
     last_event_id: Option<Box<str>>,
+    session: Option<Py<Session>>,
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
 }
@@ -67,8 +69,19 @@ impl Server {
             // A stream has no end of its own.
             lineage: (
                 job.depth,
-                job.until.or_else(|| (!handler.operation.streams).then(|| job.since + this.deadline)),
+                job.until.or_else(|| (!handler.operation.live()).then(|| job.since + this.deadline)),
             ),
+            session: match (&handler.operation.session, job.session) {
+                (Some(shape), Some(link)) => {
+                    let inbox = this.inbox.clone();
+                    link.on_change(move || inbox.push(Message::Room(id)));
+                    let event_loop = this.event_loop.event_loop.clone_ref(py);
+                    let patience = this.patience;
+                    let made = Session::new(link, shape.clone(), this.encoder.clone(), event_loop, patience);
+                    Some(Py::new(py, made)?)
+                }
+                _ => None,
+            },
         };
         let mut sink = None;
         let output = if handler.operation.streams {
@@ -88,6 +101,7 @@ impl Server {
                     task: task.clone().unbind(),
                     handler: at,
                     output,
+                    session: input.session,
                 };
                 this.waiting().insert(id, waiting);
                 let done = Done {
@@ -111,7 +125,7 @@ impl Server {
         let operation = &handler.operation;
         let hooked = handler.hooks.is_some();
         let flows = self.flows.is_some();
-        if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes {
+        if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes || operation.session.is_some() {
             let args = self.arguments(py, handler, input, &[])?;
             let mut steps = Steps::of_request(
                 handler.makers.clone(),
@@ -198,6 +212,10 @@ impl Server {
             Source::Body(builder) => match &input.data {
                 Some(data) => builder.data(py, data),
                 None => Err(PyRuntimeError::new_err("this route has no body")),
+            },
+            Source::Session => match &input.session {
+                Some(session) => Ok(session.bind(py).clone().into_any()),
+                None => Err(PyRuntimeError::new_err("this route has no session")),
             },
             Source::LastEventId => {
                 let value = input.last_event_id.as_deref().map(str::to_owned);

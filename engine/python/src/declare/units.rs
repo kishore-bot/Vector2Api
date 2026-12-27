@@ -2,11 +2,12 @@
 //! checks, and where each argument of the handler comes from.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use http::Method;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyInt, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyInt, PyList, PyNone, PyString, PyTuple, PyType};
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
 use v2_router::Param;
 use v2_runtime::Version;
@@ -19,6 +20,7 @@ use super::build::Builder;
 use super::guards::Chain;
 use super::contract::is_contract;
 use super::describe;
+use super::session::SessionShape;
 use super::marks::{DOOR, OPERATION, OperationMark, UNIT, UnitMark};
 use super::work_mark::read_mark;
 use super::shape::{Shape, keeps_rules};
@@ -61,6 +63,8 @@ pub(crate) enum Source {
     Path(usize, Argument),
     Query(usize, Argument),
     Body(Builder),
+    /// The `Session` of a `@session`.
+    Session,
     Injected(From),
 }
 
@@ -105,6 +109,8 @@ pub(crate) struct Operation {
     pub hooks: Option<Chained>,
     /// `@query(share=True)`.
     pub share: bool,
+    /// Set for a `@session`.
+    pub session: Option<Arc<SessionShape>>,
     /// The module with a step before and after the handler, and its options.
     pub door: Option<Gated>,
 }
@@ -134,6 +140,14 @@ pub(crate) struct Rules {
 pub(crate) struct Chained {
     pub guards: Vec<From>,
     pub arounds: Vec<From>,
+}
+
+impl Operation {
+    /// A stream or a session: it lasts as long as its client, so it has no
+    /// deadline, no answer to share and no transaction around it.
+    pub fn live(&self) -> bool {
+        self.streams || self.session.is_some()
+    }
 }
 
 /// An operation whose needs have no place in the plan yet.
@@ -326,6 +340,7 @@ impl<'py> Handler<'_, 'py> {
             Some(hint) if streams => passed_type(tools, &hint)?,
             _ => None,
         };
+        let mut session = None;
         let passes = passed.is_some() && !tools.is_async_generator(function)?;
         match &passed {
             Some(item) => {
@@ -346,6 +361,12 @@ impl<'py> Handler<'_, 'py> {
             }
             None => tools.check_answer(&hints, place)?,
         }
+        if mark.session
+            && let Some(hint) = hints.get_item("return")?
+            && !is_class::<PyNone>(&hint)
+        {
+            stop!("{place}: a @session answers nothing. Write -> None and send with the session.");
+        }
 
         let mut path_params: Vec<Option<Param>> = vec![None; names.len()];
         let mut query_params = Vec::new();
@@ -364,6 +385,17 @@ impl<'py> Handler<'_, 'py> {
             let Some(hint) = hints.get_item(&parameter.name)? else {
                 stop!("{here} needs a type, such as {}: int", parameter.name);
             };
+            if tools.is_session(&hint)? {
+                if !mark.session {
+                    stop!("{here}: only a @session takes a Session. Mark the method @session.");
+                }
+                if session.is_some() {
+                    stop!("{here}: there is one session. Remove the second Session.");
+                }
+                session = Some(Arc::new(tools.session_shape(&hint, &here)?));
+                sources.push(Source::Session);
+                continue;
+            }
             if let Some(wanted) = tools.injected(&hint)? {
                 let mut want = graph.world().want(&parameter.name, &wanted, &here)?;
                 want.optional = parameter.default.is_some();
@@ -391,6 +423,9 @@ impl<'py> Handler<'_, 'py> {
             let shape = tools.shape(&hint, &here)?;
             let at = names.iter().position(|name| *name == parameter.name);
             if shape.is_body() && at.is_none() {
+                if mark.session {
+                    stop!("{here}: a session has no body. Take it as a message of the Session.");
+                }
                 if streams {
                     stop!(
                         "{here} comes from the request body, but a stream has none. Use @query or \
@@ -428,6 +463,9 @@ impl<'py> Handler<'_, 'py> {
                     query_params.push(param);
                 }
             }
+        }
+        if mark.session && session.is_none() {
+            stop!("{place}: a @session takes `session: Session[In, Out]`. Add it.");
         }
         for (at, name) in names.iter().enumerate() {
             if names[..at].contains(name) {
@@ -501,13 +539,14 @@ impl<'py> Handler<'_, 'py> {
                     true => describe::about(tools.py, function)?,
                     false => String::new(),
                 },
-                output: (self.describe && !streams)
+                output: (self.describe && !streams && !mark.session)
                     .then(|| describe::output(tools, &hints, place))
                     .flatten(),
                 needs: Request::default(),
                 rules,
                 hooks,
                 share: mark.share,
+                session,
                 door,
             },
             asked,
@@ -520,10 +559,10 @@ impl<'py> Handler<'_, 'py> {
         let plain = plain.as_ref().unwrap_or(&self.function);
         let Some(mark) = plain.getattr_opt(DOOR)? else { return Ok(None) };
         let (module, options) = read_mark(self.tools, &mark, &self.place, DOOR)?;
-        if self.mark.streams || self.mark.etag {
+        if self.mark.streams || self.mark.session || self.mark.etag {
             stop!(
-                "{}: a route with a step of the module {module} cannot be a stream or have \
-                 etag=True. Remove one of them.",
+                "{}: a route with a step of the module {module} cannot be a stream or a session or \
+                 have etag=True. Remove one of them.",
                 self.place
             );
         }
@@ -614,12 +653,15 @@ impl<'py> Handler<'_, 'py> {
     fn check_function(&self) -> PyResult<()> {
         let (tools, function, place) = (self.tools, &self.function, &self.place);
         if !tools.is_function(function)? {
-            stop!("{place}: @query, @command or @stream must be the top decorator of a method");
+            stop!("{place}: @query, @command, @stream or @session must be the top decorator of a method");
         }
         if tools.is_generator(function)? {
             stop!("{place}: a handler cannot yield. Use @stream and async def.");
         }
         let yields = tools.is_async_generator(function)?;
+        if self.mark.session && (yields || !tools.is_coroutine(function)?) {
+            stop!("{place}: a @session is an `async def` without yield. Send with the session.");
+        }
         if yields && !self.mark.streams {
             stop!("{place}: a handler returns one value, it cannot yield. Use @stream.");
         }

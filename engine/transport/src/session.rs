@@ -272,7 +272,7 @@ impl Session {
     }
 }
 
-fn view<'a>(method: &'a Method, uri: &'a Uri, headers: &'a HeaderMap, peer: IpAddr) -> Head<'a> {
+pub(crate) fn view<'a>(method: &'a Method, uri: &'a Uri, headers: &'a HeaderMap, peer: IpAddr) -> Head<'a> {
     Head {
         method,
         path: uri.path(),

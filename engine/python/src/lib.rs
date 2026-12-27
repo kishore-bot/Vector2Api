@@ -30,5 +30,7 @@ mod _engine {
     #[pymodule_export]
     use crate::host::{App, Asker, Server, Stats, Steps};
     #[pymodule_export]
+    use crate::bridge::session::Session;
+    #[pymodule_export]
     use crate::values::{Caller, ClientAddress, LastEventId, Secret, redact};
 }

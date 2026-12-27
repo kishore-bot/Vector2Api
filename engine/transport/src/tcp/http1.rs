@@ -5,14 +5,12 @@ use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 
 use http::{HeaderValue, Request, Response, StatusCode, header};
 use hyper::body::Incoming;
-use hyper::rt::{Read as _, Write as _};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper::upgrade::{OnUpgrade, Upgraded};
+use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -25,24 +23,27 @@ use super::body::TcpBody;
 use super::io::{WriteDeadline, replay};
 use super::{CONNECTION_LIFETIME, State};
 use crate::h1_head::{read_head, rejection_bytes};
-use crate::protocol::{ByteStream, Session, UpgradeProtocol};
+use crate::websocket;
 
 /// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
 const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
 
-/// A connection that a protocol takes over once the 101 answer is out.
-struct Leaving {
+/// A connection that becomes a session once the 101 answer is out.
+pub(super) struct Leaving {
     io: OnUpgrade,
-    protocol: Arc<dyn UpgradeProtocol>,
-    session: Session,
+    session: websocket::Opening,
 }
 
-pub(super) async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<State>, peer: IpAddr) {
+pub(super) async fn h1_connection(
+    mut tls: TlsStream<TcpStream>,
+    state: Arc<State>,
+    peer: IpAddr,
+) -> Option<Leaving> {
     let limits = &state.limits;
     let max_head = usize::try_from(limits.max_header_bytes).unwrap_or(usize::MAX);
     let head = tokio::select! {
         head = timeout(limits.handshake_timeout, read_head(&mut tls, max_head)) => head,
-        () = state.stopped() => return,
+        () = state.stopped() => return None,
     };
     let prefix = match head {
         Ok(Ok(prefix)) => prefix,
@@ -57,9 +58,9 @@ pub(super) async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
                 })
                 .await;
             }
-            return;
+            return None;
         }
-        Err(_) => return,
+        Err(_) => return None,
     };
     let (sender, incoming) = oneshot::channel();
     let sender = Arc::new(Mutex::new(Some(sender)));
@@ -86,7 +87,9 @@ pub(super) async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
                         }
                     }
                 };
-                if number >= MAX_REQUESTS_PER_CONNECTION {
+                if number >= MAX_REQUESTS_PER_CONNECTION
+                    && reply.status() != StatusCode::SWITCHING_PROTOCOLS
+                {
                     // Hyper closes the connection after this response.
                     reply
                         .headers_mut()
@@ -129,25 +132,24 @@ pub(super) async fn h1_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
         }
     };
     if outcome.is_err() {
-        return;
+        return None;
     }
     drop(sender);
-    let Ok(leaving) = incoming.await else {
+    incoming.await.ok()
+}
+
+/// Runs the session of a connection that has left HTTP.
+pub(super) async fn live(leaving: Leaving, state: &State) {
+    let Leaving { io, session } = leaving;
+    let Ok(Ok(io)) = timeout(state.limits.write_timeout, io).await else {
         return;
     };
-    let Leaving {
-        io,
-        protocol,
-        session,
-    } = leaving;
-    let Ok(Ok(io)) = timeout(limits.write_timeout, io).await else {
-        return;
+    let mut stop = state.stop.clone();
+    // At once, without the grace of a first request: the client is told 1001.
+    let stopped = async move {
+        let _ = stop.changed().await;
     };
-    // A socket has no last message to wait for, so a stop ends it.
-    tokio::select! {
-        () = protocol.run(Box::new(Bare(io)), session) => {}
-        () = state.stopped() => {}
-    }
+    websocket::serve(TokioIo::new(io), session, stopped).await;
 }
 
 /// The answer to an upgrade request, with the headers that every answer gets.
@@ -162,7 +164,7 @@ fn upgrade_answer(
             headers,
             ..v2_core::Response::empty(StatusCode::SWITCHING_PROTOCOLS)
         }),
-        Err(refusal) => refused(refusal),
+        Err(refusal) => refused(state.service.format_error(refusal)),
     };
     add_missing(reply.headers_mut(), state.service.default_headers());
     reply
@@ -176,32 +178,12 @@ fn upgrade(
     leaving: oneshot::Sender<Leaving>,
     peer: IpAddr,
 ) -> Result<Headers, v2_core::Response> {
-    if state.upgrades.is_empty() {
-        return Err(v2_core::Error::NotFound.into());
-    }
     let io = hyper::upgrade::on(&mut request);
     let (head, _) = request.into_parts();
-    let protocol = state
-        .upgrades
-        .iter()
-        .find(|protocol| protocol.takes(&head))
-        .ok_or(v2_core::Error::BadRequest)?;
-    let headers = protocol.accept(&head)?;
-    let session = Session::admit(
-        state.service.clone(),
-        &state.sessions,
-        &state.limits,
-        head.uri,
-        head.headers,
-        peer,
-    )?;
-    let protocol = protocol.clone();
+    let (headers, session) =
+        websocket::open(&state.service, &state.sessions, &state.limits, head, peer)?;
     leaving
-        .send(Leaving {
-            io,
-            protocol,
-            session,
-        })
+        .send(Leaving { io, session })
         .map_err(|_| v2_core::Error::Internal)?;
     Ok(headers)
 }
@@ -211,31 +193,4 @@ fn refused(response: v2_core::Response) -> Response<TcpBody> {
     *reply.status_mut() = response.status;
     reply.headers_mut().extend(response.headers);
     reply
-}
-
-/// The connection without HTTP.
-struct Bare(Upgraded);
-
-impl ByteStream for Bare {
-    fn poll_read(
-        &mut self,
-        cx: &mut Context<'_>,
-        buffer: &mut [u8],
-    ) -> Poll<std::io::Result<usize>> {
-        let mut buffer = hyper::rt::ReadBuf::new(buffer);
-        std::task::ready!(pin!(&mut self.0).poll_read(cx, buffer.unfilled()))?;
-        Poll::Ready(Ok(buffer.filled().len()))
-    }
-
-    fn poll_write(&mut self, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
-        pin!(&mut self.0).poll_write(cx, bytes)
-    }
-
-    fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        pin!(&mut self.0).poll_flush(cx)
-    }
-
-    fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        pin!(&mut self.0).poll_shutdown(cx)
-    }
 }

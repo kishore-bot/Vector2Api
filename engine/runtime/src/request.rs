@@ -14,6 +14,7 @@ use v2_schema::{Data, Value};
 use v2_security::{Access, AdaptivePermit, Caller, Identity};
 
 use crate::idempotency::Keyed;
+use crate::session::SessionLink;
 
 /// Request line and headers, before any body is read.
 pub struct Head<'a> {
@@ -86,6 +87,8 @@ pub struct Call {
     pub until: Option<Instant>,
     /// The most body bytes the route takes. The transport also has its own limit.
     pub max_body: usize,
+    /// Set by the transport that opened a session: the handler talks through it.
+    pub session: Option<Arc<SessionLink>>,
 }
 
 /// The request as a route with `request` set receives it. `App::run` fills in

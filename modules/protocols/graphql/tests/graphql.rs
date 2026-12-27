@@ -60,7 +60,6 @@ async fn start(limits: Limits) -> TestServer {
     ];
     let protocols = Protocols {
         calls: vec![Arc::new(plan)],
-        ..Protocols::default()
     };
     TestServer::start(routes, limits, protocols).await
 }

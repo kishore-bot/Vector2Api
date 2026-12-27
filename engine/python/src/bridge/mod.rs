@@ -8,6 +8,7 @@ pub(crate) mod forms;
 pub(crate) mod inbox;
 pub(crate) mod invoke;
 pub(crate) mod pipe;
+pub(crate) mod session;
 pub(crate) mod shape;
 pub(crate) mod wake;
 pub(crate) mod work_queue;

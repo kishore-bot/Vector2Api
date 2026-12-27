@@ -55,6 +55,7 @@ class OperationMark:
     rate: Rate | None = None
     adaptive: AdaptiveLimit | None = None
     share: bool = False
+    session: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +222,28 @@ def stream(fn=None, /, *, path=None, public=False, allow=None, rate=None):
     client leaves, the method is cancelled.
     """
     mark = OperationMark("GET", path, public, allow, streams=True, rate=rate)
+    return _marking("__vector_operation__", mark, fn)
+
+
+@overload
+def session[F: Callable](fn: F, /) -> F: ...
+@overload
+def session[F: Callable](
+    *, path: str | None = None, public: bool = False, allow: str | None = None, rate: Rate | None = None,
+) -> Callable[[F], F]: ...
+def session(fn=None, /, *, path=None, public=False, allow=None, rate=None):
+    """Marks an `async def` that talks with one client over a WebSocket:
+
+        @session
+        async def chat(self, session: Session[Message, Reply], room: str) -> None:
+            async for message in session:
+                await session.send(Reply(message.text))
+
+    The messages are JSON and checked like a request body (`bytes`: binary
+    messages), and what is sent is checked like an answer. When the method
+    returns, the session is closed. A plain request to the route gets 426.
+    """
+    mark = OperationMark("GET", path, public, allow, rate=rate, session=True)
     return _marking("__vector_operation__", mark, fn)
 
 

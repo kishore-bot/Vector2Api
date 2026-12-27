@@ -9,7 +9,7 @@ use v2_config::LimitSettings;
 use v2_core::limits::Gate;
 use v2_core::{TenantLimits, Tenants};
 use v2_router::QuerySchema;
-use v2_runtime::{Call, Reply, Route};
+use v2_runtime::{Call, Reply, Route, SessionRule};
 use v2_security::{RateStore, RouteRate, local_rates};
 
 use super::auth::Door;
@@ -61,7 +61,7 @@ impl At<'_> {
         let Some(sharing) = sharing else {
             return stepped(method, path, run, step);
         };
-        let reads = matches!(from.method.as_str(), "GET" | "QUERY") && !from.streams;
+        let reads = matches!(from.method.as_str(), "GET" | "QUERY") && !from.live();
         // Outside the sharing: a shared read is paid by each client that gets it.
         match (from.share, reads) {
             (true, _) => stepped(method, path, share::read(sharing.clone(), number, run), step),
@@ -130,6 +130,10 @@ pub(super) fn routes<'a>(
             .etag(from.etag)
             .client(from.client)
             .tenants(tenants.clone());
+        if let Some(shape) = &from.session {
+            let origins = door.origins.clone();
+            route = route.session(SessionRule { input: shape.input.clone(), origins });
+        }
         if let Some(version) = &from.version {
             route = route.version(version.clone());
         }

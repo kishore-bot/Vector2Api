@@ -19,6 +19,8 @@ pub(crate) struct Info {
     /// The route only reads: `GET`, or `QUERY` (`@query`).
     read: bool,
     stream: bool,
+    /// A session: not listed and not callable. It keeps its number.
+    pub(super) hidden: bool,
     public: bool,
     /// The permission the caller must hold, if any.
     allow: Option<String>,
@@ -41,6 +43,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             path: operation.path.clone(),
             read: operation.method == Method::GET || operation.method.as_str() == "QUERY",
             stream: operation.streams,
+            hidden: operation.session.is_some(),
             public: operation.public,
             allow: operation.allow.clone(),
             about: operation.about.clone(),
@@ -58,6 +61,7 @@ pub(super) fn list(infos: &[Info]) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
+        .filter(|(_, info)| !info.hidden)
         .map(|(number, info)| {
             let (input, output) = info
                 .schemas

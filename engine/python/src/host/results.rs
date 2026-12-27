@@ -114,11 +114,21 @@ impl Server {
     }
 
     pub(super) fn has_room(&self, py: Python<'_>, id: u64) -> PyResult<()> {
-        let sink = match self.waiting().get(&id).map(|one| &one.output) {
-            Some(Output::Stream(sink)) => sink.clone_ref(py),
-            _ => return Ok(()),
+        // Not locked while Python runs.
+        let (sink, session) = match self.waiting().get(&id) {
+            Some(one) => {
+                let sink = match &one.output {
+                    Output::Stream(sink) => Some(sink.clone_ref(py)),
+                    Output::Once(_) => None,
+                };
+                (sink, one.session.as_ref().map(|session| session.clone_ref(py)))
+            }
+            None => return Ok(()),
         };
-        sink.get().has_room(py)
+        if let Some(session) = session {
+            return session.get().woke(py);
+        }
+        sink.map_or(Ok(()), |sink| sink.get().has_room(py))
     }
 }
 

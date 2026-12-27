@@ -15,6 +15,7 @@ pub mod native;
 mod request;
 mod route;
 mod service;
+mod session;
 mod web;
 
 pub use app::{App, BuildError, valid_path};
@@ -23,4 +24,8 @@ pub use pieces::{BodyFault, BodyPieces, Demand};
 pub use request::{BodyRule, Call, Head, RawRequest};
 pub use route::Route;
 pub use service::{Reply, Service};
+pub use session::{
+    Frame, Incoming, Received, Sent, SessionEvent, SessionInput, SessionLimits, SessionLink,
+    SessionRule,
+};
 pub use web::{Accepted, Asked, Coding, Compression, Encoded, Encoder, PendingEncode, Version};

@@ -68,7 +68,7 @@ fn door(py: Python<'_>, app_of: &App) -> PyResult<Door> {
     let Some(plan) = plan.filter(|plan| !plan.auth().is_empty()) else {
         let auth = Arc::new(FixedTokens::new(py, &app_of.tokens)?);
         let roles = app_of.roles.clone();
-        return Ok(Door { auth, cookie: None, roles });
+        return Ok(Door { auth, cookie: None, roles, origins: app_of.web.origins() });
     };
     let set = modules::current()?;
     let mut doors = Vec::with_capacity(plan.auth().len());
@@ -86,7 +86,7 @@ fn door(py: Python<'_>, app_of: &App) -> PyResult<Door> {
     });
     let auth = Arc::new(ModuleAuth::new(Arc::downgrade(&set), doors));
     let roles = app_of.roles.clone();
-    Ok(Door { auth, cookie, roles })
+    Ok(Door { auth, cookie, roles, origins: app_of.web.origins() })
 }
 
 #[allow(clippy::too_many_arguments)] // What `vector2._loop` passes, and the app.
@@ -135,12 +135,14 @@ pub(super) fn server<'py>(
         let hooks = hooked::of(py, operation, &values)?;
         let hooked = hooks.is_some();
         directs.push(match &tools {
-            Some(tools) if wrap && !ruled && !hooked => direct::of(tools, operation, &call)?,
+            Some(tools) if wrap && !ruled && !hooked && operation.session.is_none() => {
+                direct::of(tools, operation, &call)?
+            }
             _ => None,
         });
-        let waits = operation.is_async || operation.streams;
+        let waits = operation.is_async || operation.live();
         // A query has a body with QUERY, and is a read all the same.
-        let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.streams;
+        let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.live();
         // A query that asks a contract gets a scope too, so that a `@command`
         // behind the contract is refused also when the unit itself has no `@db`.
         // The same holds for a guard of a command.
@@ -255,6 +257,7 @@ pub(super) fn server<'py>(
         asks,
         problem: app_of.server.errors == ErrorShape::Problem,
         drain: app_of.limits.drain,
+        patience: app_of.limits.write_timeout,
         routes,
         flows: app_of.flows.clone(),
         states,

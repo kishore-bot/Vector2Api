@@ -27,7 +27,7 @@ use v2_runtime::Service;
 pub use self::exchange::Exchange;
 use self::requests::TcpRequests;
 use crate::addresses::{AddressSeat, OpenAddresses};
-use crate::protocol::{Protocols, UpgradeProtocol};
+use crate::protocol::Protocols;
 use crate::session::Sessions;
 use crate::{Limits, Report, Running, Stats, Tls};
 
@@ -55,7 +55,7 @@ pub struct TcpServer {
 #[derive(Default)]
 pub struct TcpOptions {
     /// Answers the routes over HTTP/1.1 and HTTP/2. Without it, the listener
-    /// only takes upgrades.
+    /// only takes sessions.
     pub http: bool,
     pub protocols: Protocols,
 }
@@ -104,7 +104,6 @@ impl TcpServer {
             limits,
             service,
             sessions,
-            upgrades: options.protocols.upgrades,
             requests,
             refused: AtomicU64::new(0),
             addresses: Arc::default(),
@@ -207,7 +206,6 @@ struct State {
     limits: Limits,
     service: Arc<dyn Service>,
     sessions: Arc<Sessions>,
-    upgrades: Vec<Arc<dyn UpgradeProtocol>>,
     requests: Option<TcpRequests>,
     refused: AtomicU64,
     addresses: Arc<OpenAddresses>,
@@ -327,12 +325,17 @@ async fn connection(socket: TcpStream, state: Arc<State>, peer: IpAddr) {
     let Ok(Ok(tls)) = tls else {
         return;
     };
-    let _ = timeout(CONNECTION_LIFETIME, async {
+    let leaving = timeout(CONNECTION_LIFETIME, async {
         if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
-            http2::h2_connection(tls, state, peer).await;
+            http2::h2_connection(tls, state.clone(), peer).await;
+            None
         } else {
-            http1::h1_connection(tls, state, peer).await;
+            http1::h1_connection(tls, state.clone(), peer).await
         }
     })
     .await;
+    // Outside the lifetime of a connection: a session lasts as long as its client.
+    if let Ok(Some(leaving)) = leaving {
+        http1::live(leaving, &state).await;
+    }
 }

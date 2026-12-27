@@ -16,6 +16,7 @@ mod session;
 pub mod shared_rates;
 mod tcp;
 mod tls;
+mod websocket;
 
 use std::fmt;
 use std::io;
@@ -61,6 +62,10 @@ pub struct Limits {
     /// Live connections at once: server-sent events, WebSocket and WebTransport.
     /// Each kind counts its own.
     pub max_live: usize,
+    /// What waits for one client of a session at most, in messages and in
+    /// bytes. A handler that sends more waits.
+    pub session_send_messages: usize,
+    pub session_send_bytes: usize,
     /// Resident memory in bytes. Above it, only essential routes get work.
     pub max_memory: Option<u64>,
     /// Size of all request headers. More gets 431.
@@ -90,6 +95,8 @@ impl Default for Limits {
             max_streams_per_connection: 100,
             max_inflight: 1_024,
             max_live: 64,
+            session_send_messages: 64,
+            session_send_bytes: 1024 * 1024,
             max_memory: None,
             max_header_bytes: 16 * 1024,
             max_body_bytes: 1024 * 1024,

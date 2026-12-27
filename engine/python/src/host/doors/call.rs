@@ -85,7 +85,10 @@ impl Engine {
         let identity = holder.as_ref().map(|holder| holder.who.identity.clone());
         let infos = read(&self.infos).clone();
         // Only the listed routes: the web paths of modules come after them.
-        let found = usize::try_from(ask.number).ok().and_then(|index| Some((index, infos.get(index)?)));
+        let found = usize::try_from(ask.number)
+            .ok()
+            .and_then(|index| Some((index, infos.get(index)?)))
+            .filter(|(_, info)| !info.hidden);
         let Some((index, info)) = found else {
             return done.answer(failure(REFUSED, "E_NOT_FOUND", "no route has this number"));
         };

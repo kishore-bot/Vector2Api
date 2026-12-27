@@ -79,6 +79,8 @@ pub fn limits(from: &LimitSettings) -> Limits {
         max_streams_per_connection: from.max_streams_per_connection,
         max_inflight: from.max_inflight,
         max_live: from.max_live,
+        session_send_messages: from.session_send_messages,
+        session_send_bytes: from.session_send_bytes,
         max_memory: from.max_memory,
         max_header_bytes: from.max_header_bytes,
         max_body_bytes: from.max_body_bytes,

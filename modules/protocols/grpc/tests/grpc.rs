@@ -129,7 +129,6 @@ async fn start(stopped: Arc<AtomicBool>) -> TestServer {
     ];
     let protocols = Protocols {
         calls: vec![Arc::new(plan())],
-        ..Protocols::default()
     };
     TestServer::start(routes, Limits::default(), protocols).await
 }

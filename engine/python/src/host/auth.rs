@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pyo3::prelude::*;
-use v2_security::{AccessTable, CookieLogin, Identity, IdentityAuthenticator, Refusal, TokenKey, token_key};
+use v2_security::{
+    AccessTable, CookieLogin, Identity, IdentityAuthenticator, Origins, Refusal, TokenKey, token_key,
+};
 
 use crate::values::Caller;
 
@@ -16,6 +18,8 @@ pub(super) struct Door {
     pub cookie: Option<Arc<CookieLogin>>,
     /// The roles of the app. They count on every closed route.
     pub roles: Option<Arc<AccessTable>>,
+    /// The websites that may open a session: this server and `[cors] origins`.
+    pub origins: Arc<Origins>,
 }
 
 impl Door {

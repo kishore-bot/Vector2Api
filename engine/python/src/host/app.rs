@@ -223,6 +223,7 @@ impl App {
         let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
         let mut warnings = warnings;
         warnings.extend(self.flow_findings(&config.flavor));
+        warnings.extend(self.session_finding(&config.flavor));
         if let Some(refused) = warnings.iter().find(|one| one.refused) {
             stop!("{}", refused.message);
         }
@@ -291,7 +292,21 @@ impl App {
         let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         let mut found = v2_config::rules::check_all(&config);
         found.extend(self.flow_findings(&self.flavor));
+        found.extend(self.session_finding(&self.flavor));
         found
+    }
+
+    /// A session is opened over HTTP/1.1, which only the TCP listener speaks.
+    fn session_finding(&self, flavor: &str) -> Option<v2_config::rules::Finding> {
+        let session = self.operations.iter().find(|(one, _)| one.session.is_some())?;
+        (!self.server.http_tcp).then(|| v2_config::rules::Finding {
+            flavor: flavor.into(),
+            rule: "sessions",
+            refused: false,
+            setting: "[server] http_tcp".into(),
+            place: session.0.name.clone(),
+            message: "no client can open the session without the TCP listener. Set http_tcp = true.".into(),
+        })
     }
 
     /// Events that nobody sends or reads, and workers that cannot share them.

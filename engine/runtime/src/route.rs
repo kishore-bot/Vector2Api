@@ -17,6 +17,7 @@ use v2_security::{
 use crate::native::ListQuery;
 use crate::request::{BodyRule, Call};
 use crate::service::Reply;
+use crate::session::SessionRule;
 use crate::web::Version;
 
 pub(crate) type Operation = Box<dyn Fn(Call, Bytes) -> Reply + Send + Sync>;
@@ -58,6 +59,7 @@ pub struct Route {
     pub(crate) etag: bool,
     pub(crate) client: bool,
     pub(crate) version: Option<Box<Version>>,
+    pub(crate) session: Option<Arc<SessionRule>>,
     pub(crate) operation: Operation,
 }
 
@@ -101,6 +103,7 @@ impl Route {
             etag: false,
             client: false,
             version: None,
+            session: None,
             operation: Box::new(operation),
         }
     }
@@ -231,6 +234,13 @@ impl Route {
     /// Keeps working when the server is almost full, such as a health check.
     pub fn essential(mut self, essential: bool) -> Self {
         self.essential = essential;
+        self
+    }
+
+    /// A live session: the route answers only an upgrade, and runs once for it
+    /// with `Call::session`. Any other request gets 426.
+    pub fn session(mut self, rule: SessionRule) -> Self {
+        self.session = Some(Arc::new(rule));
         self
     }
 

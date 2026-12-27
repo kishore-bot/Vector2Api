@@ -20,7 +20,7 @@ pub use access::{Access, AccessTable, Roles, names};
 pub use adaptive::{Adaptive, AdaptiveLimit, AdaptivePermit, LatencySample};
 pub use auth::{Authenticator, Caller, StaticTokens, bearer_token};
 pub use cache::{KEEP, TokenCache, TokenKey, token_key};
-pub use cookies::{CookieLogin, Twice, cookie_value, guarded_name};
+pub use cookies::{CookieLogin, Twice, cookie_value, guarded_name, has_cookie};
 pub use cors::{Cors, CorsRules, Preflight, is_preflight};
 pub use identity::{
     Identity, IdentityAuthenticator, MAX_NAME, MAX_PERMISSIONS, Refusal, Verified,

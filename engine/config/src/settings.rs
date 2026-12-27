@@ -56,6 +56,9 @@ pub struct LimitSettings {
     pub max_streams_per_connection: u32,
     pub max_inflight: usize,
     pub max_live: usize,
+    /// What waits for one client of a session at most, in messages and bytes.
+    pub session_send_messages: usize,
+    pub session_send_bytes: usize,
     /// Requests that wait for Python.
     pub max_queue: usize,
     /// A request that waited longer than this for Python is not started any more.
@@ -94,6 +97,8 @@ impl Default for LimitSettings {
             max_streams_per_connection: 100,
             max_inflight: 1_024,
             max_live: 64,
+            session_send_messages: 64,
+            session_send_bytes: 1024 * 1024,
             max_queue: 4_096,
             max_wait: seconds(5),
             max_memory: None,
@@ -185,6 +190,8 @@ impl Config {
             ),
             optional("max_inflight", COUNT, &count(c.max_inflight)),
             optional("max_live", COUNT, &count(c.max_live)),
+            optional("session_send_messages", number(1, 65_536), &count(c.session_send_messages)),
+            optional("session_send_bytes", COUNT, &count(c.session_send_bytes)),
             optional("max_queue", COUNT, &count(c.max_queue)),
             optional("max_wait", SECONDS, &time(c.max_wait)),
             optional(
@@ -225,6 +232,8 @@ impl Config {
             max_streams_per_connection: v.number().unwrap_or(code.max_streams_per_connection),
             max_inflight: v.number().unwrap_or(code.max_inflight),
             max_live: v.number().unwrap_or(code.max_live),
+            session_send_messages: v.number().unwrap_or(code.session_send_messages),
+            session_send_bytes: v.number().unwrap_or(code.session_send_bytes),
             max_queue: v.number().unwrap_or(code.max_queue),
             max_wait: v.seconds().unwrap_or(code.max_wait),
             max_memory: v.number().or(code.max_memory),

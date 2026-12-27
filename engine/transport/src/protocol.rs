@@ -4,13 +4,11 @@
 //! protocol only translates. No type of hyper, h3 or tokio is part of this.
 
 use std::future::Future;
-use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 
 use http::request::Parts as RequestHead;
-use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use http::{HeaderMap, StatusCode};
 use v2_core::Response;
 use v2_core::pulse::Outcome;
 
@@ -20,11 +18,10 @@ pub use crate::tcp::Exchange;
 pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The protocols of one listener, chosen at startup. Without any, a request
-/// pays for one look at an empty list.
+/// pays for one look at an empty list. WebSocket is built in.
 #[derive(Clone, Default)]
 pub struct Protocols {
     pub calls: Vec<Arc<dyn CallProtocol>>,
-    pub upgrades: Vec<Arc<dyn UpgradeProtocol>>,
 }
 
 /// Calls that travel inside normal HTTP requests, such as gRPC and GraphQL.
@@ -84,24 +81,3 @@ pub enum ReadFailure {
     Deadline,
 }
 
-/// A connection that stops being HTTP, such as WebSocket.
-pub trait UpgradeProtocol: Send + Sync {
-    /// Whether the `Upgrade` header of this request names the protocol.
-    fn takes(&self, head: &RequestHead) -> bool;
-
-    /// Checks the opening request. Gives the headers of the 101 answer.
-    fn accept(&self, head: &RequestHead) -> Result<Vec<(HeaderName, HeaderValue)>, Response>;
-
-    /// Runs the connection. The engine drops the future when the server stops.
-    fn run<'a>(&'a self, io: Box<dyn ByteStream>, session: Session) -> Work<'a, ()>;
-}
-
-/// The bytes of an upgraded connection. A stalled write ends with an error
-/// after `Limits::write_timeout`.
-pub trait ByteStream: Send + Unpin {
-    /// Fills the start of `buffer` and gives the count. 0 is the end.
-    fn poll_read(&mut self, cx: &mut Context<'_>, buffer: &mut [u8]) -> Poll<io::Result<usize>>;
-    fn poll_write(&mut self, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>>;
-    fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>>;
-    fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>>;
-}

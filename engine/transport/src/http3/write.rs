@@ -6,7 +6,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_util::FutureExt;
 use h3::error::{Code, StreamError};
-use http::header::CONTENT_LENGTH;
+use http::header::{CONTENT_LENGTH, UPGRADE};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use tokio::time::{sleep, timeout};
 use v2_core::{Parts, Response};
@@ -52,6 +52,11 @@ fn head_of(status: StatusCode, headers: Vec<(HeaderName, HeaderValue)>) -> http:
     let mut head = http::Response::new(());
     *head.status_mut() = status;
     for (name, value) in headers {
+        // Belongs to one connection, so HTTP/3 forbids it. A 426 of a session
+        // route would name it.
+        if name == UPGRADE {
+            continue;
+        }
         head.headers_mut().append(name, value);
     }
     head

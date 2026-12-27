@@ -158,7 +158,7 @@ pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>) -> PyResult<
     }
     let Ok(reading) = value.cast::<FlowReading>() else {
         return Err(PyTypeError::new_err(format!(
-            "a @stream that returns Flow[T] must return an injected flow or a flow of a module, not a {}",
+            "a flow of a @stream or of session.follow must be an injected flow, a reader or a flow of a module, not a {}",
             value.get_type().name()?
         )));
     };

@@ -373,5 +373,6 @@ pub(crate) fn assemble(
         depth: 0,
         until: None,
         max_body: route.max_body,
+        session: None,
     }
 }

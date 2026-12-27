@@ -7,11 +7,12 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http::{HeaderMap, Method};
-use v2_core::Response;
+use v2_core::{Error, Response};
 use v2_core::pulse::{Pulse, Trace};
 use v2_security::edge::Extra;
 
 use crate::request::{Call, Head};
+use crate::session::SessionRule;
 use crate::web::{Asked, PendingEncode};
 
 /// An answer that is ready now, or work that has to wait.
@@ -34,6 +35,21 @@ pub trait Service: Send + Sync + 'static {
     /// Checks a session upgrade before individual messages invoke the route.
     fn check_session(&self, head: &Head<'_>) -> Result<Call, Response> {
         self.admit(head)
+    }
+    /// Whether any route is a live session. Without one, no upgrade is taken.
+    fn has_sessions(&self) -> bool {
+        false
+    }
+    /// Admits the opening of a live session: all checks of a request, the
+    /// website that asks, and the rule of the session.
+    fn open_session(&self, _head: &Head<'_>) -> Result<(Call, Arc<SessionRule>), Response> {
+        Err(Error::NotFound.into())
+    }
+    /// Whether the caller of an open session may still use its route. Takes no
+    /// place and counts for no rate. `known`: the session was opened by a caller
+    /// with a valid token.
+    fn still_allowed(&self, _head: &Head<'_>, _known: bool) -> Result<(), Response> {
+        Ok(())
     }
     /// Checks a head with a live trace. Services can add their own admission spans.
     fn admit_traced(
