@@ -59,6 +59,71 @@ impl Encoder {
         self.write::<MAX>(out, value, 0)
     }
 
+    /// A value inside a promised one, written as it is.
+    pub(super) fn write_value<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+        depth: usize,
+    ) -> PyResult<()> {
+        self.write::<MAX>(out, value, depth)
+    }
+
+    /// A value where the route promises no object: a row that stands there
+    /// would send all of its fields, so a dict or a dataclass is refused.
+    pub(super) fn write_bare<const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        value: &Bound<'_, PyAny>,
+        depth: usize,
+    ) -> PyResult<()> {
+        if value.is_exact_instance_of::<PyString>()
+            || value.is_exact_instance_of::<PyInt>()
+            || value.is_exact_instance_of::<PyBool>()
+            || value.is_exact_instance_of::<PyFloat>()
+            || value.is_exact_instance_of::<PyBytes>()
+            || value.is_none()
+        {
+            return self.write::<MAX>(out, value, depth);
+        }
+        if depth > MAX_DEPTH {
+            return Err(PyValueError::new_err("the result is nested too deeply"));
+        }
+        if let Ok(list) = value.cast_exact::<PyList>() {
+            return self.write_bare_items::<MAX>(out, list.iter(), depth);
+        }
+        if let Ok(tuple) = value.cast_exact::<PyTuple>() {
+            return self.write_bare_items::<MAX>(out, tuple.iter(), depth);
+        }
+        if value.cast::<PyDict>().is_err() {
+            let plan = self.plan(&value.get_type())?;
+            if !matches!(plan.form, Form::Fields(_)) {
+                return self.write::<MAX>(out, &simplify(&plan.form, value)?, depth + 1);
+            }
+        }
+        Err(PyValueError::new_err(format!(
+            "the route promises no object here, and the method returned a {}",
+            value.get_type().name()?
+        )))
+    }
+
+    fn write_bare_items<'py, const MAX: usize>(
+        &self,
+        out: &mut Vec<u8>,
+        items: impl Iterator<Item = Bound<'py, PyAny>>,
+        depth: usize,
+    ) -> PyResult<()> {
+        out.push(b'[');
+        for (i, item) in items.enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            self.write_bare::<MAX>(out, &item, depth + 1)?;
+        }
+        out.push(b']');
+        check_size::<MAX>(out.len())
+    }
+
     fn write<const MAX: usize>(
         &self,
         out: &mut Vec<u8>,

@@ -9,7 +9,11 @@ from datetime import date
 from typing import Annotated, Any, Concatenate, Literal, Protocol, dataclass_transform, overload
 
 from vector2._engine import Flow
+from vector2.answer import Accepted, Created, NoContent, Ok
 from vector2.fields import AdaptiveLimit, Rate
+
+
+type Success = Ok | Created | Accepted | NoContent
 
 
 class Injected:
@@ -27,6 +31,7 @@ class UnitMark:
     max_inflight: int | None
     guards: tuple[type, ...]
     around: tuple[type, ...]
+    answer: type | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +62,9 @@ class OperationMark:
     share: bool = False
     session: bool = False
     once: bool = False
+    success: Success | None = None
+    errors: tuple[type, ...] = ()
+    answer: type | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,9 +104,9 @@ def unit[T](cls: type[T], /) -> type[T]: ...
 @overload
 def unit[T](
     *, path: str | None = None, max_inflight: int | None = None, guards: tuple[type, ...] = (),
-    around: tuple[type, ...] = (),
+    around: tuple[type, ...] = (), answer: type | None = None,
 ) -> Callable[[type[T]], type[T]]: ...
-def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=()):
+def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), answer=None):
     """Marks a class as a unit. Its path comes from its name: `Orders` is
     `/orders`. Annotated attributes are filled in by type.
 
@@ -107,8 +115,10 @@ def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=()):
 
     `guards` and `around` are classes marked `@guard` and `@around`, for every
     route of the unit.
+
+    `answer`: the wrapper of its answers, `Wrapped`, an own one, or `Plain`.
     """
-    return _marking("__vector_unit__", UnitMark(path, max_inflight, guards, around), cls)
+    return _marking("__vector_unit__", UnitMark(path, max_inflight, guards, around, answer), cls)
 
 
 def provider[T: Callable](
@@ -163,10 +173,11 @@ def query[F: Callable](fn: F, /) -> F: ...
 def query[F: Callable](
     *, path: str | None = None, public: bool = False, allow: str | None = None, essential: bool = False,
     etag: bool = False, rate: Rate | None = None, adaptive: AdaptiveLimit | None = None, share: bool = False,
+    success: Success | None = None, errors: tuple[type, ...] | list[type] = (), answer: type | None = None,
 ) -> Callable[[F], F]: ...
 def query(
     fn=None, /, *, path=None, public=False, allow=None, essential=False, etag=False, rate=None, adaptive=None,
-    share=False,
+    share=False, success=None, errors=(), answer=None,
 ):
     """Marks a method as a read, served with GET.
 
@@ -184,7 +195,8 @@ def query(
     kept after that.
     """
     mark = OperationMark(
-        "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share
+        "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share,
+        success=success, errors=tuple(errors), answer=answer,
     )
     return _marking("__vector_operation__", mark, fn)
 
@@ -195,10 +207,11 @@ def command[F: Callable](fn: F, /) -> F: ...
 def command[F: Callable](
     *, method: Literal["POST", "PUT", "PATCH", "DELETE"] = "POST", path: str | None = None, public: bool = False,
     allow: str | None = None, essential: bool = False, rate: Rate | None = None,
-    adaptive: AdaptiveLimit | None = None, once: bool = False,
+    adaptive: AdaptiveLimit | None = None, once: bool = False, success: Success | None = None,
+    errors: tuple[type, ...] | list[type] = (), answer: type | None = None,
 ) -> Callable[[F], F]: ...
 def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, essential=False, rate=None,
-            adaptive=None, once=False):
+            adaptive=None, once=False, success=None, errors=(), answer=None):
     """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
 
     One parameter may be a dataclass or a list. It is read from the JSON body,
@@ -208,8 +221,13 @@ def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, e
     `once=True`: a request with an `Idempotency-Key` header runs once. The same
     key from the same caller with the same request gets the first answer again,
     and another request with it gets 422. It needs exactly one database.
+
+    `success`, `errors` and `answer` are as in `query`: `success=Created(...)`.
     """
-    mark = OperationMark(method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once)
+    mark = OperationMark(
+        method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once,
+        success=success, errors=tuple(errors), answer=answer,
+    )
     return _marking("__vector_operation__", mark, fn)
 
 

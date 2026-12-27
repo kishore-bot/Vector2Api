@@ -4,6 +4,7 @@ use http::{HeaderName, HeaderValue, StatusCode};
 use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::types::PyTypeMethods;
 use tokio::sync::oneshot;
 use v2_core::error::{detailed_response, fault_response};
 use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem};
@@ -31,10 +32,13 @@ impl Server {
     }
 
     /// The body of the answer. One of `once` is encoded already.
-    fn answer_of(&self, value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    fn answer_of(&self, handler: &Handler, value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
         match value.cast::<Stored>() {
             Ok(stored) => Ok(stored.get().body.to_vec()),
-            Err(_) => self.encoder.encode(value),
+            Err(_) => match &handler.operation.promise {
+                Some(promise) => self.encoder.encode_promised(value, promise),
+                None => self.encoder.encode(value),
+            },
         }
     }
 
@@ -44,15 +48,25 @@ impl Server {
         handler: &Handler,
         result: PyResult<Bound<'_, PyAny>>,
         output: Output,
-        // For an `@on_error` method: kept only for a route that has one.
+        // Kept only for a route with `@on_error` or `@on_success`.
         who: Option<&Verified>,
     ) -> PyResult<()> {
         match (result, output) {
-            (Ok(value), Output::Once(reply)) => match self.answer_of(&value) {
+            (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value) {
                 Ok(json) => {
                     // Fails when the client has left in the meantime.
                     let _ = reply.send(Answer::Full(Response::json(json)));
-                    Ok(())
+                    if handler.after.is_empty() {
+                        return Ok(());
+                    }
+                    // A repeated `once=True` request ran nothing, so none hears of it.
+                    match value.cast::<Stored>() {
+                        Err(_) => self.succeed(py, handler, &value, who),
+                        Ok(stored) => match &stored.get().first {
+                            Some(first) => self.succeed(py, handler, first.bind(py), who),
+                            None => Ok(()),
+                        },
+                    }
                 }
                 Err(error) => self.fail(py, handler, error, reply, who),
             },
@@ -92,6 +106,7 @@ impl Server {
             return Ok(());
         };
         if error.is_instance(py, self.event_loop.public_error.bind(py)) {
+            self.say_unnamed(py, handler, &error);
             // A broken status or code must not leave the client without an answer.
             let response = public(&error, py, &self.encoder);
             let (response, broken) = match response {
@@ -108,6 +123,38 @@ impl Server {
         let (id, response) = fault_response();
         let _ = reply.send(Answer::Full(response));
         self.report_as(py, &handler.operation.name, Some(&id), error)
+    }
+
+    /// In dev: an own error class that the route raises without naming it in
+    /// `errors=` is said once, so the description of the API stays whole.
+    fn say_unnamed(&self, py: Python<'_>, handler: &Handler, error: &PyErr) {
+        let operation = &handler.operation;
+        let Some(said) = &operation.unnamed else { return };
+        let value = error.value(py);
+        if operation.answers.as_ref().is_some_and(|answers| answers.names(value)) {
+            return;
+        }
+        let class = error.get_type(py);
+        // The engine's own classes, also those of its modules, are not the app's.
+        let own = |module: Bound<'_, pyo3::types::PyString>| {
+            let module = module.to_string_lossy();
+            module == "vector2" || module.starts_with("vector2.")
+        };
+        if class.module().is_ok_and(own) {
+            return;
+        }
+        let address = class.as_ptr() as usize;
+        let mut said = said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if said.contains(&address) {
+            return;
+        }
+        said.push(address);
+        drop(said);
+        let name = class.name().map_or_else(|_| "an error".into(), |name| name.to_string());
+        let text = format!("{} raises {name}, which errors= does not name. Add it: errors=[{name}].", operation.name);
+        let log = py.import("logging").and_then(|logging| logging.call_method1("getLogger", ("vector2",)));
+        // A log that fails must not change the answer.
+        let _ = log.and_then(|log| log.call_method1("warning", (text,)));
     }
 
     pub(super) fn is_cancelled(&self, py: Python<'_>, error: &PyErr) -> bool {

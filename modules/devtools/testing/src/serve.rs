@@ -91,8 +91,9 @@ impl State {
         }
     }
 
-    async fn run(&self, number: i64, handle: Val, input: Vec<u8>) -> Result<Reply, Error> {
-        self.call.ask(Val::list([Val::Int(number), handle, Val::Bytes(input)])).await
+    /// `client`: the answer as an HTTP client gets it, else the data alone.
+    async fn run(&self, number: i64, handle: Val, input: Vec<u8>, client: bool) -> Result<Reply, Error> {
+        self.call.ask(Val::list([Val::Int(number), handle, Val::Bytes(input), Val::Bool(client)])).await
     }
 }
 
@@ -127,7 +128,7 @@ pub(crate) fn call(call: Call<State>) -> Work {
         let routes = state.routes().await?;
         let route = routes.named(args.text(0)?)?;
         let input = input::of_handler(&route.input, &names, args.bytes(2)?, args.bytes(3)?)?;
-        state.run(route.number, handle(&args, 4)?, input).await
+        state.run(route.number, handle(&args, 4)?, input, false).await
     })
 }
 
@@ -143,7 +144,7 @@ pub(crate) fn request(call: Call<State>) -> Work {
         let (route, values) = routes.found(args.text(0)?, path)?;
         let body = (!args.is_null(2)).then(|| args.bytes(2)).transpose()?;
         let input = input::of_path(&route.input, values, query, body)?;
-        state.run(route.number, handle(&args, 3)?, input).await
+        state.run(route.number, handle(&args, 3)?, input, true).await
     })
 }
 
@@ -177,6 +178,6 @@ pub(crate) fn fuzz_run(call: Call<State>) -> Work {
         let args = call.args()?;
         let state = call.instance();
         state.fuzzing()?;
-        state.run(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec()).await
+        state.run(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec(), false).await
     })
 }

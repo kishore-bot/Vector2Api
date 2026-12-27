@@ -34,9 +34,16 @@ impl App {
         if let Some(answer) = self.preflight(head.method, head.headers) {
             return Err(answer);
         }
-        let (index, path) = self.find_route(head, trace)?;
-        let grant = self.grant(index, head, trace, admission)?;
-        self.values(grant, path, head, trace, admission)
+        let (index, path) = self.find_route(head, trace).map_err(|mut refusal| {
+            refusal.refusal = self.unrouted;
+            refusal
+        })?;
+        let refused = |mut refusal: Response| {
+            refusal.refusal = self.routes[index].refusal;
+            refusal
+        };
+        let grant = self.grant(index, head, trace, admission).map_err(refused)?;
+        self.values(grant, path, head, trace, admission).map_err(refused)
     }
 
     /// The route of a head, and its path values. A HEAD is answered by the GET route.

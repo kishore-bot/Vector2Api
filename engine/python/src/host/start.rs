@@ -211,6 +211,7 @@ pub(super) fn server<'py>(
             once: operation.once.then_some((app_of.limits.once_hours, app_of.limits.once_answer_bytes)),
             carry: carry(format!("route:{}", operation.allow.as_deref().unwrap_or_default())),
             call: call.unbind(),
+            after: operation.after.as_slice().into(),
         });
     }
     let inbox = Inbox::new(app_of.limits.max_queue)?;
@@ -259,6 +260,10 @@ pub(super) fn server<'py>(
         Ok(app) => app,
         Err(error) => stop!("{error}"),
     };
+    let app = match &app_of.answer {
+        Some(form) => app.with_unrouted_form(form.clone()),
+        None => app,
+    };
     let app = app_of.web.apply(app, languages)?;
     let app = app
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)
@@ -283,6 +288,18 @@ pub(super) fn server<'py>(
             })
         })
         .collect::<PyResult<_>>()?;
+    let afters = app_of
+        .afters
+        .iter()
+        .map(|one| Runnable {
+            method: one.method.clone(),
+            makers: one.makers.clone(),
+            calls: one.calls,
+            // The app's own work: no rule of a permission counts.
+            sets: with_caller(None),
+            carry: carry("own".into()),
+        })
+        .collect();
     // The engine services of the modules answer with these routes, once they run.
     if let Some(engine) = modules::engine() {
         engine.bind_work(WorkDoor {
@@ -333,6 +350,7 @@ pub(super) fn server<'py>(
     let work = WorkSetup {
         works,
         faults,
+        afters,
         asks,
         problem: app_of.server.errors == ErrorShape::Problem,
         drain: app_of.limits.drain,

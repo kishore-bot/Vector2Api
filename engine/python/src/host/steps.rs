@@ -300,7 +300,15 @@ impl Steps {
         let Some((claim, encoder)) = &self.once else {
             return Err(PyRuntimeError::new_err("this request has no key"));
         };
-        let body = encoder.encode(result)?;
+        // The fields that the route promises, so no secret gets into the table.
+        let promise = self.target.as_ref().and_then(|target| match &target.runs {
+            Runs::Route(operation, ..) => operation.promise.as_ref(),
+            Runs::Work(..) => None,
+        });
+        let body = match promise {
+            Some(promise) => encoder.encode_promised(result, promise)?,
+            None => encoder.encode(result)?,
+        };
         let most = claim.keeping.1;
         if body.len() > most {
             let text = format!(
@@ -311,7 +319,13 @@ impl Steps {
             let error = py.import("vector2.errors")?.getattr("TooLarge")?.call1((text,))?;
             return Err(PyErr::from_value(error));
         }
-        Ok(Stored::new(body.into()))
+        let mut stored = Stored::new(body.into());
+        let heard = self.target.as_ref().is_some_and(|target| match &target.runs {
+            Runs::Route(operation, ..) => !operation.after.is_empty(),
+            Runs::Work(..) => false,
+        });
+        stored.first = heard.then(|| result.clone().unbind());
+        Ok(stored)
     }
 
     /// The stored answer of the first run, as it goes out again.
@@ -502,7 +516,7 @@ impl Steps {
             let mut args = Vec::with_capacity(given.len());
             for (one, given) in method.args.iter().zip(given) {
                 let value = match &one.from {
-                    WorkArg::Given(..) | WorkArg::Passed(_) => match given {
+                    WorkArg::Given(..) | WorkArg::Handed(_) | WorkArg::Passed(_) => match given {
                         Some(value) => value.bind(py).clone(),
                         None => continue,
                     },

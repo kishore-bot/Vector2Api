@@ -5,6 +5,8 @@ because its fields have no names and no types for the engine to check.
 
 ## Bodies and answers
 
+Only the fields of the return type leave the app: see [answers](answers.md).
+
 ```python
 from dataclasses import dataclass, field
 from typing import Annotated

@@ -159,6 +159,10 @@ pub(super) async fn request(
             Ok(call)
         })
     });
+    let refusals = match &admitted {
+        Ok(Ok(call)) => shared.service.refusal_of(call),
+        _ => 0,
+    };
     let mut response = match admitted {
         Err(_) => Error::Internal.into(),
         Ok(Err(refusal)) => {
@@ -264,6 +268,9 @@ pub(super) async fn request(
         }
     }
     if response.status.is_client_error() || response.status.is_server_error() {
+        if response.refusal == 0 {
+            response.refusal = refusals;
+        }
         response = shared.service.format_error(response);
     }
     finishing::finish(&*shared.service, asked, &mut response, deadline).await;

@@ -13,9 +13,9 @@ use pyo3::types::PyTuple;
 use tokio::sync::oneshot;
 use v2_runtime::App as Routes;
 use v2_server::Site;
+use v2_security::Verified;
 use v2_transport::Stats as Counters;
 
-use v2_security::Verified;
 use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
@@ -58,6 +58,8 @@ pub(super) struct Handler {
     pub call: Py<PyAny>,
     /// The `@on_error` methods for this route. None: it has none.
     pub catches: Option<Catches>,
+    /// The places in `Server::afters` of its `@on_success` methods.
+    pub after: Box<[usize]>,
 }
 
 /// What the engine needs of asyncio and of `vector2._loop`.
@@ -77,6 +79,8 @@ pub(super) struct Loop {
     pub pump: Py<PyAny>,
     /// Runs an `@on_error` method and gives its result to a `Caught`.
     pub caught: Py<PyAny>,
+    /// Starts an `@on_success` method.
+    pub after: Py<PyAny>,
     /// Called as `failed(handler_name, exception)`.
     pub failed: Py<PyAny>,
 }
@@ -100,6 +104,7 @@ impl Loop {
             working: glue.getattr("working")?.unbind(),
             pump: glue.getattr("pump")?.unbind(),
             caught: glue.getattr("caught")?.unbind(),
+            after: glue.getattr("after")?.unbind(),
             failed: glue.getattr("failed")?.unbind(),
         })
     }
@@ -116,7 +121,7 @@ pub(super) struct Waiting {
     pub task: Py<PyAny>,
     pub handler: usize,
     pub output: Output,
-    /// The caller, for an `@on_error` method.
+    /// The caller, for an `@on_error` or `@on_success` method.
     pub who: Option<Verified>,
     /// The session that the handler holds, to wake what waits for it.
     pub session: Option<Py<Session>>,
@@ -148,6 +153,8 @@ pub(super) struct WorkSetup {
     pub works: Vec<Runnable>,
     /// The `@on_error` methods, run as work is.
     pub faults: Vec<Runnable>,
+    /// The `@on_success` methods, run as work is.
+    pub afters: Vec<Runnable>,
     /// A module in use wants the asker of a run.
     pub asks: bool,
     /// `[server] errors = "problem"`.
@@ -188,6 +195,7 @@ pub(crate) struct Server {
     waiting: Mutex<AllWaiting>,
     pub(super) works: Vec<Runnable>,
     pub(super) faults: Vec<Runnable>,
+    pub(super) afters: Vec<Runnable>,
     pub(super) asks_work: bool,
     pub(super) problem: bool,
     /// Set: each handler gets a scope with its tenant.
@@ -240,6 +248,7 @@ impl Server {
             waiting: Mutex::default(),
             works: work.works,
             faults: work.faults,
+            afters: work.afters,
             asks_work: work.asks,
             problem: work.problem,
             flows: work.flows,

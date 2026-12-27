@@ -5,7 +5,6 @@ SQLite needs VECTOR2_TEST_ONLY_DB (the modules are built)."""
 import asyncio
 import logging
 import os
-import sqlite3
 import subprocess
 import sys
 
@@ -122,8 +121,9 @@ async def test_a_500_without_python_has_the_id_of_its_log_line(made, serving, ca
     module, folder = made
     await make_tables(module.plain, folder)
     async with serving(module.plain) as (client, _):
-        with sqlite3.connect(folder / "direct_test.db") as other:
-            other.execute("drop table on_error_direct")
+        # In a process of its own: two SQLite libraries in one process break each other's locks.
+        drop = "import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute('drop table on_error_direct')"
+        subprocess.run([sys.executable, "-c", drop, folder / "direct_test.db"], check=True)
         with caplog.at_level(logging.ERROR, logger="vector2"):
             reply = await client.call("POST", "/items", {"count": 1})
             await asyncio.sleep(0.1)

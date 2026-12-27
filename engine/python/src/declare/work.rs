@@ -47,8 +47,19 @@ pub(crate) enum WorkArg {
     Given(usize, Builder),
     Caller,
     Injected(From),
+    /// What the engine gives to an `@on_success` method.
+    Handed(Handed),
     /// What the engine gives to an `@on_error` method.
     Passed(Passed),
+}
+
+/// What the engine passes to an `@on_success` method by its type.
+#[derive(Clone, Copy)]
+pub(crate) enum Handed {
+    Answer,
+    Call,
+    /// `Caller | None`.
+    Caller,
 }
 
 /// One parameter, by its name: it is passed by name.
@@ -86,6 +97,12 @@ pub(crate) struct WorkDraft {
 }
 
 impl WorkDraft {
+    /// A method that the engine runs itself. `unit`: it is a method of this unit.
+    pub(super) fn handed(method: WorkMethod, unit: Option<usize>, asked: Vec<NodeId>) -> Self {
+        let this = unit.map_or(This::Node, This::Unit);
+        Self { method, this, asked, allow: None }
+    }
+
     pub fn name(&self) -> &str {
         &self.method.info.name
     }
@@ -118,7 +135,7 @@ impl WorkDraft {
             || method.args.iter().any(|one| match &one.from {
                 WorkArg::Caller => true,
                 WorkArg::Injected(from) => caller(from),
-                WorkArg::Given(..) | WorkArg::Passed(_) => false,
+                WorkArg::Given(..) | WorkArg::Handed(_) | WorkArg::Passed(_) => false,
             });
         if needs_caller {
             let info = Arc::get_mut(&mut method.info).expect("not shared yet");

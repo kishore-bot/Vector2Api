@@ -23,6 +23,7 @@ pub(crate) struct UnitMark<'py> {
     pub max_inflight: Option<i64>,
     pub guards: Bound<'py, PyAny>,
     pub around: Bound<'py, PyAny>,
+    pub answer: Option<Bound<'py, PyAny>>,
 }
 
 #[derive(FromPyObject)]
@@ -62,6 +63,11 @@ pub(crate) struct OperationMark<'py> {
     pub share: bool,
     pub session: bool,
     pub once: bool,
+    /// `Ok()`, `Created()`, `Accepted()` or `NoContent()`.
+    pub success: Option<Bound<'py, PyAny>>,
+    pub errors: Bound<'py, PyAny>,
+    /// The wrapper, `Plain` or nothing: then the unit, feature or app says it.
+    pub answer: Option<Bound<'py, PyAny>>,
 }
 
 #[derive(FromPyObject)]

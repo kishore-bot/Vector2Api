@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::answers;
 use crate::route::Route;
 use crate::settings::Config;
 
@@ -124,14 +125,28 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
             "content": content("application/json", Some(schema), route.doc.request.as_ref()),
         });
     }
+    if let Some(responses) = made["responses"].as_object_mut() {
+        answers::apply(responses, route, media, schemas, about, fields_schema());
+    }
     made
+}
+
+/// What the engine says about a status of its own.
+fn about(status: &str) -> &'static str {
+    let found = ERRORS.iter().find(|one| status.parse() == Ok(one.0));
+    found.map_or("The request was refused.", |one| one.2)
+}
+
+/// The list of problems of an input that breaks a rule.
+fn fields_schema() -> Value {
+    json!({"type": "array", "items": {"type": "object", "properties": {
+        "in": {"type": "string"}, "field": {"type": "string"}, "rule": {"type": "string"},
+        "limit": {"type": "number"}, "message": {"type": "string"}}}})
 }
 
 /// The shape of every error of the engine.
 fn error_schema(problem: bool) -> Value {
-    let fields = json!({"type": "array", "items": {"type": "object", "properties": {
-        "in": {"type": "string"}, "field": {"type": "string"}, "rule": {"type": "string"},
-        "limit": {"type": "number"}, "message": {"type": "string"}}}});
+    let fields = fields_schema();
     if problem {
         return json!({"type": "object", "required": ["type", "title", "status", "detail", "code"], "properties": {
             "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"},

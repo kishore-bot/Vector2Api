@@ -10,9 +10,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use v2_core::error::{invalid, problem_details};
 use v2_core::parent::Parent;
 use v2_core::pulse::{Pulse, SpanKind, Trace};
-use v2_core::{Response, etag};
+use v2_core::{ErrorForm, Response, etag};
 use v2_router::Router;
-use v2_schema::parse_json;
+use v2_schema::{Value, parse_json};
 use v2_security::edge::Extra;
 use v2_security::{Adaptive, Cors, Proxies, WriteRule, valid_permission};
 
@@ -65,6 +65,10 @@ pub struct App {
     pub(crate) compression: Option<Compression>,
     pub(crate) languages: Option<Arc<Languages>>,
     pub(crate) finish_web: bool,
+    /// The wrappers of errors; `Response::refusal` counts them from 1.
+    forms: Vec<Arc<ErrorForm>>,
+    /// The number of the wrapper of the app, for a path with no route.
+    pub(crate) unrouted: u16,
 }
 
 impl fmt::Debug for App {
@@ -74,7 +78,7 @@ impl fmt::Debug for App {
 }
 
 impl App {
-    pub fn new(routes: Vec<Route>) -> Result<Self, BuildError> {
+    pub fn new(mut routes: Vec<Route>) -> Result<Self, BuildError> {
         let mut router = Router::default();
         for (index, route) in routes.iter().enumerate() {
             if !valid_path(&route.path) {
@@ -97,6 +101,14 @@ impl App {
                 ));
             }
         }
+        let mut forms = Vec::new();
+        for route in &mut routes {
+            if let Some(form) = route.form.as_ref().and_then(|form| form.refusals.as_ref()) {
+                route.refusal = number(&mut forms, form);
+            }
+        }
+        // The wrapper of an error is put on in the last step, after the translation.
+        let finish_web = !forms.is_empty();
         Ok(Self {
             router,
             routes,
@@ -109,7 +121,9 @@ impl App {
             writes: None,
             compression: None,
             languages: None,
-            finish_web: false,
+            finish_web,
+            forms,
+            unrouted: 0,
         })
     }
 
@@ -156,11 +170,48 @@ impl App {
         })
     }
 
+    /// The wrapper around the errors of a path that no route serves.
+    pub fn with_unrouted_form(mut self, form: Arc<ErrorForm>) -> Self {
+        self.unrouted = number(&mut self.forms, &form);
+        self.finish_web = true;
+        self
+    }
+
+    /// The answer of a module call as an HTTP client of route `index` would get
+    /// it, with the values of its path. A test client asks for this.
+    pub fn dress(&self, index: usize, path: &[Value], response: &mut Response) {
+        let Some(route) = self.routes.get(index) else { return };
+        if response.status.is_client_error() || response.status.is_server_error() {
+            response.refusal = route.refusal;
+            self.rewrap(response);
+        } else if let Some(form) = &route.form {
+            form.finish(response, path);
+        }
+    }
+
+    /// Puts the error of a wrapped route into its form. Every other answer stays.
+    pub fn rewrap(&self, response: &mut Response) {
+        let number = std::mem::take(&mut response.refusal);
+        let form = usize::from(number).checked_sub(1).and_then(|at| self.forms.get(at));
+        if let Some(form) = form {
+            form.apply(response);
+        }
+    }
+
     /// Use RFC 9457 for framework errors sent by the HTTP transports.
     pub fn with_problem_details(mut self, enabled: bool) -> Self {
         self.problem_details = enabled;
         self
     }
+}
+
+/// The number of a form, from 1. Equal forms share one.
+fn number(forms: &mut Vec<Arc<ErrorForm>>, form: &Arc<ErrorForm>) -> u16 {
+    let at = forms.iter().position(|one| one == form).unwrap_or_else(|| {
+        forms.push(form.clone());
+        forms.len() - 1
+    });
+    u16::try_from(at + 1).unwrap_or(0)
 }
 
 /// Whether a path starts with `/`, and each `{name}` fills a whole segment.
@@ -198,6 +249,10 @@ impl Service for App {
     /// QUERY that names none).
     fn admit(&self, head: &Head<'_>) -> Result<Call, Response> {
         self.admit_head(head, None, None)
+    }
+
+    fn refusal_of(&self, call: &Call) -> u16 {
+        self.routes.get(call.route).map_or(0, |route| route.refusal)
     }
 
     fn has_sessions(&self) -> bool {
@@ -267,6 +322,13 @@ impl Service for App {
         let permit = call.adaptive_permit.take();
         let sample = route.adaptive.as_ref().map(Adaptive::sample);
         let tag = call.if_none_match.take();
+        // A module call gets the data alone, as the method gave it.
+        let refusal = if call.depth == 0 { route.refusal } else { 0 };
+        let form = route.form.clone().filter(|_| call.depth == 0);
+        let path = match &form {
+            Some(form) if form.needs_path() => call.path.clone(),
+            _ => Vec::new(),
+        };
         let reply = match &route.version {
             Some(version) if version.retired() => Reply::Now(gone_version()),
             _ => match (call.refusal.take(), &route.refused) {
@@ -277,7 +339,7 @@ impl Service for App {
         };
         let json_query = route.json_query();
         let version = route.version.as_deref().cloned();
-        if !json_query && sample.is_none() && tag.is_none() && version.is_none() {
+        if !json_query && sample.is_none() && tag.is_none() && version.is_none() && form.is_none() {
             return reply;
         }
         let finish = move |mut response: Response| {
@@ -288,6 +350,12 @@ impl Service for App {
                 sample.answered(response.status.is_success());
             }
             drop(permit);
+            // Before the tag, which is that of what the client gets.
+            if response.status.is_client_error() || response.status.is_server_error() {
+                response.refusal = refusal;
+            } else if let Some(form) = &form {
+                form.finish(&mut response, &path);
+            }
             let response = match &tag {
                 Some(wanted) => etag::apply(response, wanted),
                 None => response,

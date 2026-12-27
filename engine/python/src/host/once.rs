@@ -79,11 +79,13 @@ impl Claim {
 #[pyclass(frozen, module = "vector2._engine")]
 pub(crate) struct Stored {
     pub(super) body: Bytes,
+    /// What the method returned, on its first run and when `@on_success` asks.
+    pub(super) first: Option<Py<PyAny>>,
 }
 
 impl Stored {
     pub(super) fn new(body: Bytes) -> Self {
-        Self { body }
+        Self { body, first: None }
     }
 }
 

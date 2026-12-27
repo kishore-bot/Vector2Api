@@ -30,6 +30,13 @@ pub trait Service: Send + Sync + 'static {
         response
     }
 
+    /// The number of the wrapper of the errors of an admitted call, for those that the
+    /// transport makes after it: a body that is too large or too slow, a
+    /// handler that takes too long.
+    fn refusal_of(&self, _call: &Call) -> u16 {
+        0
+    }
+
     /// Checks the head. The refusal in `Err` is sent without reading the body.
     fn admit(&self, head: &Head<'_>) -> Result<Call, Response>;
     /// Whether any route is a live session. Without one, no upgrade is taken.

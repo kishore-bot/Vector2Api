@@ -27,7 +27,8 @@ use super::work::Runnable;
 use crate::checking;
 use crate::circles;
 use crate::declare::{
-    check_error_classes, forgotten, Access, Chain, Collected, Features, PyWorld, Tools, WorkArg, WorkDraft, UNIT, UnitMark, caller_globals, collect_work, compile,
+    check_error_classes, forgotten, Access, After, Chain, Collected, Features, PyWorld, Tools, UNIT, UnitMark, WorkArg,
+    WorkDraft, app_wrapper, caller_globals, collect_after, collect_work, compile, forgotten_after,
     find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
@@ -40,6 +41,7 @@ pub(super) fn app<'py>(
     tokens: Option<&Bound<'py, PyDict>>,
     config: Option<&str>,
     (guards, around): (Option<&Bound<'py, PyAny>>, Option<&Bound<'py, PyAny>>),
+    answer: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<App> {
     let py = arguments.py();
     let flavor = std::env::var(FLAVOR_VARIABLE).unwrap_or_else(|_| "dev".into());
@@ -193,10 +195,18 @@ pub(super) fn app<'py>(
             provide.push(made);
         }
     }
+    // `answer=` of the feature of each unit, or of the app.
+    let wrappers: Vec<_> = providers
+        .iter()
+        .map(|unit| {
+            let feature = unit.feature.and_then(|at| world.features.list[at as usize].get().answer.as_ref());
+            feature.map(|one| one.bind(py).clone()).or_else(|| answer.cloned())
+        })
+        .collect();
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
     let unit_features: Vec<_> = units.iter().map(|(unit, _)| unit.feature).collect();
-    let (plan, operations, collected) = {
+    let (plan, operations, collected, drafts_of_after) = {
         let mut graph = match Graph::new(&mut world, &flavor, providers, provide, replace) {
             Ok(graph) => graph,
             Err(error) => return Err(world.failed.take().unwrap_or_else(|| from_core(error))),
@@ -206,8 +216,9 @@ pub(super) fn app<'py>(
         }
         // Docstrings and answer types: for modules, and for `explain`.
         let describe = modules.is_some() || atlas::wanted();
-        let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer)?;
+        let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer, &wrappers)?;
         let collected = collect_work(&tools, &mut graph, &units, &installed, &direct)?;
+        let after = collect_after(&tools, &mut graph, &units, &drafts)?;
         let plan = match graph.finish() {
             Ok(plan) => plan,
             Err(error) => {
@@ -217,8 +228,14 @@ pub(super) fn app<'py>(
             }
         };
         let finished = drafts.into_iter().map(|draft| draft.finish(&plan));
-        let operations = finished.collect::<PyResult<Vec<_>>>()?;
-        (plan, operations, collected)
+        let mut operations = finished.collect::<PyResult<Vec<_>>>()?;
+        if flavor == "dev" {
+            operations.iter_mut().for_each(|one| one.unnamed = Some(Mutex::default()));
+        }
+        for (number, one) in after.iter().enumerate() {
+            one.routes.iter().for_each(|&route| operations[route].after.push(number));
+        }
+        (plan, operations, collected, after)
     };
     if let Some(part) = &mut part {
         split_contracts(&world, &plan.start, part)?;
@@ -315,6 +332,31 @@ pub(super) fn app<'py>(
         let feature = world.features.of(class, &module_of(class));
         part.as_ref().zip(feature).is_some_and(|(part, at)| !part.has(&world.features.list[at as usize].get().name))
     })?;
+    let afters = drafts_of_after
+        .into_iter()
+        .map(|After { draft, public, .. }| {
+            let method = draft.finish(&plan, |unit| places[unit]);
+            if public && method.info.needs_caller {
+                let takes_it = method.args.iter().any(|one| matches!(one.from, WorkArg::Caller));
+                let why = if takes_it { "takes caller: Caller" } else { "injects what needs a caller" };
+                stop!(
+                    "{} {why}, but it hears of a public route, which has none. Take caller: \
+                     Caller | None instead.",
+                    method.info.name
+                );
+            }
+            let this = match method.this {
+                From::App(step) => Some(step as usize),
+                _ => None,
+            };
+            let calls = Reach::of(&world, &plan.start, this, &method.needs)?.contract;
+            let makers = makers(&world, &method.needs.steps, None)?;
+            Ok(Runnable { method: Arc::new(method), makers, calls, sets: None, carry: None })
+        })
+        .collect::<PyResult<Vec<Runnable>>>()?;
+    let of_units: Vec<_> = units.iter().map(|(_, class)| module_of(class)).collect();
+    let taken: Vec<&str> = afters.iter().map(|one| one.method.info.name.as_str()).collect();
+    forgotten_after(py, &of_units, &taken)?;
     let drafts_info: Vec<_> = works.iter().map(|one| one.method.info.clone()).collect();
     if looking {
         let classes = circles::classes(world.sources.iter().map(|one| &one.object));
@@ -328,7 +370,7 @@ pub(super) fn app<'py>(
         }
     }
     let requests = compiled.iter().map(|(one, _)| &one.needs);
-    let requests = requests.chain(works.iter().chain(&faults).map(|one| &one.method.needs));
+    let requests = requests.chain(works.iter().chain(&faults).chain(&afters).map(|one| &one.method.needs));
     let loaded = reach::classes(&world, &units, &plan.start, requests)?;
     if !world.flags {
         for class in &loaded {
@@ -383,6 +425,17 @@ pub(super) fn app<'py>(
     let server = config.server().map_err(from_core)?;
     let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
     let security = config.security().map_err(from_core)?;
+    let unrouted = match answer {
+        Some(class) => app_wrapper(&tools, class)?,
+        None => None,
+    };
+    let wrapped = compiled.iter().filter(|(one, _)| one.answers.as_ref().is_some_and(|said| said.wrapper.is_some()));
+    if server.errors == v2_config::ErrorShape::Problem && (unrouted.is_some() || wrapped.count() > 0) {
+        stop!(
+            "errors = \"problem\" and a wrapper of the answers give two forms to one error. Remove \
+             errors from [server], or answer= from App, the features, units and routes."
+        );
+    }
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     // Settings of features of other services are not read here.
     if part.is_none() {
@@ -438,6 +491,7 @@ pub(super) fn app<'py>(
     let roles = access.table().map(Arc::new);
     let stored = access.stored_code().map(Arc::new);
     Ok(App {
+        answer: unrouted,
         part: part.map(Arc::new),
         access: access_object,
         row_rules,
@@ -462,6 +516,7 @@ pub(super) fn app<'py>(
         reach,
         once,
         works,
+        afters,
         takes,
         faults,
         unit_features,

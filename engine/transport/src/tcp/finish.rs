@@ -35,11 +35,14 @@ pub(super) struct Finish {
     /// The live seat that a body in parts will need.
     pub(super) live_body: Option<Claim>,
     pub(super) authenticated: Option<Seat>,
+    /// The wrapper of the errors of the admitted call.
+    pub(super) refusal: u16,
 }
 
 impl Finish {
     pub(super) fn new(counters: Arc<Counters>, record: Option<PulseRequest>) -> Self {
         Self {
+            refusal: 0,
             counters,
             entered: false,
             sent: false,

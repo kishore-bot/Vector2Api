@@ -96,7 +96,8 @@ impl Server {
         let mut sink = None;
         let output = if handler.operation.streams {
             let event_loop = this.event_loop.event_loop.clone_ref(py);
-            let made = Sink::new(this.encoder.clone(), event_loop, job.events, job.reply);
+            let promise = handler.operation.promise.clone();
+            let made = Sink::new(this.encoder.clone(), event_loop, job.events, job.reply, promise);
             let made = Bound::new(py, made)?;
             sink = Some(made.clone());
             Output::Stream(made.unbind())
@@ -104,8 +105,8 @@ impl Server {
             Output::Once(job.reply)
         };
         let launched = this.launch(py, handler, at, &input, sink);
-        // Moved, not copied: only a route with `@on_error` keeps the caller.
-        let who = input.who.filter(|_| handler.catches.is_some());
+        // Moved, not copied: only a route with `@on_error` or `@on_success` keeps the caller.
+        let who = input.who.filter(|_| handler.catches.is_some() || !handler.after.is_empty());
         match launched {
             Err(error) => this.end(py, handler, Err(error), output, who.as_ref()),
             Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref()),

@@ -11,6 +11,7 @@ import types
 import typing
 
 from vector2 import Caller
+from vector2.errors import StartupError
 
 _SHAPE = "its body is not only `return await self.a.b(parameters)`"
 _VARIES = inspect.CO_VARARGS | inspect.CO_VARKEYWORDS
@@ -176,10 +177,52 @@ def passes(outer, inner, positional, named):
             return f"{source} has another type in {inner.__qualname__}"
         places.append((own.index(name), user))
     if "return" not in above or above["return"] != below.get("return"):
+        # Python answers, and sends the promised fields alone. What can never fit is said now.
+        if (wrong := _misfit(above.get("return"), below.get("return"), set())) is not None:
+            raise StartupError(f"{outer.__qualname__} promises {wrong} that {inner.__qualname__} answers. "
+                               "Add it there, or remove it from the promised class.")
         return f"{inner.__qualname__} answers another type"
     if _runs_code(above["return"], set()):
         return "the answer's class has code of its own, such as __post_init__"
     return tuple(places)
+
+
+def _misfit(promised, given, seen):
+    """The first field of `promised` that a value of `given` can never have, as words for
+    an error. None: it may fit; the answer is checked when it is made."""
+    promised, given = _inside(promised), _inside(given)
+    if typing.get_origin(promised) is not None or promised is given or (promised, given) in seen:
+        return None
+    if not (dataclasses.is_dataclass(promised) and dataclasses.is_dataclass(given)) or not isinstance(given, type):
+        return None
+    seen.add((promised, given))
+    try:
+        wanted, had = (typing.get_type_hints(one) for one in (promised, given))
+    except Exception:
+        return None
+    for one in dataclasses.fields(promised):
+        if one.name not in had:
+            if not hasattr(given, one.name):
+                return f"{promised.__name__}.{one.name}, a field that is not in the {given.__name__}"
+            continue
+        ours, theirs = _inside(wanted[one.name]), _inside(had[one.name])
+        if dataclasses.is_dataclass(ours):
+            if (wrong := _misfit(ours, theirs, seen)) is not None:
+                return wrong
+        elif isinstance(ours, type) and isinstance(theirs, type) and ours is not theirs and not (ours is float and theirs is int):
+            return f"{promised.__name__}.{one.name} as {ours.__name__}, another type than in the {given.__name__}"
+    return None
+
+
+def _inside(hint):
+    """The type that a list or a `| None` holds, without the marks of `Annotated`."""
+    while True:
+        hint = _bare(hint)
+        members = [one for one in typing.get_args(hint) if one is not type(None)]
+        if len(members) == 1 and typing.get_origin(hint) in (list, typing.Union, types.UnionType):
+            hint = members[0]
+        else:
+            return hint
 
 
 def _bare(hint):

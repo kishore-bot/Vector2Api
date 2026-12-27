@@ -214,7 +214,18 @@ pub(super) fn routes<'py>(
                 all.extend(notes(operation, graph));
                 all
             },
+            status: operation.answers.as_ref().map(|said| said.success.status.as_u16()).filter(|&status| status != 200),
+            errors: operation.answers.iter().flat_map(|said| &said.errors).map(raised).collect(),
         });
     }
     Ok(())
+}
+
+fn raised(one: &crate::declare::Raised) -> v2_studio_format::Raised {
+    v2_studio_format::Raised {
+        name: one.name.clone(),
+        status: one.status,
+        code: one.code.clone(),
+        text: one.text.clone(),
+    }
 }

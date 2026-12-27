@@ -291,6 +291,34 @@ def _reading(flow):
     return reading
 
 
+# The `@on_success` methods that run now.
+_after = set()
+_MOST_AFTER = 1000
+
+
+def after(steps, name, seconds):
+    """Starts one `@on_success` method. Its request is over, so nothing of it is
+    carried along, and its errors are only logged."""
+    if len(_after) >= _MOST_AFTER:
+        log.error("%s was not run: %d @on_success methods run already", name, len(_after))
+        return
+    loop = asyncio.get_running_loop()
+    task = loop.create_task(_follow(steps, name, seconds), context=contextvars.Context())
+    _after.add(task)
+    task.add_done_callback(_after.discard)
+
+
+async def _follow(steps, name, seconds):
+    try:
+        async with asyncio.timeout(seconds):
+            await scoped(steps, None)
+    except asyncio.CancelledError:
+        log.error("%s was cut off by the stop", name)
+        raise
+    except Exception as error:
+        failed(name, error)
+
+
 async def pump(items, sink):
     """Sends each item. The sink waits when the client is slow."""
     opening = asyncio.get_running_loop().call_later(_OPEN_AFTER, sink.open)
@@ -438,6 +466,13 @@ async def _drain_work(server):
         await asyncio.wait(running_work, timeout=server.work_left())
     for task in server.work_tasks():
         task.cancel()
+    loop = asyncio.get_running_loop()
+    if followers := [task for task in _after if task.get_loop() is loop]:
+        _, late = await asyncio.wait(followers, timeout=server.work_left())
+        for task in late:
+            task.cancel()
+        if late:
+            await asyncio.wait(late, timeout=_CLEANUP)
 
 
 @contextlib.asynccontextmanager

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use http::Method;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyInt, PyList, PyNone, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyNone, PyString, PyTuple, PyType};
 use v2_inject::{From, Graph, NodeId, Plan, Provider, Request};
 use v2_router::Param;
 use v2_runtime::Version;
@@ -16,6 +16,8 @@ use v2_schema::{Named, Slot, Type, Value};
 use v2_security::{AdaptiveLimit, RouteRate};
 
 use super::access::Access;
+use super::answers::Answers;
+use super::{raised, success, wrapper};
 use super::build::Builder;
 use super::guards::Chain;
 use super::contract::is_contract;
@@ -27,6 +29,7 @@ use super::shape::{Shape, keeps_rules};
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use super::version::{self, Versioned};
 use super::world::PyWorld;
+use crate::bridge::promise::Promise;
 use crate::checking;
 use crate::errors::{StartupError, from_core, stop};
 use crate::flows::passed_type;
@@ -119,6 +122,15 @@ pub(crate) struct Operation {
     pub session: Option<Arc<SessionShape>>,
     /// The module with a step before and after the handler, and its options.
     pub door: Option<Gated>,
+    /// `success=`, `answer=` and `errors=`; None without any of them.
+    pub answers: Option<Arc<Answers>>,
+    /// In dev: the own error classes that were raised without being named in
+    /// `errors=`, so each is said once. None in other flavors.
+    pub unnamed: Option<std::sync::Mutex<Vec<usize>>>,
+    /// The `@on_success` methods that hear of this route.
+    pub after: Vec<usize>,
+    /// The type of the answer, or of one item of a stream: only its fields go out.
+    pub promise: Option<Arc<Promise>>,
 }
 
 /// What `__vector_door__` says.
@@ -162,7 +174,7 @@ impl Operation {
 
 /// An operation whose needs have no place in the plan yet.
 pub(crate) struct Draft {
-    operation: Operation,
+    pub(super) operation: Operation,
     asked: Vec<NodeId>,
 }
 
@@ -234,6 +246,8 @@ pub(crate) fn compile<'py>(
     access: &Access<'py>,
     // `guards=` and `around=` of the app and of the feature of each unit.
     outer: &[Chain<'py>],
+    // `answer=` of the feature of each unit, or of the app.
+    wrappers: &[Option<Bound<'py, PyAny>>],
 ) -> PyResult<Vec<Draft>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut taken: HashMap<(Method, String), String> = HashMap::new();
@@ -285,6 +299,7 @@ pub(crate) fn compile<'py>(
                 describe,
                 access,
                 chain: &chain,
+                wrapper: wrappers[number].as_ref(),
             };
             let draft = match handler.compile(graph) {
                 Ok(draft) => draft,
@@ -328,6 +343,7 @@ struct Handler<'a, 'py> {
     describe: bool,
     access: &'a Access<'py>,
     chain: &'a Chain<'py>,
+    wrapper: Option<&'a Bound<'py, PyAny>>,
 }
 
 impl<'py> Handler<'_, 'py> {
@@ -548,6 +564,23 @@ impl<'py> Handler<'_, 'py> {
             );
         }
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
+        let answers = match streams || mark.session {
+            true => None,
+            false => self.answers(&names, &hints)?,
+        };
+        // Of a stream the type is `AsyncIterator[T]`: the promise is that of `T`.
+        let promised = match hints.get_item("return")? {
+            Some(hint) if streams => match tools.origin(&hint)? {
+                Some(_) => tools.args(&hint)?.into_iter().next(),
+                None => None,
+            },
+            Some(hint) if !mark.session => Some(hint),
+            _ => None,
+        };
+        let promise = match promised {
+            Some(hint) => Promise::of(tools, &hint, place)?.map(Arc::new),
+            None => None,
+        };
         Ok(Draft {
             operation: Operation {
                 name: place.clone(),
@@ -590,9 +623,30 @@ impl<'py> Handler<'_, 'py> {
                 once: mark.once,
                 session,
                 door,
+                answers,
+                promise,
+                unnamed: None,
+                after: Vec::new(),
             },
             asked,
         })
+    }
+
+    /// What the route says about its answers. The nearest `answer=` wins.
+    fn answers(&self, names: &[String], hints: &Bound<'py, PyDict>) -> PyResult<Option<Arc<Answers>>> {
+        let (tools, place, mark) = (self.tools, &self.place, &self.mark);
+        let wrapper = mark.answer.as_ref().or(self.unit.answer.as_ref()).or(self.wrapper);
+        let wrapper = match wrapper {
+            Some(class) => wrapper::read(tools, class, place)?,
+            None => None,
+        };
+        let errors = raised::read(&mark.errors, place)?;
+        if mark.success.is_none() && wrapper.is_none() && errors.is_empty() {
+            return Ok(None);
+        }
+        let named = success::Names { path: names, answer: hints.get_item("return")? };
+        let success = success::read(tools, mark.success.as_ref(), &named, place)?;
+        Ok(Some(Arc::new(Answers { success, wrapper, errors })))
     }
 
     fn asks_rules(&self, permission: Option<&str>) -> PyResult<bool> {

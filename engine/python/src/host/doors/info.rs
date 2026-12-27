@@ -33,6 +33,8 @@ pub(crate) struct Info {
     pub(super) params: Vec<Named>,
     /// The type of the answer, when it can be described.
     output: Option<Type>,
+    /// `success=`, the wrapper and `errors=`, as JSON.
+    answers: Option<String>,
     /// The JSON Schemas of the input and the answer, made at the first ask.
     schemas: OnceLock<(String, Option<String>)>,
 }
@@ -53,6 +55,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             about: operation.about.clone(),
             params: operation.params.clone(),
             output: operation.output.clone(),
+            answers: operation.answers.as_ref().map(|answers| answers.told()),
             schemas: OnceLock::new(),
         })
         .collect()
@@ -62,8 +65,9 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
 /// stream, public, allow, about, input, output]` per route. `input` is JSON Schema
 /// text; for a stream `output` is that of one item. NULL: no schema. With `body`
 /// there is a twelfth value: the name of the parameter that is the body, or NULL.
-/// With `once` the last value says whether the route takes an `Idempotency-Key`.
-pub(super) fn list(infos: &[Info], body: bool, once: bool) -> Vec<Owned> {
+/// With `once` a value says whether the route takes an `Idempotency-Key`, and
+/// with `answers` the last one says what the route answers besides a 200.
+pub(super) fn list(infos: &[Info], body: bool, once: bool, answers: bool) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
@@ -92,12 +96,15 @@ pub(super) fn list(infos: &[Info], body: bool, once: bool) -> Vec<Owned> {
             if once {
                 row.push(Owned::Bool(info.once));
             }
+            if answers {
+                row.push(info.answers.clone().map_or(Owned::Null, Owned::Text));
+            }
             Owned::List(row)
         })
         .collect()
 }
 
-/// Whether the arguments of `engine.routes/1` hold the text `word`: "body" or "once".
+/// Whether the arguments of `engine.routes/1` hold the text `word`.
 pub(super) fn asks(args: &Cell<'_>, word: &str) -> bool {
     let Value::List(items) = args.get() else {
         return false;
