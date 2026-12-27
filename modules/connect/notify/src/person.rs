@@ -5,12 +5,17 @@ use v2_db_use::{Arg, Fun, Function, Store, page, remove};
 use v2_userdata_contract::{Shown, Source, person_services, same};
 
 use crate::core::{Core, Shared};
-use crate::store::{BODY, ID, KEY, KIND, MADE, NOTICES, PREFS, SEEN, SHOWN, TENANT, TITLE, USER, WAYS};
+use crate::store::{
+    BODY, DELIVERIES, ID, KEY, KIND, MADE, NOTICE, NOTICES, PREFS, REASON, RECEIVER, SEEN, SHOWN, STATE, TENANT,
+    TITLE, USER, WAY, WAYS,
+};
 
 const PREFS_OF: Fun = Fun("prefs_of");
 const NOTICES_OF: Fun = Fun("notices_of");
 const DROP_PREFS: Fun = Fun("drop_prefs");
 const DROP_NOTICES: Fun = Fun("drop_notices");
+const SENT_OF: Fun = Fun("sent_of");
+const DROP_SENT: Fun = Fun("drop_sent");
 
 const A_USER: Arg = Arg::of("user", USER);
 const A_CURSOR: Arg = Arg::text("cursor").optional();
@@ -52,9 +57,30 @@ const SOURCES: &[Source] = &[
             Shown::Time(MADE),
         ],
     },
+    Source {
+        table: "notify text and push messages",
+        kept: "",
+        page: SENT_OF,
+        drop: Some(DROP_SENT),
+        other: None,
+        scoped: true,
+        key: ID,
+        tenant: Some(TENANT),
+        user: USER,
+        named: same,
+        shown: &[
+            Shown::Text(WAY),
+            Shown::Text(RECEIVER),
+            Shown::Text(TITLE),
+            Shown::Text(BODY),
+            Shown::Text(STATE),
+            Shown::Text(REASON),
+            Shown::Time(MADE),
+        ],
+    },
 ];
 
-pub(crate) fn functions() -> [Function; 4] {
+pub(crate) fn functions() -> [Function; 6] {
     let of = |fun, table, columns: &[v2_db_use::Col]| {
         Function::new(fun, &[A_USER, A_CURSOR])
             .then(page(table, PART, A_CURSOR).when(USER.eq(A_USER)).by(ID.asc()))
@@ -68,6 +94,8 @@ pub(crate) fn functions() -> [Function; 4] {
         of(NOTICES_OF, NOTICES, &[ID, USER, KIND, KEY, TITLE, BODY, SHOWN, SEEN, MADE]),
         drop(DROP_PREFS, PREFS),
         drop(DROP_NOTICES, NOTICES),
+        of(SENT_OF, DELIVERIES, &[ID, USER, NOTICE, WAY, RECEIVER, TITLE, BODY, STATE, REASON, MADE]),
+        drop(DROP_SENT, DELIVERIES),
     ]
 }
 

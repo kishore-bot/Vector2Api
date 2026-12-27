@@ -191,7 +191,7 @@ TEST_PATHS="'$ROOT/tests/python', '$ROOT/tests/background/jobs', '$ROOT/tests/id
 # Switches: the module or fixture is installed above.
 export VECTOR2_TEST_A2A=1 VECTOR2_TEST_BODY=1 VECTOR2_TEST_DOOR=1 VECTOR2_TEST_EVENTS=1 \
     VECTOR2_TEST_FLOW=1 VECTOR2_TEST_GRAPHQL=1 VECTOR2_TEST_GRPC=1 VECTOR2_TEST_PAYMENTS=1 \
-    VECTOR2_TEST_ROLES=1 VECTOR2_TEST_SESSION=1 VECTOR2_TEST_STOPPER=1 VECTOR2_TEST_STORAGE=1 \
+    VECTOR2_TEST_NOTIFY=1 VECTOR2_TEST_ROLES=1 VECTOR2_TEST_SESSION=1 VECTOR2_TEST_STOPPER=1 VECTOR2_TEST_STORAGE=1 \
     VECTOR2_TEST_WHO=1 VECTOR2_TEST_WORK=1
 # Never set here: a test of `who` sets it itself to make the module fail.
 unset VECTOR2_TEST_WHO_FAIL
@@ -342,7 +342,7 @@ if [ $# -gt 0 ]; then
 else
     # One run for each folder: their conftest files and module names would clash.
     for folder in tests/python tests/db/python tests/ai/agents tests/ai/evals tests/ai/rag tests/background/jobs \
-        tests/identity/roles tests/storage/python modules/connect/webhooks/tests \
+        tests/identity/roles tests/storage/python modules/connect/webhooks/tests modules/connect/notify/tests \
         modules/devtools/testing/tests; do
         say "pytest $folder"
         "$PY" -m pytest -q -rs -p no:cacheprovider "$folder" || fail "pytest $folder"

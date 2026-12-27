@@ -42,6 +42,7 @@
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
+- [notify.md](notify.md): tell a user by site, mail, webhook, SMS or push.
 - [userdata.md](userdata.md): export and erase the data of one person.
 - [audit.md](audit.md): `audit=True`, the hash chain, `vector2 db audit`.
 - [dashboard.md](dashboard.md): Pulse in the terminal.

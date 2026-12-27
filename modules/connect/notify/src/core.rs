@@ -7,22 +7,23 @@ use v2_db_use::Store;
 use v2_sdk::{Ask, Error, Host, Level, Reply, Val};
 
 use crate::errors::{invalid, odd};
-use crate::send::Ways;
+use crate::provider::Providers;
+use crate::ways::Ways;
 use crate::settings::NotifySettings;
 use crate::store;
 
 /// The places in `uses` of module.toml.
 const JOBS: usize = 4;
 const MAIL: usize = 8;
+// `JOBS + 0..4` are the four services of `jobs`.
 const HOOKS: usize = 9;
 
 #[derive(Clone, Copy)]
-pub(crate) struct Mail {
+pub(crate) struct Jobs {
     pub(crate) open: Ask,
     pub(crate) put: Ask,
     pub(crate) take: Ask,
     pub(crate) finish: Ask,
-    pub(crate) send: Ask,
 }
 
 #[derive(Clone, Copy)]
@@ -34,8 +35,12 @@ pub(crate) struct Hooks {
 pub struct Core {
     pub(crate) store: Store,
     pub(crate) settings: NotifySettings,
-    /// `None` when `mail` or `jobs` is not in the app.
-    pub(crate) mail: Option<Mail>,
+    /// `None` when `jobs` is not in the app.
+    pub(crate) jobs: Option<Jobs>,
+    /// `mail.send/1`; `None` when `mail` is not in the app.
+    pub(crate) mail: Option<Ask>,
+    /// The providers of SMS and push that are set up.
+    pub(crate) phones: Providers,
     pub(crate) hooks: Option<Hooks>,
     host: Host,
     pub(crate) started: OnceCell<()>,
@@ -49,24 +54,33 @@ impl Core {
         let store =
             Store::open(uses, 0, &settings.database, "notify", &store::tables(), &store::functions())?;
         let job = |at: usize| uses.maybe_ask(JOBS + at);
-        let mail = match (job(0)?, job(1)?, job(2)?, job(3)?, uses.maybe_ask(MAIL)?) {
-            (Some(open), Some(put), Some(take), Some(finish), Some(send)) => {
-                Some(Mail { open, put, take, finish, send })
-            }
+        let jobs = match (job(0)?, job(1)?, job(2)?, job(3)?) {
+            (Some(open), Some(put), Some(take), Some(finish)) => Some(Jobs { open, put, take, finish }),
             _ => None,
         };
+        let mail = uses.maybe_ask(MAIL)?;
+        let phones = Providers::open(&settings.gateways)?;
         let hooks = match (uses.maybe_ask(HOOKS)?, uses.maybe_ask(HOOKS + 1)?) {
             (Some(open), Some(send)) => Some(Hooks { open, send }),
             _ => None,
         };
-        let core = Self { store, mail, hooks, settings, host: *host, started: OnceCell::new() };
+        let core = Self { store, jobs, mail, hooks, phones, settings, host: *host, started: OnceCell::new() };
         core.there(core.settings.ways)?;
+        if (core.phones.sms.is_some() || core.phones.push.is_some()) && core.jobs.is_none() {
+            return Err(invalid("add the module jobs to send SMS and push"));
+        }
         Ok(core)
     }
 
     /// A way whose module is not there is refused, never silently dropped.
     pub(crate) fn there(&self, ways: Ways) -> Result<(), Error> {
-        if ways.mail && self.mail.is_none() {
+        if ways.sms && (self.phones.sms.is_none() || self.jobs.is_none()) {
+            return Err(invalid("set up [notify] sms_account and add the module jobs to use the way sms"));
+        }
+        if ways.push && (self.phones.push.is_none() || self.jobs.is_none()) {
+            return Err(invalid("set up [notify] push_project and add the module jobs to use the way push"));
+        }
+        if ways.mail && (self.mail.is_none() || self.jobs.is_none()) {
             return Err(invalid("add the modules mail and jobs to use the way mail"));
         }
         if ways.webhook && self.hooks.is_none() {

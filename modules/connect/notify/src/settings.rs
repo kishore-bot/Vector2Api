@@ -3,7 +3,9 @@
 use v2_sdk::{Args, Error, Settings, Val, settings};
 
 use crate::errors::invalid;
-use crate::send::Ways;
+use crate::gateways::{self, Gateways};
+use crate::send::Limits;
+use crate::ways::Ways;
 
 #[derive(Clone)]
 pub struct NotifySettings {
@@ -11,8 +13,9 @@ pub struct NotifySettings {
     pub(crate) database: String,
     /// The ways for a user who chose nothing.
     pub(crate) ways: Ways,
-    /// Notifications of one user in an hour.
-    pub(crate) per_hour: i64,
+    pub(crate) limits: Limits,
+    /// SMS and push.
+    pub(crate) gateways: Gateways,
     /// Days that a notification stays.
     pub(crate) keep_days: i64,
 }
@@ -25,23 +28,37 @@ fn ways(value: Val) -> Result<Ways, Error> {
 
 impl NotifySettings {
     pub(crate) fn from_pairs(pairs: Vec<(String, Val)>) -> Result<Self, Error> {
-        let mut made = Self { database: String::new(), ways: Ways::SITE, per_hour: 30, keep_days: 90 };
+        let limits = Limits { per_hour: 30, sms_per_hour: 100, push_per_hour: 1000 };
+        let gateways = Gateways::default();
+        let mut made = Self { database: String::new(), ways: Ways::SITE, limits, gateways, keep_days: 90 };
         for (key, value) in pairs {
             match (key.as_str(), value) {
-                (_, Val::Null) | ("folder" | "flavor", _) => {}
+                (key, value) if gateways::KEYS.contains(&key) && value != Val::Null => {
+                    made.gateways.set(key, value)?;
+                }
+                (_, Val::Null) | ("folder", _) => {}
                 ("database", Val::Text(text)) => made.database = text,
                 ("ways", value) => made.ways = ways(value)?,
-                ("per_hour", Val::Int(found @ 1..=10_000)) => made.per_hour = found,
+                ("per_hour", Val::Int(found @ 1..=10_000)) => made.limits.per_hour = found,
+                ("sms_per_hour", Val::Int(found @ 1..=100_000)) => made.limits.sms_per_hour = found,
+                ("push_per_hour", Val::Int(found @ 1..=1_000_000)) => made.limits.push_per_hour = found,
                 ("keep_days", Val::Int(found @ 1..=3650)) => made.keep_days = found,
-                (key @ ("database" | "per_hour" | "keep_days"), _) => {
+                (key @ ("database" | "per_hour" | "sms_per_hour" | "push_per_hour" | "keep_days"), _) => {
                     return Err(invalid(format!(
-                        "correct [notify] {key}: database is a text, per_hour is from 1 to 10000 and keep_days \
-                         from 1 to 3650"
+                        "correct [notify] {key}: database is a text; per_hour is from 1 to 10000, sms_per_hour \
+                         from 1 to 100000, push_per_hour from 1 to 1000000 and keep_days from 1 to 3650"
                     )));
                 }
-                (key, _) => return Err(settings::unknown("notify", key, &["database", "ways", "per_hour", "keep_days"])),
+                (key, _) => {
+                    let known = [
+                        "database", "ways", "per_hour", "sms_per_hour", "push_per_hour", "keep_days",
+                        "sms_account", "sms_sender", "push_project", "push_client_email",
+                    ];
+                    return Err(settings::unknown("notify", key, &known));
+                }
             }
         }
+        made.gateways.check()?;
         Ok(made)
     }
 }
@@ -75,7 +92,7 @@ mod tests {
         let list = |names: &[&str]| Val::list(names.iter().map(|name| Val::from(*name)));
         assert_eq!(read(list(&["mail", "site"])), Some(vec!["site", "mail"]));
         assert_eq!(read(list(&[])), Some(Vec::new()));
-        for wrong in [Val::from("site"), Val::list([Val::Int(1)]), list(&["sms"]), Val::Int(1)] {
+        for wrong in [Val::from("site"), Val::list([Val::Int(1)]), list(&["fax"]), Val::Int(1)] {
             assert_eq!(read(wrong), None);
         }
     }

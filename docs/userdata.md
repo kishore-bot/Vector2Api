@@ -144,7 +144,7 @@ work_seconds = 60                # the time limit of one marked method
 | jobs | jobs, batches, sagas | the same, once a batch or saga has ended; a waiting job of another module only forgets the user | |
 | agents | runs, spend | the same | |
 | rag | queued documents | the name of who queued them | the documents are the tenant's |
-| notify | preferences, notices | the same | |
+| notify | preferences, notices, SMS and push messages | the same; a message that waits is then not sent | |
 | payments | payments | nothing; with `[payments] keep_days` the names go when that time is over | a record of charges |
 | uploads | files of unfinished uploads | the same | finished files belong to the app |
 

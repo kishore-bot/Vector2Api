@@ -1,21 +1,23 @@
 [module]
 name = "notify"
-about = "One call to reach a user by site, mail or webhook, as the user chose"
+about = "One call to reach a user by site, mail, webhook, SMS or push, as the user chose"
 state = "trial"
 needs = ["db.run/1"]
 gives = [
     "notify.open/1", "notify.send/1", "notify.choose/1", "notify.choice/1", "notify.inbox/1",
-    "notify.read/1", "notify.load/1", "notify.ready/1", "notify.person_export/1", "notify.person_erase/1",
+    "notify.read/1", "notify.refused/1", "notify.load/1", "notify.ready/1", "notify.person_export/1", "notify.person_erase/1",
 ]
 # Called by the engine only.
 # The person services are for the module `userdata`.
 private = ["notify.load/1", "notify.ready/1", "notify.person_export/1", "notify.person_erase/1"]
+# Read from the vault only, never from vector.toml.
+secrets = ["sms_token", "push_private_key"]
 # The tenant comes from the verified caller.
 caller = true
 prepare = "notify.load/1"
 ready = "notify.ready/1"
 # The order is fixed: `src/core.rs` reads them by their place. The way "mail"
-# needs `mail` and `jobs`, the way "webhook" needs `webhooks`.
+# needs `mail` and `jobs`, "sms" and "push" need `jobs`, "webhook" needs `webhooks`.
 uses = [
     { service = "db.load/1", entry = "database" },
     { service = "db.run/1", entry = "database" },

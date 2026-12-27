@@ -10,11 +10,16 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 aws-lc-rs = "1.20"
+base64 = "0.23"
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+v2-client = { path = "../client" }
 v2-db-use = { path = "../../db/use" }
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 v2-userdata-contract = { path = "../userdata/contract" }
 
 [dev-dependencies]
-tokio = { version = "1", default-features = false, features = ["macros", "rt"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
