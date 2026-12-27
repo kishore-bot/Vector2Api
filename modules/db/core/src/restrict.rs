@@ -158,7 +158,7 @@ impl Scope<'_> {
                 self.wheres(*model, wheres);
                 self.links(*model, set)?;
             }
-            Step::Take { model, wheres, set, .. } => {
+            Step::Take { model, wheres, set, .. } | Step::SetMany { model, wheres, set, .. } => {
                 self.wheres(*model, wheres);
                 self.links(*model, set)?;
             }

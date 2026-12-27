@@ -24,6 +24,7 @@ pub fn step(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         Step::Remove { .. } => remove(b, index, step),
         Step::Save { .. } => save(b, step),
         Step::Check { .. } => check(b, step),
+        Step::SetMany { .. } => crate::compile_set_many::set_many(b, step),
         Step::Group { .. } => group(b, index, step),
         Step::Page { .. } => page(b, index, step),
         Step::Take { .. } => crate::compile_take::take(b, index, step),
@@ -44,7 +45,8 @@ pub(crate) fn model_of(step: &Step) -> Option<ModelId> {
         | Step::Group { model, .. }
         | Step::Page { model, .. }
         | Step::Take { model, .. }
-        | Step::Put { model, .. } => Some(*model),
+        | Step::Put { model, .. }
+        | Step::SetMany { model, .. } => Some(*model),
         Step::Check { .. } => None,
     }
 }

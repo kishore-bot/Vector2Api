@@ -15,7 +15,7 @@ function `v2_audit_run_vector2_migrate_...`.
 
 ## What an entry holds
 
-The time, the tenant, the model, the key, the action (`add`, `change`, `remove`),
+The time, the tenant, the model, the key, the action (`add`, `change`, `remove`; `set_many` is a `change`),
 the user of the caller, and the changed fields before and after. A soft removal is
 `remove`. An `Encrypted()` field is shown as `"[encrypted]"`, never its value. A
 rollback leaves no entry. There is no request id.

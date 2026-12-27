@@ -69,6 +69,12 @@ fn step_values<'a>(step: &'a Step, out: &mut Vec<&'a Value>) {
             out.extend(set.iter().map(|(_, value)| value));
             out.extend(version.iter());
         }
+        Step::SetMany { wheres, each, key, set, .. } => {
+            conds(wheres, out);
+            out.push(each);
+            out.push(key);
+            out.extend(set.iter().map(|(_, value)| value));
+        }
         Step::Check { test, .. } => tests(test, out),
         Step::Take { wheres, limit, set, .. } => {
             conds(wheres, out);

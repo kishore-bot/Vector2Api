@@ -201,6 +201,16 @@ pub enum Step {
         set: Vec<(FieldId, Value)>,
         version: Option<Value>,
     },
+    /// `set_many`: different values for many rows, all or none. `each` is the list
+    /// of rows; `key` and the values of `set` are [`Value::Item`] of it.
+    SetMany {
+        model: ModelId,
+        /// As in `Get`.
+        wheres: Vec<Cond>,
+        each: Value,
+        key: Value,
+        set: Vec<(FieldId, Value)>,
+    },
     Check {
         test: Test,
         error: Refusal,

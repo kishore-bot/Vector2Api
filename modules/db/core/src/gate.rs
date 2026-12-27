@@ -113,7 +113,7 @@ fn as_float(value: &Datum) -> Option<f64> {
 }
 
 /// `None` when the expectation holds; the failure of the expectation otherwise.
-pub fn expect<R: Rows>(expect: &Expect, results: &[Option<R>]) -> Result<Option<Failure>, Fault> {
+pub fn expect<R: Rows>(expect: &Expect, results: &[Option<R>], slots: &[Datum]) -> Result<Option<Failure>, Fault> {
     let rows = results
         .get(expect.op)
         .and_then(Option::as_ref)
@@ -125,6 +125,11 @@ pub fn expect<R: Rows>(expect: &Expect, results: &[Option<R>]) -> Result<Option<
             !rows.is_empty() && matches!(rows.get(0, usize::from(column))?, Datum::Int(number) if number > 0)
         }
         Need::AtMost(cap) => rows.len() <= cap,
+        Need::AllOf(list) => match slot(slots, list.0)? {
+            Datum::List(items) => rows.len() == items.len(),
+            Datum::Null => rows.is_empty(),
+            _ => return Err(Fault::Broken("the keys of a write are not a list".into())),
+        },
     };
     Ok(if holds { None } else { Some(expect.fail.clone()) })
 }

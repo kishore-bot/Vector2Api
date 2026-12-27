@@ -229,6 +229,9 @@ def _step(step: s.Step, ids: Ids) -> Any:
     if isinstance(step, s.Save):
         version = None if step.version is None else _value(step.version, ids)
         return ("save", ids.of(step.model), _value(step.key, ids), _sets(step.sets, step.model, ids), version)
+    if isinstance(step, s.SetMany):
+        return ("set_many", ids.of(step.model), _value(step.each, ids), _value(step.key, ids),
+                _sets(step.sets, step.model, ids))
     if isinstance(step, s.Check):
         return ("check", _test(step.test, ids), (step.refusal.code, step.refusal.message))
     if isinstance(step, s.Group):

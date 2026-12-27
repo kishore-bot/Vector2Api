@@ -72,6 +72,7 @@ fn wheres(step: &Step) -> &[Cond] {
         | Step::Save { wheres, .. }
         | Step::Group { wheres, .. }
         | Step::Take { wheres, .. }
+        | Step::SetMany { wheres, .. }
         | Step::Page { wheres, .. } => wheres,
         Step::Add { .. } | Step::Check { .. } | Step::Put { .. } => &[],
     }
@@ -88,6 +89,7 @@ fn every_step() -> Vec<Step> {
         Step::Group { model: TASK, wheres: vec![], by: vec![], sums: vec![(Sum::Count, None)], order: vec![], limit: None },
         Step::Take { model: TASK, wheres: vec![], order: vec![], limit: arg(0), set: vec![] },
         Step::Page { model: TASK, wheres: vec![], order: vec![], size: arg(0), cursor: arg(1) },
+        Step::SetMany { model: TASK, wheres: vec![], each: arg(0), key: arg(0), set: vec![] },
     ]
 }
 

@@ -1,15 +1,18 @@
-"""The words that write or decide: add, change, remove, save, check, optional.
+"""The words that write or decide: add, change, set_many, remove, save, check, optional.
 Each one records a step (or a condition) at startup. A write records no value
 except through `add`, which returns the new row."""
 
 import dataclasses
+import typing
 from typing import Any, overload
 
 from vector2.db import conditions as c
 from vector2.db import lower, steps as s
+from vector2.db.kinds import kind_and_nullable
 from vector2.db.model import Model, decl_of
 from vector2.db.recorder import current
-from vector2.db.standins import RowsRef, RowStand, plain
+from vector2.db.schema import spec_of
+from vector2.db.standins import ListStand, RecordStand, RowsRef, RowStand, plain
 from vector2.db.words_read import Where
 
 
@@ -65,6 +68,52 @@ def _row(model: type, row: Any) -> tuple[tuple[str, Any], ...]:
         lower.records_in_order(model, name, value)
         values.append((name, plain(value)))
     return tuple(values)
+
+
+def set_many(model: type[Model], rows: list[Any]) -> None:
+    """Gives many rows each their own values, all or none: `set_many(Task, new.moves)`,
+    where `new.moves` is a `list[Move]` and `Move` is a dataclass with the key of
+    `Task` and the fields to write, under their names. A row that is not there for
+    the caller is NotFound, and nothing changes."""
+    recorder = current("set_many")
+    decl_of(model)
+    example = "such as set_many(Task, new.moves) with moves: list[Move], a dataclass of the key and the fields"
+    if not isinstance(rows, ListStand) or not isinstance(rows._item, RecordStand):
+        raise TypeError(f"set_many takes its rows from one list argument of a dataclass, {example}")
+    row, given = rows._item, rows._item._cls
+    if issubclass(given, Model):
+        raise TypeError(
+            f"set_many({model.__name__}, ...) got rows of the model {given.__name__}, which would write every field. "
+            f"Give a dataclass with the key and only the fields to write, {example}"
+        )
+    spec = spec_of(model)
+    names = [found.name for found in dataclasses.fields(given)]
+    if spec.key not in names:
+        raise TypeError(f"set_many({model.__name__}, ...): {given.__name__} needs the field {spec.key}, the key of the row")
+    values = {}
+    for name in names:
+        _fits_column(model, spec, given, name)
+        if name != spec.key:
+            values[name] = getattr(row, name)
+    if not values:
+        raise TypeError(f"set_many({model.__name__}, ...): {given.__name__} has no field to write beside {spec.key}")
+    recorder.add(s.SetMany(model, rows._v, getattr(row, spec.key)._v, lower.sets("set_many", model, values)))
+
+
+def _fits_column(model: type, spec: Any, given: type, name: str) -> None:
+    """A list of rows is not checked value by value in the engine, so the class of
+    the rows must have the kind of each column already."""
+    here = f"{given.__name__}.{name}"
+    if name not in {found.name for found in spec.fields}:
+        raise TypeError(f"set_many({model.__name__}, ...): {here} is not a field of {model.__name__}")
+    column = spec.field(name)
+    kind, nullable = kind_and_nullable(typing.get_type_hints(given, include_extras=True)[name], here)
+    # A UUID key or link may come as text, and a whole number fits a float.
+    fits = kind == column.kind or (column.kind, kind) in (("uuid", "text"), ("float", "int"))
+    if not fits:
+        raise TypeError(f"set_many({model.__name__}, ...): {here} is {kind}, but {model.__name__}.{name} is {column.kind}")
+    if nullable and not column.nullable:
+        raise TypeError(f"set_many({model.__name__}, ...): {here} may be None, but {model.__name__}.{name} may not")
 
 
 def change(model: type[Model], *, where: Where = (), **values: Any) -> None:

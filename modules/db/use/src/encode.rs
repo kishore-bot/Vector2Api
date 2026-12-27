@@ -209,8 +209,8 @@ fn step(said: &Step) -> Result<Val, Error> {
             let on = list(on.iter().map(|id| int(id.0)));
             variant("put", [int(model.0), pairs(values), on, pairs(set)])
         }
-        Step::Save { .. } | Step::Group { .. } => {
-            return Err(refused("a module function", "it has no save and no group step"));
+        Step::Save { .. } | Step::Group { .. } | Step::SetMany { .. } => {
+            return Err(refused("a module function", "it has no save, group or set_many step"));
         }
     })
 }

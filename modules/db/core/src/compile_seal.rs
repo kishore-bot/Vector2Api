@@ -22,7 +22,8 @@ impl Build<'_> {
         Ok(false)
     }
 
-    /// Seals the encrypted values of the new rows. `many` when each slot holds a list.
+    /// Seals the encrypted values of new rows, or of the rows of `set_many`.
+    /// `many` when each slot holds a list.
     pub(crate) fn seal_new(&mut self, model: ModelId, written: &mut Vec<(FieldId, Slot)>, many: bool) -> Res<()> {
         if !self.seals(model, written.iter().map(|(field, _)| *field))? {
             return Ok(());

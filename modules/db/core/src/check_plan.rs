@@ -15,6 +15,8 @@ pub const MAX_GIVEN: usize = 12;
 /// The most rows one read or group may return. A bigger answer needs a page.
 pub const MAX_ROWS: i64 = 10_000;
 pub const MAX_PAGE: i64 = 1_000;
+/// The most rows of one `set_many`.
+pub const MAX_SET: usize = 1_000;
 
 /// Checks the plan. Returns the number of `optional(...)` conditions.
 pub fn check(cat: &Catalog, plan: &Plan) -> Res<usize> {
@@ -102,6 +104,10 @@ fn check_step(ctx: &Ctx<'_>, step: &Step, givens: &mut usize) -> Res<()> {
                 cv::fits(ctx, ctx.field(*model, version_id)?, version)?;
             }
             Ok(())
+        }
+        Step::SetMany { model, wheres, each, key, set } => {
+            check_wheres(ctx, *model, wheres, givens)?;
+            check_set_many(ctx, *model, each, key, set)
         }
         Step::Check { test, .. } => check_test(ctx, test),
         Step::Group { model, wheres, by, sums, order, limit } => {
@@ -334,6 +340,28 @@ fn check_page_size(ctx: &Ctx<'_>, size: &Value) -> Res<()> {
         Value::Const(Datum::Int(n)) if (1..=MAX_PAGE).contains(n) => Ok(()),
         _ => Err(ctx.fail(format!("page size must be a number from 1 to {MAX_PAGE}, or an argument"))),
     }
+}
+
+/// `set_many`: the key picks each row, and the other fields are written as they are.
+fn check_set_many(ctx: &Ctx<'_>, model: ModelId, each: &Value, key: &Value, set: &[(FieldId, Value)]) -> Res<()> {
+    if !matches!(each, Value::Arg { .. }) || !matches!(key, Value::Item { .. }) {
+        return Err(ctx.fail("set_many takes its rows from one list argument, such as set_many(Task, new.moves)"));
+    }
+    if set.is_empty() {
+        return Err(ctx.fail("set_many has nothing to write; give the rows a field besides the key"));
+    }
+    ctx.model(model)?;
+    for (place, (id, value)) in set.iter().enumerate() {
+        let field = ctx.field(model, *id)?;
+        reject_engine_field(ctx, model, *id, true)?;
+        if set[..place].iter().any(|(before, _)| before == id) {
+            return Err(ctx.fail(format!("\"{}\" is written twice; name each field once", field.name)));
+        }
+        if !matches!(value, Value::Item { .. }) {
+            return Err(ctx.fail(format!("the value of \"{}\" must come from the rows of set_many", field.name)));
+        }
+    }
+    cv::value(ctx, each, Allow::NONE)
 }
 
 /// `add`: no engine field, no `Column`; every required field is given.

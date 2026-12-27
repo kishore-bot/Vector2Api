@@ -66,7 +66,7 @@ def trace(function: Callable[..., Any], methods: Mapping[str, Callable[..., Any]
                                   "annotate the return with the type of the answer", "plan-answer"))
     answer = _answer(result, where)
     _fits(hints["return"], result, where)
-    writes = any(isinstance(step, s.Add | s.Change | s.Put | s.Remove | s.Save) for step in recorder.steps)
+    writes = any(isinstance(step, s.Add | s.Change | s.Put | s.Remove | s.Save | s.SetMany) for step in recorder.steps)
     return s.Plan(function.__qualname__, tuple(specs), tuple(recorder.steps), answer, writes)
 
 

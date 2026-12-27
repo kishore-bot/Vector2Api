@@ -73,6 +73,9 @@ pub enum Check {
     Bytes(Slot, u32),
     /// A search text within the limits of [`crate::search`]. An empty value passes.
     Search(Slot),
+    /// The keys of `set_many`: a list of at most `max`, none empty and none twice.
+    /// With `uuid`, the spelling of a key does not count.
+    Keys { slot: Slot, max: usize, uuid: bool },
     /// A whole number from `low` to `high`, for a limit or a page size. `what` names it.
     Range {
         slot: Slot,
@@ -210,6 +213,8 @@ pub enum Need {
     Positive { column: u16 },
     /// No more rows than this came back.
     AtMost(usize),
+    /// As many rows as the list in this slot is long.
+    AllOf(Slot),
 }
 
 /// A name of a field or group, with its key already written as JSON: `"name":`.

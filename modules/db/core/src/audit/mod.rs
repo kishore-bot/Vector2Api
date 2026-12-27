@@ -121,7 +121,8 @@ impl Audit {
             | Step::Change { model, .. }
             | Step::Save { model, .. }
             | Step::Take { model, .. }
-            | Step::Put { model, .. } => self.marked.contains(model),
+            | Step::Put { model, .. }
+            | Step::SetMany { model, .. } => self.marked.contains(model),
             Step::Remove { model, .. } => self.reach.contains(model),
             Step::Get { .. }
             | Step::Find { .. }

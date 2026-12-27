@@ -98,6 +98,45 @@ PostgreSQL and MySQL: after a wait for the other transaction it reads the newest
 row, and a row that was removed or left the tenant is not found. With a rule of
 `only` that looks into another table, the lock stays a statement of its own.
 
+## Many rows, each with its own values: `set_many`
+
+`change` writes the same values into every row it matches. `set_many` writes each
+row its own values. The rows come from one list argument of a dataclass with the
+key of the model and the fields to write, under the same names:
+
+```python
+@dataclass
+class Move:
+    id: UUID
+    position: int
+
+@db
+def reorder(self, moves: list[Move]) -> None:
+    set_many(Task, moves)
+```
+
+A field that the dataclass does not have stays as it is. A `None` empties the
+field, so only a column that may be `None` takes one.
+
+- All or none. One row that is not there, is deleted, belongs to another tenant or
+  is hidden by a rule of `only` is "not found", and nothing changes. A link to a
+  row that the caller cannot use is "not found" too.
+- At most 1,000 rows in one call. The same key twice is refused. An empty list
+  does nothing.
+- The rows are locked in the order of the key, so two requests with the same rows
+  do not wait for each other for ever.
+- A model with `version()` counts each of its rows up, as `change` and `save` do.
+  A reader of the old version then gets a `Conflict` from `save`.
+- The call returns nothing.
+- Refused at the start: rows of the model itself (they would write every field),
+  no key, only the key, a name that the model does not have, another type than the
+  column has, the key, the tenant, the version or the `Deleted` field.
+- A module builds its plans in Rust and has no `set_many`.
+
+It runs as a locked read that counts the rows, then one `UPDATE` (on SQLite one
+prepared `UPDATE` run for each row, in the same transaction), and for a model with
+`version()` one more `UPDATE` that counts.
+
 ## Optional filters
 
 `optional(cond)` is left out when its argument is `None`. The condition uses one
@@ -295,7 +334,7 @@ model with a rule of `only`, also the rule sets, the user and the permissions of
 the caller. Another tenant, or another user under `only`, never gets it.
 
 **What clears it.** Every write of this app to a table that the function reads:
-`add`, `change`, `save`, `remove`, `put`, `take`, the writes of modules, and the
+`add`, `change`, `set_many`, `save`, `remove`, `put`, `take`, the writes of modules, and the
 rows that `on_delete` changes in the database. Fixed SQL of a module that names
 such a table clears it too, unless every function in it is known to only read. A call inside a
 `@command` that has its own transaction neither reads the cache nor fills it.

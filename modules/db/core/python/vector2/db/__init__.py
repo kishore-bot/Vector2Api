@@ -15,7 +15,7 @@ from vector2.db.model import Model
 from vector2.db.results import Avg, CountRows, Max, Min, Page, Sum
 from vector2.db.words_read import asc, count, desc, find, get, group, page
 from vector2.db.view import Children, Count, Through, load  # noqa: E402  `load` replaces the submodule name
-from vector2.db.words_write import add, change, check, optional, remove, save
+from vector2.db.words_write import add, change, check, optional, remove, save, set_many
 
 # The engine calls `prepare(units)` at every start and enters `around` for each handler
 # that reaches a module (through its unit, a service or a repo). The engine never imports this package.
@@ -36,5 +36,5 @@ _loop.around.append(context.around)
 __all__ = [
     "Avg", "Children", "Count", "CountRows", "Deleted", "Encrypted", "Index", "Max", "Min", "Model", "NotPersonal", "Page", "Person",
     "Personal", "Ref", "Searchable", "Sum", "Through", "Unique", "add", "asc", "cached", "change", "check", "count", "db", "desc", "find", "get", "group", "key", "load",
-    "now", "optional", "page", "prepare", "remove", "save", "version",
+    "now", "optional", "page", "prepare", "remove", "save", "set_many", "version",
 ]

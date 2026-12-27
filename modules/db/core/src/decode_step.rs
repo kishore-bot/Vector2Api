@@ -75,6 +75,16 @@ pub fn step(raw: &Val, depth: usize) -> Res<Step> {
                 version: opt_value(&f[3], depth)?,
             }
         }
+        "set_many" => {
+            let f = parts(rest, 4, AT)?;
+            Step::SetMany {
+                model: ModelId(id(&f[0], AT)?),
+                wheres: Vec::new(),
+                each: value(&f[1], depth + 1)?,
+                key: value(&f[2], depth + 1)?,
+                set: pairs(&f[3], depth)?,
+            }
+        }
         "check" => {
             let f = parts(rest, 2, AT)?;
             Step::Check {
@@ -125,7 +135,7 @@ pub fn step(raw: &Val, depth: usize) -> Res<Step> {
         other => {
             return Err(Error::new(
                 AT,
-                format!("unknown step \"{other}\"; write get, find, count, add, change, remove, save, check, group, page, take or put"),
+                format!("unknown step \"{other}\"; write get, find, count, add, change, set_many, remove, save, check, group, page, take or put"),
             ));
         }
     })

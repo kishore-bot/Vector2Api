@@ -167,6 +167,16 @@ class Save:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class SetMany:
+    """Different values for many rows: `key` and `sets` are items of the list `each`."""
+
+    model: type
+    each: Value
+    key: Value
+    sets: tuple[tuple[str, Value], ...]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class Check:
     test: Test
     refusal: Refusal
@@ -191,7 +201,7 @@ class Page:
     cursor: Value
 
 
-type Step = Get | Find | Count | Add | Change | Put | Remove | Save | Check | Group | Page
+type Step = Get | Find | Count | Add | Change | Put | Remove | Save | SetMany | Check | Group | Page
 
 
 # What the function returns. A step's rows answer with the fields named here.

@@ -413,7 +413,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 }
             }
             for expect in &trip.expects {
-                if let Some(failure) = gate::expect(expect, &results)? {
+                if let Some(failure) = gate::expect(expect, &results, &slots)? {
                     return Err(match failure {
                         // Not in the log: a row that is not there is an answer, not trouble.
                         Failure::Fault(fault) => self.name(&program.ops[expect.op], fault),

@@ -2,6 +2,9 @@
 //! that earlier statements gave. Values are shared, not copied, where the
 //! datum allows it (text and lists are reference counted).
 
+use std::borrow::Cow;
+use std::collections::HashSet;
+
 use crate::check_value::{kind_fits, kind_name};
 use crate::datum::Datum;
 use crate::failure::Failure;
@@ -284,6 +287,9 @@ pub fn check(checks: &[Check], slots: &[Datum]) -> Result<(), Failure> {
                 }
                 _ => return Err(Failure::Fault(Fault::Form("a search needs a text".into()))),
             },
+            Check::Keys { slot, max, uuid } => {
+                keys(slots.get(usize::from(slot.0)).unwrap_or(&NULL), *max, *uuid)?;
+            }
             Check::Range { slot, low, high, what } => {
                 let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
                 match value {
@@ -296,6 +302,33 @@ pub fn check(checks: &[Check], slots: &[Datum]) -> Result<(), Failure> {
                     }
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// The keys of `set_many`. A key twice would count as two rows and write one of
+/// its two values, so it is refused before any statement runs.
+fn keys(value: &Datum, max: usize, uuid: bool) -> Result<(), Failure> {
+    let Datum::List(items) = value else {
+        return match value {
+            Datum::Null => Ok(()),
+            _ => Err(Failure::Fault(Fault::Form("set_many needs a list of rows".into()))),
+        };
+    };
+    if items.len() > max {
+        return Err(Failure::refused("E_VALIDATION", &format!("set_many takes at most {max} rows; split the list")));
+    }
+    let mut seen = HashSet::with_capacity(items.len());
+    for item in items.iter() {
+        let key: Cow<'_, str> = match item {
+            Datum::Text(text) if uuid => Cow::Owned(text.replace('-', "").to_ascii_lowercase()),
+            Datum::Text(text) => Cow::Borrowed(&**text),
+            Datum::Int(number) => Cow::Owned(number.to_string()),
+            _ => return Err(Failure::refused("E_VALIDATION", "every row of set_many needs its key")),
+        };
+        if !seen.insert(key) {
+            return Err(Failure::refused("E_VALIDATION", "set_many got the same key twice; give each row once"));
         }
     }
     Ok(())
