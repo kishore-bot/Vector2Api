@@ -63,6 +63,10 @@ impl At<'_> {
                 Of { kind, list: false, optional: false, from: "a fixed value".into() }
             }
             Node::Stored(col) => one(col.kind, format!("the column {}", col.name)),
+            Node::Item(place) => {
+                let col = self.item_col(*place)?;
+                Of { optional: col.nullable, ..one(col.kind, format!("item({place})")) }
+            }
             Node::Row(step, col) => one(col.kind, format!("{} of the step {step}", col.name)),
             Node::Clock(plus) => {
                 if let Some(plus) = plus {

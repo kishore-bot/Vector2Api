@@ -4,7 +4,7 @@
 use v2_db_use::sdk::Val;
 use v2_db_use::{
     Arg, Col, Fun, Function, Schema, Sign, Table, Tenant, add, cells, check, clock, clock_plus, count, counted, find,
-    given, none, page, put, take, was_new,
+    given, item, none, page, put, take, was_new,
 };
 
 const ITEMS: &str = "v2_items";
@@ -80,4 +80,32 @@ fn mistakes_are_named_at_open() {
     assert!(refused(&[Table::new("jobs", Tenant::NoTenant).key(ID)], one()).contains("v2_"));
     assert!(refused(&[Table::new("v2_x", Tenant::NoTenant).column(ID)], one()).contains(".key"));
     assert!(Schema::new("", &[items()], &[]).is_err());
+}
+
+const PAIR: &[Col] = &[NAME, SEEN];
+const PAIRS: Arg = Arg::rows("pairs", PAIR);
+
+/// `each` with its places reads back as it was written.
+#[test]
+fn rows_of_an_add_come_back_with_their_places() {
+    let step = add(ITEMS).each(PAIRS).set(NAME.set(item(0))).set(SEEN.set(item(1)));
+    let function = Function::new(RUN, &[PAIRS]).then(step).gives(&[ID]);
+    let schema = Schema::new("kit", &[items()], &[function]).expect("right");
+    let plans: Vec<Val> = schema.plans.iter().map(|plan| cells::plan(plan).expect("cells")).collect();
+    let (_, read) = v2_db::decode::load(&cells::catalog(&schema.catalog), &Val::List(plans)).expect("read");
+    assert_eq!(format!("{read:?}"), format!("{:?}", schema.plans));
+}
+
+#[test]
+fn mistakes_with_rows_are_named_at_open() {
+    let many = || Function::new(RUN, &[PAIRS]);
+    let each = || add(ITEMS).each(PAIRS);
+    assert!(refused(&[items()], many().then(add(ITEMS).set(NAME.set(item(0))))).contains("only in add"));
+    assert!(refused(&[items()], many().then(each().set(NAME.set(item(2))))).contains("no item(2)"));
+    assert!(refused(&[items()], many().then(each().set(NAME.set(item(1))))).contains("v2_items.name"));
+    assert!(refused(&[items()], many().then(each().set(NAME.set(item(0))).set(SEEN.set(clock())))).contains("clock"));
+    assert!(refused(&[items()], many().then(find(ITEMS).when(NAME.among(PAIRS)))).contains("holds rows"));
+    assert!(refused(&[items()], many().then(find(ITEMS).each(PAIRS))).contains("no .each"));
+    let one = Function::new(RUN, &[WHO]).then(add(ITEMS).each(WHO).set(NAME.set(WHO)));
+    assert!(refused(&[items()], one).contains("Arg::rows"));
 }

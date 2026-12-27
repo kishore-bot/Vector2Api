@@ -5,13 +5,13 @@ use std::marker::PhantomData;
 
 use tokio::sync::{OnceCell, oneshot};
 use v2_db::datum::Datum;
-use v2_db::model::Kind;
 use v2_sdk::{Ask, Error, Reply, Uses, Val};
 
 use crate::encode;
 use crate::function::{Fun, Function};
 use crate::param::{Param, Time};
 use crate::row::Answer;
+use crate::rows::{holds, holds_rows};
 use crate::schema::{Built, Schema};
 use crate::table::Table;
 
@@ -228,20 +228,11 @@ pub(crate) fn fits(function: &Built, args: &[Param]) -> Result<(), Error> {
         return Err(wrong(format!("it takes {} arguments, not {}", function.args.len(), args.len())));
     }
     for (arg, value) in function.args.iter().zip(args) {
-        let one = |value: &Datum| {
-            matches!(
-                (arg.kind, value),
-                (Kind::Bool, Datum::Bool(_))
-                    | (Kind::Int, Datum::Int(_))
-                    | (Kind::Float, Datum::Float(_) | Datum::Int(_))
-                    | (Kind::Time, Datum::Time(_))
-                    | (Kind::Text | Kind::Date | Kind::Uuid | Kind::Decimal, Datum::Text(_))
-            )
-        };
         let good = match &value.0 {
+            rows if !arg.row.is_empty() => holds_rows(arg.row, rows),
             Datum::Null => arg.optional,
-            Datum::List(items) => arg.list && items.iter().all(one),
-            other => !arg.list && one(other),
+            Datum::List(items) => arg.list && items.iter().all(|item| holds(arg.kind, item)),
+            other => !arg.list && holds(arg.kind, other),
         };
         if !good {
             return Err(wrong(format!("the value of {} has another type, or is empty", arg.name)));

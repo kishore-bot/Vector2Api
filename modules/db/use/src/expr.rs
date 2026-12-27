@@ -15,13 +15,15 @@ pub struct Arg {
     pub(crate) kind: Kind,
     pub(crate) list: bool,
     pub(crate) optional: bool,
+    /// The places of one row, for a list of rows; empty for every other value.
+    pub(crate) row: &'static [Col],
 }
 
 macro_rules! arg_kinds {
     ($($make:ident => $kind:ident),* $(,)?) => {
         impl Arg {
             $(#[must_use] pub const fn $make(name: &'static str) -> Self {
-                Self { name, kind: Kind::$kind, list: false, optional: false }
+                Self { name, kind: Kind::$kind, list: false, optional: false, row: &[] }
             })*
         }
     };
@@ -36,7 +38,7 @@ impl Arg {
     /// An argument of the kind of a column.
     #[must_use]
     pub const fn of(name: &'static str, col: Col) -> Self {
-        Self { name, kind: col.kind, list: false, optional: false }
+        Self { name, kind: col.kind, list: false, optional: false, row: &[] }
     }
 
     /// A list of values of this kind, for [`Col::among`].
@@ -69,6 +71,8 @@ pub(crate) enum Node {
     Counted(&'static str),
     WasNew(&'static str),
     Math(Math, Box<Expr>, Box<Expr>),
+    /// A place of the row that `each` is at.
+    Item(u16),
 }
 
 /// The clock of the DATABASE. Leases use it, because machines may differ.

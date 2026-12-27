@@ -37,7 +37,6 @@ pub(crate) const BATCH_CANCEL: Fun = Fun("batch_cancel");
 pub(crate) const BATCH_STALE: Fun = Fun("batch_stale");
 pub(crate) const BATCH_OLD: Fun = Fun("batch_old");
 pub(crate) const BATCH_REMOVE: Fun = Fun("batch_remove");
-pub(crate) const MEMBER_ADD: Fun = Fun("member_add");
 pub(crate) const MEMBER_OF: Fun = Fun("member_of");
 pub(crate) const MEMBER_END: Fun = Fun("member_end");
 pub(crate) const MEMBERS_OPEN: Fun = Fun("members_open");
@@ -124,13 +123,15 @@ fn batches() -> Vec<Function> {
         .set(THEN_TRIES.set(A_TRIES))
         .set(THEN_PRIORITY.set(A_PRIORITY))
         .set(DEDUPE.set(A_DEDUPE))
+        // The jobs of the batch are due from this moment of the database.
+        .set(LOOKED.set(clock()))
         .update(ASKED.set(ASKED.plus(1)));
     let open_args = [
         A_ID, A_NAME, A_TENANT, A_USER, A_PERMS, A_LIMITED, A_TOTAL, A_THEN, A_PARAM, A_TRIES, A_PRIORITY,
         A_DEDUPE,
     ];
     vec![
-        Function::new(BATCH_OPEN, &open_args).then(open).gives(&[ID]),
+        Function::new(BATCH_OPEN, &open_args).then(open).gives(&[ID, LOOKED]),
         Function::new(BATCH_BY_KEY, &[A_DEDUPE])
             .then(find(BATCHES).when(DEDUPE.eq(A_DEDUPE)).limit(1))
             .gives(&[ID]),
@@ -189,9 +190,6 @@ fn batches() -> Vec<Function> {
 fn members() -> Vec<Function> {
     let among = || find(MEMBERS).when(BATCH.eq(A_BATCH)).when(STATE.eq(A_STATE));
     vec![
-        Function::new(MEMBER_ADD, &[A_ID, A_BATCH, A_ITEM, A_STATE])
-            .then(put(MEMBERS, &[ID]).set(ID.set(A_ID)).set(BATCH.set(A_BATCH)).set(ITEM.set(A_ITEM)).set(STATE.set(A_STATE)))
-            .gives(&[ID]),
         Function::new(MEMBER_OF, &[A_ID])
             .then(find(MEMBERS).when(ID.eq(A_ID)).limit(1))
             .gives(&[BATCH, STATE]),

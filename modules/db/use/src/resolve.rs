@@ -18,9 +18,9 @@ use crate::table::{Col, Table};
 pub(crate) struct At<'a> {
     name: &'static str,
     tables: &'a [Table],
-    function: &'a Function,
+    pub(crate) function: &'a Function,
     /// The number of the step; all earlier ones can be asked.
-    step: usize,
+    pub(crate) step: usize,
     table: Option<&'a Table>,
 }
 
@@ -79,6 +79,13 @@ impl<'a> At<'a> {
 
     fn value(&self, expr: &Expr) -> Result<Value, Error> {
         Ok(match &expr.0 {
+            Node::Arg(arg) if !arg.row.is_empty() => {
+                return Err(self.fail(format!("{} holds rows; only add(...).each(...) takes it", arg.name)));
+            }
+            Node::Item(place) => {
+                self.item_col(*place)?;
+                Value::Item { path: vec![*place] }
+            }
             Node::Arg(arg) => {
                 let place = self.function.args.iter().position(|one| one.name == arg.name);
                 let place = place.ok_or_else(|| {
@@ -159,6 +166,7 @@ impl<'a> At<'a> {
             ("by", !said.order.is_empty(), matches!(action, Find | Page { .. } | Take(_))),
             ("limit", said.limit.is_some(), matches!(action, Find)),
             ("lock", said.lock, matches!(action, Get(_) | Find)),
+            ("each", said.each.is_some(), matches!(action, Add)),
         ];
         match wrong.iter().find(|(_, used, allowed)| *used && !*allowed) {
             Some((part, ..)) => Err(self.fail(format!("a {} has no .{part}(...); remove it", action.word()))),
@@ -208,7 +216,7 @@ impl<'a> At<'a> {
                 Step::Find { model, wheres, order, limit, lock: said.lock }
             }
             Action::Count => Step::Count { model, wheres },
-            Action::Add => Step::Add { model, values: set, each: None },
+            Action::Add => Step::Add { model, values: set, each: self.each_of(said)? },
             Action::Change => Step::Change { model, wheres, set },
             Action::Remove => Step::Remove { model, wheres },
             Action::Page { size, cursor } => Step::Page {
@@ -251,6 +259,7 @@ impl<'a> At<'a> {
                 let columns = cols.iter().map(|col| col.name).collect();
                 let rows = Answer::Rows { step, fields: fields.clone() };
                 match said.action {
+                    Action::Add if said.each.is_some() => (rows, Shape::Many, columns),
                     Action::Get(_) | Action::Add => (rows, Shape::One, columns),
                     Action::Find | Action::Take(_) => (rows, Shape::Many, columns),
                     Action::Page { .. } => (Answer::Page { step, fields }, Shape::Page, columns),

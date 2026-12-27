@@ -1,22 +1,25 @@
 //! Stores a batch with its jobs, in one transaction: that of the command, or one
 //! of its own.
 
-use v2_db_use::Param;
+use v2_db_use::{Param, Time};
 use v2_sdk::Error;
 
-use crate::add::{NewJob, checked, refused, room, row, turn};
+use crate::add::{NewJob, checked, refused, room, turn};
 use crate::ask::{allowed, fits, known, names_of};
 use crate::core::Core;
 use crate::duration::whole;
 use crate::ids;
 use crate::registry::{Job, Registry};
-use crate::state::MEMBER_OPEN;
-use crate::store::add::ADD;
-use crate::store::batches::{BATCH_BY_KEY, BATCH_OPEN, MEMBER_ADD};
+use crate::state::{READY, WAITING};
+use crate::store::batches::{BATCH_BY_KEY, BATCH_OPEN, LOOKED};
+use crate::store::blocks::{ADD_BLOCK, BLOCK};
 use crate::store::tables::ID;
 
 /// The most jobs of one batch: each is a row of its own, added in one transaction.
 pub(crate) const MOST_ITEMS: usize = 10_000;
+/// A block ends early at this many bytes of text, to stay under the limit of
+/// one statement.
+const BLOCK_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) struct NewBatch {
     pub(crate) name: String,
@@ -46,8 +49,8 @@ fn then_of(registry: &Registry, batch: &NewBatch) -> Result<Then, Error> {
     }
 }
 
-/// The job that each input makes, after the checks of `later`.
-fn jobs_of(core: &Core, job: &Job, batch: &mut NewBatch) -> Result<Vec<(NewJob, String, String)>, Error> {
+/// The input of the job of each item, after the checks of `later`.
+fn inputs_of(core: &Core, job: &Job, batch: &mut NewBatch) -> Result<Vec<String>, Error> {
     if batch.inputs.len() > MOST_ITEMS {
         return Err(refused(format!(
             "a batch holds up to {MOST_ITEMS} jobs. Make several batches, or let one job take a part of the list"
@@ -73,8 +76,7 @@ fn jobs_of(core: &Core, job: &Job, batch: &mut NewBatch) -> Result<Vec<(NewJob, 
             id: None,
             internal: false,
         };
-        let (input, permissions) = checked(core, &new)?;
-        made.push((new, input, permissions));
+        made.push(checked(core, &new)?.0);
     }
     Ok(made)
 }
@@ -91,7 +93,7 @@ pub(crate) async fn create(core: &Core, transaction: i64, mut batch: NewBatch) -
     let job = known(registry, &batch.name)?;
     allowed(&job.name, job.allow.as_deref(), &batch.permissions)?;
     let (then, parameter, tries, priority) = then_of(registry, &batch)?;
-    let jobs = jobs_of(core, job, &mut batch)?;
+    let jobs = inputs_of(core, job, &mut batch)?;
 
     let id = ids::uuid()?;
     let dedupe = batch.key.as_ref().map_or_else(|| id.clone(), |key| ids::dedupe(&batch.tenant, &job.name, key));
@@ -121,17 +123,51 @@ pub(crate) async fn create(core: &Core, transaction: i64, mut batch: NewBatch) -
         // Another caller opened the batch of this key just now.
         return opened.get(ID);
     }
-    let delayed = whole(batch.after) > 0;
+    let after = whole(batch.after);
+    let delayed = after > 0;
     let first = turn(core, Some(transaction), &batch.tenant, -job.priority, delayed).await?;
-    for (item, (new, input, permissions)) in (0_i64..).zip(jobs) {
+    // When the jobs are due, by the clock of the database.
+    let opened_at: Time = opened.get(LOOKED)?;
+    let run_at = Time(opened_at.0.saturating_add(after.saturating_mul(1_000_000)));
+    let permissions = batch.permissions.join(" ");
+    let mut block = Block::default();
+    for (item, input) in (0_i64..).zip(jobs) {
         let member = ids::member()?;
-        let values = row(&new, &member, input, permissions, first.saturating_add(item), &member);
-        core.run_in(Some(transaction), ADD, &values).await?.put()?;
-        let values = [member.into(), id.as_str().into(), item.into(), i64::from(MEMBER_OPEN).into()];
-        core.run_in(Some(transaction), MEMBER_ADD, &values).await?.put()?;
+        block.bytes += input.len() + permissions.len();
+        let turn = first.saturating_add(item);
+        block.jobs.push(vec![member.as_str().into(), member.as_str().into(), input.into(), turn.into()]);
+        block.members.push(vec![member.into(), item.into()]);
+        if block.jobs.len() < BLOCK as usize && block.bytes < BLOCK_BYTES && item + 1 < total {
+            continue;
+        }
+        let full = std::mem::take(&mut block);
+        let values: [Param; 12] = [
+            full.jobs.into(),
+            job.name.as_str().into(),
+            batch.tenant.as_str().into(),
+            batch.user.as_str().into(),
+            permissions.as_str().into(),
+            batch.limited.into(),
+            i64::from(if delayed { WAITING } else { READY }).into(),
+            (-job.priority).into(),
+            (job.retries + 1).into(),
+            run_at.into(),
+            full.members.into(),
+            id.as_str().into(),
+        ];
+        core.run_in(Some(transaction), ADD_BLOCK, &values).await?;
     }
     if total == 0 {
         crate::batch::end::close_in(core, transaction, &id).await?;
     }
     Ok(id)
+}
+
+/// The rows that go to the database in one call.
+#[derive(Default)]
+struct Block {
+    jobs: Vec<Vec<Param>>,
+    members: Vec<Vec<Param>>,
+    /// The bytes of the inputs and permissions: large ones make a smaller block.
+    bytes: usize,
 }

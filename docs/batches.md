@@ -21,8 +21,9 @@ class Payroll:
 ```
 
 - Each item is a tuple of the arguments of the job. A batch holds up to 10000.
-  All are stored with the data of the command, or none. The rows are added one by
-  one in that transaction, so a large batch takes a while.
+  All are stored with the data of the command, or none. The rows go to the
+  database in blocks of up to 500 in that transaction; a cancel removes the
+  waiting jobs in blocks too.
 - The whole batch must fit in `[jobs] max_waiting` (10000 by default) with what
   the tenant already has waiting.
 - `key`: while a batch of this tenant and method with this key runs, its id is

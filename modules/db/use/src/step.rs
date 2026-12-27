@@ -1,6 +1,6 @@
 //! The steps of a function.
 
-use crate::expr::{Assign, Cond, Expr, Order, Sign};
+use crate::expr::{Arg, Assign, Cond, Expr, Order, Sign};
 use crate::table::Col;
 
 #[derive(Clone, Debug)]
@@ -46,6 +46,8 @@ pub struct Step {
     pub(crate) order: Vec<Order>,
     pub(crate) limit: Option<Expr>,
     pub(crate) lock: bool,
+    /// The list of rows of an `add` for many.
+    pub(crate) each: Option<Arg>,
 }
 
 fn step(action: Action, table: &'static str) -> Step {
@@ -59,6 +61,7 @@ fn step(action: Action, table: &'static str) -> Step {
         order: Vec::new(),
         limit: None,
         lock: false,
+        each: None,
     }
 }
 
@@ -146,6 +149,14 @@ impl Step {
     #[must_use]
     pub fn set(mut self, assign: Assign) -> Self {
         self.sets.push(assign);
+        self
+    }
+
+    /// One new row for each row of `rows`, all in one statement: only for `add`.
+    /// A value of the row is [`crate::item`]; other values are the same in all.
+    #[must_use]
+    pub fn each(mut self, rows: Arg) -> Self {
+        self.each = Some(rows);
         self
     }
 

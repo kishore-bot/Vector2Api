@@ -114,7 +114,7 @@ pub(crate) async fn room(core: &Core, transaction: Option<i64>, tenant: &str, mo
 }
 
 /// The row of a new job. `input` and `permissions` are those of `checked`.
-pub(crate) fn row(job: &NewJob, id: &str, input: String, permissions: String, turn: i64, dedupe: &str) -> [Param; 15] {
+fn row(job: &NewJob, id: &str, input: String, permissions: String, turn: i64, dedupe: &str) -> [Param; 15] {
     let after = whole(job.after);
     let state = if after > 0 { WAITING } else { READY };
     [

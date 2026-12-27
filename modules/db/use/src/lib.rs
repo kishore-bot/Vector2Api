@@ -7,6 +7,8 @@
 //!   rows belong to ([`Tenant`]).
 //! - A [`Function`] is a list of steps: [`get`], [`find`], [`count`], [`add`],
 //!   [`change`], [`remove`], [`page`], [`take`], [`put`] and [`check`].
+//! - Many new rows go in one statement: `add(TABLE).each(ROWS)` with
+//!   [`Arg::rows`] and [`item`].
 //! - [`Store::open`] checks them when the module opens; [`Store::run`] runs one.
 //! - What no step can say (vectors, geometry) is constant SQL of PostgreSQL:
 //!   [`FixedStore`].
@@ -126,6 +128,7 @@ mod function;
 mod param;
 mod resolve;
 mod row;
+mod rows;
 mod schema;
 mod step;
 mod store;
@@ -141,6 +144,7 @@ pub use fixed::{Ddl, Fixed, FixedAnswer, FixedRow, FixedStore, Kind};
 pub use function::{Fun, Function};
 pub use param::{FromCell, Param, Time};
 pub use row::{Answer, Row};
+pub use rows::item;
 pub use schema::Schema;
 pub use step::{Step, add, change, check, count, find, get, page, put, remove, take};
 pub use store::{Store, Transaction};

@@ -3,6 +3,7 @@
 pub(crate) mod add;
 pub(crate) mod admin;
 pub(crate) mod batches;
+pub(crate) mod blocks;
 pub(crate) mod claim;
 pub(crate) mod sagas;
 pub(crate) mod tables;
@@ -24,6 +25,7 @@ pub(crate) fn functions() -> Vec<Function> {
     all.extend(claim::functions());
     all.extend(admin::functions());
     all.extend(batches::functions());
+    all.extend(blocks::functions());
     all.extend(sagas::functions());
     all
 }

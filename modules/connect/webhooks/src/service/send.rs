@@ -86,11 +86,17 @@ async fn store(core: &Core, transaction: i64, event: &Event<'_>) -> Result<(), E
     }
     let args: [Param; 4] = [event.tenant.into(), event.id.into(), event.kind.into(), event.body.into()];
     core.run(outbox::EVENT_ADD, at, &args).await?;
+    let mut deliveries = Vec::with_capacity(targets.len());
+    let mut rows: Vec<Vec<Param>> = Vec::with_capacity(targets.len());
     for endpoint in targets {
         let delivery = sign::new_id()?;
-        let args: [Param; 4] =
-            [event.tenant.into(), delivery.as_str().into(), endpoint.as_str().into(), event.id.into()];
-        core.run(outbox::ADD, at, &args).await?;
+        rows.push(vec![delivery.as_str().into(), endpoint.into()]);
+        deliveries.push(delivery);
+    }
+    // All deliveries in one statement: at most [webhooks] max_endpoints rows.
+    let args: [Param; 3] = [event.tenant.into(), event.id.into(), rows.into()];
+    core.run(outbox::ADD, at, &args).await?;
+    for delivery in deliveries {
         core.put_job(event.tenant, &delivery, 0, 0, at).await?;
     }
     Ok(())

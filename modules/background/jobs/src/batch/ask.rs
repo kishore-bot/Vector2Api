@@ -13,20 +13,17 @@ use v2_db_use::Row;
 use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::batch::create::{NewBatch, create};
-use crate::batch::end::{close_in, count, end_member, try_close};
+use crate::batch::end::{close_in, count, try_close};
 use crate::core::Core;
 use crate::duration::seconds;
 use crate::external::{optional, texts, transaction};
 use crate::ids;
 use crate::state::{CANCELLING, ENDED, MEMBER_DEAD, MEMBER_DONE, MEMBER_DROPPED, MEMBER_OPEN};
-use crate::store::admin::DROP;
 use crate::store::batches::{
     BATCH_CANCEL, BATCH_GET, CANCELLED, DEAD_COUNT, DONE_COUNT, DROPPED_COUNT, ITEM, MEMBERS_OPEN, TOTAL,
 };
+use crate::store::blocks::{BLOCK, DROP_BLOCK, MARK_BLOCK};
 use crate::store::tables::{ID, STATE, TENANT, USER};
-
-/// The members that a cancel reads at once.
-const BLOCK: i64 = 500;
 
 /// Who asks: the verified caller, or the app itself outside a request.
 pub(crate) struct Asker {
@@ -155,6 +152,17 @@ pub(crate) fn batch_progress(call: Call<Arc<Core>>) -> Work {
     })
 }
 
+/// Removes the jobs of a block that do not run, and ends their members.
+async fn drop_block(core: &Core, transaction: i64, jobs: Vec<String>) -> Result<(), Error> {
+    let values = [jobs.into(), BLOCK.into()];
+    let marked = core.run_in(Some(transaction), MARK_BLOCK, &values).await?.rows()?;
+    let dropped = marked.iter().map(|row| row.get::<String>(ID)).collect::<Result<Vec<_>, _>>()?;
+    if !dropped.is_empty() {
+        core.run_in(Some(transaction), DROP_BLOCK, &[dropped.into()]).await?.count()?;
+    }
+    Ok(())
+}
+
 /// Drops the jobs that wait. Those that run end by themselves; one that fails
 /// then gets no new try.
 async fn cancel(core: &Core, transaction: i64, id: &str, who: &Asker) -> Result<(), Error> {
@@ -168,13 +176,13 @@ async fn cancel(core: &Core, transaction: i64, id: &str, who: &Asker) -> Result<
     loop {
         let values = [id.into(), i64::from(MEMBER_OPEN).into(), after.into(), BLOCK.into()];
         let rows = core.run_in(Some(transaction), MEMBERS_OPEN, &values).await?.rows()?;
+        let mut jobs = Vec::with_capacity(rows.len());
         for row in &rows {
             after = row.get(ITEM)?;
-            let job: String = row.get(ID)?;
-            // Removes it unless it runs.
-            if core.run_in(Some(transaction), DROP, &[job.as_str().into()]).await?.count()? == 1 {
-                end_member(core, transaction, &job, MEMBER_DROPPED, None).await?;
-            }
+            jobs.push(row.get::<String>(ID)?);
+        }
+        if !jobs.is_empty() {
+            drop_block(core, transaction, jobs).await?;
         }
         if rows.len() < BLOCK as usize {
             break;

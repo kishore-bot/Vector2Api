@@ -1,6 +1,6 @@
 //! The functions on events and deliveries.
 
-use v2_db_use::{Arg, Fun, Function, add, change, find, remove};
+use v2_db_use::{Arg, Col, Fun, Function, add, change, find, item, remove};
 
 use crate::store::tables::*;
 
@@ -20,7 +20,6 @@ const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_ID: Arg = Arg::of("id", ID);
 const A_KIND: Arg = Arg::of("kind", KIND);
 const A_BODY: Arg = Arg::of("body", BODY);
-const A_ENDPOINT: Arg = Arg::of("endpoint", ENDPOINT);
 const A_EVENT: Arg = Arg::of("event", EVENT);
 const A_TRIES: Arg = Arg::of("tries", TRIES);
 const A_NEXT: Arg = Arg::of("next_tries", TRIES);
@@ -29,6 +28,10 @@ const A_STATUS: Arg = Arg::of("status", STATUS);
 const A_ERROR: Arg = Arg::of("error", LAST_ERROR);
 const A_TIME: Arg = Arg::of("time", MADE);
 const A_MANY: Arg = Arg::int("many");
+
+/// One new delivery: its id and the endpoint it goes to.
+const DELIVERY: &[Col] = &[ID, ENDPOINT];
+const A_DELIVERIES: Arg = Arg::rows("deliveries", DELIVERY);
 
 const ROW: [v2_db_use::Col; 8] = [ID, ENDPOINT, EVENT, TRIES, STATE, STATUS, LAST_ERROR, MADE];
 
@@ -40,19 +43,20 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(EVENT_BODY, &[A_TENANT, A_ID])
             .then(find(EVENTS).when(TENANT.eq(A_TENANT)).when(ID.eq(A_ID)).limit(1))
             .gives(&[BODY]),
-        Function::new(ADD, &[A_TENANT, A_ID, A_ENDPOINT, A_EVENT])
+        // The deliveries of one event, one for each endpoint that listens.
+        Function::new(ADD, &[A_TENANT, A_EVENT, A_DELIVERIES])
             .then(
                 add(DELIVERIES)
+                    .each(A_DELIVERIES)
                     .set(TENANT.set(A_TENANT))
-                    .set(ID.set(A_ID))
-                    .set(ENDPOINT.set(A_ENDPOINT))
+                    .set(ID.set(item(0)))
+                    .set(ENDPOINT.set(item(1)))
                     .set(EVENT.set(A_EVENT))
                     .set(TRIES.set(0))
                     .set(STATE.set(WAITING))
                     .set(STATUS.set(0))
                     .set(LAST_ERROR.set("")),
-            )
-            .gives(&[ID]),
+            ),
         Function::new(ONE, &[A_TENANT, A_ID])
             .then(find(DELIVERIES).when(TENANT.eq(A_TENANT)).when(ID.eq(A_ID)).limit(1))
             .gives(&ROW),
