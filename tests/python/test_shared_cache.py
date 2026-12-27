@@ -22,8 +22,6 @@ if not SERVER or not ADDRESS:
     pytest.skip("VECTOR2_TEST_VALKEY or VECTOR2_TEST_DB is not set", allow_module_level=True)
 
 APP = '''
-from dataclasses import dataclass
-
 from vector2 import App, Caller, command, query, unit
 from vector2.db import Model, add, cached, change, db, find, key
 
@@ -34,17 +32,11 @@ class Entry(Model, tenant=True, table="shc_entry"):
     text: str
 
 
-@dataclass
-class EntryOut:
-    id: int
-    text: str
-
-
 @unit(path="/entries")
 class Entries:
     @cached(seconds=600)
     @db
-    def rows(self) -> list[EntryOut]:
+    def rows(self) -> list[Entry]:
         return find(Entry, order=Entry.id)
 
     @db
@@ -56,7 +48,7 @@ class Entries:
         change(Entry, where=[Entry.text != ""], text=text)
 
     @query(path="/")
-    async def every(self, caller: Caller) -> list[EntryOut]:
+    async def every(self, caller: Caller) -> list[Entry]:
         return await self.rows()
 
     @command(path="/put/{text}")
@@ -103,7 +95,7 @@ class Pair:
         )
         (folder / "vector.toml").write_text(config, encoding="utf-8")
         (folder / "app.py").write_text(APP, encoding="utf-8")
-        sql("drop table if exists shc_entry")
+        sql("drop schema public cascade; create schema public")
         subprocess.run([sys.executable, "-m", "vector2", "migrate"], cwd=folder, check=True, capture_output=True)
         self.processes: list[subprocess.Popen] = []
         self.clients: list[Client] = []
@@ -129,7 +121,7 @@ class Pair:
 
     def read(self, at: int, who: str = "ann") -> list[str]:
         client = self.clients[at]
-        reply = client.send("GET", "/entries/", headers=client.bearer(who))
+        reply = client.send("GET", "/entries", headers=client.bearer(who))
         assert reply.status == 200, reply.text + self.log(at)
         return [row["text"] for row in reply.json]
 
