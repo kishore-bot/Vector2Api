@@ -37,15 +37,21 @@ pub(crate) struct NewJob {
     pub(crate) scheduled: bool,
     /// Store the input as base64: it may be any bytes.
     pub(crate) binary: bool,
+    /// The id to give the job; None makes one.
+    pub(crate) id: Option<String>,
+    /// Made by this module for a batch or a saga. It passes `max_input` and
+    /// `max_waiting`: a refusal here would undo the end of the job before it,
+    /// which would then run again and again.
+    pub(crate) internal: bool,
 }
 
-fn refused(message: impl Into<String>) -> Error {
+pub(crate) fn refused(message: impl Into<String>) -> Error {
     Error::refused("E_VALIDATION", message)
 }
 
-/// The values of `ADD`, after the checks that need no database.
-fn checked(core: &Core, job: &NewJob) -> Result<(String, String), Error> {
-    if job.input.len() > core.settings.max_input {
+/// The input and the permissions of `ADD`, after the checks that need no database.
+pub(crate) fn checked(core: &Core, job: &NewJob) -> Result<(String, String), Error> {
+    if !job.internal && job.input.len() > core.settings.max_input {
         return Err(Error::refused(
             "E_TOO_LARGE",
             format!(
@@ -79,7 +85,7 @@ fn checked(core: &Core, job: &NewJob) -> Result<(String, String), Error> {
 /// The turn of a new job: see the text above. A delayed job also counts the
 /// delayed ones of its tenant, so that a delayed bulk does not all come first
 /// when it is due. A job for now does not: it must not queue behind next week.
-async fn turn(core: &Core, transaction: Option<i64>, tenant: &str, rank: i64, delayed: bool) -> Result<i64, Error> {
+pub(crate) async fn turn(core: &Core, transaction: Option<i64>, tenant: &str, rank: i64, delayed: bool) -> Result<i64, Error> {
     let first = |fun: Fun, args: Vec<Param>| async move {
         let rows = core.run_in(transaction, fun, &args).await?.rows()?;
         rows.first().map(|row| row.get::<i64>(TURN)).transpose()
@@ -92,35 +98,27 @@ async fn turn(core: &Core, transaction: Option<i64>, tenant: &str, rank: i64, de
     Ok(last.map_or(head, |last| head.max(last.saturating_add(1))))
 }
 
-/// Adds the job and gives its id, or the id of the one that waits with this key.
-///
-/// The limit of waiting jobs counts before it adds, so adds at the same moment may
-/// pass it by a few.
-pub(crate) async fn add(core: &Core, transaction: Option<i64>, job: NewJob) -> Result<String, Error> {
-    let (input, permissions) = checked(core, &job)?;
-    let id = ids::uuid()?;
-    let dedupe = job.key.as_ref().map_or_else(|| id.clone(), |key| ids::dedupe(&job.tenant, &job.name, key));
-    let waiting = core.run_in(transaction, WAITING_OF, &[job.tenant.as_str().into()]).await?.count()?;
-    if !job.scheduled && waiting >= core.settings.max_waiting {
-        if job.key.is_some() {
-            let rows = core.run_in(transaction, BY_DEDUPE, &[dedupe.as_str().into()]).await?.rows()?;
-            if let Some(row) = rows.first() {
-                return row.get(ID);
-            }
-        }
+/// How many jobs of this tenant wait, and the refusal when `more` do not fit.
+pub(crate) async fn room(core: &Core, transaction: Option<i64>, tenant: &str, more: i64) -> Result<(), Error> {
+    let waiting = core.run_in(transaction, WAITING_OF, &[tenant.into()]).await?.count()?;
+    if waiting.saturating_add(more) > core.settings.max_waiting {
         return Err(Error::refused(
             "E_UNAVAILABLE",
             format!(
-                "this tenant has {waiting} waiting jobs, the most allowed. Wait, or raise [jobs] max_waiting"
+                "this tenant has {waiting} waiting jobs, and {} are allowed. Wait, or raise [jobs] max_waiting",
+                core.settings.max_waiting
             ),
         ));
     }
-    let rank = -job.priority;
+    Ok(())
+}
+
+/// The row of a new job. `input` and `permissions` are those of `checked`.
+pub(crate) fn row(job: &NewJob, id: &str, input: String, permissions: String, turn: i64, dedupe: &str) -> [Param; 15] {
     let after = whole(job.after);
-    let turn = turn(core, transaction, &job.tenant, rank, after > 0).await?;
     let state = if after > 0 { WAITING } else { READY };
-    let values: [Param; 15] = [
-        id.as_str().into(),
+    [
+        id.into(),
         job.name.as_str().into(),
         job.tenant.as_str().into(),
         job.user.as_str().into(),
@@ -128,14 +126,41 @@ pub(crate) async fn add(core: &Core, transaction: Option<i64>, job: NewJob) -> R
         input.into(),
         job.binary.into(),
         i64::from(state).into(),
-        rank.into(),
+        (-job.priority).into(),
         turn.into(),
         after.into(),
         job.tries.into(),
-        dedupe.as_str().into(),
+        dedupe.into(),
         job.scheduled.into(),
         job.limited.into(),
-    ];
+    ]
+}
+
+/// Adds the job and gives its id, or the id of the one that waits with this key.
+///
+/// The limit of waiting jobs counts before it adds, so adds at the same moment may
+/// pass it by a few.
+pub(crate) async fn add(core: &Core, transaction: Option<i64>, job: NewJob) -> Result<String, Error> {
+    let (input, permissions) = checked(core, &job)?;
+    let id = match &job.id {
+        Some(id) => id.clone(),
+        None => ids::uuid()?,
+    };
+    let dedupe = job.key.as_ref().map_or_else(|| id.clone(), |key| ids::dedupe(&job.tenant, &job.name, key));
+    if !job.scheduled
+        && !job.internal
+        && let Err(full) = room(core, transaction, &job.tenant, 1).await
+    {
+        if job.key.is_some() {
+            let rows = core.run_in(transaction, BY_DEDUPE, &[dedupe.as_str().into()]).await?.rows()?;
+            if let Some(row) = rows.first() {
+                return row.get(ID);
+            }
+        }
+        return Err(full);
+    }
+    let turn = turn(core, transaction, &job.tenant, -job.priority, whole(job.after) > 0).await?;
+    let values = row(&job, &id, input, permissions, turn, &dedupe);
     match core.run_in(transaction, ADD, &values).await {
         Ok(answer) => {
             let (row, _) = answer.put()?;
@@ -151,4 +176,3 @@ pub(crate) async fn add(core: &Core, transaction: Option<i64>, job: NewJob) -> R
         Err(error) => Err(error),
     }
 }
-

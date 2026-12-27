@@ -6,6 +6,7 @@ needs = ["db.run/1"]
 gives = [
     "jobs.open/1", "jobs.add/1", "jobs.check/1", "jobs.command/1", "jobs.load/1", "jobs.ready/1",
     "jobs.put/1", "jobs.take/1", "jobs.renew/1", "jobs.finish/1",
+    "jobs.batch/1", "jobs.batch_progress/1", "jobs.batch_cancel/1", "jobs.saga_start/1",
 ]
 # For the engine and for other Rust modules only: the app may not call these.
 private = ["jobs.check/1", "jobs.load/1", "jobs.ready/1", "jobs.put/1", "jobs.take/1", "jobs.renew/1", "jobs.finish/1"]
@@ -28,7 +29,7 @@ uses = [
 
 [[commands]]
 name = "jobs"
-about = "Runs, lists and repairs background jobs: run, list, dead, retry, retry-all, drop"
+about = "Runs, lists and repairs background jobs and sagas: run, list, dead, retry, retry-all, drop, sagas"
 service = "jobs.command/1"
 # `jobs run` opens the whole app without a web port.
 serve = ["run"]

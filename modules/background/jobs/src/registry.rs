@@ -8,6 +8,7 @@ use v2_sdk::{Error, Val};
 
 use crate::duration::{seconds, whole};
 use crate::schedule::cron::Cron;
+use crate::saga::{Part, Saga, sagas};
 use crate::schedule::{Misfire, Overlap, Schedule, When};
 
 const MOST_JOBS: usize = 256;
@@ -30,6 +31,8 @@ pub(crate) struct Job {
     /// The parameters that must be given, and all that may be.
     pub(crate) required: Vec<String>,
     pub(crate) parameters: Vec<String>,
+    /// A job of its own, or a step or undo of a saga.
+    pub(crate) part: Part,
 }
 
 #[derive(Debug, Default)]
@@ -37,11 +40,17 @@ pub(crate) struct Registry {
     jobs: Vec<Job>,
     /// Names and aliases.
     by_name: HashMap<String, usize>,
+    /// By the name of the class.
+    sagas: HashMap<String, Saga>,
 }
 
 impl Registry {
     pub(crate) fn get(&self, name: &str) -> Option<&Job> {
         self.by_name.get(name).map(|&at| &self.jobs[at])
+    }
+
+    pub(crate) fn saga(&self, name: &str) -> Option<&Saga> {
+        self.sagas.get(name)
     }
 
     pub(crate) fn jobs(&self) -> &[Job] {
@@ -75,7 +84,8 @@ impl Registry {
                 }
             }
         }
-        Ok(Self { jobs, by_name })
+        let sagas = sagas(&jobs)?;
+        Ok(Self { jobs, by_name, sagas })
     }
 }
 
@@ -190,8 +200,20 @@ pub(crate) fn job(item: Val) -> Result<Job, Error> {
             Some(Schedule { when, spec, misfire, overlap, grace, max_catch_up })
         }
     };
+    let part = match given.get("part") {
+        Some(Val::Text(part)) if part == "step" => {
+            let undo = match text("undo")? {
+                undo if undo.is_empty() => None,
+                undo => Some(undo),
+            };
+            Part::Step { index: number_in("step", 0, 63)? as usize, undo }
+        }
+        Some(Val::Text(part)) if part == "undo" => Part::Undo,
+        _ => Part::Job,
+    };
     Ok(Job {
         number,
+        part,
         retries: number_in("retries", 0, 20)?,
         deadline: whole(time_in("deadline", 0.001, DAY)?),
         concurrency: number_in("concurrency", 1, 64)?,

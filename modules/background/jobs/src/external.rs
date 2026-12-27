@@ -78,6 +78,8 @@ fn put_job(args: &Args<'_>) -> Result<(NewJob, Option<i64>), Error> {
         priority,
         scheduled: false,
         binary: true,
+        id: None,
+        internal: false,
     };
     Ok((job, transaction(args, 9)?))
 }
@@ -181,7 +183,7 @@ async fn finished(core: &Core, finish: Finish) -> Result<bool, Error> {
         }
         _ => return Err(refused("the outcome is done, retry or dead")),
     };
-    core.end_try(&finish.id, &finish.token, &end).await
+    core.end_try(&finish.id, &finish.token, &end, None).await
 }
 
 pub(crate) fn finish(call: Call<std::sync::Arc<Core>>) -> Work {

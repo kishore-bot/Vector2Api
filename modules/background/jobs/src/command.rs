@@ -8,9 +8,13 @@ use std::sync::atomic::Ordering;
 use v2_db_use::Time;
 use v2_sdk::{AsyncHost, Call, Error, Reply, Val, Work};
 
+use crate::batch;
 use crate::core::Core;
 use crate::external::texts;
+use crate::follow::{self, Ended};
+use crate::ids;
 use crate::run;
+use crate::saga;
 use crate::state::{DEAD, READY, RUNNING, WAITING, word};
 use crate::store::admin::{DROP, LIST, RETRY, RETRY_ALL};
 use crate::store::tables::{ATTEMPT, ERROR, ID, LEFT, MESSAGE, NAME, RUN_AT, STATE};
@@ -19,8 +23,8 @@ use crate::store::tables::{ATTEMPT, ERROR, ID, LEFT, MESSAGE, NAME, RUN_AT, STAT
 const OWN_PLACES: usize = 8;
 const SHOWN: i64 = 100;
 const BLOCK: i64 = 500;
-const USAGE: &str = "vector2 jobs run [--workers N] | list | dead | retry ID | retry-all NAME | drop ID\n\
-    Outside dev, retry, retry-all and drop need --confirm with the same ID or NAME.\n";
+const USAGE: &str = "vector2 jobs run [--workers N] | list | dead | retry ID | retry-all NAME | drop ID | sagas | sagas retry ID\n\
+    Outside dev, retry, retry-all, drop and sagas retry need --confirm with the same ID or NAME.\n";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Order {
@@ -30,6 +34,8 @@ pub(crate) enum Order {
     Retry(String),
     RetryAll(String),
     Drop(String),
+    Sagas,
+    SagaRetry(String),
 }
 
 /// The order of the words. The `Err` is the text for the user.
@@ -52,6 +58,8 @@ pub(crate) fn parse(words: &[String], flavor: &str) -> Result<Order, String> {
         },
         ["list"] => Ok(Order::List),
         ["dead"] => Ok(Order::Dead),
+        ["sagas"] => Ok(Order::Sagas),
+        ["sagas", "retry", id] => confirmed(id, Order::SagaRetry((*id).to_owned())),
         ["retry", id] => confirmed(id, Order::Retry((*id).to_owned())),
         ["retry-all", name] => confirmed(name, Order::RetryAll((*name).to_owned())),
         ["drop", id] => confirmed(id, Order::Drop((*id).to_owned())),
@@ -126,14 +134,45 @@ fn changed(count: i64, done: &str, none: &str) -> (i64, String) {
     if count > 0 { (0, format!("{done}\n")) } else { (1, format!("{none}\n")) }
 }
 
-async fn follow(core: Arc<Core>, host: AsyncHost, order: Order) -> Result<(i64, String), Error> {
+async fn of_saga(core: &Core, id: &str) -> Result<Option<String>, Error> {
+    if ids::marked(id) { saga::command::of_job(core, id).await } else { Ok(None) }
+}
+
+/// Removes a job. One of a batch counts as failed there, in the same transaction.
+async fn drop_job(core: &Core, id: &str) -> Result<i64, Error> {
+    if !ids::marked(id) {
+        return core.run(DROP, &[id.into()]).await?.count();
+    }
+    let transaction = core.begin().await?;
+    let count = core.run_in(Some(transaction.id()), DROP, &[id.into()]).await?.count()?;
+    let mut batch = None;
+    if count == 1 {
+        let dropped = Ended::Dead { class: "Dropped", text: "removed by hand" };
+        batch = follow::follow(core, transaction.id(), id, dropped).await?;
+    }
+    transaction.commit().await?;
+    if let Some(batch) = batch {
+        batch::end::try_close(core, &batch).await;
+    }
+    Ok(count)
+}
+
+async fn carry_out(core: Arc<Core>, host: AsyncHost, order: Order) -> Result<(i64, String), Error> {
     Ok(match order {
         Order::Run(places) => runs(core, host, places).await?,
         Order::List => (0, list(&core, &[WAITING, READY, RUNNING]).await?),
         Order::Dead => (0, list(&core, &[DEAD]).await?),
         Order::Retry(id) => {
+            if let Some(saga) = of_saga(&core, &id).await? {
+                return Ok((1, format!("this job belongs to saga {saga}. Use `vector2 jobs sagas retry {saga}`\n")));
+            }
             let count = core.run(RETRY, &[id.into()]).await?.count()?;
             changed(count, "the job runs again", "no dead job has this id")
+        }
+        Order::Sagas => (0, saga::command::list(&core).await?),
+        Order::SagaRetry(id) => {
+            let count = i64::from(saga::command::retry(&core, &id).await?);
+            changed(count, "the saga goes on", "no stopped saga has this id")
         }
         Order::RetryAll(name) => {
             // Only the jobs that are dead now, so a job that dies again stays.
@@ -149,7 +188,10 @@ async fn follow(core: Arc<Core>, host: AsyncHost, order: Order) -> Result<(i64, 
             (0, format!("{all} jobs run again\n"))
         }
         Order::Drop(id) => {
-            let count = core.run(DROP, &[id.into()]).await?.count()?;
+            if let Some(saga) = of_saga(&core, &id).await? {
+                return Ok((1, format!("this job belongs to saga {saga}, which has not ended. It cannot be dropped\n")));
+            }
+            let count = drop_job(&core, &id).await?;
             changed(count, "the job is removed", "no job with this id can be removed; a running one cannot")
         }
     })
@@ -162,7 +204,7 @@ pub(crate) fn command(call: Call<Arc<Core>>) -> Work {
     Box::pin(async move {
         let (words, flavor) = asked?;
         let (exit, text) = match parse(&words, &flavor) {
-            Ok(order) => follow(core, host, order).await?,
+            Ok(order) => carry_out(core, host, order).await?,
             Err(usage) => (2, usage),
         };
         Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(text)])))

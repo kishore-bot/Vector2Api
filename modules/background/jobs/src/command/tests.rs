@@ -21,3 +21,10 @@ fn outside_dev_a_change_needs_confirm() {
     assert_eq!(parse(&words("drop abc --confirm abc"), "release"), Ok(Order::Drop("abc".into())));
     assert_eq!(parse(&words("list"), "release"), Ok(Order::List));
 }
+
+#[test]
+fn a_stopped_saga_is_run_again_by_its_id() {
+    assert_eq!(parse(&words("sagas"), "release"), Ok(Order::Sagas));
+    assert!(parse(&words("sagas retry abc"), "release").is_err());
+    assert_eq!(parse(&words("sagas retry abc --confirm abc"), "release"), Ok(Order::SagaRetry("abc".into())));
+}

@@ -6,6 +6,7 @@ use crate::state::{DEAD, READY, RUNNING};
 use crate::store::tables::*;
 
 pub(crate) const LIST: Fun = Fun("list");
+pub(crate) const REVIVE: Fun = Fun("revive");
 pub(crate) const RETRY: Fun = Fun("retry");
 pub(crate) const RETRY_ALL: Fun = Fun("retry_all");
 pub(crate) const DROP: Fun = Fun("drop");
@@ -33,6 +34,10 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(LIST, &[A_STATES, A_MANY])
             .then(find(JOBS).when(STATE.among(A_STATES)).by(MADE.desc()).limit(A_MANY))
             .gives(LISTED),
+        // For a stopped saga: its job runs again whatever it ended as.
+        Function::new(REVIVE, &[A_ID])
+            .then(revived(change(JOBS).when(ID.eq(A_ID)).when(STATE.ne(i64::from(RUNNING)))))
+            .gives_count(),
         Function::new(RETRY, &[A_ID])
             .then(revived(change(JOBS).when(ID.eq(A_ID)).when(STATE.eq(i64::from(DEAD)))))
             .gives_count(),

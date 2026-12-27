@@ -9,6 +9,7 @@ use crate::store::tables::*;
 pub(crate) const DUE: Fun = Fun("due");
 pub(crate) const CRASHED_AGAIN: Fun = Fun("crashed_again");
 pub(crate) const CRASHED_DEAD: Fun = Fun("crashed_dead");
+pub(crate) const EXPIRED: Fun = Fun("expired");
 pub(crate) const CLEAN: Fun = Fun("clean");
 pub(crate) const UNKNOWN: Fun = Fun("unknown");
 pub(crate) const STALE: Fun = Fun("stale");
@@ -64,9 +65,20 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(CRASHED_AGAIN, &[A_MANY, A_SECONDS])
             .then(expired(true).set(STATE.set(i64::from(WAITING))).set(RUN_AT.set(clock_plus(A_SECONDS))))
             .gives_count(),
+        // The ids, so that a batch or a saga moves on in the same transaction.
         Function::new(CRASHED_DEAD, &[A_MANY])
             .then(expired(false).set(STATE.set(i64::from(DEAD))).set(FINISHED.set(clock())))
-            .gives_count(),
+            .gives(&[ID]),
+        // Only reads, so a round without such a job takes no write lock.
+        Function::new(EXPIRED, &[A_MANY])
+            .then(
+                find(JOBS)
+                    .when(STATE.eq(i64::from(RUNNING)))
+                    .when(LEASE.lt(clock()))
+                    .when(LEFT.le(0))
+                    .limit(A_MANY),
+            )
+            .gives(&[ID]),
         // Finished rows older than `keep`, one block at a time. `seconds` is negative.
         Function::new(CLEAN, &[A_STATE, A_SECONDS, A_MANY])
             .then(

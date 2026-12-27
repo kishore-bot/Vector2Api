@@ -58,8 +58,14 @@ pub(crate) trait Port: Clone + 'static {
     async fn claim(&self, id: &str, slot: &str, most: i64, token: &str, lease: i64) -> Result<Claim, Error>;
     /// False: the lease is lost.
     async fn renew(&self, id: &str, token: &str, lease: i64) -> Result<bool, Error>;
-    /// False: the lease is lost, and nothing was written.
-    async fn end(&self, id: &str, token: &str, end: &End) -> Result<bool, Error>;
+    /// False: the lease is lost, and nothing was written. `answer` is what a step
+    /// of a saga returned.
+    async fn end(&self, id: &str, token: &str, end: &End, answer: Option<&[u8]>) -> Result<bool, Error>;
+    /// Asked for a job of a batch or of a saga before it runs. Some: it ends this
+    /// way and does not run.
+    async fn gate(&self, _job: &Claimed) -> Result<Option<End>, Error> {
+        Ok(None)
+    }
     /// `[status, body]` of `engine.work/1`.
     async fn work(&self, call: WorkCall) -> Result<(i64, Vec<u8>), Error>;
     /// Never with the input of a job.

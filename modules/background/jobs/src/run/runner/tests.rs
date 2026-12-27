@@ -70,7 +70,7 @@ impl Port for Fake {
         Ok(self.0.borrow().renews)
     }
 
-    async fn end(&self, id: &str, _: &str, end: &End) -> Result<bool, Error> {
+    async fn end(&self, id: &str, _: &str, end: &End, _: Option<&[u8]>) -> Result<bool, Error> {
         self.0.borrow_mut().ends.push((id.into(), end.clone()));
         Ok(true)
     }
@@ -104,6 +104,7 @@ fn job(name: &str, deadline: i64) -> Job {
         schedule: None,
         required: Vec::new(),
         parameters: Vec::new(),
+        part: crate::saga::Part::Job,
     }
 }
 

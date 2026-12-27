@@ -13,6 +13,7 @@ from uuid import UUID
 from vector2 import _loop
 from vector2._engine import Secret, module_ask
 from vector2.db import context
+from vector2.jobs._saga import StepMethod
 
 # The database entry of the job tables, asked once.
 _entry: str | None = None
@@ -41,15 +42,28 @@ def _plain(value):
     raise TypeError(f"a job cannot take a {type(value).__name__}; pass plain values or a dataclass")
 
 
-async def _add(name: str, arguments: dict, after, key: str | None, mark) -> str:
+async def writing(what: str) -> int | None:
+    """The transaction of the command, on the database of the jobs."""
     global _entry
     scope = context.current.get()
     if scope is not None and scope.writes is False:
-        raise RuntimeError(f"{name}.later is not allowed in a @query, which only reads. Use a @command.")
-    payload = json.dumps(arguments, default=_plain, allow_nan=False, separators=(",", ":")).encode()
+        raise RuntimeError(f"{what} is not allowed in a @query, which only reads. Use a @command.")
     if _entry is None:
         _entry = await module_ask("jobs.open/1", (), None, "")
-    transaction = await context.transaction(_entry)
+    return await context.transaction(_entry)
+
+
+def payload(function, instance, args: tuple, kwargs: dict) -> bytes:
+    """The arguments of a later run by their names, as JSON."""
+    # Names that do not fit fail here or in the module, not in the worker. A part
+    # of them: the engine gives `Caller` and the injected values itself.
+    bound = inspect.signature(function).bind_partial(instance, *args, **kwargs)
+    arguments = dict(list(bound.arguments.items())[1:])
+    return json.dumps(arguments, default=_plain, allow_nan=False, separators=(",", ":")).encode()
+
+
+async def _add(name: str, payload: bytes, after, key: str | None, mark) -> str:
+    transaction = await writing(f"{name}.later")
     declared = (mark.retries, mark.priority, mark.allow)
     values = (name, payload, after, key, _loop.asker.get(), transaction, declared)
     return await module_ask("jobs.add/1", values, None, "")
@@ -74,12 +88,24 @@ class _Bound:
         return _Bound(self._function, self._instance, self._name, after, key)
 
     async def later(self, *args, **kwargs) -> str:
-        # Names that do not fit fail here or in the module, not in the worker. A
-        # part of them: the engine gives `Caller` and the injected values itself.
-        bound = inspect.signature(self._function).bind_partial(self._instance, *args, **kwargs)
-        arguments = dict(list(bound.arguments.items())[1:])
         mark = self._function.__vector_work__[1]
-        return await _add(self._name, arguments, self._after, self._key, mark)
+        given = payload(self._function, self._instance, args, kwargs)
+        return await _add(self._name, given, self._after, self._key, mark)
+
+    async def batch(self, items, *, then=None, key: str | None = None) -> str:
+        if self._key is not None:
+            raise TypeError(f"{self._name}: give the key to batch(key=...), not to options()")
+        if then is not None and not isinstance(then, _Bound):
+            raise TypeError(f"{self._name}.batch: then= is a @job method, such as self.done")
+        inputs = []
+        for item in items:
+            if not isinstance(item, tuple):
+                raise TypeError(f"{self._name}.batch: each item is a tuple of arguments, such as (order,)")
+            inputs.append(payload(self._function, self._instance, item, {}))
+        transaction = await writing(f"{self._name}.batch")
+        after = None if then is None else then._name
+        values = (self._name, inputs, self._after, key, after, _loop.asker.get(), transaction)
+        return await module_ask("jobs.batch/1", values, None, "")
 
 
 class _JobMethod:
@@ -102,13 +128,23 @@ class _JobMethod:
 
 
 def prepare(classes) -> None:
-    """Gives every job method of the app's classes its `later`."""
+    """Gives every job method of the app's classes its `later`, and every step of
+    a saga its `start`."""
     global _entry
     # The settings may differ at this start.
     _entry = None
     for cls in classes:
         for attribute in dir(cls):
             member = inspect.getattr_static(cls, attribute)
+            if not inspect.isfunction(member):
+                continue
             declared = getattr(member, "__vector_work__", None)
-            if declared is not None and declared[0] == "jobs" and inspect.isfunction(member):
+            if declared is None and hasattr(member, "__vector2_step__"):
+                raise TypeError(f"{cls.__name__}.{attribute} is a @step: mark the class with @saga")
+            if declared is None or declared[0] != "jobs":
+                continue
+            part = declared[1].part
+            if part == "step":
+                setattr(cls, attribute, StepMethod(member, attribute))
+            elif part == "":
                 setattr(cls, attribute, _JobMethod(member, attribute))

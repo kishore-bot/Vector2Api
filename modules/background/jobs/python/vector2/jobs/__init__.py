@@ -14,17 +14,28 @@ the data is, or not at all. `await self.send_receipt(order_id)` still runs the
 method at once. A job runs at least once: after a crash it may run twice, with
 the same `job_id()`.
 
+Many jobs at once are a batch: `await self.send_receipt.batch([(a,), (b,)],
+then=self.done)`. Work in several steps that can be taken back is a saga: a class
+marked `@saga` whose `@step` methods are started with
+`await self.checkout.reserve.start(order_id)`.
+
 Only declarations live here. The module `jobs`, in Rust, stores, takes, retries
 and schedules; the engine runs the method."""
 
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from typing import Any, Concatenate, Literal, Protocol, overload
 
 from vector2 import _loop
+from vector2.jobs._batch import BatchEnd, BatchFailure, BatchProgress, batch_progress, cancel_batch
 from vector2.jobs._later import job_id, prepare
 from vector2.jobs._mark import mark
+from vector2.jobs._saga import saga
+from vector2.jobs._saga import step as _step
 
-__all__ = ["BoundJob", "Job", "Marker", "job", "job_id"]
+__all__ = [
+    "BatchEnd", "BatchFailure", "BatchProgress", "BoundJob", "BoundStep", "Job", "Marker", "Step", "StepMarker",
+    "batch_progress", "cancel_batch", "job", "job_id", "saga", "step",
+]
 
 # The engine calls this at every start, when the modules are open.
 _loop.on_open.append(prepare)
@@ -45,6 +56,14 @@ class BoundJob[**P](Protocol):
         """For the next `later`. `after`: not before this delay, such as "10m".
         `key`: while a job with this key waits, give its id and add none."""
 
+    def batch(
+        self, items: Iterable[tuple[Any, ...]], *, then: "BoundJob[[BatchEnd]] | None" = None,
+        key: str | None = None,
+    ) -> Coroutine[Any, Any, str]:
+        """Stores one job for each tuple of arguments, at most 10000, and gives
+        the id of the batch. `then` runs once when all have ended. `key`: while a
+        batch with this key runs, give its id and add none."""
+
 
 class Job[S, **P](Protocol):
     @overload
@@ -55,6 +74,46 @@ class Job[S, **P](Protocol):
 
 class Marker(Protocol):
     def __call__[S, **P](self, fn: Callable[Concatenate[S, P], Awaitable[None]], /) -> Job[S, P]: ...
+
+
+class BoundStep[**P, R](Protocol):
+    """A step of one object, as `self.checkout.reserve` is."""
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Coroutine[Any, Any, R]:
+        """Runs the method at once, here."""
+
+    def start(self, *args: P.args, **kwargs: P.kwargs) -> Coroutine[Any, Any, str]:
+        """Starts the saga with these arguments and gives its id. Only the first
+        step can start it."""
+
+    def options(self, *, key: str | None = None) -> "BoundStep[P, R]":
+        """For the next `start`. While a saga with this key runs, give its id and
+        start none."""
+
+
+class Step[S, **P, R](Protocol):
+    @overload
+    def __get__(self, instance: None, owner: type) -> "Step[S, P, R]": ...
+    @overload
+    def __get__(self, instance: S, owner: type) -> BoundStep[P, R]: ...
+
+
+class StepMarker(Protocol):
+    def __call__[S, **P, R](self, fn: Callable[Concatenate[S, P], Awaitable[R]], /) -> Step[S, P, R]: ...
+
+
+def step(
+    *, undo: str | None, retries: int = 3, deadline: str | float = "30s", concurrency: int = 1,
+    priority: int = 0, allow: str | None = None, undo_retries: int = 10,
+) -> StepMarker:
+    """Marks an `async def` method as a step of a `@saga` class. `undo`: the method
+    that takes it back, or None when it cannot be undone; it must be written.
+    `undo_retries`: the tries of the undo after the first one. The others are as
+    for `@job`."""
+    return _step(
+        undo=undo, retries=retries, deadline=deadline, concurrency=concurrency, priority=priority,
+        allow=allow, undo_retries=undo_retries,
+    )
 
 
 @overload

@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use v2_sdk::Error;
 
+use crate::ids;
 use crate::registry::Job;
 use crate::run::judge::{Judged, NotTaken, Rules, judge};
 use crate::run::port::{Claimed, End, Port, WorkCall};
@@ -46,6 +47,18 @@ pub(crate) async fn one<P: Port>(
     rules: Rules,
     asked: Instant,
 ) -> bool {
+    let lease = Duration::from_secs(rules.lease.max(1) as u64);
+    if ids::marked(&claimed.id) {
+        let kept = match port.gate(&claimed).await {
+            Ok(kept) => kept,
+            // Nothing ran, so the job comes back without a try.
+            Err(_) => Some(End::Again { after: 1, back: true, unran: true, error: None }),
+        };
+        if let Some(end) = kept {
+            store(&port, &claimed, &token, &end, None, lease).await;
+            return false;
+        }
+    }
     let call = WorkCall {
         number: job.number,
         tenant: some(&claimed.tenant),
@@ -57,7 +70,6 @@ pub(crate) async fn one<P: Port>(
         id: claimed.id.clone(),
     };
     let limit = Duration::from_secs((job.deadline + MARGIN) as u64);
-    let lease = Duration::from_secs(rules.lease.max(1) as u64);
     let result = {
         let work = timeout(limit, port.work(call));
         let lost = keep(&port, &claimed.id, &token, rules.lease, asked + lease);
@@ -70,6 +82,11 @@ pub(crate) async fn one<P: Port>(
         }
     };
     let result = result.unwrap_or_else(|_| Err(Error::failed("timeout", "the deadline passed")));
+    // Only a step of a saga needs what it returned.
+    let answer = match &result {
+        Ok((200..=299, body)) if ids::marked(&claimed.id) => Some(body.clone()),
+        _ => None,
+    };
     let Judged { end, held } = judge(result, &claimed, rules);
     match held {
         Some(NotTaken::Full) => {
@@ -85,17 +102,17 @@ pub(crate) async fn one<P: Port>(
         let tries = claimed.tries - claimed.left;
         port.warn(&format!("job {} {} is dead after {tries} tries: {class}", claimed.name, claimed.id));
     }
-    store(&port, &claimed, &token, &end, lease).await;
+    store(&port, &claimed, &token, &end, answer.as_deref(), lease).await;
     held.is_some()
 }
 
 /// Writes how the try ended. A busy database is asked again while the lease
 /// lasts; after that the lease ends and the job runs once more.
-async fn store<P: Port>(port: &P, job: &Claimed, token: &str, end: &End, lease: Duration) {
+async fn store<P: Port>(port: &P, job: &Claimed, token: &str, end: &End, answer: Option<&[u8]>, lease: Duration) {
     let until = Instant::now() + lease;
     let mut wait = Duration::from_millis(50);
     loop {
-        match port.end(&job.id, token, end).await {
+        match port.end(&job.id, token, end, answer).await {
             Ok(true) => return,
             Ok(false) => {
                 port.warn(&format!("job {} {}: the lease was lost, it may run again", job.name, job.id));

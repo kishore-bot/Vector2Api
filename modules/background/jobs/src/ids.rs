@@ -27,6 +27,28 @@ pub(crate) fn uuid() -> Result<String, Error> {
     Ok(format!("{}-{}-{}-{}-{}", &text[..8], &text[8..12], &text[12..16], &text[16..20], &text[20..]))
 }
 
+/// The id of a job that belongs to a batch or a saga. It is a UUID of version 8,
+/// so an ordinary job is told apart without a look at the database.
+pub(crate) fn member() -> Result<String, Error> {
+    let mut id = uuid()?.into_bytes();
+    id[14] = b'8';
+    String::from_utf8(id).map_err(|_| Error::failed("E_INTERNAL", "the id is no text"))
+}
+
+pub(crate) fn marked(id: &str) -> bool {
+    id.as_bytes().get(14) == Some(&b'8')
+}
+
+/// Whether a text of a caller can be an id. The database refuses another one with
+/// an error that says nothing to the caller.
+pub(crate) fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
 /// The proof that a worker holds a job.
 pub(crate) fn token() -> Result<String, Error> {
     Ok(hex(&random::<16>()?))
@@ -50,13 +72,18 @@ pub(crate) fn fraction() -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{dedupe, uuid};
+    use super::{dedupe, is_uuid, marked, member, uuid};
 
     #[test]
     fn ids_and_keys() {
         let id = uuid().expect("random");
         assert_eq!(id.len(), 36);
         assert_eq!(id.as_bytes()[14], b'4');
+        assert!(!marked(&id));
+        assert!(is_uuid(&id));
+        assert!(!is_uuid(&"x".repeat(36)));
+        assert!(!is_uuid(""));
+        assert!(marked(&member().expect("random")));
         assert_ne!(dedupe("a", "bc", "d"), dedupe("ab", "c", "d"));
     }
 }

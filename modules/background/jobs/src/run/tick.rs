@@ -2,7 +2,7 @@
 //! the removal of old rows and the report of names that no code has. Every step is
 //! safe to run on many workers and machines at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,12 +11,17 @@ use tokio::time::{Instant, sleep};
 use v2_db_use::{Row, Time};
 use v2_sdk::Error;
 
+use crate::batch;
 use crate::core::Core;
+use crate::follow::{Ended, follow};
+use crate::ids;
 use crate::registry::Registry;
 use crate::run::schedules::Schedules;
-use crate::state::{DEAD, DONE};
-use crate::store::tables::NAME;
-use crate::store::upkeep::{CLEAN, CRASHED_AGAIN, CRASHED_DEAD, DUE, SLOT, STALE, UNKNOWN};
+use crate::saga;
+use crate::state::{DEAD, DONE, SAGA_DONE, SAGA_UNDONE};
+use crate::store::sagas::SAGA_CLEAN;
+use crate::store::tables::{ID, NAME};
+use crate::store::upkeep::{CLEAN, CRASHED, CRASHED_AGAIN, CRASHED_DEAD, DUE, EXPIRED, SLOT, STALE, UNKNOWN};
 
 const BLOCK: i64 = 500;
 /// The most blocks in one go, so that one step cannot hold up the others.
@@ -51,13 +56,43 @@ async fn blocks(core: &Core, fun: v2_db_use::Fun, args: &[v2_db_use::Param]) -> 
     Ok(all)
 }
 
+/// Ends the jobs whose lease ended without a try left, and moves their batches
+/// and sagas on in the same transaction.
+async fn crashed_dead(core: &Core) -> Result<i64, Error> {
+    if core.run(EXPIRED, &[1_i64.into()]).await?.rows()?.is_empty() {
+        return Ok(0);
+    }
+    let mut all = 0;
+    for _ in 0..BLOCKS {
+        let transaction = core.begin().await?;
+        let rows = core.run_in(Some(transaction.id()), CRASHED_DEAD, &[BLOCK.into()]).await?.rows()?;
+        let mut batches = HashSet::new();
+        for row in &rows {
+            let id: String = row.get(ID)?;
+            if ids::marked(&id) {
+                let ended = Ended::Dead { class: CRASHED, text: "the lease ended with no try left" };
+                batches.extend(follow(core, transaction.id(), &id, ended).await?);
+            }
+        }
+        transaction.commit().await?;
+        for batch in batches {
+            batch::end::try_close(core, &batch).await;
+        }
+        all += rows.len() as i64;
+        if (rows.len() as i64) < BLOCK {
+            break;
+        }
+    }
+    Ok(all)
+}
+
 pub(crate) async fn move_on(core: &Core) -> Result<(), Error> {
     if blocks(core, DUE, &[BLOCK.into()]).await? > 0 {
         core.wake.notify_one();
     }
     let pause = core.settings.retry_base;
     let crashed = blocks(core, CRASHED_AGAIN, &[BLOCK.into(), pause.into()]).await?;
-    let dead = blocks(core, CRASHED_DEAD, &[BLOCK.into()]).await?;
+    let dead = crashed_dead(core).await?;
     if crashed + dead > 0 {
         core.warn(&format!("jobs: {crashed} leases ended and are tried again, {dead} had no try left and are dead"));
     }
@@ -70,6 +105,10 @@ async fn clean(core: &Core) -> Result<(), Error> {
         if removed > 0 && state == DEAD {
             core.warn(&format!("jobs: removed {removed} {what} jobs older than [jobs] keep_dead"));
         }
+    }
+    batch::end::clean(core).await?;
+    for state in [SAGA_DONE, SAGA_UNDONE] {
+        core.run(SAGA_CLEAN, &[i64::from(state).into(), (-core.settings.keep).into()]).await?.count()?;
     }
     Ok(())
 }
@@ -85,6 +124,7 @@ fn counted(rows: &[Row]) -> Result<HashMap<String, usize>, Error> {
 
 /// A job that nothing takes stays, and is said.
 async fn report(core: &Core, jobs: &Registry) -> Result<(), Error> {
+    saga::command::report_changed(core, jobs).await?;
     let known: Vec<String> = jobs.names().cloned().collect();
     // An empty list would be refused by some databases; no job is named "".
     let known = if known.is_empty() { vec![String::new()] } else { known };
@@ -128,6 +168,7 @@ pub(crate) async fn tick(core: Arc<Core>, jobs: Arc<Registry>, stop: impl Future
         if cleaned.is_none_or(|at| at.elapsed() >= CLEAN_EVERY) {
             cleaned = Some(Instant::now());
             said("removing old jobs", clean(&core).await);
+            said("ending batches that were left open", batch::end::sweep(&core).await);
         }
         if reported.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
             reported = Some(Instant::now());

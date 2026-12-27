@@ -2,13 +2,20 @@
 
 pub(crate) mod add;
 pub(crate) mod admin;
+pub(crate) mod batches;
 pub(crate) mod claim;
+pub(crate) mod sagas;
 pub(crate) mod tables;
 pub(crate) mod upkeep;
 
-use v2_db_use::Function;
+use v2_db_use::{Function, Table};
 
-pub(crate) use tables::tables;
+pub(crate) fn tables() -> Vec<Table> {
+    let mut all = Vec::from(tables::tables());
+    all.extend(batches::tables());
+    all.push(sagas::table());
+    all
+}
 
 pub(crate) fn functions() -> Vec<Function> {
     // A `take` comes first, so that Neo4j refuses with the text about `take`.
@@ -16,5 +23,7 @@ pub(crate) fn functions() -> Vec<Function> {
     all.extend(add::functions());
     all.extend(claim::functions());
     all.extend(admin::functions());
+    all.extend(batches::functions());
+    all.extend(sagas::functions());
     all
 }

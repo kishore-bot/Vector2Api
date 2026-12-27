@@ -4,6 +4,9 @@
 //! ask in its own tables (`v2-db-use`), takes the jobs for the free places of a
 //! process, and has the engine run the method (`engine.work/1`).
 //!
+//! Batches (`batch`) and sagas (`saga`) live here too: the end of a job changes
+//! them in one transaction (`follow`).
+//!
 //! What holds:
 //! - a job that was stored stays until it is done, dead or removed by hand;
 //!   finished rows are removed after `keep` and `keep_dead`;
@@ -29,13 +32,16 @@
 
 mod add;
 mod ask;
+mod batch;
 mod command;
 mod core;
 mod duration;
 mod external;
+mod follow;
 mod ids;
 mod registry;
 mod run;
+mod saga;
 mod schedule;
 mod settings;
 mod start;
@@ -74,6 +80,10 @@ impl Module for Jobs {
         Service::later("jobs.take/1", external::take),
         Service::later("jobs.renew/1", external::renew),
         Service::later("jobs.finish/1", external::finish),
+        Service::later("jobs.batch/1", batch::ask::batch),
+        Service::later("jobs.batch_progress/1", batch::ask::batch_progress),
+        Service::later("jobs.batch_cancel/1", batch::ask::batch_cancel),
+        Service::later("jobs.saga_start/1", saga::ask::saga_start),
     ];
 
     fn open(settings: JobSettings, host: &Host) -> Result<Arc<Core>, Error> {

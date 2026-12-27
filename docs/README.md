@@ -17,4 +17,6 @@
 - [flow.md](flow.md): `Send`, `Flow` and `@event`, events inside the app.
 - [events.md](events.md): stored events, listeners and live readers across workers.
 - [state.md](state.md): `@state`, live data that follows events.
+- [batches.md](batches.md): many jobs at once, and one job when all have ended.
+- [sagas.md](sagas.md): work in steps that can be taken back.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).

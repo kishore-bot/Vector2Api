@@ -8,7 +8,9 @@ use v2_sdk::{Call, Error, Reply, Work};
 
 use crate::core::Core;
 use crate::run;
+use crate::store::batches::BATCH_GET;
 use crate::store::claim::PEEK;
+use crate::store::sagas::SAGA_GET;
 
 /// `prepare`: the tables reach the database module before anything else uses it.
 pub(crate) fn load(call: Call<Arc<Core>>) -> Work {
@@ -28,12 +30,19 @@ impl Drop for Ended {
     }
 }
 
+async fn peek(core: &Core) -> Result<(), Error> {
+    let none = ["00000000-0000-4000-8000-000000000000".into()];
+    core.run(PEEK, &none).await?;
+    core.run(BATCH_GET, &none).await?;
+    core.run(SAGA_GET, &none).await.map(drop)
+}
+
 /// Checks the options of every job and starts the runner of this process.
 async fn start(call: &Call<Arc<Core>>) -> Result<(), Error> {
     let core = Arc::clone(call.instance());
     core.store.load().await?;
     // One cheap read, so that missing tables stop the start with what to run.
-    core.run(PEEK, &["00000000-0000-4000-8000-000000000000".into()]).await.map_err(|error| {
+    peek(&core).await.map_err(|error| {
         let what = match reason(&error) {
             Reason::Busy => "the database cannot be reached; check that it runs and the [db] settings",
             _ => "the tables cannot be read; run `vector2 migrate` to make them",

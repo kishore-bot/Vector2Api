@@ -6,6 +6,7 @@ use v2_db_use::Row;
 use v2_sdk::{Error, Reply, Val};
 
 use crate::core::Core;
+use crate::follow;
 use crate::run::port::{Claim, Claimed, End, Port, WorkCall};
 use crate::state::{DEAD, DONE};
 use crate::store::claim::{AGAIN, CLAIM, CLAIM_FREE, END, FULL, GONE, LOOK, RENEW};
@@ -70,17 +71,23 @@ impl Core {
         }
     }
 
-    /// Ends a try, only with its token. False: the lease is lost.
-    pub(crate) async fn end_try(&self, id: &str, token: &str, end: &End) -> Result<bool, Error> {
+    /// Writes the end of a try in a transaction of the caller, or on its own.
+    pub(crate) async fn write_end(
+        &self,
+        transaction: Option<i64>,
+        id: &str,
+        token: &str,
+        end: &End,
+    ) -> Result<bool, Error> {
         let answer = match end {
             End::Done => {
                 let args = [id.into(), token.into(), i64::from(DONE).into(), None::<&str>.into(), None::<&str>.into()];
-                self.run(END, &args).await?
+                self.run_in(transaction, END, &args).await?
             }
             End::Dead { class, text } => {
                 let state = i64::from(DEAD).into();
                 let args = [id.into(), token.into(), state, class.as_str().into(), text.as_str().into()];
-                self.run(END, &args).await?
+                self.run_in(transaction, END, &args).await?
             }
             End::Again { after, back, unran, error } => {
                 let args = [
@@ -92,7 +99,7 @@ impl Core {
                     error.as_ref().map(|(class, _)| class.as_str()).into(),
                     error.as_ref().map(|(_, text)| text.as_str()).into(),
                 ];
-                self.run(AGAIN, &args).await?
+                self.run_in(transaction, AGAIN, &args).await?
             }
         };
         Ok(answer.count()? == 1)
@@ -113,8 +120,12 @@ impl Port for Arc<Core> {
         self.renew_lease(id, token, lease).await
     }
 
-    async fn end(&self, id: &str, token: &str, end: &End) -> Result<bool, Error> {
-        self.end_try(id, token, end).await
+    async fn end(&self, id: &str, token: &str, end: &End, answer: Option<&[u8]>) -> Result<bool, Error> {
+        self.end_try(id, token, end, answer).await
+    }
+
+    async fn gate(&self, job: &Claimed) -> Result<Option<End>, Error> {
+        follow::gate(self, job).await
     }
 
     async fn work(&self, call: WorkCall) -> Result<(i64, Vec<u8>), Error> {

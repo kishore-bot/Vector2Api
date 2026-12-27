@@ -19,6 +19,11 @@ class JobOptions:
     overlap: str = "skip"
     grace: str | float = "60s"
     max_catch_up: int = 10
+    # Set by `@saga`: "step" or "undo", the place of a step and the name of its
+    # undo ("" when it cannot be undone). "" for a job of its own.
+    part: str = ""
+    step: int = 0
+    undo: str = ""
 
 
 def mark(options: dict) -> Callable:

@@ -109,6 +109,8 @@ async fn make(
             priority: job.priority,
             scheduled: true,
             binary: false,
+            id: None,
+            internal: false,
         };
         add(core, Some(transaction.id()), run).await?;
     }

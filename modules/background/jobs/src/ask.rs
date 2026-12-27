@@ -15,6 +15,7 @@ use crate::core::Core;
 use crate::duration::seconds;
 use crate::external::{optional, texts, transaction};
 use crate::registry::{Job, Registry};
+use crate::saga::Part;
 
 struct Asked {
     name: String,
@@ -76,7 +77,7 @@ fn declared(args: &Args<'_>) -> Result<Declared, Error> {
 }
 
 /// The names in the input of a job, which is a JSON object.
-fn names_of(name: &str, input: &[u8]) -> Result<Vec<String>, Error> {
+pub(crate) fn names_of(name: &str, input: &[u8]) -> Result<Vec<String>, Error> {
     let Ok(serde_json::Value::Object(given)) = serde_json::from_slice(input) else {
         return Err(refused(format!("the input of {name} is a JSON object")));
     };
@@ -84,14 +85,20 @@ fn names_of(name: &str, input: &[u8]) -> Result<Vec<String>, Error> {
 }
 
 /// The job of this name in the list of the app.
-fn known<'a>(registry: &'a Registry, name: &str) -> Result<&'a Job, Error> {
+pub(crate) fn known<'a>(registry: &'a Registry, name: &str) -> Result<&'a Job, Error> {
     let job = registry.get(name).filter(|job| job.name == name);
-    job.ok_or_else(|| refused(format!("{name} is no job of this app. Mark the method with @job")))
+    let job = job.ok_or_else(|| refused(format!("{name} is no job of this app. Mark the method with @job")))?;
+    if job.part != Part::Job {
+        return Err(refused(format!(
+            "{name} is a part of a saga, which runs it. Start the saga with .start on its first step"
+        )));
+    }
+    Ok(job)
 }
 
 /// The names in the input against the parameters, so that a wrong call fails
 /// where it was written. The values are checked by the engine when the job runs.
-fn fits(job: &Job, given: &[String]) -> Result<(), Error> {
+pub(crate) fn fits(job: &Job, given: &[String]) -> Result<(), Error> {
     let name = &job.name;
     let listed = |names: Vec<&str>| names.join(", ");
     let missing = job.required.iter().filter(|needed| !given.contains(needed));
@@ -111,7 +118,7 @@ fn fits(job: &Job, given: &[String]) -> Result<(), Error> {
 }
 
 /// Whether a caller with `permissions` may ask for the job.
-fn allowed(name: &str, allow: Option<&str>, permissions: &[String]) -> Result<(), Error> {
+pub(crate) fn allowed(name: &str, allow: Option<&str>, permissions: &[String]) -> Result<(), Error> {
     match allow {
         Some(needed) if !permissions.iter().any(|have| have == needed) => {
             Err(Error::refused("E_FORBIDDEN", format!("asking for {name} needs the permission {needed}")))
@@ -170,6 +177,8 @@ async fn added(core: &Core, asked: Asked) -> Result<String, Error> {
         priority,
         scheduled: false,
         binary: false,
+        id: None,
+        internal: false,
     };
     add(core, asked.transaction, new).await
 }
@@ -207,6 +216,7 @@ mod check_tests {
             schedule: None,
             required: vec!["sender".into()],
             parameters: vec!["sender".into(), "message_id".into()],
+            part: Part::Job,
         };
         Registry::of(vec![job]).expect("good")
     }
