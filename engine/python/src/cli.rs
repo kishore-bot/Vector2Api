@@ -17,7 +17,7 @@ mod template;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use pyo3::exceptions::{PySyntaxError, PySystemExit};
+use pyo3::exceptions::{PyKeyboardInterrupt, PySyntaxError, PySystemExit};
 use pyo3::prelude::*;
 use v2_cli::{Command, Serve, Target, texts};
 use v2_config::FLAVOR_VARIABLE;
@@ -349,7 +349,13 @@ fn dev(py: Python<'_>, serve: Serve) -> Outcome {
         features: Vec::new(),
         full: serve.full,
     };
-    Ok(py.detach(move || v2_cli::dev::run(plan)))
+    let code = py.detach(move || v2_cli::dev::run(plan));
+    // The supervisor has taken Ctrl+C and stopped. The signal also reached the
+    // handler of Python, which would raise for it as soon as Python runs again.
+    match py.check_signals() {
+        Err(error) if !error.is_instance_of::<PyKeyboardInterrupt>(py) => Err(Failed::Raise(error)),
+        _ => Ok(code),
+    }
 }
 
 /// An import circle that breaks `vector2 dev` is told with its path and the
