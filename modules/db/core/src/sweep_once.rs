@@ -15,7 +15,7 @@ use crate::plan::{Order, Sign};
 use crate::retry::Pause;
 
 /// The table of `vector2/db/once.py`.
-pub(crate) const ONCE_TABLE: &str = "vector2_idempotency_keys";
+pub const ONCE_TABLE: &str = "vector2_idempotency_keys";
 /// How often the workers ask, and so how long a lease is held.
 pub const SWEEP_PERIOD: Duration = Duration::from_secs(600);
 /// The id of the lease row. A claim is named by 64 hex digits, so never this.

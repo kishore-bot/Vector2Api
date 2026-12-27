@@ -33,6 +33,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
     /// The database failed, or a value opens with none of the keys. The blocks
     /// before it stay written, so the command can be run again.
     pub async fn turn_key(&self) -> Result<u64, Failure> {
+        if self.own
+            && self.driver.tenant_scoped()
+            && self.catalog.models.iter().any(|model| {
+                model.tenant.is_some() && model.fields.iter().any(|field| field.encrypted)
+            })
+        {
+            return Err(Failure::refused("E_FORBIDDEN", "turn-key across tenants needs privileged maintenance with row security"));
+        }
         let Some(keys) = self.keys.as_deref() else { return Ok(0) };
         let mut written = 0;
         for (number, model) in self.catalog.models.iter().enumerate() {

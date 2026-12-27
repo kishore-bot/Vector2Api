@@ -19,7 +19,7 @@ from vector2.errors import Forbidden, VectorError
 
 async def run(
     entry: str, number: int, needs_tenant: bool, answer: Any, hint: Any, values: list[Any], writer: str | None = None,
-    audited: bool = False,
+    audited: bool = False, replica: bool = False,
 ) -> Any:
     """`writer` is the name of the `@db` function when its plan writes, else None."""
     scope = context.current.get()
@@ -41,6 +41,8 @@ async def run(
         ruled = ((held.sets, held.user, held.permissions),)
     now = time.time_ns() // 1000
     if scope is None or not scope.writes:
+        if replica and ruled and context.read_only_chain(scope):
+            ruled = (*ruled, True)
         try:
             # `context.ask` written out: one coroutine less for each read.
             reply = _engine.module_ask("db.run/1", (number, None, tenant, now, arguments, False, False, *ruled), None, entry)

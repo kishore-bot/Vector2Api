@@ -35,7 +35,7 @@ pub struct DdlStep {
     /// sha256 of `sql`, in hexadecimal.
     pub digest: String,
     /// A step that can run again: it is applied while this question answers
-    /// false, and it is not recorded. Only the audit log has one.
+    /// false, and it is not recorded.
     pub check: Option<String>,
 }
 

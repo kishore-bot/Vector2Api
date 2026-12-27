@@ -2,13 +2,16 @@
 //! at startup, and the driver of one entry. The macro `export_db!` in `lib.rs`
 //! turns this into the module the SDK loads.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use v2_db::backend::CommandError;
 use v2_db::fixed::DdlStep;
 use v2_db::model::Catalog;
 use v2_migrate::{CommandCall, Error as MigrateError};
-use v2_sdk::{Args, Error, Settings};
+use v2_sdk::{Args, Error, Host, Settings};
 
 use crate::driver::PgDriver;
 use crate::settings::Settings as PgSettings;
@@ -17,6 +20,7 @@ use crate::settings::Settings as PgSettings;
 /// the pairs of text (`""` is `[db]`).
 pub struct PostgresSettings {
     entries: Vec<(String, Vec<(String, String)>)>,
+    checked: BTreeMap<String, Arc<AtomicBool>>,
 }
 
 impl Settings for PostgresSettings {
@@ -32,8 +36,13 @@ impl Settings for PostgresSettings {
             entries.push((name.to_owned(), pairs_of(&inner)?));
         }
         // Every entry is read here, so a wrong one is refused before the server starts.
-        PgSettings::from_entries(&entries).map_err(|text| refused(&text))?;
-        Ok(Self { entries })
+        let checked = PgSettings::from_entries(&entries)
+            .map_err(|text| refused(&text))?
+            .into_iter()
+            .filter(|settings| settings.row_security)
+            .map(|settings| (settings.entry, Arc::new(AtomicBool::new(false))))
+            .collect();
+        Ok(Self { entries, checked })
     }
 }
 
@@ -60,6 +69,27 @@ impl v2_db::Backend for PostgresBackend {
 
     fn check(settings: &PostgresSettings) -> Result<(), Error> {
         PgSettings::from_entries(&settings.entries).map_err(|text| refused(&text))?;
+        Ok(())
+    }
+
+    fn ready_entries(settings: &PostgresSettings) -> Vec<String> {
+        settings.checked.keys().cloned().collect()
+    }
+
+    fn own_steps(settings: &PostgresSettings, entry: &str, catalog: &Catalog) -> Result<Vec<DdlStep>, Error> {
+        if !settings.checked.contains_key(entry) {
+            return Ok(Vec::new());
+        }
+        crate::rls::steps(catalog).map_err(|error| refused(&error.to_string()))
+    }
+
+    async fn ready(settings: &PostgresSettings, entry: &str, catalog: &Catalog, steps: &[DdlStep]) -> Result<(), Error> {
+        let Some(checked) = settings.checked.get(entry) else { return Ok(()) };
+        let pairs = settings.pairs(entry).ok_or_else(|| Error::failed("unknown_entry", "no such PostgreSQL entry"))?;
+        let runtime = PgSettings::parse(entry, pairs).map_err(|text| refused(&text))?;
+        crate::rls::verify_start(&runtime, catalog, steps).await
+            .map_err(|error| refused(&error.to_string()))?;
+        checked.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -116,7 +146,17 @@ impl v2_db::Backend for PostgresBackend {
                 format!("no database entry named \"{entry}\" in the settings"),
             ));
         };
-        PgDriver::open(entry, pairs).map_err(|text| refused(&text))
+        PgDriver::open(entry, pairs)
+            .map(|driver| driver.check_before_use(settings.checked.get(entry).cloned()))
+            .map_err(|text| refused(&text))
+    }
+
+    fn open_for_host(settings: &PostgresSettings, entry: &str, host: Host) -> Result<PgDriver, Error> {
+        let pairs = settings.pairs(entry).ok_or_else(|| Error::failed("unknown_entry", "no such PostgreSQL entry"))?;
+        let parsed = PgSettings::parse(entry, pairs).map_err(|text| refused(&text))?;
+        PgDriver::with_host(&parsed, Some(host))
+            .map(|driver| driver.check_before_use(settings.checked.get(entry).cloned()))
+            .map_err(|text| refused(&text))
     }
 }
 
@@ -126,7 +166,7 @@ fn refused(text: &str) -> Error {
 }
 
 /// The pairs `[key, value]` of one entry. Text, numbers and booleans become text;
-/// a null is left out (the default applies); a list or bytes is refused.
+/// a null is left out. The replicas list uses one validated endpoint per line.
 fn pairs_of(args: &Args<'_>) -> Result<Vec<(String, String)>, Error> {
     let v2_sdk::Val::List(items) = args.to_val() else {
         return Err(refused("the entry must be a list of [key, value] pairs"));
@@ -145,6 +185,20 @@ fn pairs_of(args: &Args<'_>) -> Result<Vec<(String, String)>, Error> {
         };
         let text = match value {
             v2_sdk::Val::Null => continue,
+            v2_sdk::Val::List(items) if key == "replicas" => {
+                let mut endpoints = Vec::with_capacity(items.len().min(32));
+                if items.len() > 32 {
+                    return Err(refused("replicas takes at most 32 endpoints"));
+                }
+                for item in items {
+                    match item {
+                        v2_sdk::Val::Text(text) if !text.is_empty() && text.len() <= 260 && !text.chars().any(char::is_control) => endpoints.push(text),
+                        _ => return Err(refused("replicas needs a list of host or host:port values")),
+                    }
+                }
+                endpoints.join("\n")
+            }
+            _ if key == "replicas" => return Err(refused("replicas needs a list of host or host:port values")),
             v2_sdk::Val::Text(text) => text,
             v2_sdk::Val::Int(number) => number.to_string(),
             v2_sdk::Val::Float(number) => number.to_string(),
@@ -162,6 +216,7 @@ fn pairs_of(args: &Args<'_>) -> Result<Vec<(String, String)>, Error> {
 mod tests {
     use super::*;
     use v2_db::Backend as _;
+    use v2_db::driver::Driver as _;
 
     fn settings() -> PostgresSettings {
         let pairs = vec![
@@ -173,12 +228,29 @@ mod tests {
         ];
         PostgresSettings {
             entries: vec![(String::new(), pairs)],
+            checked: BTreeMap::new(),
         }
     }
 
     #[test]
     fn only_this_module_says_that_it_runs_fixed_sql() {
         const { assert!(PostgresBackend::FIXED_SQL) };
+    }
+
+    #[test]
+    fn a_row_security_entry_requires_the_runtime_check() {
+        let mut config = settings();
+        let pairs = &mut config.entries[0].1;
+        pairs.push(("row_security".into(), "true".into()));
+        let checked = Arc::new(AtomicBool::new(false));
+        config.checked.insert(String::new(), checked);
+        let driver = PostgresBackend::open(&config, "").expect("local configuration");
+        assert!(driver.tenant_scoped());
+        assert_eq!(PostgresBackend::ready_entries(&config), [""]);
+
+        let pairs = &mut config.entries[0].1;
+        pairs.push(("replicas".into(), "localhost:5433".into()));
+        assert!(PostgresBackend::check(&config).is_err());
     }
 
     #[test]

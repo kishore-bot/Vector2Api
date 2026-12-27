@@ -57,6 +57,9 @@ impl<B: Backend> Glue<B> {
         // What the entry holds already: one database to join, and the other tables.
         let shared = {
             let state = self.lock();
+            if state.sealed.contains(name) {
+                return Err(Error::refused("E_CONFLICT", "load the catalog before its startup security check"));
+            }
             let mut shared = None;
             for load in state.loads.iter().filter(|load| load.entry == name) {
                 if load.owner == owner && !load.fixed {
@@ -99,7 +102,11 @@ impl<B: Backend> Glue<B> {
             audit = found;
             steps.push(step);
         }
+        if owner.is_empty() {
+            steps.extend(B::own_steps(&self.inner.settings, name, &catalog)?);
+        }
         let mut db = self.open_or_join(name, shared, catalog, &plans, &rules, audit.as_ref())?;
+        db.own = owner.is_empty();
         if let Some(kept) = f.get(5) {
             for pair in list(kept, AT)? {
                 let pair = fields(pair, 2, AT)?;
@@ -131,7 +138,7 @@ impl<B: Backend> Glue<B> {
             joined.has_keys().map_err(|text| Error::refused("bad_settings", text))?;
             return Ok(joined);
         }
-        let driver = B::open(&self.inner.settings, name)?;
+        let driver = B::open_for_host(&self.inner.settings, name, self.inner.host)?;
         let bytes = cache::budget(B::cache_bytes(&self.inner.settings, name).as_deref())
             .map_err(|text| Error::refused("bad_settings", format!("the database entry {name:?}: {text}")))?;
         let limits = Limits { statement: driver.statement(), ..Limits::default() };
@@ -182,6 +189,16 @@ impl<B: Backend> Glue<B> {
     pub(crate) fn caches_of(&self, name: &str) -> Vec<Arc<Cache>> {
         let state = self.lock();
         state.loads.iter().filter(|load| load.entry == name).map(|load| Arc::clone(&load.db.cache)).collect()
+    }
+
+    /// Closes model registration before the database checks these exact tables: the
+    /// models of the app and their steps.
+    pub(crate) fn own_for_ready(&self, name: &str) -> (Catalog, Vec<DdlStep>) {
+        let _loading = self.inner.loading.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.lock();
+        state.sealed.insert(name.to_owned());
+        let app = state.loads.iter().find(|load| load.entry == name && load.owner.is_empty() && !load.fixed);
+        app.map(|load| (load.db.catalog().clone(), load.ddl.clone())).unwrap_or_default()
     }
 
     /// The models of every owner of an entry together, for the `db` command. An entry

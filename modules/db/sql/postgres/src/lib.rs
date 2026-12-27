@@ -12,6 +12,8 @@ mod error;
 mod json;
 mod pool;
 mod records;
+mod replica;
+mod rls;
 mod rows;
 mod session;
 mod settings;
@@ -28,4 +30,4 @@ pub use session::PgSession;
 pub use settings::{Secret, Settings, Tls};
 pub use tx::PgTx;
 
-v2_db::export_db!(PostgresModule, PostgresBackend);
+v2_db::export_db!(PostgresModule, PostgresBackend, "db.postgres_ready/1");

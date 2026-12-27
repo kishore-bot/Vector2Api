@@ -37,7 +37,11 @@ pub fn fixed<B: Backend>(glue: &Glue<B>, args: Args<'_>) -> Result<Reply, Error>
 pub fn run<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();
     let items = owned(&call);
-    Box::pin(async move { glue.run(&items?).await })
+    Box::pin(async move {
+        glue.run_with(&items?, |watch| {
+            let _ = call.background(watch);
+        }).await
+    })
 }
 
 /// `db.begin/1`: `[entry, writes]`. Answers the transaction number.
@@ -45,6 +49,18 @@ pub fn begin<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();
     let items = owned(&call);
     Box::pin(async move { glue.begin(&items?).await })
+}
+
+/// Checks all entries that require a database security check before serving.
+pub fn ready<B: Backend>(call: Call<Glue<B>>) -> Work {
+    let glue = call.instance().clone();
+    Box::pin(async move {
+        for entry in B::ready_entries(&glue.inner.settings) {
+            let (catalog, steps) = glue.own_for_ready(&entry);
+            B::ready(&glue.inner.settings, &entry, &catalog, &steps).await?;
+        }
+        Ok(Reply::Nothing)
+    })
 }
 
 /// `db.alive/1`: `[entry]`. Answers when the database of the entry answers.

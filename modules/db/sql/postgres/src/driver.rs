@@ -1,14 +1,19 @@
 //! `Driver` for one entry: prepare, once, begin, run, commit, rollback.
 
+use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use v2_db::datum::Datum;
-use v2_db::driver::{Begin, Driver, Fault};
+use v2_db::driver::{Begin, Driver, Fault, ReplicaWatch};
 use v2_db::model::Catalog;
 use v2_db::op::Op;
+use v2_sdk::Host;
 
 use crate::error::lost;
 use crate::pool::{Lease, Pool};
+use crate::replica::Replicas;
 use crate::rows::PgRows;
 use crate::session::PgSession;
 use crate::settings::Settings;
@@ -21,7 +26,10 @@ const ALIVE_LIMIT: Duration = Duration::from_secs(10);
 
 /// The PostgreSQL driver of one `[db]` entry, with its own pool.
 pub struct PgDriver {
-    pool: Pool,
+    pool: Arc<Pool>,
+    replicas: Option<Arc<Replicas>>,
+    row_security: bool,
+    security_checked: Option<Arc<AtomicBool>>,
     statement: Duration,
 }
 
@@ -29,10 +37,27 @@ impl PgDriver {
     /// # Errors
     /// The certificates of the entry cannot be read.
     pub fn new(settings: &Settings) -> Result<Self, String> {
+        Self::with_host(settings, None)
+    }
+
+    pub(crate) fn with_host(settings: &Settings, host: Option<Host>) -> Result<Self, String> {
+        let pool = Arc::new(Pool::new(settings)?);
+        let replicas = Replicas::new(Arc::clone(&pool), settings, host)?;
         Ok(Self {
-            pool: Pool::new(settings)?,
-            statement: settings.statement,
+            pool, replicas, row_security: settings.row_security, security_checked: None, statement: settings.statement,
         })
+    }
+
+    pub(crate) fn check_before_use(mut self, ready: Option<Arc<AtomicBool>>) -> Self {
+        self.security_checked = ready;
+        self
+    }
+
+    fn check_ready(&self) -> Result<(), Fault> {
+        if self.security_checked.as_ref().is_some_and(|ready| !ready.load(Ordering::Acquire)) {
+            return Err(Fault::Unavailable("the startup check of row security has not succeeded".into()));
+        }
+        Ok(())
     }
 }
 
@@ -43,6 +68,26 @@ async fn finish<T>(lease: Lease, answer: &Result<T, Fault>) {
         Err(fault) if lost(fault) => lease.discard().await,
         _ => lease.release().await,
     }
+}
+
+async fn standby<T>(limit: Duration, work: impl Future<Output = Result<T, Fault>>) -> Option<T> {
+    tokio::time::timeout(limit, work).await.ok()?.ok()
+}
+
+async fn once_on(mut lease: Lease, op: &Prepared, values: &[Datum]) -> Result<PgRows, Fault> {
+    let answer = lease.conn().run(&op.sql, values).await
+        .and_then(|rows| settle(op, values, rows))
+        .map_err(|fault| fault_for(op, fault));
+    finish(lease, &answer).await;
+    answer
+}
+
+async fn together_on(mut lease: Lease, op: &Prepared, values: &[Datum]) -> Result<Vec<PgRows>, Fault> {
+    let answer = lease.conn().run(&op.sql, values).await
+        .and_then(|rows| records::split(&rows, &op.widths))
+        .map_err(|fault| fault_for(op, fault));
+    finish(lease, &answer).await;
+    answer
 }
 
 impl PgDriver {
@@ -72,11 +117,21 @@ impl Driver for PgDriver {
     type Rows = PgRows;
     type Tx = PgTx;
 
+    fn tenant_scoped(&self) -> bool {
+        self.row_security
+    }
+
+    async fn bind_tenant(&self, tx: &mut PgTx, tenant: &Datum) -> Result<(), Fault> {
+        self.check_ready()?;
+        tx.bind_tenant(tenant).await
+    }
+
     fn statement(&self) -> Duration {
         self.statement
     }
 
     async fn alive(&self) -> Result<(), Fault> {
+        self.check_ready()?;
         let mut lease = self.pool.lease().await?;
         let Ok(answer) = tokio::time::timeout(ALIVE_LIMIT, lease.conn().batch("SELECT 1")).await else {
             lease.discard().await;
@@ -105,14 +160,24 @@ impl Driver for PgDriver {
                 "a write runs in a transaction: use begin, not once".into(),
             ));
         }
-        let mut lease = self.pool.lease().await?;
-        let answer = match lease.conn().run(&op.sql, values).await {
-            Ok(rows) => settle(op, values, rows),
-            Err(fault) => Err(fault),
+        once_on(self.pool.lease().await?, op, values).await
+    }
+
+    fn replica_watch(&self) -> Option<ReplicaWatch> {
+        self.replicas.as_ref()?.start()
+    }
+
+    async fn once_replica(&self, begin: Begin, op: &Prepared, values: &[Datum]) -> Result<PgRows, Fault> {
+        if !begin.writes
+            && let Some(copies) = &self.replicas
+            && let Some((index, lease)) = copies.lease().await
+        {
+            if let Some(rows) = standby(self.replica_timeout(), once_on(lease, op, values)).await {
+                return Ok(rows);
+            }
+            copies.unavailable(index);
         }
-        .map_err(|fault| fault_for(op, fault));
-        finish(lease, &answer).await;
-        answer
+        self.once(begin, op, values).await
     }
 
     async fn begin(&self, begin: Begin) -> Result<PgTx, Fault> {
@@ -125,14 +190,33 @@ impl Driver for PgDriver {
     }
 
     async fn run_together(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<Vec<PgRows>, Fault> {
-        let mut lease = self.pool.lease().await?;
-        let answer = match lease.conn().run(&op.sql, values).await {
-            Ok(rows) => records::split(&rows, &op.widths),
-            Err(fault) => Err(fault),
+        together_on(self.pool.lease().await?, op, values).await
+    }
+
+    async fn together_replica(&self, begin: Begin, op: &Prepared, values: &[Datum]) -> Result<Vec<PgRows>, Fault> {
+        if !begin.writes
+            && let Some(copies) = &self.replicas
+            && let Some((index, lease)) = copies.lease().await
+        {
+            if let Some(rows) = standby(self.replica_timeout(), together_on(lease, op, values)).await {
+                return Ok(rows);
+            }
+            copies.unavailable(index);
         }
-        .map_err(|fault| fault_for(op, fault));
-        finish(lease, &answer).await;
-        answer
+        self.run_together(begin, op, values).await
+    }
+
+    async fn begin_replica(&self) -> Option<PgTx> {
+        let (index, lease) = self.replicas.as_ref()?.lease().await?;
+        let mut tx = PgTx::reads(lease);
+        tx.replica = Some(index);
+        Some(tx)
+    }
+
+    fn failed_replica(&self, tx: &PgTx) {
+        if let (Some(copies), Some(index)) = (&self.replicas, tx.replica) {
+            copies.unavailable(index);
+        }
     }
 
     fn split_together(&self, op: &Prepared, rows: PgRows) -> Result<Vec<PgRows>, Fault> {
@@ -187,5 +271,57 @@ impl Driver for PgDriver {
 
     async fn rollback(&self, tx: PgTx) -> Result<(), Fault> {
         tx.rollback().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_and_stalled_replica_results_allow_primary_fallback() {
+        let limit = Duration::from_millis(10);
+        assert_eq!(standby(limit, std::future::ready(Ok(17))).await, Some(17));
+        let failure = Fault::Unavailable("test connection lost".into());
+        assert_eq!(standby::<i32>(limit, std::future::ready(Err(failure))).await, None);
+        assert_eq!(standby::<i32>(limit, std::future::pending()).await, None);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs VECTOR_TEST_PG and VECTOR_TEST_REPLICA for a physical standby"]
+    async fn opt_in_reads_use_the_standby_and_unavailable_standbys_fall_back() {
+        use v2_db::driver::Rows;
+
+        let primary = std::env::var("VECTOR_TEST_PG").expect("primary settings");
+        let copy = std::env::var("VECTOR_TEST_REPLICA").expect("one standby endpoint");
+        let mut pairs: Vec<_> = primary.split_whitespace().filter_map(|part| part.split_once('='))
+            .map(|(key, value)| (key.to_owned(), value.to_owned())).collect();
+        pairs.push(("replicas".into(), copy));
+        let driver = PgDriver::open("", &pairs).expect("database settings");
+        let op = Op::Fixed {
+            sql: "SELECT pg_catalog.pg_is_in_recovery()".into(), params: vec![], columns: 1, writes: false,
+        };
+        let statement = driver.prepare(&Catalog::default(), &op).expect("read plan");
+        let begin = Begin { writes: false, limit: Duration::from_secs(5) };
+        let local = tokio::task::LocalSet::new();
+        local.run_until(async {
+            let rows = driver.once(begin, &statement, &[]).await.expect("ordinary read");
+            assert_eq!(rows.get(0, 0).expect("primary result"), Datum::Bool(false));
+            let monitor = tokio::task::spawn_local(driver.replica_watch().expect("monitor"));
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let rows = driver.once_replica(begin, &statement, &[]).await.expect("replica or primary");
+                    if rows.get(0, 0).expect("recovery state") == Datum::Bool(true) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }).await.expect("the configured standby catches up");
+            monitor.abort();
+            let _ = monitor.await;
+            driver.replicas.as_ref().expect("replicas").unavailable(0);
+            let rows = driver.once_replica(begin, &statement, &[]).await.expect("fallback");
+            assert_eq!(rows.get(0, 0).expect("fallback result"), Datum::Bool(false));
+        }).await;
     }
 }

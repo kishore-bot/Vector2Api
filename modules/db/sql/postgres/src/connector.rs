@@ -27,6 +27,16 @@ impl Connector {
     /// # Errors
     /// The certificates cannot be read, or this system has none.
     pub(crate) fn new(settings: &Settings, read_only: bool) -> Result<Self, String> {
+        Self::open(settings, read_only, "pg_catalog,public,pg_temp")
+    }
+
+    /// Use public for unqualified DDL. PostgreSQL still searches pg_catalog
+    /// first when it is absent from the explicit path.
+    pub(crate) fn migration(settings: &Settings) -> Result<Self, String> {
+        Self::open(settings, false, "public,pg_temp")
+    }
+
+    fn open(settings: &Settings, read_only: bool, search_path: &str) -> Result<Self, String> {
         let mut roots = RootCertStore::empty();
         let encrypt = match &settings.tls {
             Tls::Off => false,
@@ -61,7 +71,7 @@ impl Connector {
             .user(&settings.user)
             .application_name("vector2")
             // Part of the sign-in, so `RESET ALL` comes back to it. 0 would mean no limit.
-            .options(statement_options(settings.statement.as_millis().max(1), read_only))
+            .options(statement_options(settings.statement.as_millis().max(1), read_only, settings.row_security, search_path))
             .connect_timeout(CONNECT_TIMEOUT)
             .keepalives_idle(Duration::from_secs(30))
             // Never `Prefer`: that one falls back to plain text in silence.
@@ -112,10 +122,14 @@ impl Connector {
 
 /// The server settings of every connection: the statement limit, and read only
 /// when the transaction says so.
-fn statement_options(millis: u128, read_only: bool) -> String {
+fn statement_options(millis: u128, read_only: bool, row_security: bool, search_path: &str) -> String {
     let mut options = format!("-c statement_timeout={millis}");
     if read_only {
         options.push_str(" -c default_transaction_read_only=on");
+    }
+    if row_security {
+        use std::fmt::Write as _;
+        let _ = write!(options, " -c row_security=on -c vector2.tenant= -c search_path={search_path}");
     }
     options
 }
@@ -135,4 +149,19 @@ fn reason(error: &tokio_postgres::Error) -> String {
         next = cause.source();
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::statement_options;
+
+    #[test]
+    fn row_security_separates_runtime_and_migration_search_paths() {
+        let runtime = statement_options(5000, false, true, "pg_catalog,public,pg_temp");
+        let migration = statement_options(5000, false, true, "public,pg_temp");
+        assert!(runtime.ends_with("search_path=pg_catalog,public,pg_temp"));
+        assert!(migration.ends_with("search_path=public,pg_temp"));
+        assert!(runtime.contains("row_security=on -c vector2.tenant="));
+        assert_eq!(statement_options(5000, false, false, "public"), "-c statement_timeout=5000");
+    }
 }

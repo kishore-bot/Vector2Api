@@ -7,6 +7,8 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::replica::{Endpoint, endpoints};
+
 /// A value that must not reach a log or a message.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
@@ -63,12 +65,13 @@ pub struct Settings {
     pub transaction: Duration,
     /// Transactions that run longer are logged.
     pub long_transaction: Duration,
+    pub(crate) replicas: Vec<Endpoint>,
+    pub(crate) replica_max_lag: Duration,
+    pub(crate) row_security: bool,
 }
 
 /// Keys that 1.0.0 had and this module does not take yet, with the reason.
 const LATER: &[(&str, &str)] = &[
-    ("replicas", "read replicas are not in this module yet; remove replicas"),
-    ("replica_max_lag", "read replicas are not in this module yet; remove it"),
     ("allow_admin_sql", "admin SQL is not in this module; remove allow_admin_sql"),
     ("cache_entries", "the cache is limited by its bytes: remove cache_entries, set cache_bytes"),
     ("cache_max_ttl", "each @cached names its own seconds: remove cache_max_ttl"),
@@ -93,7 +96,7 @@ impl Settings {
                 key.as_str(),
                 "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca" | "encryption_key" | "old_encryption_keys" | "cache_bytes"
                     | "pool" | "wait" | "statement_timeout" | "transaction_timeout"
-                    | "long_transaction"
+                    | "long_transaction" | "replicas" | "replica_max_lag" | "row_security"
             );
             // The keys about migrations are read by the command.
             if !known && !crate::command::KEYS.contains(&key.as_str()) {
@@ -132,6 +135,19 @@ impl Settings {
             ("auto", Some(path)) => Tls::Ca(PathBuf::from(path)),
             (other, _) => return Err(format!("{here}: tls = \"{other}\" is not auto or off")),
         };
+        let replicas = endpoints(get("replicas").unwrap_or("")).map_err(|why| format!("{here}: {why}"))?;
+        let replica_max_lag = seconds(get("replica_max_lag").unwrap_or("1"), 0.0, 3600.0, &here, "replica_max_lag")?;
+        if replicas.iter().any(|copy| copy.port == port && copy.host.eq_ignore_ascii_case(&host)) {
+            return Err(format!("{here}: replicas must not include the primary endpoint"));
+        }
+        let row_security = match get("row_security") {
+            None | Some("false") => false,
+            Some("true") => true,
+            _ => return Err(format!("{here}: row_security must be true or false")),
+        };
+        if row_security && !replicas.is_empty() {
+            return Err(format!("{here}: remove replicas when row_security is enabled"));
+        }
         let settings = Self {
             entry: entry.to_owned(),
             host,
@@ -145,6 +161,9 @@ impl Settings {
             statement,
             transaction,
             long_transaction,
+            replicas,
+            replica_max_lag,
+            row_security,
         };
         if settings.tls == Tls::Off && !settings.is_local() {
             // 1.0.0 only warned in dev; a server elsewhere is never sent in clear text here.

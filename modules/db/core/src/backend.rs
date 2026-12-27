@@ -59,6 +59,33 @@ pub trait Backend: Send + Sync + 'static {
     /// The entry cannot be used. The message says what to change.
     fn open(settings: &Self::Settings, entry: &str) -> Result<Self::Driver, v2_sdk::Error>;
 
+    /// Opens an entry that keeps a host for background notices.
+    fn open_for_host(
+        settings: &Self::Settings, entry: &str, _host: v2_sdk::Host,
+    ) -> Result<Self::Driver, v2_sdk::Error> {
+        Self::open(settings, entry)
+    }
+
+    /// Entries whose runtime role and schema must be checked before serving.
+    fn ready_entries(_settings: &Self::Settings) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// `steps` are the ones of `own_steps`.
+    fn ready(
+        _settings: &Self::Settings, _entry: &str, _catalog: &Catalog, _steps: &[DdlStep],
+    ) -> impl Future<Output = Result<(), v2_sdk::Error>> {
+        std::future::ready(Ok(()))
+    }
+
+    /// Schema steps for the models of the app, `catalog`, for example policies.
+    ///
+    /// # Errors
+    /// A model cannot have the step. The message says what to change.
+    fn own_steps(_settings: &Self::Settings, _entry: &str, _catalog: &Catalog) -> Result<Vec<DdlStep>, v2_sdk::Error> {
+        Ok(Vec::new())
+    }
+
     /// Runs a `db` command for one entry: `words` and `flavor` as the engine gives
     /// them, `folder` is the project folder. Answers the exit code and the text.
     /// The module gives no database command unless it overrides this.
@@ -112,7 +139,7 @@ pub trait Backend: Send + Sync + 'static {
 /// ```
 #[macro_export]
 macro_rules! export_db {
-    ($module:ident, $backend:ty) => {
+    ($module:ident, $backend:ty $(, $ready:literal)?) => {
         /// The module, as the SDK sees it.
         pub struct $module;
 
@@ -128,6 +155,7 @@ macro_rules! export_db {
                 $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),
                 $crate::sdk::Service::later("db.alive/1", $crate::services::alive::<$backend>),
+                $($crate::sdk::Service::later($ready, $crate::services::ready::<$backend>),)?
                 $crate::sdk::Service::later("db.command/1", $crate::services::command::<$backend>),
                 $crate::sdk::Service::later("db.person_export/1", $crate::services::person_export::<$backend>),
                 $crate::sdk::Service::later("db.person_erase/1", $crate::services::person_erase::<$backend>),

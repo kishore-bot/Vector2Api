@@ -45,6 +45,8 @@ pub struct PgTx {
     /// No transaction at all: reads in autocommit, so nothing is to be ended.
     plain: bool,
     state: State,
+    pub(crate) replica: Option<usize>,
+    tenant: Option<String>,
 }
 
 impl PgTx {
@@ -55,6 +57,8 @@ impl PgTx {
             begin: Some(opening(begin, standing)),
             plain: false,
             state: State::Open,
+            replica: None,
+            tenant: None,
         }
     }
 
@@ -62,7 +66,46 @@ impl PgTx {
     /// the entry, which every connection is opened with, and a dropped call still
     /// closes the connection and cancels what runs (`pool::Lease`).
     pub(crate) fn reads(lease: Lease) -> Self {
-        Self { lease: Some(lease), begin: None, plain: true, state: State::Open }
+        Self { lease: Some(lease), begin: None, plain: true, state: State::Open, replica: None, tenant: None }
+    }
+
+    /// Binds the verified tenant locally, once. A transaction cannot change tenant.
+    pub(crate) async fn bind_tenant(&mut self, tenant: &Datum) -> Result<(), Fault> {
+        self.check_open()?;
+        let number;
+        let text = match tenant {
+            Datum::Text(text) => text.as_ref(),
+            Datum::Int(value) => {
+                number = value.to_string();
+                &number
+            }
+            Datum::Null => "",
+            _ => return Err(Fault::Form("the tenant must be text, UUID or an integer".into())),
+        };
+        if let Some(bound) = &self.tenant {
+            if bound == text {
+                return Ok(());
+            }
+            self.state.enter();
+            return Err(Fault::Form("the tenant changed inside a database transaction".into()));
+        }
+        if self.plain {
+            return Err(Fault::Broken("row security needs a database transaction".into()));
+        }
+        self.state.enter();
+        let lease = self.lease.as_mut().ok_or(Fault::Closed)?;
+        let conn = lease.conn();
+        let values = [Datum::Text(text.into())];
+        if let Some(begin) = self.begin.take() {
+            let (began, bound) = conn.control_and_run(&begin, crate::rls::BIND, &values).await;
+            began?;
+            bound?;
+        } else {
+            conn.run(crate::rls::BIND, &values).await?;
+        }
+        self.tenant = Some(text.to_owned());
+        self.state.leave();
+        Ok(())
     }
 
     fn check_open(&self) -> Result<(), Fault> {

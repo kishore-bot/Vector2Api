@@ -37,19 +37,21 @@ def test_snapshot_defaults_are_declared_on_the_class():
         Rollout().search = True
 
 
+@flags
+class LocalFlags:
+    search: bool = True
+
+
+@unit
+class Shop:
+    choices: LocalFlags
+
+    @query(public=True)
+    def enabled(self) -> bool:
+        return self.choices.search
+
+
 def test_an_injected_flags_class_requires_its_module():
-    @flags
-    class LocalFlags:
-        search: bool = True
-
-    @unit
-    class Shop:
-        choices: LocalFlags
-
-        @query(public=True)
-        def enabled(self) -> bool:
-            return self.choices.search
-
     with pytest.raises(StartupError, match="declares feature flags"):
         App(Shop, config="[server]\nhttp_tcp = true\n")
 

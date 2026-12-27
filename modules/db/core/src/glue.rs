@@ -3,7 +3,7 @@
 //! unique over all of them, so a number alone says which database it belongs to.
 //! `db.load/1` is in `glue_load`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -70,6 +70,8 @@ pub(crate) struct State<D: Driver> {
     next_tx: u64,
     /// How many plan numbers are handed out so far.
     pub(crate) plans: u64,
+    /// The entries whose catalog has entered its startup security check.
+    pub(crate) sealed: BTreeSet<String>,
     /// The sweep timer is running on the runtime of the module.
     sweeping: bool,
 }
@@ -107,6 +109,7 @@ impl<B: Backend> Glue<B> {
             txs: HashMap::new(),
             next_tx: 0,
             plans: 0,
+            sealed: BTreeSet::new(),
             sweeping: false,
         };
         Self {
@@ -127,9 +130,15 @@ impl<B: Backend> Glue<B> {
     /// `db.run/1`: `[plan, transaction or NULL, tenant or NULL, now, arguments, json]`,
     /// as a seventh value `true` for the finer codes of `Failure::fine_code`, and as
     /// an eighth NULL or `[rule sets, user or NULL, permissions]`. A plan that a rule
-    /// of `only` touches is refused without the eighth.
+    /// of `only` touches is refused without the eighth. A true ninth value allows a replica.
     pub async fn run(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, items.len().clamp(6, 8), AT)?;
+        self.run_with(items, |_| {}).await
+    }
+
+    pub(crate) async fn run_with(
+        &self, items: &[Val], start: impl FnOnce(crate::driver::ReplicaWatch),
+    ) -> Result<Reply, Error> {
+        let f = parts(items, items.len().clamp(6, 9), AT)?;
         let fine = match f.get(6) {
             Some(value) => boolean(value, AT)?,
             None => false,
@@ -149,10 +158,14 @@ impl<B: Backend> Glue<B> {
             Some(value) => rights(value)?,
             None => Rights::Absent,
         };
+        let replica = f.get(8).map(|raw| boolean(raw, AT)).transpose()?.unwrap_or(false);
         let values = arguments(&f[4])?;
         let json = boolean(&f[5], AT)?;
         let (db, local_plan, local_tx) = self.route(plan, tx)?;
-        let out = db.run_ruled(local_plan, local_tx, tenant, now, &values, json, &rights).await;
+        if replica && local_tx.is_none() && let Some(watch) = db.driver.replica_watch() {
+            start(watch);
+        }
+        let out = db.run_routed(local_plan, local_tx, tenant, now, &values, json, &rights, replica).await;
         reply(out.map_err(|failure| answer_of(failure, fine))?)
     }
 

@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from vector2 import _rights
-from vector2.db import decorator, encode, rules, trace
+from vector2.db import decorator, encode, rules, steps, trace
 from vector2.db.decorator import DIRECT_ATTR, Declared, hint_of
 from vector2.errors import StartupError
 
@@ -28,6 +28,11 @@ def prepare(units: Iterable[type] = ()) -> None:
             }
             item.plan = trace.trace(item.function, same)
             item.hint = hint_of(item.function)
+        if item.replica and (
+            item.plan.writes or item.seconds is not None
+            or any(isinstance(step, steps.Get | steps.Find) and step.lock for step in item.plan.steps)
+        ):
+            raise StartupError(f"vector2: {item.function.__qualname__}: replica=True needs an uncached read-only @db method")
     audited = False
     for entry in dict.fromkeys(item.database or "" for item in group):
         audited |= _load_entry(entry, [item for item in group if (item.database or "") == entry])
@@ -83,5 +88,9 @@ def _load_entry(entry: str, group: list[Declared]) -> bool:
         item.audited = bool(audited) and item.plan.writes
         direct = (item.wrapper, "db.run/1", entry, number, needs_tenant, item.plan.writes)
         # A seventh item only for a write that the audit log needs the caller of.
-        setattr(item.wrapper, DIRECT_ATTR, (*direct, True) if item.audited else direct)
+        if item.replica:
+            direct = (*direct, False, True)
+        elif item.audited:
+            direct = (*direct, True)
+        setattr(item.wrapper, DIRECT_ATTR, direct)
     return bool(audited)

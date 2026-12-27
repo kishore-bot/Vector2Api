@@ -25,7 +25,7 @@ const ATTEMPTS: u32 = 3;
 /// Where the statements of a run go: a transaction of the run, or the one read.
 pub enum Link<'t, T> {
     Tx(&'t mut T),
-    Once(Begin),
+    Once(Begin, bool),
 }
 
 impl<D: Driver, P: Pause> Db<D, P> {
@@ -54,6 +54,21 @@ impl<D: Driver, P: Pause> Db<D, P> {
         args: &[Datum],
         json: bool,
         rights: &Rights,
+    ) -> Result<Out, Failure> {
+        self.run_routed(plan, tx, tenant, now, args, json, rights, false).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn run_routed(
+        &self,
+        plan: usize,
+        tx: Option<u64>,
+        tenant: Option<Datum>,
+        now: i64,
+        args: &[Datum],
+        json: bool,
+        rights: &Rights,
+        replica: bool,
     ) -> Result<Out, Failure> {
         let ready = self
             .plans
@@ -86,7 +101,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         match (tx, ready.keep) {
             (Some(id), _) => self.in_transaction(ready, &variant, id, &ctx, json).await,
             (None, Some(keep)) => self.kept(ready, keep, number, &variant, asked, &ctx, json).await,
-            (None, None) => self.alone(ready, &variant, &ctx, json).await,
+            (None, None) => self.alone_routed(ready, &variant, &ctx, json, replica && !program.writes).await,
         }
     }
 
@@ -98,13 +113,27 @@ impl<D: Driver, P: Pause> Db<D, P> {
         ctx: &Ctx<'_>,
         json: bool,
     ) -> Result<Out, Failure> {
+        self.alone_routed(ready, variant, ctx, json, false).await
+    }
+
+    async fn alone_routed(
+        &self,
+        ready: &Ready<D>,
+        variant: &Variant<D>,
+        ctx: &Ctx<'_>,
+        json: bool,
+        replica: bool,
+    ) -> Result<Out, Failure> {
         let program = &variant.program;
+        if self.binds(ready, ctx) {
+            return self.own(ready, variant, ctx, json, false).await;
+        }
         let writes = if program.single || self.joins(variant) {
             false
         } else if self.takes_alone(ready, variant)? {
             true
         } else {
-            return self.own(ready, variant, ctx, json).await;
+            return self.own(ready, variant, ctx, json, replica).await;
         };
         // One statement that commits by itself.
         let mut written = self.cache.writing(&ready.tables.writes);
@@ -115,7 +144,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             writes,
             limit: self.statement,
         };
-        let done = self.exec(ready, variant, Link::Once(begin), ctx).await;
+        let done = self.exec(ready, variant, Link::Once(begin, replica), ctx).await;
         written.ran(&done);
         reply::write(&program.reply, &done?, ctx, json).inspect_err(|error| self.log_form(program, error))
     }
@@ -127,8 +156,31 @@ impl<D: Driver, P: Pause> Db<D, P> {
         variant: &Variant<D>,
         ctx: &Ctx<'_>,
         json: bool,
+        replica: bool,
     ) -> Result<Out, Failure> {
         let program = &variant.program;
+        if replica && let Some(mut tx) = self.driver.begin_replica().await {
+            let read = self.exec(ready, variant, Link::Tx(&mut tx), ctx);
+            match tokio::time::timeout(self.driver.replica_timeout(), read).await {
+                Ok(Ok(done)) => {
+                    if let Ok(out) = reply::write(&program.reply, &done, ctx, json)
+                        && self.driver.commit(tx).await.is_ok()
+                    {
+                        return Ok(out);
+                    }
+                }
+                // A check that said no is an answer, not a fault of the copy. The main
+                // database decides: it may know a newer row.
+                Ok(Err(Failure::Refused(_))) => {
+                    let _ = self.driver.commit(tx).await;
+                }
+                Ok(Err(Failure::Fault(_))) | Err(_) => {
+                    self.driver.failed_replica(&tx);
+                    // Dropping the lease closes its connection without delaying fallback.
+                    drop(tx);
+                }
+            }
+        }
         let begin = Begin {
             writes: program.writes,
             limit: self.statement,
@@ -137,13 +189,18 @@ impl<D: Driver, P: Pause> Db<D, P> {
         loop {
             // Dropped at the end of each attempt, after its commit or rollback.
             let mut written = self.cache.writing(&ready.tables.writes);
-            let opened = if program.writes {
+            let scoped = self.binds(ready, ctx);
+            let opened = if program.writes || scoped {
                 self.driver.begin(begin).await
             } else {
                 self.driver.begin_reads(begin).await
             };
             let mut tx = opened.map_err(|fault| self.log_fault(fault))?;
-            let result = self.exec(ready, variant, Link::Tx(&mut tx), ctx).await;
+            let bound = if scoped { self.driver.bind_tenant(&mut tx, ctx.tenant).await } else { Ok(()) };
+            let result = match bound {
+                Ok(()) => self.exec(ready, variant, Link::Tx(&mut tx), ctx).await,
+                Err(error) => Err(self.log_fault(error)),
+            };
             let outcome = match result {
                 Ok(done) => match reply::write(&program.reply, &done, ctx, json)
                     .inspect_err(|error| self.log_form(program, error))
@@ -181,6 +238,16 @@ impl<D: Driver, P: Pause> Db<D, P> {
     /// Whether the reads of the variant go as one statement on this database.
     fn joins(&self, variant: &Variant<D>) -> bool {
         variant.together.as_ref().is_some_and(|found| found.prepared(&self.driver, &self.catalog).is_some())
+    }
+
+    /// Whether the tenant must be bound first: only for a plan of the app with a
+    /// table of a tenant. The tables of modules have no policy, and their calls name
+    /// no tenant, also inside the transaction of a command. Fixed SQL of a module may
+    /// read a table of the app, so it is bound when the call names a tenant.
+    fn binds(&self, ready: &Ready<D>, ctx: &Ctx<'_>) -> bool {
+        let tables = &ready.tables;
+        self.driver.tenant_scoped()
+            && (self.own && tables.tenant || tables.fixed && !ctx.tenant.is_null())
     }
 
     /// Whether the plan is one `take` that the driver can run without a transaction.
@@ -223,7 +290,15 @@ impl<D: Driver, P: Pause> Db<D, P> {
             Ok(open) => {
                 // Before the statement: a failed or cancelled one may have written.
                 open.writes.add(&ready.tables.writes);
-                self.exec(ready, variant, Link::Tx(&mut open.tx), ctx).await
+                let bound = if self.binds(ready, ctx) {
+                    self.driver.bind_tenant(&mut open.tx, ctx.tenant).await
+                } else {
+                    Ok(())
+                };
+                match bound {
+                    Ok(()) => self.exec(ready, variant, Link::Tx(&mut open.tx), ctx).await,
+                    Err(error) => Err(self.log_fault(error)),
+                }
             }
             Err(fault) => Err(Failure::Fault(fault)),
         };
@@ -263,12 +338,13 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     let values = values_of(variant, index, &slots)?;
                     let result = match &mut link {
                         Link::Tx(tx) => self.driver.run(tx, statement, &values).await,
-                        Link::Once(begin) => self.driver.once(*begin, statement, &values).await,
+                        Link::Once(begin, true) => self.driver.once_replica(*begin, statement, &values).await,
+                        Link::Once(begin, false) => self.driver.once(*begin, statement, &values).await,
                     };
                     let rows = result.map_err(|fault| self.named(&program.ops[index], fault))?;
                     results[index] = Some(rows);
                 }
-                _ if let Link::Once(begin) = &link => {
+                _ if let Link::Once(begin, replica) = &link => {
                     let found = variant.together.as_ref();
                     let Some((found, statement)) =
                         found.and_then(|found| found.prepared(&self.driver, &self.catalog).map(|made| (found, made)))
@@ -278,11 +354,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
                         )));
                     };
                     let values = found.statement.values(&slots);
-                    let rows = self
-                        .driver
-                        .run_together(*begin, statement, &values)
-                        .await
-                        .map_err(|fault| self.named(&program.ops[found.ops.start], fault))?;
+                    let rows = if *replica {
+                        self.driver.together_replica(*begin, statement, &values).await
+                    } else {
+                        self.driver.run_together(*begin, statement, &values).await
+                    }.map_err(|fault| self.named(&program.ops[found.ops.start], fault))?;
                     for (index, each) in found.ops.clone().zip(rows) {
                         results[index] = Some(each);
                     }

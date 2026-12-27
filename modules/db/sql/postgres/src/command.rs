@@ -14,6 +14,8 @@ use v2_migrate::{Action, CommandCall, Error, Options, WARNS};
 
 use crate::backend::PostgresSettings;
 use crate::connector::Connector;
+use crate::rls;
+use crate::settings::Settings;
 
 pub use login::KEYS;
 pub use sql::CommandSql;
@@ -42,9 +44,13 @@ pub async fn run_command(
         .pairs(entry)
         .ok_or_else(|| Error::Usage(format!("no database entry named \"{entry}\" in the settings")))?;
     let here = if entry.is_empty() { "[db]".to_owned() } else { format!("[db.{entry}]") };
+    let runtime = Settings::parse(entry, pairs).map_err(Error::Usage)?;
     let mut options = Options::read(&here, pairs)?;
+    if runtime.row_security {
+        options.check = true;
+    }
     let words = v2_migrate::parse_words(&call.words)?;
-    if let Some(answer) = v2_migrate::quiet_start(&words, &call.flavor, &options) {
+    if !runtime.row_security && let Some(answer) = v2_migrate::quiet_start(&words, &call.flavor, &options) {
         return Ok(answer);
     }
     let applies = words.apply || options.at_start;
@@ -56,11 +62,11 @@ pub async fn run_command(
     options.module_steps = ddl.to_vec();
     options.steps_without_yes = call.flavor == "dev";
     parsed.statement = COMMAND_STATEMENT;
-    let connector = Connector::new(&parsed, false).map_err(Error::Usage)?;
+    let connector = Connector::migration(&parsed).map_err(Error::Usage)?;
     let conn = match connector.connect().await {
         Ok(conn) => conn,
         // As for a database that is down at a start: the app starts, and says so.
-        Err(_) if words.action == Action::Start && !applies => {
+        Err(_) if words.action == Action::Start && !applies && !runtime.row_security => {
             return Ok((
                 WARNS,
                 "warning: the database cannot be reached, so its schema was not checked. \
@@ -73,5 +79,11 @@ pub async fn run_command(
     let mut sql = CommandSql::new(conn);
     let result = v2_migrate::run_command(&mut sql, &v2_sql::Postgres, catalog, call, &options).await;
     sql.stop().await;
+    if runtime.row_security
+        && words.action == Action::Start
+        && result.as_ref().is_ok_and(|(exit, _)| matches!(*exit, v2_migrate::DONE | v2_migrate::WARNS))
+    {
+        rls::verify_start(&runtime, catalog, ddl).await?;
+    }
     result
 }

@@ -59,6 +59,9 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) statement: Duration,
     /// The keys of the encrypted fields. None when the entry has no key.
     pub(crate) keys: Option<Arc<Keys>>,
+    /// The plans of the app. Only its tables have a policy of row security: many
+    /// modules work for all tenants.
+    pub(crate) own: bool,
 }
 
 impl<D: Driver, P: Pause> Db<D, P> {
@@ -100,6 +103,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: limits.statement,
             keys: None,
+            own: false,
         })
     }
 
@@ -143,6 +147,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: self.statement,
             keys: self.keys.clone(),
+            own: false,
         })
     }
 

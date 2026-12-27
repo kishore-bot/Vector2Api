@@ -7,6 +7,8 @@
 //! In an app with rules of `only` two more follow: `false`, and `[rule sets, user
 //! or NULL, permissions]` of the verified caller, which is never NULL there.
 //! A write of an app with audited models sends them too, with no rule sets.
+//! A top-level replica read adds a ninth cell, `true`, with a null eighth cell
+//! when no rules are sent.
 
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,6 +45,7 @@ pub(super) struct Direct {
     inputs: Vec<Input>,
     /// The rule sets of the route; None in an app without rules with `only`.
     rules: Option<Box<[i64]>>,
+    replica: bool,
 }
 
 /// Whether any method of the class calls a module. It reads the class and its
@@ -104,7 +107,11 @@ pub(super) fn of(
     let (number, needs_tenant) = (mark.get_item(3)?.extract()?, mark.get_item(4)?.extract()?);
     // An older mark has five items and counts as not writing.
     let writes = mark.len() > 5 && mark.get_item(5)?.is_truthy()?;
-    let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.streams;
+    let reads = matches!(operation.method.as_str(), "GET" | "QUERY") && !operation.live();
+    let replica = mark.len() > 7 && mark.get_item(7)?.extract::<bool>()?;
+    if replica && writes {
+        stop!("{} writes through @db(replica=True). Remove replica=True from the write.", operation.name);
+    }
     if end.order.is_some() {
         // Python refuses these at the request, as it did before the route could
         // be followed: they do not stop the start.
@@ -144,6 +151,8 @@ pub(super) fn of(
         number,
         needs_tenant,
         inputs,
+        // A module step may have written before this operation runs.
+        replica: replica && reads && operation.door.is_none() && service == "db.run/1",
         rules: sets
             .map(|sets| sets.extract::<Vec<i64>>())
             .transpose()?
@@ -203,7 +212,7 @@ impl<'py> Owners<'py> for Objects {
 }
 
 impl Direct {
-    fn run(&self, call: &Call) -> Reply {
+    fn run<const REPLICA: bool>(&self, call: &Call) -> Reply {
         let Some(set) = self.set.upgrade() else {
             return Reply::Now(Error::Busy.into());
         };
@@ -214,7 +223,7 @@ impl Direct {
             return Reply::Now(error_response(status, "E_FORBIDDEN", NO_TENANT, &[]));
         }
         let keep = Keep::default();
-        let Ok(answer) = self.start(&set, call, tenant, &keep) else {
+        let Ok(answer) = self.start::<REPLICA>(&set, call, tenant, &keep) else {
             return Reply::Now(Error::Internal.into());
         };
         Reply::Later(Box::pin(async move {
@@ -228,13 +237,13 @@ impl Direct {
     }
 
     /// Starts the call. The module copies what it keeps, so the cells end here.
-    fn start<'a>(
+    fn start<'a, const REPLICA: bool>(
         &'a self,
         set: &Arc<Set>,
         call: &'a Call,
         tenant: Option<&'a str>,
         keep: &'a Keep<'a>,
-    ) -> Result<impl Future<Output = Result<Bytes, CallError>> + Send + 'static + use<>, Misfit>
+    ) -> Result<impl Future<Output = Result<Bytes, CallError>> + Send + 'static + use<REPLICA>, Misfit>
     {
         // With what the roles of the app give, as Python would see the caller. Read
         // only where the user or the rules are sent.
@@ -260,26 +269,40 @@ impl Direct {
             Cell::bool(false),
             Cell::NULL,
         ];
-        let Some(sets) = &self.rules else {
-            return Ok(set.call_bytes(self.service, &Cell::list(&cells[..6])?));
+        let names;
+        let sets;
+        let rules;
+        let len = match &self.rules {
+            Some(found) => {
+                let user = who.as_ref().map(Verified::user).filter(|user| !user.is_empty());
+                names = who.as_ref().into_iter().flat_map(|who| who.permissions())
+                    .map(Cell::text).collect::<Result<Vec<_>, _>>()?;
+                sets = found.iter().map(|&number| Cell::int(number)).collect::<Vec<_>>();
+                rules = [
+                    Cell::list(&sets)?,
+                    user.map_or(Ok(Cell::NULL), Cell::text)?,
+                    Cell::list(&names)?,
+                ];
+                cells[7] = Cell::list(&rules)?;
+                cells.len()
+            }
+            None => 6,
         };
-        let user = who.as_ref().map(Verified::user).filter(|user| !user.is_empty());
-        let names: Vec<&str> = who.as_ref().map_or_else(Vec::new, |who| who.permissions().collect());
-        let names = names.into_iter().map(Cell::text).collect::<Result<Vec<_>, _>>()?;
-        let sets: Vec<Cell<'_>> = sets.iter().map(|&number| Cell::int(number)).collect();
-        let rules = [
-            Cell::list(&sets)?,
-            user.map_or(Ok(Cell::NULL), Cell::text)?,
-            Cell::list(&names)?,
-        ];
-        cells[7] = Cell::list(&rules)?;
-        Ok(set.call_bytes(self.service, &Cell::list(&cells)?))
+        // Internal route and stream calls may follow a write. The engine
+        // increments depth for both before dispatching the operation.
+        if REPLICA && call.depth == 0 {
+            let [plan, tx, tenant, now, args, json, lock, rights] = cells;
+            let replica = [plan, tx, tenant, now, args, json, lock, rights, Cell::bool(true)];
+            return Ok(set.call_bytes(self.service, &Cell::list(&replica)?));
+        }
+        Ok(set.call_bytes(self.service, &Cell::list(&cells[..len])?))
     }
 }
 
 /// The operation behind a direct route.
 pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
-    move |call, _| direct.run(&call)
+    let run = if direct.replica { Direct::run::<true> } else { Direct::run::<false> };
+    move |call, _| run(&direct, &call)
 }
 
 /// The answer that Python would give for the same error. See `bridge::answers`.

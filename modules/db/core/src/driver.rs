@@ -1,6 +1,7 @@
 //! What a database module gives.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use crate::datum::Datum;
@@ -71,6 +72,8 @@ pub struct Begin {
     pub limit: Duration,
 }
 
+pub type ReplicaWatch = Pin<Box<dyn Future<Output = ()> + 'static>>;
+
 pub trait Driver: Send + Sync + 'static {
     /// An [`Op`] made ready: a text, a filter, the kinds of its values.
     type Prepared: Send + Sync + 'static;
@@ -83,6 +86,15 @@ pub trait Driver: Send + Sync + 'static {
     /// Such a statement comes to `once` with `writes` true.
     fn runs_alone(&self, _op: &Self::Prepared) -> bool {
         false
+    }
+
+    /// Whether a request must bind its tenant inside its database transaction.
+    fn tenant_scoped(&self) -> bool {
+        false
+    }
+
+    fn bind_tenant(&self, _tx: &mut Self::Tx, _tenant: &Datum) -> impl Future<Output = Result<(), Fault>> + Send {
+        std::future::ready(Ok(()))
     }
 
     /// The longest one statement may take: `statement_timeout` of the entry. It is
@@ -131,6 +143,38 @@ pub trait Driver: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Self::Rows, Fault>> + Send;
 
     fn begin(&self, begin: Begin) -> impl Future<Output = Result<Self::Tx, Fault>> + Send;
+
+    /// Takes the standby monitor once, for the module's tracked background work.
+    fn replica_watch(&self) -> Option<ReplicaWatch> {
+        None
+    }
+
+    /// A single read explicitly allowed on a replica.
+    fn once_replica(
+        &self, begin: Begin, op: &Self::Prepared, values: &[Datum],
+    ) -> impl Future<Output = Result<Self::Rows, Fault>> + Send {
+        self.once(begin, op, values)
+    }
+
+    /// Several reads compiled into one statement, explicitly allowed on a replica.
+    fn together_replica(
+        &self, begin: Begin, op: &Self::Prepared, values: &[Datum],
+    ) -> impl Future<Output = Result<Vec<Self::Rows>, Fault>> + Send {
+        self.run_together(begin, op, values)
+    }
+
+    /// One replica connection for every trip of a read-only plan.
+    fn begin_replica(&self) -> impl Future<Output = Option<Self::Tx>> + Send {
+        std::future::ready(None)
+    }
+
+    /// Client-side limit of a complete standby attempt before primary fallback.
+    fn replica_timeout(&self) -> Duration {
+        self.statement().min(Duration::from_secs(1))
+    }
+
+    /// Marks a replica used by a failed attempt unavailable until its next sample.
+    fn failed_replica(&self, _tx: &Self::Tx) {}
 
     /// The statements of `ops`, which only read rows and count and share one
     /// numbering of their values, as ONE statement. None when this database has

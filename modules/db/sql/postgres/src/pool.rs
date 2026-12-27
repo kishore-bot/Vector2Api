@@ -43,10 +43,18 @@ impl Pool {
     /// # Errors
     /// The certificates of the entry cannot be read.
     pub fn new(settings: &Settings) -> Result<Self, String> {
+        Self::open(settings, false)
+    }
+
+    pub(crate) fn read_only(settings: &Settings) -> Result<Self, String> {
+        Self::open(settings, true)
+    }
+
+    fn open(settings: &Settings, read_only: bool) -> Result<Self, String> {
         let size = usize::try_from(settings.pool).unwrap_or(usize::MAX);
         Ok(Self {
             shared: Arc::new(Shared {
-                connector: Connector::new(settings, false)?,
+                connector: Connector::new(settings, read_only)?,
                 permits: Arc::new(Semaphore::new(size)),
                 idle: Mutex::new(Vec::with_capacity(size)),
                 size,

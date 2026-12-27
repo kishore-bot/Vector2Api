@@ -170,12 +170,12 @@ pub(crate) async fn apply<S: Sql>(
     step: &DdlStep,
     options: &Options,
 ) -> Result<(), Error> {
-    // The triggers of the audit log: the database itself says whether they are
-    // there, so nothing is recorded, and nothing of the models changes.
+    // The database checks these features directly, so nothing is recorded and
+    // nothing of the models changes.
     if step.check.is_some() {
         return lock::transaction(sql, options, async |sql| {
             exec(sql, &step.sql, &[]).await?;
-            if let Some(role) = &options.grant_to {
+            if step.owner == v2_db::audit::OWNER && let Some(role) = &options.grant_to {
                 exec(sql, &v2_db::audit::grant(&d.quote(role)), &[]).await?;
             }
             Ok(())

@@ -69,6 +69,9 @@ impl<B: Backend> Glue<B> {
         let texts: Vec<String> = statements.iter().map(|statement| statement.sql.clone()).collect();
         let shared = {
             let state = self.lock();
+            if state.sealed.contains(name) {
+                return Err(Error::refused("E_CONFLICT", "load fixed SQL before the startup security check"));
+            }
             let on_entry = || state.loads.iter().filter(|load| load.entry == name);
             if on_entry().any(|load| load.fixed && load.owner == owner) {
                 return Err(Error::refused("E_CONFLICT", format!("{owner} has loaded its fixed SQL for {name:?} already")));

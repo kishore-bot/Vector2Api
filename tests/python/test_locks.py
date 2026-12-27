@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-from conftest import file_app, make_tables
-from vector2 import Caller, command, unit
+from conftest import make_tables
+from vector2 import App, Caller, command, unit
 
 pytest.importorskip("vector2.locks")
 if not os.environ.get("VECTOR2_TEST_JOBS_DB"):
@@ -52,20 +52,16 @@ def config(folder, more=""):
             f'[db]\nkind = "sqlite"\nname = "{(folder / "locks_test.db").as_posix()}"\n{more}')
 
 
-@pytest.fixture(autouse=True)
-def callers(monkeypatch):
-    import vector2
-
-    made, tokens = vector2.App, {"ana": Caller("one", "ana"), "bob": Caller("two", "bob")}
-    monkeypatch.setattr(vector2, "App", lambda *units, **more: made(*units, tokens=tokens, **more))
+async def made(folder, more=""):
     INSIDE[:] = [0, 0]
     FENCES.clear()
+    options = {"config": config(folder, more), "tokens": {"ana": Caller("one", "ana"), "bob": Caller("two", "bob")}}
+    await make_tables(App(Reports, **options), folder)
+    return App(Reports, **options)
 
 
 async def test_one_at_a_time_for_each_tenant(serving, tmp_path):
-    app = file_app(tmp_path, config(tmp_path), Reports)
-    await make_tables(app, tmp_path)
-    async with serving(app) as (client, _):
+    async with serving(await made(tmp_path)) as (client, _):
         ana, bob = client.bearer("ana"), client.bearer("bob")
         replies = await asyncio.gather(*(client.call("POST", "/reports/wait", headers=ana) for _ in range(4)))
         assert [reply.status for reply in replies] == [200] * 4, [reply.text for reply in replies]
@@ -77,9 +73,7 @@ async def test_one_at_a_time_for_each_tenant(serving, tmp_path):
 
 
 async def test_a_scheduled_job_takes_a_lock_of_all_tenants(serving, tmp_path):
-    app = file_app(tmp_path, config(tmp_path, "[locks]\nglobal = true\n"), Reports)
-    await make_tables(app, tmp_path)
-    async with serving(app) as (client, _):
+    async with serving(await made(tmp_path, "[locks]\nglobal = true\n")) as (client, _):
         for _ in range(80):
             if FENCES:
                 break

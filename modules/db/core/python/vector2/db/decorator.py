@@ -41,16 +41,19 @@ class Declared:
     audited: bool = False
     # What `@cached` says, else None.
     seconds: int | None = None
+    replica: bool = False
 
 
-def db(first: Any = None, /) -> Any:
-    """`@db` or `@db("name")`, above a normal def of a unit, a service or a repo."""
+def db(first: Any = None, /, *, replica: bool = False) -> Any:
+    """Declare a database method, optionally allowing a read from a standby."""
+    if type(replica) is not bool:
+        raise StartupError("vector2: @db replica must be True or False")
     if first is None or isinstance(first, str):
-        return lambda function: _declare(function, first)
-    return _declare(first, None)
+        return lambda function: _declare(function, first, replica)
+    return _declare(first, None, replica)
 
 
-def _declare(function: Callable[..., Any], database: str | None) -> Any:
+def _declare(function: Callable[..., Any], database: str | None, replica: bool) -> Any:
     place = _place(function)
     if database is not None and not _NAME.fullmatch(database):
         raise StartupError(f'vector2: {place}: @db("{database}") needs a database name: lower case letters, digits and _')
@@ -65,6 +68,7 @@ def _declare(function: Callable[..., Any], database: str | None) -> Any:
         owner=f"{function.__module__}:{function.__qualname__.rpartition('.')[0]}",
         database=database,
         signature=inspect.signature(function),
+        replica=replica,
     )
 
     # Read once: binding the signature at each call costs more than the call.
@@ -91,7 +95,7 @@ def _declare(function: Callable[..., Any], database: str | None) -> Any:
             values = list(bound.arguments.values())[1:]
         return await call.run(
             database or "", declared.number, declared.needs_tenant, declared.plan.answer, declared.hint, values,
-            declared.writer, declared.audited,
+            declared.writer, declared.audited, declared.replica,
         )
 
     declared.wrapper = method

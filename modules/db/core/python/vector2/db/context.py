@@ -210,6 +210,17 @@ class Scope:
             tell("db.end/1", (transaction, False), entry)
 
 
+def read_only_chain(scope: Scope | None) -> bool:
+    """Replicas are for read-only requests, including all enclosing handlers."""
+    if scope is None:
+        return False
+    while scope is not None:
+        if not scope.open or scope.writes is not False or scope.transactions:
+            return False
+        scope = scope.parent
+    return True
+
+
 async def transaction(entry: str = "") -> int | None:
     """The open transaction of this handler on a database entry, for a module that
     stores a row with the data of the app (a job, an event, a mail). In a `@command`

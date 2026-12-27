@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::cache::{Cache, Set};
 use crate::fixed_text;
 use crate::model::{Catalog, ModelId, OnDelete};
+use crate::sweep_once::ONCE_TABLE;
 use crate::op::{Filter, Op, Owned};
 use crate::program::Program;
 use crate::rules::words;
@@ -19,6 +20,10 @@ pub(crate) struct PlanTables {
     pub reads: Set,
     /// What a run moves.
     pub writes: Set,
+    /// A table with a tenant is among them.
+    pub tenant: bool,
+    /// Fixed SQL of a module: nobody knows which tables it touches.
+    pub fixed: bool,
 }
 
 #[derive(Default)]
@@ -28,6 +33,7 @@ struct Found {
     removed: Vec<ModelId>,
     /// The words of fixed SQL: each may be a table that it changes.
     words: Vec<String>,
+    fixed: bool,
 }
 
 fn once<T: PartialEq>(list: &mut Vec<T>, item: T) {
@@ -65,8 +71,9 @@ fn owned(found: &mut Found, items: &[Owned]) {
 fn statement(found: &mut Found, op: &Op) {
     match op {
         // A search of a module must not empty the cache; what may write, does.
-        Op::Fixed { sql, .. } if fixed_text::only_reads(sql) => {}
+        Op::Fixed { sql, .. } if fixed_text::only_reads(sql) => found.fixed = true,
         Op::Fixed { sql, .. } => {
+            found.fixed = true;
             for word in words(sql) {
                 once(&mut found.words, word.to_lowercase());
             }
@@ -175,7 +182,14 @@ impl Cache {
         // Each number once: a run moves each of them.
         writes.sort_unstable_by_key(Arc::as_ptr);
         writes.dedup_by(|a, b| Arc::ptr_eq(a, b));
-        PlanTables { reads: reads.into(), writes: writes.into() }
+        // The keys of `once` are kept for the engine, which removes the old ones of
+        // every tenant.
+        let of_tenant = |id: &ModelId| {
+            let model = catalog.models.get(usize::from(id.0));
+            model.is_some_and(|model| model.tenant.is_some() && &*model.table != ONCE_TABLE)
+        };
+        let tenant = [&found.reads, &found.changed, &found.removed].into_iter().flatten().any(of_tenant);
+        PlanTables { reads: reads.into(), writes: writes.into(), tenant, fixed: found.fixed }
     }
 }
 
