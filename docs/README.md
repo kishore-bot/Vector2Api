@@ -1,54 +1,85 @@
-# Vector2API docs
+<p align="center"><img src="assets/hero.svg" alt="Vector2API 2.0" width="100%"></p>
+
+# 📚 Vector2API guides
+
+One page for each feature. New here? Read [start.md](start.md), then [handlers.md](handlers.md) and [database.md](database.md).
+
+## 🚀 Start here
 
 - [start.md](start.md): install, a first app, the commands and flavors.
 - [handlers.md](handlers.md): units, queries, commands, streams, paths, errors.
 - [types.md](types.md): typed bodies and answers, field rules, wrong bodies.
 - [database.md](database.md): models, `@db`, migrations, bytes and encrypted fields.
 - [injection.md](injection.md): providers, scopes, cleanup, start and stop, tests.
-- [modules.md](modules.md): add and remove features.
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
-- [borders.md](borders.md): what one feature may import of another.
-- [check.md](check.md): `vector2 check` and its JSON.
-- [tools.md](tools.md): `vector2 new`, `split`, `join`, `explain` and `call`.
-- [container.md](container.md): the container file, for Podman and Docker.
-- [format.md](format.md): `vector2 format`, layout and unused imports.
-- [testing.md](testing.md): test an app without a port, as any caller.
-- [decision.md](decision.md): why the code is as it is, and a warning when that code changed.
-- [doctor.md](doctor.md): `vector2 audit` (known faults in packages) and `vector2 doctor`.
-- [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.
+- [modules.md](modules.md): add and remove features.
+
+## 🌐 Web
+
 - [sessions_live.md](sessions_live.md): `@session`, live talk with a client over a WebSocket.
+- [share.md](share.md): `@query(share=True)`.
+- [together.md](together.md): several reads at the same time.
+- [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
+- [openapi.md](openapi.md): the description of your API.
+- [languages.md](languages.md): texts and errors in the language of the client.
+
+## 🗄️ Data
+
+- [replicas.md](replicas.md): reads from a copy of PostgreSQL.
+- [row-security.md](row-security.md): the database itself keeps tenants apart.
+- [audit.md](audit.md): `audit=True`, the hash chain, `vector2 db audit`.
+- [userdata.md](userdata.md): export and erase the data of one person.
+- [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
+
+## 🔐 Access and rules
+
 - [sessions.md](sessions.md): the login of a browser in cookies, and when it ends.
 - [guard.md](guard.md): `@guard`, may this call go on.
 - [around.md](around.md): `@around`, before and after a handler.
-- [share.md](share.md): `@query(share=True)`.
-- [together.md](together.md): several reads at the same time.
+- [roles.md](roles.md): permissions, roles, `allow`, and `only`: which rows a user sees.
+- [borders.md](borders.md): what one feature may import of another.
+
+## ⏱️ Background and events
+
 - [flow.md](flow.md): `Send`, `Flow` and `@event`, events inside the app.
 - [events.md](events.md): stored events, listeners and live readers across workers.
 - [state.md](state.md): `@state`, live data that follows events.
 - [batches.md](batches.md): many jobs at once, and one job when all have ended.
 - [sagas.md](sagas.md): work in steps that can be taken back.
-- [roles.md](roles.md): permissions, roles, `allow`, and `only`: which rows a user sees.
-- [brokers.md](brokers.md): messages from and to Kafka, NATS, RabbitMQ and others.
-- [mqtt.md](mqtt.md): `@on_message` for messages of devices, and events out over MQTT 5.
-- [services.md](services.md): one code base as several services, calls between them, certificates.
-- [languages.md](languages.md): texts and errors in the language of the client.
-- [flags.md](flags.md): switch parts of the app on by tenant, user or percent.
 - [locks.md](locks.md): only one worker at a time does a thing.
-- [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
-- [openapi.md](openapi.md): the description of your API.
+- [flags.md](flags.md): switch parts of the app on by tenant, user or percent.
+
+## 🤖 AI
+
 - [agent-memory.md](agent-memory.md): agents that remember notes about their user.
 - [sandbox.md](sandbox.md): run Python that nobody has checked, isolated (also as a tool of an agent).
 - [evals.md](evals.md): `vector2 eval`, cases that an agent must pass, for CI.
 - [a2a.md](a2a.md): your agents for other agents (A2A), and asking theirs.
-- [grpc.md](grpc.md): your routes over gRPC.
-- [graphql.md](graphql.md): your routes over GraphQL.
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
+
+## 🔌 Other systems
+
 - [http.md](http.md): calls to other services, with typed answers.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
-- [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
-- [payments.md](payments.md): agents pay for a call (x402 and AP2).
 - [notify.md](notify.md): tell a user by site, mail, webhook, SMS or push.
-- [userdata.md](userdata.md): export and erase the data of one person.
-- [audit.md](audit.md): `audit=True`, the hash chain, `vector2 db audit`.
+- [payments.md](payments.md): agents pay for a call (x402 and AP2).
+- [brokers.md](brokers.md): messages from and to Kafka, NATS, RabbitMQ and others.
+- [mqtt.md](mqtt.md): `@on_message` for messages of devices, and events out over MQTT 5.
+- [grpc.md](grpc.md): your routes over gRPC.
+- [graphql.md](graphql.md): your routes over GraphQL.
+- [services.md](services.md): one code base as several services, calls between them, certificates.
+
+## 🛠️ Tools for you
+
+- [tools.md](tools.md): `vector2 new`, `split`, `join`, `explain` and `call`.
+- [dev.md](dev.md): `vector2 dev`, which loads only the edited feature again.
+- [circles.md](circles.md): chains that come back to their start, found and explained.
+- [check.md](check.md): `vector2 check` and its JSON.
+- [format.md](format.md): `vector2 format`, layout and unused imports.
+- [testing.md](testing.md): test an app without a port, as any caller.
+- [doctor.md](doctor.md): `vector2 audit` (known faults in packages) and `vector2 doctor`.
+- [decision.md](decision.md): why the code is as it is, and a warning when that code changed.
+- [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.
+- [container.md](container.md): the container file, for Podman and Docker.
 - [dashboard.md](dashboard.md): Pulse in the terminal.
 - [profiler.md](profiler.md): where the CPU time of a worker goes.
