@@ -25,6 +25,7 @@ mod memory;
 mod model;
 mod quote;
 mod run;
+mod python;
 mod service;
 mod settings;
 mod start;

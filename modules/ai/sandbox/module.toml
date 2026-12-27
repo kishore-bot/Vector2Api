@@ -1,0 +1,17 @@
+# Runs Python text that nobody has checked, for example what a model wrote, in
+# an own process that Linux isolates. It refuses where Linux cannot isolate it.
+[module]
+name = "sandbox"
+about = "Runs untrusted Python in an isolated process (Linux)"
+state = "trial"
+needs = []
+gives = ["sandbox.run/1", "sandbox.permission/1"]
+# The folder of the app is hidden from the code, so it must be known: an app
+# made with config= is refused.
+app_file = true
+# For the module agents only.
+private = ["sandbox.permission/1"]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.sandbox:Sandbox"

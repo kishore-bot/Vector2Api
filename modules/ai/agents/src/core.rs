@@ -33,6 +33,8 @@ const ABOUT: usize = 10;
 const MCP_ALLOWED: usize = 11;
 const MCP_DESCRIBE: usize = 12;
 const MCP_CALL: usize = 13;
+const SANDBOX_RUN: usize = 14;
+const SANDBOX_PERMISSION: usize = 15;
 
 /// The database when the app has one, else the memory of this worker.
 pub(crate) enum Books {
@@ -122,6 +124,8 @@ pub struct Core {
     pub(crate) mcp_allowed: Option<Ask>,
     mcp_describe: Option<Ask>,
     mcp_call: Option<Ask>,
+    sandbox: Option<Ask>,
+    pub(crate) sandbox_permission: Option<Ask>,
     /// The clean-up was started.
     pub(crate) cleaning: OnceCell<()>,
     host: Host,
@@ -155,6 +159,8 @@ impl Core {
             mcp_allowed: uses.maybe_ask(MCP_ALLOWED)?,
             mcp_describe: uses.maybe_ask(MCP_DESCRIBE)?,
             mcp_call: uses.maybe_ask(MCP_CALL)?,
+            sandbox: uses.maybe_ask(SANDBOX_RUN)?,
+            sandbox_permission: uses.maybe_ask(SANDBOX_PERMISSION)?,
             cleaning: OnceCell::new(),
             host: *host,
             next: AtomicU64::new(0),
@@ -261,6 +267,13 @@ impl Doors for Core {
                     },
                     _ => Err(odd("mcp_client.call/1")),
                 };
+            }
+            Target::Python => {
+                let ask = self.sandbox.ok_or_else(|| odd("sandbox.run/1"))?;
+                return Ok(crate::python::run(ask, arguments, |error| {
+                    self.warn(&format!("agents: sandbox.run/1 failed: {}", error.code()));
+                })
+                .await);
             }
             // The loop stores a note itself (`memory::call`).
             Target::Remember => return Err(odd("memory:remember")),

@@ -10,6 +10,8 @@ pub(crate) enum Target {
     Source(String),
     /// `memory:remember`: a note of the user (`crate::memory`).
     Remember,
+    /// `sandbox:python`: code of the model, run by the module `sandbox`.
+    Python,
     /// A tool of another MCP server, through the module `mcp_client`.
     Remote { server: String, tool: String },
 }

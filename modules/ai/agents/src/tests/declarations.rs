@@ -1,5 +1,6 @@
 //! What is refused at the start, and the tables.
 
+use crate::python::Sandbox;
 use crate::declare::{Allowed, Declared, Has, Route, agents};
 
 fn route(name: &str, read: bool) -> Route {
@@ -30,7 +31,7 @@ fn declared(tools: &[&str]) -> Declared {
 #[test]
 fn wrong_names_and_missing_parts_are_startup_errors() {
     let routes = [route("Orders.get", true), route("Orders.cancel", false), route("Help.ask", false)];
-    let has = Has { routes: &routes, rag: false, database: true, deadline_ms: 120_000, remote: &[] };
+    let has = Has { routes: &routes, rag: false, database: true, deadline_ms: 120_000, remote: &[], sandbox: &Sandbox::Missing };
     let made = agents(vec![declared(&["Orders.get", "Orders.cancel"])], &has).expect("good");
     assert_eq!(made[0].tools.iter().map(|tool| tool.ask).collect::<Vec<_>>(), [false, true]);
     for wrong in ["Orders.gett", "rag:manuals", "Help.ask"] {
@@ -56,7 +57,7 @@ fn the_tables_and_functions_pass_the_checks_of_the_database_module() {
 #[test]
 fn a_tool_of_another_server_needs_the_settings_and_waits_when_it_writes() {
     let remote = [Allowed { name: "mcp:tracker.create".into(), writes: true, permission: "tracker:use".into() }];
-    let has = Has { routes: &[], rag: false, database: true, deadline_ms: 120_000, remote: &remote };
+    let has = Has { routes: &[], rag: false, database: true, deadline_ms: 120_000, remote: &remote, sandbox: &Sandbox::Missing };
     let made = agents(vec![declared(&["mcp:tracker.create"])], &has).expect("allowed");
     let tool = &made[0].tools[0];
     assert!(tool.ask && tool.writes);
@@ -67,7 +68,7 @@ fn a_tool_of_another_server_needs_the_settings_and_waits_when_it_writes() {
 
 #[test]
 fn memory_needs_a_database_and_its_tool_needs_memory() {
-    let has = Has { routes: &[], rag: false, database: true, deadline_ms: 120_000, remote: &[] };
+    let has = Has { routes: &[], rag: false, database: true, deadline_ms: 120_000, remote: &[], sandbox: &Sandbox::Missing };
     let why = agents(vec![declared(&["memory:remember"])], &has).expect_err("no memory declared");
     assert!(why.contains("memory=Memory()"), "{why}");
     let with = |memory| Declared { memory, ..declared(&["memory:remember"]) };
@@ -77,4 +78,24 @@ fn memory_needs_a_database_and_its_tool_needs_memory() {
     let none = Has { database: false, ..has };
     let why = agents(vec![Declared { memory: 5, ..declared(&[]) }], &none).expect_err("no database");
     assert!(why.contains("database"), "{why}");
+}
+
+#[test]
+fn code_of_a_model_needs_the_module_a_permission_and_a_yes() {
+    fn has(sandbox: &Sandbox) -> Has<'_> {
+        Has { routes: &[], rag: false, database: true, deadline_ms: 120_000, remote: &[], sandbox }
+    }
+    for (sandbox, said) in [(Sandbox::Missing, "module sandbox"), (Sandbox::NoPermission, "[sandbox] permission")] {
+        let why = agents(vec![declared(&["sandbox:python"])], &has(&sandbox)).expect_err("refused");
+        assert!(why.contains(said), "{why}");
+    }
+    let sandbox = Sandbox::Permission("code:run".to_owned());
+    let made = agents(vec![declared(&["sandbox:python"])], &has(&sandbox)).expect("good");
+    let tool = &made[0].tools[0];
+    assert_eq!((tool.ask, tool.writes, tool.allow.as_deref()), (true, false, Some("code:run")));
+    assert_eq!(tool.model_name, "sandbox__python");
+    let mut auto = declared(&["sandbox:python"]);
+    auto.auto = vec!["sandbox:python".to_owned()];
+    let made = agents(vec![auto], &has(&sandbox)).expect("the app says no yes is needed");
+    assert!(!made[0].tools[0].ask);
 }

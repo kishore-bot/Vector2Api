@@ -37,6 +37,8 @@ uses = [
     "mcp_client.allowed/1?",
     "mcp_client.describe/1?",
     "mcp_client.call/1?",
+    "sandbox.run/1?",
+    "sandbox.permission/1?",
 ]
 
 # The class that an app may ask for by type.

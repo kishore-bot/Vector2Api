@@ -4,6 +4,7 @@
 use v2_sdk::Val;
 
 use crate::memory;
+use crate::python::{self, Sandbox};
 use crate::tool::{Target, Tool, model_name};
 
 /// The limits of the gateway for one tool.
@@ -139,6 +140,7 @@ pub(crate) struct Has<'a> {
     pub(crate) deadline_ms: i64,
     /// The named tools of other MCP servers that `[mcp_client]` allows.
     pub(crate) remote: &'a [Allowed],
+    pub(crate) sandbox: &'a Sandbox,
 }
 
 /// One `mcp:server.tool` as `mcp_client.allowed/1` answers it.
@@ -245,6 +247,9 @@ fn tool(wanted: &str, one: &Declared, has: &Has<'_>) -> Result<Tool, String> {
             return Err(format!("{wanted} needs memory=Memory() in @agent."));
         }
         return Ok(memory::tool(asks, auto));
+    }
+    if wanted == python::TOOL {
+        return python::tool(has.sandbox, auto);
     }
     if let Some(source) = wanted.strip_prefix("rag:") {
         if !has.rag {

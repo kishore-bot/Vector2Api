@@ -1,0 +1,16 @@
+# `vector2 eval`: typed cases for an agent, a score, a minimum and exit code 1
+# for CI. The cases run through the client of the module testing, so only in
+# dev and uat and only on databases that are marked for tests.
+[module]
+name = "evals"
+about = "Scores the agents of an app against typed cases, for CI"
+state = "trial"
+needs = ["agents", "testing"]
+gives = []
+# A program and Python declarations: nothing to load in an app.
+library = false
+
+[[programs]]
+name = "eval"
+about = "Runs the cases of evals.py against the agents: [FILE] [--app APP] [--flavor dev|uat] [--json]"
+program = "v2-eval"

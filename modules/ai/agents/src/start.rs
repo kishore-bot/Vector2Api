@@ -11,6 +11,7 @@ use crate::core::{Books, Core};
 use crate::declare::{self, Agent, Allowed, Declared, Has};
 use crate::errors::{not_ready, odd};
 use crate::memory::book::Notes;
+use crate::python::Sandbox;
 use crate::tool::Target;
 
 /// `prepare`: the tables reach the database module. `vector2 migrate` needs them.
@@ -36,7 +37,7 @@ async fn sources_known(core: &Core, agents: &[Agent]) -> Result<(), Error> {
     let wanted: Vec<&str> = tools
         .filter_map(|tool| match &tool.target {
             Target::Source(source) => Some(source.as_str()),
-            Target::Route(_) | Target::Remote { .. } | Target::Remember => None,
+            Target::Route(_) | Target::Remote { .. } | Target::Remember | Target::Python => None,
         })
         .collect();
     if wanted.is_empty() {
@@ -113,7 +114,14 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let deadline_ms = request_deadline_ms(&about)?;
     let remote = allowed(core, &declared).await?;
     let database = core.durable();
-    let has = Has { routes: &routes, rag: core.rag.is_some(), database, deadline_ms, remote: &remote };
+    let code = match core.sandbox_permission {
+        None => Sandbox::Missing,
+        Some(ask) => match value(ask, Val::list([]), "sandbox.permission/1").await? {
+            Val::Text(permission) => Sandbox::Permission(permission),
+            _ => Sandbox::NoPermission,
+        },
+    };
+    let has = Has { routes: &routes, rag: core.rag.is_some(), database, deadline_ms, remote: &remote, sandbox: &code };
     let agents = declare::agents(declared, &has).map_err(not_ready)?;
     sources_known(core, &agents).await?;
     // As above, for the table of the notes: also without an agent with memory, since

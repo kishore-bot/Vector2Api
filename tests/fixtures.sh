@@ -341,7 +341,7 @@ if [ $# -gt 0 ]; then
     "$@" || status=$?
 else
     # One run for each folder: their conftest files and module names would clash.
-    for folder in tests/python tests/db/python tests/ai/agents tests/ai/rag tests/background/jobs \
+    for folder in tests/python tests/db/python tests/ai/agents tests/ai/evals tests/ai/rag tests/background/jobs \
         tests/identity/roles tests/storage/python modules/connect/webhooks/tests \
         modules/devtools/testing/tests; do
         say "pytest $folder"

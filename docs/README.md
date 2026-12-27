@@ -33,6 +33,8 @@
 - [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
 - [openapi.md](openapi.md): the description of your API.
 - [agent-memory.md](agent-memory.md): agents that remember notes about their user.
+- [sandbox.md](sandbox.md): run Python that nobody has checked, isolated (also as a tool of an agent).
+- [evals.md](evals.md): `vector2 eval`, cases that an agent must pass, for CI.
 - [a2a.md](a2a.md): your agents for other agents (A2A), and asking theirs.
 - [grpc.md](grpc.md): your routes over gRPC.
 - [graphql.md](graphql.md): your routes over GraphQL.
