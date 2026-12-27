@@ -240,6 +240,7 @@ async fn many_rows_that_read_their_own_table_all_change() {
         key: Slot(1),
         set: vec![(FieldId(4), Slot(2))],
         owned: Vec::new(),
+        bump: None,
     };
     let values = [
         text("t"),

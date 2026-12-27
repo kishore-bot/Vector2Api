@@ -138,10 +138,10 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
             rules = rules_of(model)?;
             Action::Update(Box::new(update(catalog, model, filter, set, owned, give)?))
         }
-        Op::UpdateMany { model, filter, key, set, owned } => {
+        Op::UpdateMany { model, filter, key, set, owned, bump } => {
             let model = model_at(catalog, *model)?;
             rules = rules_of(model)?;
-            Action::UpdateMany(Box::new(update_many(catalog, model, filter, *key, set, owned)?))
+            Action::UpdateMany(Box::new(update_many(catalog, model, filter, *key, set, owned, *bump)?))
         }
         Op::Take { .. } => return Err(NO_TAKE.into()),
         Op::Upsert { model, values, conflict, find, guard, set, owned, give } => {

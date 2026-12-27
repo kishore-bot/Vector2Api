@@ -145,6 +145,7 @@ pub(crate) fn update(
 }
 
 /// Changes many rows, each with its own values. The keys come first, locked in order.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_many(
     cx: &mut Cx<'_>,
     d: &dyn ScriptDialect,
@@ -153,6 +154,7 @@ pub(crate) fn update_many(
     key_slot: Slot,
     set: &[(FieldId, Slot)],
     owned: &[Owned],
+    bump: Option<FieldId>,
 ) -> Out {
     let model = cx.model(model_id)?;
     if set.is_empty() {
@@ -196,6 +198,10 @@ pub(crate) fn update_many(
             let value = item(cx, &mut extras, *slot, f.kind)?;
             assigns.push(format!("{} = {value}", d.quote(&f.name)));
         }
+        if let Some(id) = bump {
+            let name = d.quote(&field_of(model, id)?.name);
+            assigns.push(format!("{name} = {name} + 1"));
+        }
         let rows = if rows_first {
             let keys = by_keys(d, &mut extras, &key_col, key.kind);
             format!("{keys}{}", tenant_suffix(cx, model, &alias, filter)?)
@@ -233,6 +239,10 @@ pub(crate) fn update_many(
         pairs.push((slot.0, f.kind));
         names.push((format!("n{}", i + 1), f.kind));
         assigns.push(format!("{table}.{} = {}.{}", d.quote(&f.name), d.quote("jt"), d.quote(&format!("n{}", i + 1))));
+    }
+    if let Some(id) = bump {
+        let name = d.quote(&field_of(model, id)?.name);
+        assigns.push(format!("{table}.{name} = {table}.{name} + 1"));
     }
     let tenant = tenant_suffix(cx, model, &alias, filter)?;
     let mut extras = Vec::new();

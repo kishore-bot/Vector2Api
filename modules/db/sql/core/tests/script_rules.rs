@@ -222,6 +222,7 @@ fn many_rows_that_read_their_own_table_read_the_keys_before_the_first_change() {
         key: Slot(0),
         set: vec![(FieldId(3), Slot(1))],
         owned: vec![],
+        bump: None,
     };
     let s = lite(&op);
     assert_eq!(s.steps.len(), 2);

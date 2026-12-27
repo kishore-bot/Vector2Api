@@ -44,36 +44,33 @@ pub(crate) fn set_many(b: &mut Build<'_>, step: &Step) -> Res<()> {
 
     let filter = b.scope(*model, wheres)?;
     let of_keys = Filter::In { field: owner.key, slot: keys };
+    let keyed = Filter::All(vec![filter.clone(), of_keys]);
+    // As for `get(lock=True)`: the read takes the lock itself where nothing but the
+    // row decides it. A rule that looks into another table needs the lock first.
+    let mut locking = false;
+    if b.one_lock && crate::compile_lock::of_the_row(&keyed) {
+        locking = !crate::compile_lock::held(b, *model, &keyed);
+        b.locked(*model);
+    } else {
+        b.lock(*model, keyed.clone());
+    }
     let limit = b.constant(Datum::Int(MAX_SET as i64));
-    let locked = b.push_op(
+    let found = b.push_op(
         Op::Select {
             model: *model,
             fields: vec![owner.key],
-            filter: Filter::All(vec![filter.clone(), of_keys.clone()]),
+            filter: keyed,
             order: vec![Order { field: owner.key, down: false }],
             limit,
-            lock: true,
+            lock: locking,
         },
         None,
     );
     let name = b.field_name(*model, owner.key)?;
-    b.must(locked, Need::AllOf(keys), Failure::Fault(Fault::Missing { field: name }));
-    b.locked(*model);
+    b.must(found, Need::AllOf(keys), Failure::Fault(Fault::Missing { field: name }));
     b.push_op(
-        Op::UpdateMany { model: *model, filter, key: keys, set: written, owned },
+        Op::UpdateMany { model: *model, filter, key: keys, set: written, owned, bump: owner.version },
         Some(*model),
     );
-    // The version counts up as for `change` and `save`. The rows are held, and the
-    // rules are not asked again: the new values may no longer fit them.
-    let mut puts = Vec::new();
-    b.bump(*model, &mut puts)?;
-    if !puts.is_empty() {
-        let mut parts = b.base(*model)?;
-        parts.push(of_keys);
-        b.push_op(
-            Op::Update { model: *model, filter: Filter::All(parts), set: puts, owned: Vec::new(), give: Vec::new() },
-            Some(*model),
-        );
-    }
     Ok(())
 }

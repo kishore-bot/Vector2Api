@@ -322,7 +322,14 @@ fn keys(value: &Datum, max: usize, uuid: bool) -> Result<(), Failure> {
     let mut seen = HashSet::with_capacity(items.len());
     for item in items.iter() {
         let key: Cow<'_, str> = match item {
-            Datum::Text(text) if uuid => Cow::Owned(text.replace('-', "").to_ascii_lowercase()),
+            // One spelling: an encrypted value is bound to the text of its key.
+            Datum::Text(text) if uuid && !hyphenated(text) => {
+                return Err(Failure::refused(
+                    "E_VALIDATION",
+                    "set_many needs each id as a UUID with its hyphens, such as 01890a5d-ac96-774b-bcce-b302099a8057",
+                ));
+            }
+            Datum::Text(text) if uuid => Cow::Owned(text.to_ascii_lowercase()),
             Datum::Text(text) => Cow::Borrowed(&**text),
             Datum::Int(number) => Cow::Owned(number.to_string()),
             _ => return Err(Failure::refused("E_VALIDATION", "every row of set_many needs its key")),
@@ -332,4 +339,13 @@ fn keys(value: &Datum, max: usize, uuid: bool) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// The 8-4-4-4-12 form, in small or capital letters.
+fn hyphenated(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
 }

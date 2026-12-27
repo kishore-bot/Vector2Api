@@ -14,7 +14,7 @@ from vector2 import App, Caller, _loop, command, query, unit
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
 
-from vector2.db import Model, add, db, find, key, set_many  # noqa: E402
+from vector2.db import Model, add, db, find, key, set_many, version  # noqa: E402
 
 ADDRESS = os.environ.get("VECTOR2_TEST_DB")
 
@@ -23,6 +23,7 @@ class Slot(Model, tenant=True, audit=True, table="sm_slot"):
     id: int = key()
     tenant_id: str
     position: int
+    rev: int = version()
 
 
 @dataclass

@@ -173,6 +173,7 @@ pub(crate) fn update(
 
 /// Many rows, each with its own values. `key` picks the row. The rows are
 /// locked in the order of the key, so two requests cannot wait for each other.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_many(
     cx: &mut Cx<'_>,
     model_id: ModelId,
@@ -180,6 +181,7 @@ pub(crate) fn update_many(
     key: Slot,
     set: &[(FieldId, Slot)],
     owned: &[Owned],
+    bump: Option<FieldId>,
 ) -> Result<(String, Vec<Column>), String> {
     let model = cx.model(model_id)?;
     let key_field = field_of(model, model.key)?;
@@ -201,6 +203,10 @@ pub(crate) fn update_many(
             cx.d.quote(&f.name),
             cx.column(&source, &format!("v{}", i + 1))
         ));
+    }
+    if let Some(id) = bump {
+        let name = &field_of(model, id)?.name;
+        assigns.push(format!("{} = {} + 1", cx.d.quote(name), cx.column(&row, name)));
     }
     let table = cx.table(model, &row);
     let key_column = cx.column(&row, &key_field.name);

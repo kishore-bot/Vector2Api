@@ -412,6 +412,11 @@ async def test_the_same_key_twice_and_too_many_rows_are_refused(shop):
         for second in (a, a.upper(), a.replace("-", "")):
             reply = await app.post("/cards/text", {"moves": [{"id": a, "position": 5}, {"id": second, "position": 6}]})
             assert reply.status != 200 and reply.status != 204 and reply.status < 500, reply.text
+        # A UUID key without hyphens would seal an encrypted value for another key.
+        for path, row in (("text", {"id": a.replace("-", ""), "position": 5}),
+                          ("seal", {"id": a.replace("-", ""), "secret": "lost"})):
+            reply = await app.post(f"/cards/{path}", {"moves" if path == "text" else "rows": [row]})
+            assert reply.error == "E_VALIDATION" and "hyphens" in reply.text, reply.text
         reply = await app.post("/cards/move", moves((a, 5, "x"), (a, 6, "y")))
         assert reply.error == "E_VALIDATION" and "same key twice" in reply.text, reply.text
         reply = await app.post("/cards/move", moves(*[(str(uuid.uuid4()), 1, "x") for _ in range(1001)]))

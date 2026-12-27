@@ -157,6 +157,7 @@ fn update_many_locks_by_key_then_updates_in_one_statement() {
         key: Slot(0),
         set: vec![(FieldId(3), Slot(1))],
         owned: vec![],
+        bump: None,
     };
     let c = pg(&op);
     assert!(c.sql.contains("unnest($1::bigint[], $2::bigint[]) AS \"x\"(\"v0\", \"v1\")"), "{}", c.sql);
@@ -178,6 +179,7 @@ fn update_many_with_a_uuid_key_casts_the_list_to_uuid() {
         key: Slot(0),
         set: vec![(FieldId(2), Slot(1))],
         owned: vec![],
+        bump: None,
     };
     let c = v2_sql::compile(&catalog, &op, &v2_sql::Postgres).expect("compiles");
     assert!(c.sql.contains("unnest($1::uuid[], $2::text[])"), "{}", c.sql);

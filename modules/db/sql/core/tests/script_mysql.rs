@@ -122,6 +122,7 @@ fn update_many_locks_the_keys_then_joins_one_table_of_rows() {
         key: Slot(0),
         set: vec![(FieldId(3), Slot(1))],
         owned: vec![],
+        bump: None,
     };
     let s = my(&op);
     assert_eq!(s.steps.len(), 2);

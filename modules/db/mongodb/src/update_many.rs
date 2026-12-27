@@ -30,6 +30,8 @@ pub(crate) struct UpdateMany {
     key_slot: Slot,
     sets: Vec<(Key, Slot, Option<Box<str>>)>,
     checks: Vec<Check>,
+    /// The version of each changed row counts up.
+    bump: Option<Box<str>>,
 }
 
 pub(crate) fn prepare(
@@ -39,6 +41,7 @@ pub(crate) fn prepare(
     key_slot: Slot,
     set: &[(FieldId, Slot)],
     owned: &[Owned],
+    bump: Option<FieldId>,
 ) -> Result<UpdateMany, String> {
     let filter = compiler.filter(model, filter)?;
     let mut sets = Vec::with_capacity(set.len());
@@ -60,6 +63,7 @@ pub(crate) fn prepare(
         key_slot,
         sets,
         checks,
+        bump: bump.map(|id| crate::spec::field(model, id).map(|found| found.name.as_ref().into())).transpose()?,
     })
 }
 
@@ -121,9 +125,13 @@ pub(crate) async fn run(
                 set.insert(&**words, words_of(&list[row]));
             }
         }
+        let mut counted = one(LOCK, 1);
+        if let Some(version) = &plan.bump {
+            counted.insert(&**version, 1);
+        }
         statements.push(Bson::Document(doc! {
             "q": { "$and": [base.clone(), only] },
-            "u": { "$set": set, "$inc": one(LOCK, 1) },
+            "u": { "$set": set, "$inc": counted },
             "multi": false,
         }));
     }

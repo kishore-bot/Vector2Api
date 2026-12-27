@@ -45,6 +45,7 @@ pub fn update_many(
     key: Slot,
     set: &[(FieldId, Slot)],
     owned: &[Owned],
+    bump: Option<FieldId>,
 ) -> Result<UpdateMany, String> {
     if set.is_empty() {
         return Err("say what to change: an update needs at least one field".into());
@@ -92,6 +93,10 @@ pub fn update_many(
             edges.push_str(&edge.create("n, row", &format!("t{i}"), &format!("row.l{i}")));
             links.push(link);
         }
+    }
+    if let Some(id) = bump {
+        let name = quote(&field_at(model, id)?.name);
+        sets.push(format!("n.{name} = n.{name} + 1"));
     }
     let text = format!(
         "UNWIND $rows AS row MATCH (n:{}) WHERE elementId(n) = row.id AND ({cond}) \

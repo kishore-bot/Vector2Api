@@ -183,6 +183,8 @@ pub enum Op {
         key: Slot,
         set: Vec<(FieldId, Slot)>,
         owned: Vec<Owned>,
+        /// The version of each changed row counts up by one, in the same statement.
+        bump: Option<FieldId>,
     },
     Delete {
         model: ModelId,

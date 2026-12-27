@@ -194,9 +194,9 @@ fn kind(compiler: &mut Compiler<'_>, op: &Op) -> Result<(Kind, ModelId), String>
             let plan = update::prepare(compiler, found, filter, set, owned, give)?;
             (Kind::Update(Box::new(plan)), *model)
         }
-        Op::UpdateMany { model, filter, key, set, owned } => {
+        Op::UpdateMany { model, filter, key, set, owned, bump } => {
             let found = compiler.model(*model)?;
-            let plan = update_many::prepare(compiler, found, filter, *key, set, owned)?;
+            let plan = update_many::prepare(compiler, found, filter, *key, set, owned, *bump)?;
             (Kind::UpdateMany(Box::new(plan)), *model)
         }
         Op::Take { model, fields, filter, order, limit, set } => {

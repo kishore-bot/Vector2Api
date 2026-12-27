@@ -7,7 +7,7 @@ use v2_db::datum::Datum;
 use v2_db::failure::Failure;
 use v2_db::model::{FieldId, ModelId};
 use v2_db::op::{Filter, Op};
-use v2_db::plan::{Plan, Step, Value};
+use v2_db::plan::{Cond, Plan, Step, Value};
 
 /// `set_many` of the titles of tasks: a model with a tenant, a version and a deleted field.
 fn retitle(set: u16) -> Plan {
@@ -42,15 +42,34 @@ fn the_rows_are_locked_and_counted_before_one_statement_writes_them() {
     let db = open(fake.clone(), &[retitle(2)]).expect("opens");
     run(&db, 0, Some(7), &[rows(&[2, 1])]).expect("runs");
     let statements = fake.statements();
-    let [Op::Select { lock: true, order, filter, .. }, Op::UpdateMany { set, .. }, Op::Update { set: bumped, .. }] =
-        &statements[..]
+    let [Op::Lock { .. }, Op::Select { lock: false, order, filter, .. }, Op::UpdateMany { set, bump, .. }] = &statements[..]
     else {
-        panic!("a locked read, the write and the version, got {statements:?}");
+        panic!("a lock, a count and one write, got {statements:?}");
     };
-    assert_eq!((order[0].field, set.len(), bumped.len()), (FieldId(0), 1, 1));
+    // The version counts up in the write itself, so the audit log gets one entry.
+    assert_eq!((order[0].field, set.len(), *bump), (FieldId(0), 1, Some(FieldId(6))));
     let Filter::All(parts) = filter else { panic!("all of the rules and the keys") };
     assert!(parts.iter().any(|part| matches!(part, Filter::In { field: FieldId(0), .. })));
     assert!(has_equal(&parts[0], FieldId(1)) && has_not_deleted(&parts[0], FieldId(7)), "{filter:?}");
+}
+
+#[test]
+fn one_statement_locks_only_where_the_row_alone_decides() {
+    let cat = catalog();
+    let locks = |wheres: Vec<Cond>| -> Vec<Op> {
+        let mut plan = retitle(2);
+        if let Step::SetMany { wheres: rules, .. } = &mut plan.steps[0] {
+            *rules = wheres;
+        }
+        let needed = v2_db::needed::fields(&plan);
+        let (program, _) = v2_db::compile::compile_linked(&cat, &plan, &needed, 0, &[], None, true).expect("compiles");
+        program.ops
+    };
+    assert!(matches!(&locks(Vec::new())[..], [Op::Select { lock: true, .. }, Op::UpdateMany { .. }]));
+    // A rule that looks into the projects: after a wait it must be read again.
+    let rows = Cond::InRows { field: FieldId(5), model: ModelId(1), take: FieldId(0), wheres: Vec::new() };
+    let ops = locks(vec![rows]);
+    assert!(matches!(&ops[..], [Op::Lock { .. }, Op::Select { lock: false, .. }, Op::UpdateMany { .. }]), "{ops:?}");
 }
 
 #[test]
@@ -60,7 +79,7 @@ fn one_missing_row_stops_before_the_write() {
     let db = open(fake.clone(), &[retitle(2)]).expect("opens");
     let out = run(&db, 0, Some(7), &[rows(&[1, 2])]);
     assert!(refusal(out).starts_with("E_NOT_FOUND"));
-    assert_eq!((fake.statements().len(), fake.commits(), fake.rollbacks()), (1, 0, 1));
+    assert_eq!((fake.statements().len(), fake.commits(), fake.rollbacks()), (2, 0, 1));
 }
 
 #[test]

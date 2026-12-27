@@ -122,7 +122,7 @@ field, so only a column that may be `None` takes one.
   is hidden by a rule of `only` is "not found", and nothing changes. A link to a
   row that the caller cannot use is "not found" too.
 - At most 1,000 rows in one call. The same key twice is refused. An empty list
-  does nothing.
+  does nothing. A UUID key is written with its hyphens.
 - The rows are locked in the order of the key, so two requests with the same rows
   do not wait for each other for ever.
 - A model with `version()` counts each of its rows up, as `change` and `save` do.
@@ -134,8 +134,8 @@ field, so only a column that may be `None` takes one.
 - A module builds its plans in Rust and has no `set_many`.
 
 It runs as a locked read that counts the rows, then one `UPDATE` (on SQLite one
-prepared `UPDATE` run for each row, in the same transaction), and for a model with
-`version()` one more `UPDATE` that counts.
+prepared `UPDATE` run for each row, in the same transaction). With `audit=True`
+each row gets one entry.
 
 ## Optional filters
 
