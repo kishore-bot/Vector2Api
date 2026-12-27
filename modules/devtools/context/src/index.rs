@@ -119,7 +119,8 @@ fn kind(path: &str, decl: &Decl) -> &'static str {
         return found;
     }
     match decl.class {
-        true if path.ends_with("models.py") => "table",
+        // `model.py` or `models.py`, or a folder of one of these names.
+        true if path.split('/').any(|part| matches!(part.trim_end_matches(".py"), "model" | "models")) => "table",
         true => "class",
         false => "function",
     }

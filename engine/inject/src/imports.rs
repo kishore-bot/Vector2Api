@@ -84,7 +84,7 @@ pub fn check(areas: &[Area], home: &Home<'_>, target: Target<'_>, apart: bool) -
                 let own = &areas[*own].name;
                 let theirs = &area.name;
                 let package = &area.package;
-                return Some(match part_of(rest, ".models") {
+                return Some(match tables(rest) {
                     true => Broken {
                         code: "border.models",
                         text: format!(
@@ -111,7 +111,7 @@ pub fn check(areas: &[Area], home: &Home<'_>, target: Target<'_>, apart: bool) -
             // The api of a feature must not hand its tables to the others.
             let api = format!("{}.api", area.package);
             let in_api = inside(module, &api).is_some();
-            (in_api && part_of(rest, ".models")).then(|| Broken {
+            (in_api && tables(rest)).then(|| Broken {
                 code: "border.models",
                 text: format!(
                     "the api of {} imports {full}, so others would get its tables",
@@ -123,6 +123,11 @@ pub fn check(areas: &[Area], home: &Home<'_>, target: Target<'_>, apart: bool) -
             })
         }
     }
+}
+
+/// The tables: `model.py`, or `models.py` as before.
+fn tables(rest: &str) -> bool {
+    part_of(rest, ".model") || part_of(rest, ".models")
 }
 
 /// `rest` is this part of a package, or below it.
@@ -187,6 +192,8 @@ mod tests {
         let home = Home::Feature(1, "features.payments.api");
         let own = "features.payments.models.Row";
         assert_eq!(code(&home, own, true), Some("border.models"));
+        assert_eq!(code(&home, "features.payments.model.Row", true), Some("border.models"));
+        assert_eq!(code(&home, "features.orders.model", true), Some("border.models"));
         let service = Home::Feature(1, "features.payments.service");
         assert_eq!(code(&service, own, true), None);
     }

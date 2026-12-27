@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use v2_inject::imports::{self, Area, Home, Target};
-use v2_studio_format::Problem;
+use v2_inject::layers;
+use v2_studio_format::{Level, Problem};
 
 use super::feature::Features;
-use crate::checking::{at, problem, with_fix};
+use crate::checking::{self, at, problem, with_fix};
 use crate::circles::{self, Imports};
 
 /// A feature, or `core/`, with its folder.
@@ -227,7 +228,13 @@ fn read(
                 true => name,
                 false => format!("{base}.{name}"),
             };
-            let Some(broken) = imports::check(areas, &home, Target { full: &full }, apart) else {
+            let target = Target { full: &full };
+            let broken = imports::check(areas, &home, target, apart).or_else(|| {
+                // The order of the files is for `vector2 check` alone.
+                let order = checking::active();
+                order.then(|| layers::check(areas, &home, target, apart)).flatten()
+            });
+            let Some(broken) = broken else {
                 continue;
             };
             // `from a.b import c, d` is one line to change.
@@ -237,7 +244,11 @@ fn read(
             // The offset counts bytes; a column counts characters.
             let before = lines.get(line - 1).and_then(|text| text.get(..offset));
             let column = before.map_or(0, |text| String::from_utf8_lossy(text).chars().count());
-            let one = with_fix(problem(broken.code, broken.text), broken.fix);
+            let mut one = with_fix(problem(broken.code, broken.text), broken.fix);
+            // A warning, and in a monolith only told.
+            if broken.code == "border.direction" {
+                one.level = if apart { Level::Warning } else { Level::Info };
+            }
             found.push(at(one, file.clone(), line as u32, column as u32 + 1));
         }
     }

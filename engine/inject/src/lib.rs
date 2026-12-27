@@ -13,6 +13,7 @@ mod choose;
 mod circles;
 mod graph;
 pub mod imports;
+pub mod layers;
 mod plan;
 mod replace;
 mod roles;
