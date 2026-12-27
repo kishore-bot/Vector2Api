@@ -9,6 +9,7 @@ members = [
     "engine/inject",
     "engine/loader",
     "engine/router",
+    "engine/dpop",
     "engine/security",
     "engine/runtime",
     "engine/flow",
