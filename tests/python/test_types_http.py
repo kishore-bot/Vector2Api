@@ -1,5 +1,5 @@
 """Types and validation over HTTP: every supported type round-trips, a wrong
-body gives 400 with every problem listed, and rules from `fields` hold."""
+body gives 422 with every problem listed, and rules from `fields` hold."""
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -112,7 +112,7 @@ async def test_wrong_body_lists_every_problem(serving):
     del bad["tags"]
     async with serving(app) as (client, _):
         reply = await client.call("POST", "/shapes/every", bad)
-    assert reply.status == 400
+    assert reply.status == 422
     assert reply.error == "E_VALIDATION"
     fields = {problem["field"]: problem for problem in reply.json["error"]["fields"]}
     assert set(fields) == {"number", "colour", "page", "tags"}
@@ -125,8 +125,8 @@ async def test_unknown_key_is_a_problem(serving):
     app = App(Shapes, config=TCP)
     async with serving(app) as (client, _):
         reply = await client.call("POST", "/shapes/every", {**VALID_EVERY, "nope": 1})
-    assert reply.status == 400
-    assert {"in": "body", "field": "nope", "message": "is not a known field"} in reply.json["error"]["fields"]
+    assert reply.status == 422
+    assert {"in": "body", "field": "nope", "message": "is not a known field", "rule": "unknown"} in reply.json["error"]["fields"]
 
 
 async def test_rules_on_fields_are_checked(serving):
@@ -142,7 +142,7 @@ async def test_rules_on_fields_are_checked(serving):
     async with serving(app) as (client, _):
         for field_name, (value, words) in cases.items():
             reply = await client.call("POST", "/shapes/account", {**VALID_ACCOUNT, field_name: value})
-            assert reply.status == 400, field_name
+            assert reply.status == 422, field_name
             problems = {p["field"]: p["message"] for p in reply.json["error"]["fields"]}
             assert field_name in problems, field_name
             assert words in problems[field_name], (field_name, problems[field_name])
@@ -163,10 +163,10 @@ async def test_query_and_path_values_are_typed(serving):
         assert ok.status == 200
         assert ok.json == "10.0:x"
         bad_path = await client.call("GET", "/shapes/abc")
-        assert bad_path.status == 400
+        assert bad_path.status == 422
         assert bad_path.json["error"]["fields"][0]["in"] == "path"
         bad_query = await client.call("GET", "/shapes/4?scale=fast")
-        assert bad_query.status == 400
+        assert bad_query.status == 422
         assert bad_query.json["error"]["fields"][0]["in"] == "query"
         assert bad_query.json["error"]["fields"][0]["field"] == "scale"
 
@@ -176,7 +176,7 @@ async def test_body_that_is_not_json_gives_400_or_415(serving):
     async with serving(app) as (client, _):
         broken = await client.call("POST", "/shapes/every", b"{not json", {"content-type": "application/json"})
         assert broken.status == 400
-        assert broken.error == "E_VALIDATION"
+        assert broken.error == "E_BAD_REQUEST"
         wrong_type = await client.call("POST", "/shapes/every", b"{}", {"content-type": "text/plain"})
         assert wrong_type.status == 415
         assert wrong_type.error == "E_MEDIA_TYPE"
@@ -186,5 +186,5 @@ async def test_body_that_is_a_list_instead_of_an_object_is_refused(serving):
     app = App(Shapes, config=TCP)
     async with serving(app) as (client, _):
         reply = await client.call("POST", "/shapes/every", [1, 2])
-    assert reply.status == 400
+    assert reply.status == 422
     assert reply.error == "E_VALIDATION"

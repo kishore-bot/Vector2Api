@@ -76,7 +76,7 @@ async fn closing_code(client: &mut DuplexStream) -> u16 {
 
 #[test]
 fn answers_become_close_codes() {
-    for (status, code) in [(200, 1000), (403, 4403), (404, 4404), (500, 1011), (503, 4503)] {
+    for (status, code) in [(200, 1000), (403, 4403), (404, 4404), (422, 4400), (500, 1011), (503, 4503)] {
         assert_eq!(code_of(StatusCode::from_u16(status).unwrap()), code);
     }
 }

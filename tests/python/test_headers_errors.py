@@ -83,7 +83,7 @@ async def test_vector_error_shape_by_default(serving):
     app = App(Pages, config=TCP)
     async with serving(app) as (client, _):
         reply = await client.call("GET", "/pages/fail")
-    assert reply.status == 400
+    assert reply.status == 422
     assert reply.json == {"error": {"code": "E_VALIDATION", "message": "bad input"}}
 
 
@@ -92,14 +92,14 @@ async def test_problem_shape_when_errors_is_problem(serving):
     async with serving(app) as (client, _):
         reply = await client.call("GET", "/pages/fail")
         missing = await client.call("GET", "/pages/nothing-here")
-    assert reply.status == 400
+    assert reply.status == 422
     problem = reply.json
     assert "error" not in problem
     assert problem["type"] == "about:blank"
-    assert problem["status"] == 400
+    assert problem["status"] == 422
     assert problem["code"] == "E_VALIDATION"
     assert problem["detail"] == "bad input"
-    assert problem["title"] == "Bad Request"
+    assert problem["title"] == "Unprocessable Entity"
     assert missing.status == 404
     assert missing.json["code"] == "E_NOT_FOUND"
     assert missing.json["status"] == 404

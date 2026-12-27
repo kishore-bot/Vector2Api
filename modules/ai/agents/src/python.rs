@@ -67,7 +67,7 @@ fn told(cell: &Val) -> Option<(i64, String)> {
 pub(crate) async fn run(ask: Ask, arguments: &str, log: impl FnOnce(&Error)) -> (i64, String) {
     let given: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
     let Some(code) = given.get("code").and_then(serde_json::Value::as_str) else {
-        return (400, "Give a text `code`.".to_owned());
+        return (422, "Give a text `code`.".to_owned());
     };
     match ask.ask(Val::list([Val::from(code), Val::Null])).await {
         Ok(Reply::Value(cell)) => told(&cell).unwrap_or_else(|| (500, "The sandbox gave no result.".to_owned())),

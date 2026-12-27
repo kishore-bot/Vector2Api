@@ -155,10 +155,16 @@ fn declarations(keys: &[String]) -> Result<Declarations<'_>, String> {
         if key.split('.').count() > MAX_DEPTH || !key.split('.').all(key_part) {
             return Err("locales: use plain dotted message keys with at most eight parts".into());
         }
-        if let Some(code) = key.strip_prefix("error.")
-            && (!error_code(code) || item.contains('('))
-        {
-            return Err("locales: declare errors as error.E_CODE without placeholders".into());
+        if let Some(code) = key.strip_prefix("error.") {
+            // `error.rule.min_length(limit)` is one rule of the entries of `fields`.
+            let allowed = match code.strip_prefix("rule.") {
+                Some(rule) => key_part(rule) && matches!(fields, "" | "limit"),
+                None => error_code(code) && !item.contains('('),
+            };
+            if !allowed {
+                return Err("locales: declare errors as error.E_CODE without placeholders, \
+                            or error.rule.NAME with or without (limit)".into());
+            }
         }
         let mut names = Vec::new();
         if !fields.is_empty() {

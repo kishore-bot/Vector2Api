@@ -57,14 +57,15 @@ pub(super) fn place(made: &Made<'_, '_, '_>, object: &Bound<'_, PyAny>) -> Optio
 fn node<'py>(made: &Made<'_, '_, 'py>, step: &Step) -> Node<'py> {
     let provider = &step.provider;
     let class = circles::class_of(made.world, provider);
-    let object = &made.world.sources[provider.source as usize].object;
-    let event = match provider.kind {
-        Kind::Object => made.world.flows.event_of(object),
+    // All of a kind (`list[T]`) has no source of its own.
+    let object = made.world.sources.get(provider.source as usize).map(|one| &one.object);
+    let event = match (provider.kind, object) {
+        (Kind::Object, Some(object)) => made.world.flows.event_of(object),
         _ => None,
     };
     let mut feature = feature_name(made, provider.feature);
     // What the developer wrote: a provider function, not the type that it gives.
-    let written = matches!(provider.kind, Kind::Function).then(|| object.clone());
+    let written = object.filter(|_| matches!(provider.kind, Kind::Function)).cloned();
     let name = match (&class, &event) {
         (_, Some((event, sends))) => format!("{}[{event}]", if *sends { "Send" } else { "Flow" }),
         _ if provider.kind == Kind::Contract => {

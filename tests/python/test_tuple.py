@@ -31,7 +31,7 @@ async def test_each_place_is_checked_and_arrives_as_a_tuple(serving):
         good = {"many": [1, 2, 3], "two": [1, "a"]}
         assert (await client.call("POST", "/pairs/both", good)).json == "tuple tuple a"
         for wrong in ([1], [1, "a", 2], ["a", 1]):
-            assert (await client.call("POST", "/pairs/both", {**good, "two": wrong})).status == 400, wrong
+            assert (await client.call("POST", "/pairs/both", {**good, "two": wrong})).status == 422, wrong
         assert (await client.call("GET", "/pairs/made")).json == [1, "a"]
         document = (await client.call("GET", "/openapi.json")).text
         assert "prefixItems" in document

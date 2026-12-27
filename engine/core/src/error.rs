@@ -4,7 +4,9 @@
 //! `{"error":{"code":"E_NOT_FOUND","message":"..."}}`
 //!
 //! A request that does not fit also has `fields`, a list of
-//! `{"in":"body","field":"items[2].price","message":"must be at least 1"}`.
+//! `{"in":"body","field":"items[2].price","rule":"min","limit":1,
+//! "message":"must be at least 1"}`. 422 says that the request was read and
+//! breaks a rule, 400 that it could not be read.
 
 use std::time::Duration;
 
@@ -18,8 +20,10 @@ use crate::Response;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// The request does not fit, but no field can be named.
+    /// The request cannot be read: a broken head, body or JSON.
     BadRequest,
+    /// The request was read, and a value in it breaks a rule.
+    Invalid,
     UnknownCaller,
     Forbidden,
     NotFound,
@@ -50,7 +54,12 @@ impl Error {
     fn parts(self) -> (StatusCode, &'static str, &'static str) {
         use StatusCode as S;
         match self {
-            Self::BadRequest => (S::BAD_REQUEST, "E_VALIDATION", "the request is not valid"),
+            Self::BadRequest => (S::BAD_REQUEST, "E_BAD_REQUEST", "the request cannot be read"),
+            Self::Invalid => (
+                S::UNPROCESSABLE_ENTITY,
+                "E_VALIDATION",
+                "the request is not valid",
+            ),
             Self::UnknownCaller => (
                 S::UNAUTHORIZED,
                 "E_UNAUTHORIZED",
@@ -144,7 +153,11 @@ pub fn too_many(wait: Duration) -> Response {
 
 /// The answer to a request that does not fit.
 pub fn invalid(problems: &[Problem]) -> Response {
-    let (status, code, message) = Error::BadRequest.parts();
+    let error = match problems.iter().any(Problem::unreadable) {
+        true => Error::BadRequest,
+        false => Error::Invalid,
+    };
+    let (status, code, message) = error.parts();
     error_response(status, code, message, problems)
 }
 
@@ -172,6 +185,12 @@ pub fn error_response(
         json::write_str(&mut out, problem.place.name());
         out.extend_from_slice(b",\"field\":");
         json::write_str(&mut out, &problem.field);
+        out.extend_from_slice(b",\"rule\":");
+        json::write_str(&mut out, problem.rule);
+        if let Some(limit) = &problem.limit {
+            out.extend_from_slice(b",\"limit\":");
+            out.extend_from_slice(limit.as_bytes());
+        }
         out.extend_from_slice(b",\"message\":");
         json::write_str(&mut out, &problem.message);
         out.push(b'}');

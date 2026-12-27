@@ -101,12 +101,12 @@ pub(crate) async fn call<N: Notes>(
 ) -> Result<(i64, String), Error> {
     let given: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
     let Some(text) = given.get("text").and_then(serde_json::Value::as_str) else {
-        return Ok((400, "Give a text `text`.".to_owned()));
+        return Ok((422, "Give a text `text`.".to_owned()));
     };
     Ok(match remember(book, who, limits, text, 0).await? {
         Ok(_) => (200, "Remembered.".to_owned()),
         Err(Refused::Full) => (409, Refused::Full.why().to_owned()),
-        Err(refused) => (400, refused.why().to_owned()),
+        Err(refused) => (422, refused.why().to_owned()),
     })
 }
 

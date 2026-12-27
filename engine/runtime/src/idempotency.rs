@@ -10,7 +10,7 @@
 use ring::digest::{Context, SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::IgnoredAny;
-use v2_schema::{Place, Problem};
+use v2_schema::{Fault, Place, Problem};
 
 use crate::request::Head;
 
@@ -41,11 +41,8 @@ pub(crate) fn idempotency_key(head: &Head<'_>, most: usize) -> Result<Option<Key
         || bytes.len() > most
         || !bytes.iter().all(u8::is_ascii_graphic)
     {
-        return Err(Problem {
-            place: Place::Header,
-            field: IDEMPOTENCY_KEY.into(),
-            message: format!("must be one value of 1 to {most} visible ASCII characters"),
-        });
+        let fault = Fault::new("head", format!("must be one value of 1 to {most} visible ASCII characters"));
+        return Err(Problem::new(Place::Header, IDEMPOTENCY_KEY, fault));
     }
     let key = std::str::from_utf8(bytes).expect("ASCII").into();
     let request = format!("{} {}?{}", head.method, head.path, head.query).into();

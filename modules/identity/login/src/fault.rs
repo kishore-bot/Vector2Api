@@ -7,7 +7,9 @@ pub(crate) const FAILED_LOGIN: &str =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fault {
-    /// 400: what was sent is wrong. The text says what to change.
+    /// 400: what was sent cannot be read. The text says what to change.
+    Unreadable(String),
+    /// 422: a value breaks a rule. The text says what to change.
     Invalid(String),
     /// 401: no caller, or a token that does not count.
     Unauthorized,
@@ -34,7 +36,8 @@ impl Fault {
 
     pub(crate) fn status(&self) -> u16 {
         match self {
-            Self::Invalid(_) => 400,
+            Self::Unreadable(_) => 400,
+            Self::Invalid(_) => 422,
             Self::Unauthorized => 401,
             Self::Forbidden(_) => 403,
             Self::NotFound => 404,
@@ -46,6 +49,7 @@ impl Fault {
 
     pub(crate) fn code(&self) -> &'static str {
         match self {
+            Self::Unreadable(_) => "E_BAD_REQUEST",
             Self::Invalid(_) => "E_VALIDATION",
             Self::Unauthorized => "E_UNAUTHENTICATED",
             Self::Forbidden(_) => "E_FORBIDDEN",
@@ -59,7 +63,7 @@ impl Fault {
     /// The text for the client. An internal fault says nothing about itself.
     pub(crate) fn message(&self) -> &str {
         match self {
-            Self::Invalid(text) => text,
+            Self::Unreadable(text) | Self::Invalid(text) => text,
             Self::Unauthorized => "Log in first.",
             Self::Forbidden(text) | Self::Conflict(text) | Self::Unavailable(text) => text,
             Self::NotFound => "There is nothing here.",

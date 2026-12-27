@@ -35,6 +35,8 @@ pub(crate) fn code_of(status: StatusCode) -> u16 {
     match status.as_u16() {
         200..=299 => NORMAL,
         500 => FAILED,
+        // Wrong input closes with 4400, though over HTTP it is a 422.
+        422 => 4400,
         error @ 400..=599 => 4000 + error,
         _ => FAILED,
     }

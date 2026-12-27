@@ -155,7 +155,7 @@ async def test_the_longest_key_is_what_the_limits_say(serving, tmp_path):
         fits = await client.call("POST", "/notes", {"text": "a"}, _with(client, "one", "x" * 200))
         assert fits.status == 200
         long = await client.call("POST", "/notes", {"text": "b"}, _with(client, "one", "x" * 201))
-        assert (long.status, long.error) == (400, "E_VALIDATION")
+        assert (long.status, long.error) == (400, "E_BAD_REQUEST")
         assert await _texts(client, "one") == ["a"]
 
 

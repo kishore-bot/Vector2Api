@@ -98,7 +98,7 @@ async def test_only_error_message_changes(catalogs, serving, problem):
     config = TCP + ('errors = "problem"\n' if problem else "") + CONFIG
     async with serving(file_app(catalogs, config, Words)) as (client, _):
         reply = await client.call("GET", "/words/fail", headers={"accept-language": "de"})
-        assert reply.status == 400
+        assert reply.status == 422
         error = reply.json if problem else reply.json["error"]
         assert error["code"] == "E_VALIDATION"
         assert error["detail" if problem else "message"] == "Ungültige Eingabe"
