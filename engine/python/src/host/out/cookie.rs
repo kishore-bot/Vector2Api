@@ -113,13 +113,17 @@ mod tests {
 
     #[test]
     fn a_cookie_is_safe_by_default_and_takes_no_injected_part() {
-        let rules = Rules { session_cookie: Some("__Host-session".into()), ..Rules::default() };
+        let rules = Rules {
+            session_cookie: Some("__Host-session".into()),
+            login_cookie: Some("__Host-own".into()),
+            ..Rules::default()
+        };
         let line = written(&parts("theme", "dark"), &rules).unwrap();
         assert_eq!(line, "theme=dark; Path=/; Secure; HttpOnly; SameSite=Lax");
         for (name, value) in [
             ("a", "x; Domain=evil.example"), ("a", "x\r\nSet-Cookie: b=1"), ("a", "x y"), ("a", "x\0"),
             ("a;b", "x"), ("a=b", "x"), ("", "x"), ("__Host-access", "x"), ("__host-REFRESH", "x"),
-            ("__Host-session", "x"), ("__Host-oidc", "x"),
+            ("__Host-session", "x"), ("__Host-oidc", "x"), ("__Host-own", "x"),
         ] {
             assert!(written(&parts(name, value), &rules).is_err(), "{name:?} {value:?}");
         }

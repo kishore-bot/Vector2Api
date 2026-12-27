@@ -63,7 +63,7 @@ pub(crate) use delivery::{listen, module_drain, signalled};
 pub(crate) use remote::{remote_asker, remote_asker_end, remote_scope, remote_served};
 pub(crate) use direct::refusal;
 pub(crate) use modules::installed_root;
-pub(crate) use form_in::{Filled, FormSlot, Holds, Layout, SNIFFED};
+pub(crate) use form_in::{Filled, FormSlot, Holds, Layout, SNIFFED, UploadBody, upload_save};
 pub(crate) use once::Sent;
 pub(crate) use out::{FileAsk, FileOut};
 pub(crate) use steps::Steps;

@@ -10,7 +10,7 @@ import pytest
 
 from conftest import TCP, file_app
 from vector2 import (
-    App, Created, File, Header, Html, Media, NotFound, Redirect, Reply, SetCookie, Text, Wrapped, command, query, unit,
+    App, Created, File, Header, Html, Media, NotFound, Ok, Redirect, Reply, SetCookie, Text, Wrapped, command, query, unit,
 )
 from vector2.errors import StartupError
 
@@ -317,3 +317,72 @@ async def test_only_an_http_client_gets_a_page_never_a_module(tmp_path):
         # `client.call` calls as a module does.
         with pytest.raises(Invalid, match="cannot be a tool"):
             await client.call(Page.page)
+
+
+FIXED = [Header("Cache-Control", "no-store")]
+
+
+@unit(path="/h")
+class Kept:
+    @query(path="/file", public=True, success=Ok(headers=FIXED))
+    async def file(self, path: str) -> File:
+        return File.at("docs", path)
+
+    @query(path="/go", public=True, success=Ok(headers=FIXED))
+    async def go(self) -> Redirect:
+        return Redirect("/o/html")
+
+
+async def test_fixed_headers_stand_on_every_file_and_redirect(serving, tmp_path):
+    async with serving(App(Kept, config=_config(_folder(tmp_path)))) as (client, _):
+        small = await client.call("GET", "/h/file?path=a.txt")
+        for path, headers, status in [
+            ("a.txt", {}, 200),
+            ("big.bin", {}, 200),
+            ("big.bin", {"range": "bytes=0-9"}, 206),
+            ("a.txt", {"if-none-match": small.headers["etag"]}, 304),
+        ]:
+            found = await client.call("GET", f"/h/file?path={path}", headers=headers)
+            assert (found.status, found.headers.get("cache-control")) == (status, "no-store"), path
+        moved = await client.call("GET", "/h/go")
+        assert (moved.status, moved.headers["cache-control"]) == (303, "no-store")
+
+
+@unit(path="/x")
+class CreatedFile:
+    @command(path="/r", public=True, success=Created("/x"))
+    async def file(self) -> File:
+        return File.of(b"a", "a")
+
+
+def test_a_file_has_no_status_of_success():
+    with pytest.raises(StartupError, match="statuses of their own"):
+        App(CreatedFile, config=TCP)
+
+
+RUNS: list[int] = []
+
+
+@unit(path="/t")
+class Together:
+    @query(path="/html", public=True, share=True)
+    async def page(self) -> Html:
+        RUNS.append(1)
+        await asyncio.sleep(0.2)
+        return Html("<p>one</p>")
+
+    @query(path="/go", public=True, share=True)
+    async def go(self) -> Redirect:
+        RUNS.append(2)
+        await asyncio.sleep(0.2)
+        return Redirect("/o/html", 307)
+
+
+async def test_a_shared_answer_keeps_its_status_and_headers(serving):
+    async with serving(App(Together, config=TCP)) as (client, _):
+        RUNS.clear()
+        for one in await asyncio.gather(*[client.call("GET", "/t/html") for _ in range(3)]):
+            assert (one.status, one.headers["content-type"], one.text) == (200, "text/html; charset=utf-8", "<p>one</p>")
+        for one in await asyncio.gather(*[client.call("GET", "/t/go") for _ in range(3)]):
+            assert (one.status, one.headers["location"]) == (307, "/o/html")
+        assert RUNS == [1, 2]

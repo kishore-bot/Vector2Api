@@ -10,13 +10,11 @@
         await new.photo.save(self.files, "photos/1.png")
 """
 
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import BinaryIO
+
+from vector2._upload import Upload
 
 __all__ = ["Form", "MaxSize", "Types", "Upload"]
-
-_PIECE = 64 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,41 +37,3 @@ class Types:
 
     def __init__(self, *names: str):
         self.names = names
-
-
-class Upload:
-    """A file of a form. `filename` is what the client called it: data, never a path.
-    `content_type` is what the first bytes say (None when they say nothing);
-    `claimed_type` is what the client said, which nobody checked."""
-
-    __slots__ = ("filename", "claimed_type", "content_type", "size", "_file")
-
-    def __init__(self, filename: str, claimed_type: str, content_type: str | None, size: int, file: BinaryIO):
-        self.filename = filename
-        self.claimed_type = claimed_type
-        self.content_type = content_type
-        self.size = size
-        self._file = file
-
-    def open(self) -> BinaryIO:
-        """The file from its start, to read. It is gone when the Upload is."""
-        self._file.seek(0)
-        return self._file
-
-    async def read(self) -> bytes:
-        """The whole file. For a large one use `open` or `save`."""
-        return self.open().read()
-
-    async def pieces(self) -> AsyncIterator[bytes]:
-        file = self.open()
-        while piece := file.read(_PIECE):
-            yield piece
-
-    async def save(self, storage, path: str):
-        """Stores the file at `path` of a `Storage`, in pieces. Gives its `FileRef`."""
-        return await storage.put(path, self.pieces())
-
-    def __del__(self):
-        file = getattr(self, "_file", None)
-        if file is not None:
-            file.close()

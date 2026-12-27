@@ -611,6 +611,12 @@ impl<'py> Handler<'_, 'py> {
             stop!("{place}: success=NoContent() has no body. Remove it, or return None.");
         }
         // Of a stream the type is `AsyncIterator[T]`: the promise is that of `T`.
+        if let (Some(out), Some(said)) = (&out, &answers)
+            && (out.file || out.redirect)
+            && matches!(said.success.status, http::StatusCode::CREATED | http::StatusCode::ACCEPTED)
+        {
+            stop!("{place}: a File and a Redirect have statuses of their own. Remove Created or Accepted.");
+        }
         let promised = match hints.get_item("return")? {
             Some(hint) if streams => match tools.origin(&hint)? {
                 Some(_) => tools.args(&hint)?.into_iter().next(),

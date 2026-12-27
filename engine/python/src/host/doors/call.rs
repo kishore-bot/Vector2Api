@@ -143,7 +143,8 @@ impl Engine {
         if !ask.client && !ask.fuzz && infos[index].raw {
             let message = "this route answers HTML, text, bytes, a file or a redirect, which only an HTTP \
                            client takes. It cannot be a tool or be called by a module: return a DTO.";
-            return Err(Stop::Call(failure(REFUSED, "E_VALIDATION", message)));
+            let refused = error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[]);
+            return Err(Stop::App(refused));
         }
         let form = ask.form;
         let target = Target { index, infos, input: ask.input, handle: ask.handle, holder, client: ask.client, form };

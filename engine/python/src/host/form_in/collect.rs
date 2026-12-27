@@ -28,7 +28,7 @@ const MOST_PARTS: usize = 1000;
 const WRITE: usize = 64 * 1024;
 
 pub(crate) enum Body {
-    Memory(Vec<u8>),
+    Memory(bytes::Bytes),
     Disk(Arc<File>),
 }
 
@@ -252,7 +252,7 @@ impl Collector {
                 }
                 let body = match disk {
                     Some(file) => Body::Disk(file),
-                    None => Body::Memory(memory),
+                    None => Body::Memory(memory.into()),
                 };
                 let claimed = head.content_type.unwrap_or_default();
                 self.got[at].files.push(Received { body, size, filename, claimed, sniffed });

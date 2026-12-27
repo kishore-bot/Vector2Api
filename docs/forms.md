@@ -63,10 +63,10 @@ and `@on_error(Invalid)` work.
 | `content_type` | What the first bytes say, or None |
 | `claimed_type` | What the client said. Nobody checked it |
 | `size` | Bytes |
-| `await read()` | All of it |
+| `await read()` | All of it. A file on disk is read on another thread |
 | `open()` | A file object from the start |
 | `pieces()` | Pieces of 64 KiB, `async for` |
-| `await save(storage, path)` | Stores it in a [`Storage`](files.md), piece by piece. The pieces pass through Python |
+| `await save(storage, path)` | Stores it in a [`Storage`](files.md). The engine sends it itself, in pieces of 64 KiB, on a thread of its own: no byte passes through Python. A cancelled request throws the file away |
 
 `MaxSize("5 MB")` bounds one file (`B`, `KB`, `MB`, `GB` of 1024). Without it
 the bound is `[limits] max_body_bytes`. A list holds 10 files unless `MaxLen`
@@ -109,7 +109,9 @@ own, set with `SetCookie`, is protected only by `SameSite=Lax`.
 
 `@query`, `once=True`, `share=True`, streams, sessions, a second body and a
 step of a module such as `@paid` stop the start. A module cannot call the route
-(MCP, A2A, GraphQL, gRPC): it gets a 415.
+(MCP, A2A, GraphQL, gRPC): it gets a 415 that says so. `once=True` would compare
+only the body that the engine has read whole, so it is not there for forms.
+`vector2 test --fuzz` sends such a route no form; it only sees the 415.
 
 ## Trying and testing
 

@@ -61,6 +61,12 @@ impl AnswerForm {
         // 201 and 202: a `Reply` chose its status, which then stays.
         let chosen = matches!(response.status, StatusCode::CREATED | StatusCode::ACCEPTED);
         if (response.status != StatusCode::OK && !chosen) || response.parts.is_some() || !self.shapes() {
+            // A file (whole, a part of it or not changed) and a redirect keep their
+            // status and body, and still get the fixed headers: `Cache-Control:
+            // no-store` must not depend on the size of a file.
+            if !response.status.is_client_error() && !response.status.is_server_error() {
+                response.headers.extend(self.headers.iter().cloned());
+            }
             return;
         }
         if let Some(address) = self.location.as_ref().and_then(|pieces| address(pieces, path, &response.body)) {

@@ -3,6 +3,7 @@
 
 mod collect;
 mod multipart;
+mod save;
 mod sniff;
 mod urlencoded;
 
@@ -17,6 +18,7 @@ use v2_runtime::{BodyFault, BodyPieces, Call, Languages, Reply};
 use v2_schema::Type;
 
 pub(crate) use collect::{Body, Filled, Received};
+pub(crate) use save::{UploadBody, upload_save};
 pub(crate) use sniff::SNIFFED;
 
 use super::verified;

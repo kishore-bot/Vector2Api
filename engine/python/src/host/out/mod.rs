@@ -29,19 +29,22 @@ use crate::declare::{Out, reply_header};
 const LOGIN_COOKIES: [&str; 3] = ["__Host-access", "__Host-refresh", "__Host-oidc"];
 
 /// What `[answers]` and `[security]` say, for the check of each answer.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Rules {
     pub folders: Vec<(String, PathBuf)>,
     /// Exact origins in lower case that a `Redirect` may name.
     pub redirects: Vec<String>,
     /// `[security] session_cookie`.
     pub session_cookie: Option<String>,
+    /// `[auth] cookie` of the module that says who calls.
+    pub login_cookie: Option<String>,
 }
 
 impl Rules {
     fn login_cookie(&self, name: &str) -> bool {
         let same = |one: &str| one.eq_ignore_ascii_case(name);
-        LOGIN_COOKIES.iter().any(|one| same(one)) || self.session_cookie.as_deref().is_some_and(same)
+        let configured = [&self.session_cookie, &self.login_cookie];
+        LOGIN_COOKIES.iter().any(|one| same(one)) || configured.into_iter().flatten().any(|one| same(one))
     }
 }
 

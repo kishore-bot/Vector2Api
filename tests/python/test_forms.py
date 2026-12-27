@@ -11,7 +11,7 @@ from typing import Annotated
 import pytest
 
 from conftest import TCP, _TLS, file_app
-from vector2 import App, Form, MaxLen, MaxSize, MinLen, Range, Types, Upload, command, on_error, query, unit
+from vector2 import App, Form, Html, MaxLen, MaxSize, MinLen, Range, Types, Upload, command, on_error, query, unit
 from vector2.errors import Invalid, StartupError, VectorError
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="large files of forms need Linux")
@@ -230,9 +230,18 @@ async def test_lengths_that_lie_a_slow_client_and_one_that_leaves(serving):
         assert (await send(f"{kind}Content-Length: 5000\r\n", body[:100])).startswith(b"HTTP/1.1 408")
         # Leaves in the middle of a large file, which is on disk by then.
         large = form(part("title", "t"), part("photo", PNG + b"a" * 900_000, "a.png"))
-        await send(f"{kind}Content-Length: {len(large)}\r\n", large[:600_000], False)
+        head = f"POST /f/photo HTTP/1.1\r\nHost: localhost\r\n{kind}Content-Length: {len(large)}\r\n\r\n"
+        _, writer = await asyncio.open_connection("127.0.0.1", server.port, ssl=_TLS)
+        writer.write(head.encode() + large[:600_000])
+        await writer.drain()
         for _ in range(100):
-            await asyncio.sleep(0.05)
+            if _spooled() > 0:
+                break
+            await asyncio.sleep(0.005)
+        assert _spooled() == 1
+        writer.close()
+        for _ in range(200):
+            await asyncio.sleep(0.02)
             if _spooled() == 0:
                 break
         assert _spooled() == 0
@@ -376,3 +385,86 @@ async def test_an_upload_goes_to_storage(serving, tmp_path, monkeypatch):
         body = form(part("title", "t"), part("photo", large, "../../x.png"))
         reply = await client.call("POST", "/s/keep", body, {**MULTI, **client.bearer("a")})
         assert reply.json == {"text": f"photos/1.png:{len(large)}"}, reply.text
+
+
+@pytest.mark.skipif(not os.environ.get("VECTOR2_TEST_WHO"), reason="needs the fixture module who")
+async def test_another_website_cannot_send_a_form_with_the_login_cookie(serving):
+    from vector2 import Caller
+
+    @unit(path="/l")
+    class Closed:
+        @command(path="/task")
+        async def task(self, new: Annotated[NewTask, Form()], caller: Caller) -> Seen:
+            CALLS.append(caller.user_id)
+            return Seen(new.title)
+
+    own = "https://api.example"
+    config = TCP + f'[modules]\nuse = ["who"]\n[cors]\norigins = ["{own}"]\n'
+    async with serving(App(Closed, config=config)) as (client, _):
+        cookie = {"cookie": "__Host-access=who.ann"}
+        CALLS.clear()
+        for body, headers in [("title=a", URL), (form(part("title", "a")), MULTI)]:
+            for origin in ["https://evil.example", "null", None, "https://api.example.evil.example"]:
+                sent = {**headers, **cookie, **({"origin": origin} if origin else {})}
+                assert (await client.call("POST", "/l/task", body, sent)).status == 403, origin
+            assert CALLS == []
+            sent = {**headers, **cookie, "origin": own}
+            assert (await client.call("POST", "/l/task", body, sent)).status == 200
+            assert CALLS == ["ann"]
+            CALLS.clear()
+
+
+async def test_a_save_that_the_storage_refuses_says_so_and_keeps_nothing(serving, tmp_path, monkeypatch):
+    from vector2 import Caller
+    from vector2.storage import Storage
+
+    @unit(path="/s")
+    class Keeps:
+        files: Storage
+
+        @command(path="/keep", allow="x")
+        async def keep(self, new: Annotated[NewPhoto, Form()]) -> Seen:
+            await new.photo.save(self.files, "photos/big.png")
+            return Seen("kept")
+
+        @query(path="/there", allow="x")
+        async def there(self) -> Seen:
+            return Seen(",".join([one.path for one in await self.files.list_files("")]))
+
+    monkeypatch.chdir(tmp_path)
+    config = TCP + '[modules]\nuse = ["local"]\n[storage]\nkind = "local"\nmax_size = 100000\n'
+    app = App(Keeps, config=config, tokens={"a": Caller("one", "ann", ["x"])})
+    async with serving(app) as (client, _):
+        body = form(part("title", "t"), part("photo", PNG + b"a" * 600_000, "a.png"))
+        reply = await client.call("POST", "/s/keep", body, {**MULTI, **client.bearer("a")})
+        assert (reply.status, reply.error) == (413, "E_TOO_LARGE"), reply.text
+        assert (await client.call("GET", "/s/there", headers=client.bearer("a"))).json == {"text": ""}
+
+
+async def test_a_tool_that_takes_a_form_says_why_it_cannot(serving):
+    from vector2 import Caller
+
+    @unit(path="/m")
+    class Tools:
+        @command(path="/form", allow="x")
+        async def take(self, new: Annotated[NewTask, Form()]) -> Seen:
+            raise AssertionError("never")
+
+        @command(path="/page", allow="x")
+        async def page(self) -> Html:
+            raise AssertionError("never")
+
+    config = TCP + '[modules]\nuse = ["mcp"]\n[mcp]\nwrites = ["Tools.take", "Tools.page"]\n'
+    app = App(Tools, config=config, tokens={"a": Caller("one", "ann", ["x"])})
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    async with serving(app) as (client, _):
+        for name, why in [("Tools.take", "takes a form"), ("Tools.page", "cannot be a tool")]:
+            sent = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": name, "arguments": {}, "_meta": meta}}
+            headers = {**client.bearer("a"), "accept": "application/json, text/event-stream",
+                       "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name}
+            reply = await client.call("POST", "/mcp", sent, headers)
+            assert reply.status == 200 and why in reply.text and '"isError":true' in reply.text, reply.text

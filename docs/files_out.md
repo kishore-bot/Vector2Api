@@ -119,6 +119,15 @@ from a user (`urllib.parse.quote`).
 - `status=201` or `202`. Otherwise `success=` says the status, and its headers,
   `Location` and the wrapper work as for a DTO.
 
+## `success=` and `@on_success`
+
+The fixed headers of `success=` stand on every answer that worked, also on a
+file (whole, a part or 304) and a redirect. `Created` and `Accepted` are refused
+for `File` and `Redirect`, which have statuses of their own. The engine opens a
+file after the method has ended, so `@on_success` also hears of a `File` that
+then turns out to be missing (404). Check that it is there first when that
+matters.
+
 ## Words that do not go together
 
 The start stops for: `share=True` with `Reply` or `File`; `once=True` with any of
@@ -127,8 +136,9 @@ these (only JSON is stored, so a repeat would lose the cookie or the file);
 
 ## Who can call such a route
 
-Only an HTTP client. A module cannot: MCP, A2A, GraphQL, gRPC and `client.call`
-of `vector2.testing` get an error that says so. A route that only returns `Reply`
+Only an HTTP client. A module cannot: a call by MCP, A2A, GraphQL, gRPC or
+`client.call` of `vector2.testing` is a 422 that says so. It is refused when it
+is called, not at the start. A route that only returns `Reply`
 can be called; a module gets the value without headers and cookies. In a test,
 `client.get` gives the status and the body; headers need a served app.
 

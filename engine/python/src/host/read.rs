@@ -445,6 +445,7 @@ pub(super) fn app<'py>(
         folders: answered.folders,
         redirects: answered.redirects,
         session_cookie: security.session_cookie.clone(),
+        login_cookie: None,
     });
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     if checking::active() {
