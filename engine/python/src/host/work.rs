@@ -8,6 +8,7 @@ use http::StatusCode;
 use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use v2_core::error::{error_response, problem_details};
 use v2_schema::Data;
 
@@ -29,6 +30,8 @@ pub(super) struct Runnable {
     pub makers: Arc<[Maker]>,
     /// It may call a contract, so the run keeps its tenant.
     pub calls: bool,
+    /// The rule sets of `only` of its `allow=`; None in an app without such rules.
+    pub sets: Option<Py<PyTuple>>,
 }
 
 /// A run that is waiting for something.
@@ -55,6 +58,7 @@ impl Server {
                 (this.asks_work, runnable.calls),
             );
             steps.who = who.clone();
+            steps.sets = runnable.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = this.flows.is_some();
             let until = Instant::now() + Duration::from_secs(seconds);
             steps.lineage = (0, Some(until));

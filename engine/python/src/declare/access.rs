@@ -39,6 +39,10 @@ pub(crate) struct Access<'py> {
     stored: Option<u32>,
     roles: Vec<(String, Vec<String>)>,
     rules: Vec<RuleClass<'py>>,
+    /// The object itself: its rules with `only` are loaded at every start.
+    object: Option<Bound<'py, PyAny>>,
+    /// Permissions that work asks for (`allow=` of a `@job`).
+    worked: RefCell<HashSet<String>>,
     /// Every permission that the code knows, with its `Can` objects: two classes
     /// may name one permission, and each has its own rules.
     known: RefCell<BTreeMap<String, Vec<Bound<'py, PyAny>>>>,
@@ -109,6 +113,7 @@ impl<'py> Access<'py> {
             }
             access.given = true;
             access.read_object(object)?;
+            access.object = Some(object.clone());
         }
         check_modules(tools, units, found, &access.rules)?;
         Ok(access)
@@ -211,13 +216,55 @@ impl<'py> Access<'py> {
         Ok(false)
     }
 
-    /// The rule classes that decide about this permission.
-    pub fn rules_of(&self, permission: &str) -> Vec<Bound<'py, PyAny>> {
+    /// The rule classes with `allow`, which are asked for each request.
+    pub fn rules_of(&self, permission: &str) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let mut found = Vec::new();
+        for class in self.of(permission) {
+            if class.hasattr("allow")? {
+                found.push(class.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether a rule of this permission says with `only` which rows it sees.
+    pub fn filters(&self, permission: &str) -> PyResult<bool> {
+        for class in self.of(permission) {
+            if class.hasattr("only")? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn of<'a>(&'a self, permission: &'a str) -> impl Iterator<Item = &'a Bound<'py, PyAny>> {
         let rules = self.rules.iter();
         rules
-            .filter(|one| one.permissions.iter().any(|name| name == permission))
-            .map(|one| one.class.clone())
-            .collect()
+            .filter(move |one| one.permissions.iter().any(|name| name == permission))
+            .map(|one| &one.class)
+    }
+
+    /// The object to load the rules of `only` from, and whether it has any.
+    pub fn row_rules(&self) -> PyResult<(Option<Py<PyAny>>, bool)> {
+        let mut found = false;
+        for rule in &self.rules {
+            found |= rule.class.hasattr("only")?;
+        }
+        Ok((self.object.as_ref().map(|one| one.clone().unbind()), found))
+    }
+
+    /// Takes in the `allow=` of work: its rules of `only` count for each run. The
+    /// module checks the permission itself when the work is asked for.
+    pub fn work(&self, allow: &Bound<'py, PyAny>) -> PyResult<()> {
+        if let Ok(name) = allow.extract::<String>() {
+            // A `Can` brings its rules, also without roles and rules in Access: a
+            // rule that is not in `Access(rules=...)` then stops the start.
+            if self.given || self.strict() || allow.get_type().hasattr("__vector_can__")? {
+                self.learn(allow)?;
+            }
+            self.worked.borrow_mut().insert(name);
+        }
+        Ok(())
     }
 
     /// Reads and checks `allow=` of a route.
@@ -296,8 +343,12 @@ impl<'py> Access<'py> {
             }
         }
         let used = self.used.borrow();
+        let worked = self.worked.borrow();
         for rule in &self.rules {
-            if let Some(name) = rule.permissions.iter().find(|name| !used.contains(*name)) {
+            // Work asks no `allow` method, so only a rule without one counts there.
+            let in_work = !rule.class.hasattr("allow")?;
+            let asked = |name: &String| used.contains(name) || in_work && worked.contains(name);
+            if let Some(name) = rule.permissions.iter().find(|name| !asked(name)) {
                 stop!(
                     "no route asks for {name:?}, so the rule {} would never be asked. Name it in allow=, \
                      or remove it from the rule.",

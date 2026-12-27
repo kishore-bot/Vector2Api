@@ -43,8 +43,8 @@ the rules of the calls. A permission that cannot wait for the next refresh is
 which costs three queries, and two more for each stored role of the caller.
 
 `only(self, row: Model, user: Caller)` says which rows a permission sees. It is
-read once and put into the plans; until the engine gives every call its rule
-sets, an app that has one is refused at the start.
+read once and put into the plans. It counts for the routes and the work that name
+the permission in `allow=` (docs/roles.md says where it does not).
 """
 
 import inspect
@@ -161,28 +161,13 @@ def rule(*permissions: Can):
         if only:
             from vector2.db.rules import read
 
-            read(cls)  # A mistake in the rule is told first.
-            # Part B takes this line out: the engine does not yet give every call its rule sets.
-            raise StartupError(f"{cls.__name__}: `only` is not enforced on every way to the data yet. Use `allow`, or a condition in the query")
+            read(cls)  # A mistake in the rule is told at the line that has it.
         cls.__vector_rule__ = tuple(str(p) for p in permissions)
         for permission in permissions:
             permission._rules.append(cls)
         return provider(cls)
 
     return mark
-
-
-def _row_rules(classes: tuple[type, ...]) -> None:
-    """The rule sets of `only` for the database and the engine: one for each permission."""
-    found: dict[str, list[type]] = {}
-    for cls in classes:
-        if hasattr(cls, "only"):
-            for permission in cls.__vector_rule__:
-                found.setdefault(permission, []).append(cls)
-    if found:
-        from vector2.db import rules
-
-        rules.use(found.items())
 
 
 class AccessCan(Can):
@@ -214,4 +199,3 @@ class Access(Calls):
         for cls in self.rules:
             if not isinstance(cls, type) or "__vector_rule__" not in vars(cls):
                 raise StartupError(f"Access(rules=...) has {cls!r}. Add @rule(...) above the class")
-        _row_rules(self.rules)

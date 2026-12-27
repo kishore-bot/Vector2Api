@@ -42,7 +42,7 @@ def engine(monkeypatch) -> Engine:
 
 def test_the_transaction_is_begun_once_and_given_again(engine) -> None:
     async def main() -> None:
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             assert await context.transaction() == 1
             assert await context.transaction() == 1
 
@@ -54,7 +54,7 @@ def test_outside_a_command_there_is_none(engine) -> None:
     async def main() -> None:
         assert await context.transaction() is None
         for writes in (False, None):
-            async with context.around("a", writes):
+            async with context.around("a", writes, None):
                 assert await context.transaction() is None
 
     asyncio.run(main())
@@ -69,7 +69,7 @@ def test_after_the_end_it_is_refused(engine) -> None:
             await gate.wait()
             await context.transaction()
 
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             left = asyncio.create_task(late())
         gate.set()
         with pytest.raises(RuntimeError, match="after its request has ended"):
@@ -80,9 +80,9 @@ def test_after_the_end_it_is_refused(engine) -> None:
 
 def test_a_scope_inside_another_names_the_transaction_of_its_caller(engine) -> None:
     async def main() -> None:
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             await context.transaction()
-            async with context.around("a", True):
+            async with context.around("a", True, None):
                 assert await context.transaction() == 2
 
     asyncio.run(main())
@@ -92,10 +92,10 @@ def test_a_scope_inside_another_names_the_transaction_of_its_caller(engine) -> N
 def test_one_writer_under_a_caller_is_refused_with_what_to_do(engine) -> None:
     async def main() -> None:
         engine.one_writer = True
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             await context.transaction()
             with pytest.raises(VectorError, match="before your first write"):
-                async with context.around("a", True):
+                async with context.around("a", True, None):
                     await context.transaction()
 
     asyncio.run(main())
@@ -107,7 +107,7 @@ async def writing_call() -> None:
 
 def test_a_query_refuses_a_function_that_writes_before_anything_is_sent(engine) -> None:
     async def main() -> None:
-        async with context.around("a", False):
+        async with context.around("a", False, None):
             await writing_call()
 
     with pytest.raises(VectorError, match="Tasks.add writes.*use @command"):
@@ -117,7 +117,7 @@ def test_a_query_refuses_a_function_that_writes_before_anything_is_sent(engine) 
 
 def test_a_stream_may_write_and_each_call_stands_alone(engine) -> None:
     async def main() -> None:
-        async with context.around("a", None):
+        async with context.around("a", None, None):
             await writing_call()
 
     asyncio.run(main())
@@ -131,10 +131,10 @@ def test_without_a_scope_a_function_that_writes_runs(engine) -> None:
 
 def test_a_command_inside_a_query_is_refused_before_it_begins(engine) -> None:
     async def main() -> None:
-        async with context.around("a", False):
-            async with context.around("a", False):
+        async with context.around("a", False, None):
+            async with context.around("a", False, None):
                 with pytest.raises(VectorError, match="A query only reads"):
-                    async with context.around("a", True):
+                    async with context.around("a", True, None):
                         raise AssertionError("the command ran")
 
     asyncio.run(main())
@@ -143,12 +143,12 @@ def test_a_command_inside_a_query_is_refused_before_it_begins(engine) -> None:
 
 def test_a_query_inside_a_command_may_not_call_a_command(engine) -> None:
     async def main() -> None:
-        async with context.around("a", True):
-            async with context.around("a", False):
+        async with context.around("a", True, None):
+            async with context.around("a", False, None):
                 with pytest.raises(VectorError, match="A query only reads"):
-                    async with context.around("a", True):
+                    async with context.around("a", True, None):
                         raise AssertionError("the command ran")
-            async with context.around("a", True):
+            async with context.around("a", True, None):
                 assert await context.transaction() == 1
 
     asyncio.run(main())
@@ -159,7 +159,7 @@ def test_a_write_inside_together_is_refused_and_ends_nothing(engine) -> None:
         await call.run("", 1, False, steps.Nothing(), None, [], "Orders.add")
 
     async def main() -> None:
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             with pytest.raises(VectorError, match=r"together\(\) takes only reads"):
                 await together(write())
             # Outside of it the same call works.

@@ -11,7 +11,7 @@ from vector2 import _loop
 class Steps:
     """A command with one provider that is closed later (how 2: a generator)."""
 
-    asker = hooks = sending = tenant = None
+    asker = hooks = sending = tenant = rights = None
     calls = early = passes = is_async = False
     wraps = writes = True
     name = "Orders.add"
@@ -42,7 +42,7 @@ def honest():
 
 
 @contextlib.asynccontextmanager
-async def commit(tenant, writes):
+async def commit(tenant, writes, rights):
     yield
     raise OSError("the commit failed")
 

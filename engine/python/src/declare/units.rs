@@ -291,7 +291,6 @@ pub(crate) fn compile<'py>(
         }
     }
     checking::stop_if(failed)?;
-    access.finish()?;
     Ok(drafts)
 }
 
@@ -485,11 +484,11 @@ impl<'py> Handler<'_, 'py> {
             let asked_again = said.permission.as_ref().map(|name| self.access.fresh(name)).transpose()?;
             if client
                 || asked_again == Some(true)
-                || said.permission.as_ref().is_some_and(|name| !self.access.rules_of(name).is_empty())
+                || self.asks_rules(said.permission.as_deref())?
             {
                 stop!(
                     "{place}: share=True gives one answer to many requests, so it cannot have a \
-                     rule or take the ClientAddress. Remove share=True."
+                     rule with allow or take the ClientAddress. Remove share=True."
                 );
             }
             if !self.chain.is_empty() {
@@ -509,6 +508,7 @@ impl<'py> Handler<'_, 'py> {
         };
         let hooks = self.chained(graph, &mut asked)?;
         let door = self.door()?;
+        self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
         Ok(Draft {
             operation: Operation {
                 name: place.clone(),
@@ -553,6 +553,32 @@ impl<'py> Handler<'_, 'py> {
         })
     }
 
+    fn asks_rules(&self, permission: Option<&str>) -> PyResult<bool> {
+        Ok(match permission {
+            Some(name) => !self.access.rules_of(name)?.is_empty(),
+            None => false,
+        })
+    }
+
+    /// An `allow=` of a step, such as `@paid`, is checked by its module. It gives the
+    /// route no rows of `only`, so it must be the one of the route.
+    fn check_door_rows(&self, door: Option<&Gated>, route: Option<&str>) -> PyResult<()> {
+        let Some(door) = door else { return Ok(()) };
+        for (name, value) in &door.options {
+            if let ("allow", Owned::Text(permission)) = (name.as_str(), value)
+                && route != Some(permission.as_str())
+                && self.access.filters(permission)?
+            {
+                stop!(
+                    "{}: {permission:?} has a rule with only, which counts only for allow= of the route. \
+                     Put allow= with it on @query or @command too.",
+                    self.place
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// The mark of a module with a step around the handler.
     fn door(&self) -> PyResult<Option<Gated>> {
         let plain = self.function.getattr_opt("__func__")?;
@@ -587,7 +613,7 @@ impl<'py> Handler<'_, 'py> {
         body: Option<(Bound<'py, PyAny>, usize)>,
         asked: &mut Vec<NodeId>,
     ) -> PyResult<Option<Rules>> {
-        let rules = self.access.rules_of(permission);
+        let rules = self.access.rules_of(permission)?;
         let fresh = self.access.fresh(permission)?;
         if rules.is_empty() && !fresh {
             return Ok(None);

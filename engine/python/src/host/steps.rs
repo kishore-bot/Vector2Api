@@ -6,7 +6,8 @@ use std::time::Instant;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyList, PyTuple, PyType};
 use v2_inject::From;
 use v2_security::Verified;
 
@@ -63,6 +64,8 @@ pub(crate) struct Steps {
     caller: Option<Py<PyAny>>,
     /// The verified caller, as it counts for this request.
     pub(crate) who: Option<Verified>,
+    /// The rule sets of `only` of the route or work; None without such rules.
+    pub(crate) sets: Option<Py<PyTuple>>,
     /// How many module calls lead to this request, and its end.
     pub(crate) lineage: (u8, Option<Instant>),
     target: Option<Target>,
@@ -80,6 +83,7 @@ impl Steps {
             app: None,
             caller: None,
             who: None,
+            sets: None,
             lineage: (0, None),
             target: None,
             flows: false,
@@ -102,6 +106,7 @@ impl Steps {
             app: Some(app),
             caller,
             who: None,
+            sets: None,
             lineage: (0, None),
             target: Some(Target {
                 runs: Runs::Route(operation, call, args),
@@ -131,6 +136,7 @@ impl Steps {
             app: Some(app),
             caller,
             who: None,
+            sets: None,
             lineage: (0, None),
             target: Some(Target {
                 runs: Runs::Work(method, given),
@@ -266,6 +272,24 @@ impl Steps {
     #[getter]
     fn caller(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.caller.as_ref().map(|caller| caller.clone_ref(py))
+    }
+
+    /// For whom the `@db` calls of this request run (`vector2._rights.Rights`).
+    /// None in an app without rules with `only`.
+    #[getter]
+    fn rights<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        static RIGHTS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+        let Some(sets) = &self.sets else {
+            return Ok(None);
+        };
+        // A public route and work without a user have none.
+        let user = self.who.as_ref().map(Verified::user).filter(|user| !user.is_empty());
+        let permissions: Vec<&str> =
+            self.who.as_ref().map_or_else(Vec::new, |who| who.permissions().collect());
+        RIGHTS
+            .import(py, "vector2._rights", "Rights")?
+            .call1((sets.clone_ref(py), user, PyTuple::new(py, permissions)?))
+            .map(Some)
     }
 
     /// Whether the handler may call a contract of another feature.

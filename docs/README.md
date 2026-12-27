@@ -20,4 +20,10 @@
 - [state.md](state.md): `@state`, live data that follows events.
 - [batches.md](batches.md): many jobs at once, and one job when all have ended.
 - [sagas.md](sagas.md): work in steps that can be taken back.
+- [roles.md](roles.md): permissions, roles, `allow`, and `only`: which rows a user sees.
+- [brokers.md](brokers.md): messages from and to Kafka, NATS, RabbitMQ and others.
+- [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
+- [openapi.md](openapi.md): the description of your API.
+- [grpc.md](grpc.md): your routes over gRPC.
+- [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).

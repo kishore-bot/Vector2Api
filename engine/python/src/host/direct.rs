@@ -4,6 +4,8 @@
 //! The engine does not know the module. A method says it with an attribute
 //! `__vector_direct__ = (method, service, entry, number, needs_tenant, writes)`,
 //! and the service takes `[number, NULL, tenant or NULL, time, arguments, true]`.
+//! In an app with rules of `only` two more follow: `false`, and `[rule sets, user
+//! or NULL, permissions]` of the verified caller, which is never NULL there.
 
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,7 +20,9 @@ use v2_core::error::error_response;
 use v2_core::{Error, Response};
 use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
+use v2_security::Verified;
 use super::modules;
+use super::who::verified;
 use crate::bridge::forms::{Input, Keep, Misfit};
 use crate::declare::{Operation, Tools, inputs};
 use crate::errors::stop;
@@ -34,6 +38,8 @@ pub(super) struct Direct {
     number: i64,
     needs_tenant: bool,
     inputs: Vec<Input>,
+    /// The rule sets of the route; None in an app without rules with `only`.
+    rules: Option<Box<[i64]>>,
 }
 
 /// Whether any method of the class calls a module. It reads the class and its
@@ -58,6 +64,7 @@ pub(super) fn of(
     tools: &Tools<'_>,
     operation: &Operation,
     handler: &Bound<'_, PyAny>,
+    sets: Option<&Bound<'_, PyTuple>>,
 ) -> PyResult<Option<Direct>> {
     let Some(function) = handler.getattr_opt("__func__")? else {
         return Ok(None);
@@ -101,6 +108,7 @@ pub(super) fn of(
         number,
         needs_tenant,
         inputs,
+        rules: sets.map(|sets| sets.extract::<Vec<i64>>()).transpose()?.map(Vec::into_boxed_slice),
     }))
 }
 
@@ -144,14 +152,31 @@ impl Direct {
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |since| i64::try_from(since.as_micros()).unwrap_or(i64::MAX));
-        let cells = [
+        let mut cells = [
             Cell::int(self.number),
             Cell::NULL,
             tenant.map_or(Ok(Cell::NULL), Cell::text)?,
             Cell::int(now),
             keep.list(arguments)?,
             Cell::bool(true),
+            Cell::bool(false),
+            Cell::NULL,
         ];
+        let Some(sets) = &self.rules else {
+            return Ok(set.call_bytes(self.service, &Cell::list(&cells[..6])?));
+        };
+        // With what the roles of the app give, as Python would see the caller.
+        let who = verified(call.identity.clone(), call.access.clone());
+        let user = who.as_ref().map(Verified::user).filter(|user| !user.is_empty());
+        let names: Vec<&str> = who.as_ref().map_or_else(Vec::new, |who| who.permissions().collect());
+        let names = names.into_iter().map(Cell::text).collect::<Result<Vec<_>, _>>()?;
+        let sets: Vec<Cell<'_>> = sets.iter().map(|&number| Cell::int(number)).collect();
+        let rules = [
+            Cell::list(&sets)?,
+            user.map_or(Ok(Cell::NULL), Cell::text)?,
+            Cell::list(&names)?,
+        ];
+        cells[7] = Cell::list(&rules)?;
         Ok(set.call_bytes(self.service, &Cell::list(&cells)?))
     }
 }

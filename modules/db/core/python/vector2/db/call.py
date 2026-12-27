@@ -9,6 +9,8 @@ is sent. Without a transaction it would else write in one of its own."""
 import time
 from typing import Any
 
+from vector2 import _rights
+from vector2._engine import ModuleError
 from vector2._scopes import gathering
 from vector2.db import build, cells, context
 from vector2.errors import Forbidden, VectorError
@@ -30,11 +32,19 @@ async def run(
     if needs_tenant and tenant is None:
         raise Forbidden("this request has no tenant, so the database cannot be used for it")
     arguments = tuple(cells.argument(value) for value in values)
+    held = scope.rights if scope is not None else _rights.held()
     # The rule sets and the caller: the database never runs a ruled plan without them.
-    ruled = context.sent(scope.rights if scope is not None else context.rights.get())
+    ruled = context.sent(held)
     now = time.time_ns() // 1000
     if scope is None or not scope.writes:
-        reply = await context.ask("db.run/1", (number, None, tenant, now, arguments, False, False, ruled), entry)
+        try:
+            reply = await context.ask("db.run/1", (number, None, tenant, now, arguments, False, False, *ruled), entry)
+        except ModuleError as error:
+            # The database refuses a ruled plan without the item as an internal
+            # failure; every other refusal stays what it is.
+            if held is None or held.refuse is None or not context.required():
+                raise
+            raise VectorError(held.refuse) from error
     else:
         async with scope.lock:
             # The handler may have ended while this task waited for the lock.
@@ -42,7 +52,7 @@ async def run(
                 raise RuntimeError(context.AFTER_END)
             try:
                 transaction = await scope.begin(entry)
-                reply = await context.ask("db.run/1", (number, transaction, tenant, now, arguments, False, False, ruled), entry)
+                reply = await context.ask("db.run/1", (number, transaction, tenant, now, arguments, False, False, *ruled), entry)
             except BaseException:
                 scope.failed = True
                 raise

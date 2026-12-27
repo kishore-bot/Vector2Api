@@ -44,6 +44,8 @@ pub(super) struct Handler {
     pub early: bool,
     /// The guards and arounds of the route.
     pub hooks: Option<Py<Hooks>>,
+    /// The rule sets of `only` of its `allow=`; None in an app without such rules.
+    pub sets: Option<Py<PyTuple>>,
     /// The method, bound to its unit.
     pub call: Py<PyAny>,
 }

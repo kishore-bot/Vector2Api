@@ -4,6 +4,7 @@
 import dataclasses
 import inspect
 import re
+import sys
 import typing
 from typing import Any
 
@@ -42,6 +43,34 @@ def route(where: str, permission: str, rules: tuple, path: list, body: type | No
                        for kind, model, _ in wanted)
         asks.append((at, cls.__name__, places))
     return (where, tuple(asks), tuple(rows), permission if fresh else None), keys
+
+
+def use(access: object) -> None:
+    """Loads the rule sets of `only` of this app's `Access` (None: it has none), at
+    every start and before the plans: another app of the process may have had others."""
+    found = _row_rules(access)
+    if found or "vector2.db.rules" in sys.modules:
+        from vector2.db import rules
+
+        rules.use(found.items())
+
+
+def sets(access: object, permission: str | None) -> tuple[int, ...]:
+    """The rule sets of a route or of work with `allow=permission`. The number of a
+    set is its place in what `use` loads, read from the app's own `Access`: another
+    app that starts meanwhile cannot change the answer."""
+    found = list(_row_rules(access))
+    return (found.index(permission),) if permission in found else ()
+
+
+def _row_rules(access: object) -> dict[str, list[type]]:
+    """The classes with `only` for each permission, in the order of `Access(rules=...)`."""
+    found: dict[str, list[type]] = {}
+    for cls in () if access is None else access.rules:
+        if hasattr(cls, "only"):
+            for permission in cls.__vector_rule__:
+                found.setdefault(permission, []).append(cls)
+    return found
 
 
 def _wanted(where: str, permission: str, cls: type, path: list, body: type | None, address: str) -> list:

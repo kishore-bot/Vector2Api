@@ -178,6 +178,14 @@ pub(super) fn app<'py>(
     let reach = needs
         .map(|(operation, unit)| Reach::of(&world, &plan.start, Some(unit), &operation.needs))
         .collect::<PyResult<Vec<_>>>()?;
+    // After the routes and the work: every rule must be asked by one of them.
+    for draft in &drafts_of_work {
+        if let Some(allow) = draft.allow() {
+            access.work(allow.bind(py))?;
+        }
+    }
+    access.finish()?;
+    let (access_object, row_rules) = access.row_rules()?;
     let mut works = Vec::with_capacity(drafts_of_work.len());
     for draft in drafts_of_work {
         let method = draft.finish(&plan, |unit| places[unit]);
@@ -191,6 +199,7 @@ pub(super) fn app<'py>(
             method: Arc::new(method),
             makers,
             calls,
+            sets: None,
         });
     }
     let requests = compiled.iter().map(|(one, _)| &one.needs);
@@ -250,6 +259,8 @@ pub(super) fn app<'py>(
     let roles = access.table().map(Arc::new);
     let stored = access.stored_code().map(Arc::new);
     Ok(App {
+        access: access_object,
+        row_rules,
         roles,
         stored,
         config: Mutex::new(config),

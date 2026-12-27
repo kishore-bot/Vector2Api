@@ -143,6 +143,7 @@ impl Server {
                 args.into_iter().map(Bound::unbind).collect(),
             );
             steps.who = input.who.clone();
+            steps.sets = handler.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = flows || operation.passes;
             steps.lineage = input.lineage;
             let steps = Bound::new(py, steps)?.into_any();

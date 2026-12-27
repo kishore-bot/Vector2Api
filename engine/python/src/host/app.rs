@@ -79,6 +79,10 @@ pub(crate) struct App {
     pub(super) roles: Option<Arc<AccessTable>>,
     /// With `Access(stored=...)`: what the code says, for the module `roles`.
     pub(super) stored: Option<Arc<StoredCode>>,
+    /// The `Access` of the app, for its rules with `only`.
+    pub(super) access: Option<Py<PyAny>>,
+    /// Whether it has one: then every call of the database is told for whom it runs.
+    pub(super) row_rules: bool,
 }
 
 #[pymethods]
@@ -172,6 +176,19 @@ impl App {
     /// modules prepare when the app starts.
     fn _units(&self, py: Python<'_>) -> Py<PyTuple> {
         self.classes.clone_ref(py)
+    }
+
+    /// Loads the rules of `only` of this app, before the `@db` functions.
+    /// `vector2._loop` calls it at each start.
+    fn _use_rules(&self, py: Python<'_>) -> PyResult<()> {
+        // Nobody imported it: no app of this process has rules.
+        let modules = py.import("sys")?.getattr("modules")?;
+        if modules.call_method1("get", ("vector2.roles",))?.is_none() {
+            return Ok(());
+        }
+        let access = self.access.as_ref().map(|one| one.bind(py));
+        py.import("vector2.roles._plan")?.call_method1("use", (access,))?;
+        Ok(())
     }
 
     /// `(module, service)` of each module that names a service for `kind`,

@@ -76,7 +76,7 @@ def _add(new):
     return add(Item(name=new.name, price=new.price, weight=new.weight, code=new.code, day=new.day, at=new.at))
 
 
-@unit("/items")
+@unit(path="/items")
 class Items:
     @db
     @command("/direct")

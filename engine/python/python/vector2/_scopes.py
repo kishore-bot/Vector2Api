@@ -17,13 +17,13 @@ log = logging.getLogger("vector2")
 gathering = contextvars.ContextVar("vector2_gathering", default=False)
 
 
-async def allowed(guards, call, scopes, tenant):
+async def allowed(guards, call, scopes, tenant, rights):
     """Asks every guard. Only `True` is a yes. `scopes` are what modules put around
     a handler, for guards that reach one: they read the data of the tenant in a
     scope that cannot write and ends before the handler's."""
     async with contextlib.AsyncExitStack() as stack:
         for enter in scopes:
-            await stack.enter_async_context(enter(tenant, False))
+            await stack.enter_async_context(enter(tenant, False, rights))
         for allow in guards:
             try:
                 answer = allow(call)

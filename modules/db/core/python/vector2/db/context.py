@@ -1,11 +1,14 @@
 """What a `@db` call joins: the tenant of the request and, for a `@command`, the
 transaction of each database it writes to (stage3.md, corrections 4 and 5).
 
-The engine enters `around(tenant, writes)` around each handler that reaches
+The engine enters `around(tenant, writes, rights)` around each handler that reaches
 a module (its unit, or a service or repo behind it). Its first `@db` call of a database begins a transaction; later calls of
 that database join it (one lock). A normal end commits, an error or a cancellation
 rolls back, and a failed `@db` call makes the commit a fault. After the end the
 scope is closed, so a task that the handler left behind gets a clear error.
+
+`rights` are the rule sets of `only` and the caller (`vector2._rights`). A call
+outside every scope, such as a provider of a command, reads the same from there.
 
 A call of another feature enters `around` again, inside the caller's. It has its own
 transaction, and its scope knows the caller's scope as its parent: a database with
@@ -23,6 +26,7 @@ from collections.abc import AsyncIterator
 from contextvars import ContextVar, Token
 from typing import Any
 
+from vector2._rights import Rights
 from vector2.errors import VectorError
 
 # Lazy: the engine module is loaded on the first call, not at import (PEP 810, Python 3.15).
@@ -44,23 +48,10 @@ AFTER_END = (
 tenant: ContextVar[str | None] = ContextVar("vector2_db_tenant", default=None)
 current: ContextVar[Scope | None] = ContextVar("vector2_db_scope", default=None)
 NO_RIGHTS = (
-    "this app has rules with only, and this @db call does not know for whom it runs: "
-    "vector2.db.context.permit(...) was not called for it"
+    "this app has rules with only, and this @db call does not know for whom it runs. It comes from a task that "
+    "outlived its request or its start hook, or from code that no request, work or hook runs: await the call "
+    "inside one of them"
 )
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Rights:
-    """The rule sets of `only` that count here, and the caller they count for. An
-    empty `sets` says on purpose that no rule counts."""
-
-    sets: tuple[int, ...]
-    user: str | None
-    permissions: tuple[str, ...]
-
-
-# None: nobody said. With rules loaded, a call is then an error and never unfiltered.
-rights: ContextVar[Rights | None] = ContextVar("vector2_db_rights", default=None)
 # A list, so that `require` changes it without `global`.
 _required = [False]
 
@@ -70,23 +61,24 @@ def require(needed: bool) -> None:
     _required[0] = needed
 
 
-def permit(sets: tuple[int, ...], user: str | None, permissions: tuple[str, ...]) -> Token[Rights | None]:
-    """For the engine, before it enters `around`: the sets of the route or of the
-    called feature, with the caller. The sets of the caller of a feature stay, so
-    all conditions count. Give the token to `rights.reset` afterwards."""
-    held = rights.get()
-    if held is not None:
-        sets = tuple(dict.fromkeys((*held.sets, *sets)))
-    return rights.set(Rights(tuple(sets), user, tuple(permissions)))
+def required() -> bool:
+    return _required[0]
 
 
-def sent(held: Rights | None) -> tuple[Any, ...] | None:
-    """The last item of `db.run/1` for a call with these rights."""
-    if held is not None:
-        return (held.sets, held.user, held.permissions)
-    if _required[0]:
-        raise VectorError(NO_RIGHTS)
-    return None
+def sent(held: Rights | None) -> tuple[Any, ...]:
+    """The end of the items of `db.run/1` for a call with these rights. NULL, which
+    means no rule, goes out only where none can count. A call that has no caller
+    leaves the item out: the database then refuses a ruled plan, and only that.
+    Rights with sets are always sent, whatever another app of the process loaded."""
+    if held is None:
+        if _required[0]:
+            raise VectorError(NO_RIGHTS)
+        return (None,)
+    if held.refuse is not None:
+        return ()
+    if not held.sets and not _required[0]:
+        return (None,)
+    return ((held.sets, held.user, held.permissions),)
 
 
 async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
@@ -222,13 +214,13 @@ async def transaction(entry: str = "") -> int | None:
 
 
 @contextlib.asynccontextmanager
-async def around(tenant_value: str | None, writes: bool | None) -> AsyncIterator[None]:
+async def around(tenant_value: str | None, writes: bool | None, rights: Rights | None) -> AsyncIterator[None]:
     parent = current.get()
     # Refused before the call begins. Without this the command would write and commit
     # in a transaction of its own, although the caller only reads.
     if writes is not False and parent is not None and parent.writes is False:
         raise VectorError(QUERY_COMMANDS)
-    scope = Scope(writes=writes, parent=parent, rights=rights.get())
+    scope = Scope(writes=writes, parent=parent, rights=rights)
     tenant_token = tenant.set(tenant_value)
     scope_token = current.set(scope)
     try:

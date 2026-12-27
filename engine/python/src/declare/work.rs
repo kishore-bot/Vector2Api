@@ -76,9 +76,15 @@ pub(crate) struct WorkDraft {
     method: WorkMethod,
     this: This,
     asked: Vec<NodeId>,
+    /// `allow=` of the mark, as it was written: a `Can` or a name.
+    allow: Option<Py<PyAny>>,
 }
 
 impl WorkDraft {
+    pub fn allow(&self) -> Option<&Py<PyAny>> {
+        self.allow.as_ref()
+    }
+
     /// `unit` gives the step of the start that made a unit.
     pub fn finish(self, plan: &Plan, unit: impl Fn(usize) -> usize) -> WorkMethod {
         let mut method = self.method;
@@ -224,6 +230,9 @@ impl<'py> Method<'_, 'py> {
                  install {module}"
             );
         }
+        let options_object = self.mark.get_item(1)?;
+        let allow = options_object.getattr_opt("allow")?.filter(|allow| !allow.is_none());
+        let allow = allow.map(Bound::unbind);
         let function = self.function()?;
         let mut asked = Vec::new();
         if matches!(this, This::Node) {
@@ -317,6 +326,7 @@ impl<'py> Method<'_, 'py> {
             },
             this,
             asked,
+            allow,
         })
     }
 

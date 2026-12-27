@@ -53,9 +53,9 @@ In a `@command` the calls of one database share one transaction.
 
 ## Rows a user may see: `only`
 
-A rule of a permission can say which rows of a model it sees. **It is not usable
-yet: an app with `only` is refused at the start** until the engine gives every way
-into the app its rule sets.
+A rule of a permission can say which rows of a model it sees. It counts for the
+routes and jobs that name the permission in `allow=`; [roles.md](roles.md) says
+how, and where it does not count.
 
 ```python
 @rule(TaskCan.MINE)
@@ -74,6 +74,7 @@ compared with text or uuid columns.
   outside it is "not found". A link to such a row is "not found" too.
 - Several rules on one model, and several rule sets, must all hold.
 - Without a user, no comparison with the caller holds.
+- A `@state` has no caller: reading a ruled model there is an error.
 - `add` does not check the new row against the rule.
 - Refused at the start: a `remove` that would delete or change rows of a ruled
   model through `on_delete`, `put` on a ruled model, and fixed SQL that names a

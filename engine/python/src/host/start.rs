@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
+use v2_loader::Owned;
 use v2_config::{ErrorShape, ServerSettings};
 use v2_core::limits::Gate;
 use v2_core::response_header;
@@ -89,6 +91,16 @@ fn door(py: Python<'_>, app_of: &App) -> PyResult<Door> {
     Ok(Door { auth, cookie, roles, origins: app_of.web.origins() })
 }
 
+/// `vector2.roles._plan.sets(access, permission)`, when the app has rules with `only`.
+fn row_sets(py: Python<'_>, app_of: &App, permission: Option<&str>) -> PyResult<Option<Py<PyTuple>>> {
+    let Some(access) = app_of.access.as_ref().filter(|_| app_of.row_rules) else {
+        return Ok(None);
+    };
+    let plan = py.import("vector2.roles._plan")?;
+    let sets = plan.call_method1("sets", (access.bind(py), permission))?;
+    Ok(Some(sets.cast_into::<PyTuple>()?.unbind()))
+}
+
 #[allow(clippy::too_many_arguments)] // What `vector2._loop` passes, and the app.
 pub(super) fn server<'py>(
     app_of: &App,
@@ -124,6 +136,9 @@ pub(super) fn server<'py>(
     for reach in &app_of.reach {
         wraps.push(tools.is_some() && reach.calls_modules(py, &values, &mut known)?);
     }
+    // The rule sets of `only` of a permission, looked up once, here. None in an
+    // app without such rules, which then pays nothing.
+    let sets_of = |permission: Option<&str>| row_sets(py, app_of, permission);
     let mut handlers = Vec::with_capacity(app_of.operations.len());
     let mut directs = Vec::with_capacity(app_of.operations.len());
     let operations = app_of.operations.iter().zip(&wraps).zip(&app_of.reach);
@@ -134,9 +149,10 @@ pub(super) fn server<'py>(
         let ruled = operation.rules.is_some();
         let hooks = hooked::of(py, operation, &values)?;
         let hooked = hooks.is_some();
+        let sets = sets_of(operation.allow.as_deref())?;
         directs.push(match &tools {
             Some(tools) if wrap && !ruled && !hooked && operation.session.is_none() => {
-                direct::of(tools, operation, &call)?
+                direct::of(tools, operation, &call, sets.as_ref().map(|sets| sets.bind(py)))?
             }
             _ => None,
         });
@@ -158,6 +174,7 @@ pub(super) fn server<'py>(
             asks: asks && (waits || hooked) || operation.rules.as_ref().is_some_and(|rules| rules.fresh),
             early: scope && reads && operation.needs.waits,
             hooks,
+            sets,
             call: call.unbind(),
         });
     }
@@ -211,12 +228,21 @@ pub(super) fn server<'py>(
     let works: Vec<Runnable> = app_of
         .works
         .iter()
-        .map(|one| Runnable {
-            method: one.method.clone(),
-            makers: one.makers.clone(),
-            calls: one.calls,
+        .map(|one| {
+            // Without `allow=` it is the app's own work: no rule counts.
+            let allow = one.method.info.options.iter().find(|(name, _)| name == "allow");
+            let allow = match allow {
+                Some((_, Owned::Text(permission))) => Some(permission.as_str()),
+                _ => None,
+            };
+            Ok(Runnable {
+                method: one.method.clone(),
+                makers: one.makers.clone(),
+                calls: one.calls,
+                sets: sets_of(allow)?,
+            })
         })
-        .collect();
+        .collect::<PyResult<_>>()?;
     // The engine services of the modules answer with these routes, once they run.
     if let Some(engine) = modules::engine() {
         engine.bind_work(WorkDoor {

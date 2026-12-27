@@ -10,6 +10,7 @@ import os
 import signal
 import sys
 
+from vector2 import _rights
 from vector2._engine import Flow, FlowReading, ModuleFlow
 from vector2._flows import scope as sending
 from vector2._scopes import allowed, gathering, surrounded
@@ -34,9 +35,10 @@ on_open = []
 # Each `on_serve()` runs when an app is served, after the modules said `ready`;
 # not for a command that only opens the modules.
 on_serve = []
-# Each `around(tenant, writes)` is an async context manager; `writes` is True for a
-# command, False for a query (it only reads) and None for a stream. It is entered around
-# the handlers of units that call a module (see `Steps.wraps`).
+# Each `around(tenant, writes, rights)` is an async context manager; `writes` is True
+# for a command, False for a query (it only reads) and None for a stream. `rights` are
+# the `vector2._rights.Rights` of what runs, None in an app without rules with `only`.
+# It is entered around the handlers of units that call a module (see `Steps.wraps`).
 around = []
 # The asker of the request that runs here: the verified caller, for the modules that
 # say `caller = true`. None outside such a request, and in every app without one.
@@ -65,6 +67,10 @@ async def scoped(steps, sink):
     """Makes the values of one request, runs its handler and closes them."""
     holder = steps.asker
     token = None if holder is None else asker.set(holder)
+    # For the whole request: the providers, guards and contracts too.
+    rights = steps.rights
+    box_of_rights = None if rights is None else [rights]
+    ruled = None if rights is None else _rights.current.set(box_of_rights)
     ended = False
     # The error of a commit, for the case that a provider keeps it to itself.
     lost = []
@@ -78,11 +84,11 @@ async def scoped(steps, sink):
         if hooks is not None:
             call = Call(hooks.handler, hooks.method, hooks.path, steps.caller)
             # Before anything is made for the request.
-            await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant)
+            await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant, rights)
         async with contextlib.AsyncExitStack() as stack:
             if steps.early:
                 # A query writes nothing, also not in one of its providers.
-                await _enter(stack, steps.tenant, False)
+                await _enter(stack, steps.tenant, False, rights)
             await _make(steps, stack)
             if box is not None:
                 # Before the modules, so it ends after them and sees their commit.
@@ -91,7 +97,7 @@ async def scoped(steps, sink):
                 # Ends right after the modules. It only looks: None never stops an error.
                 stack.push(lambda kind, error, trace: None if error is None else lost.append(error))
                 # Entered last, so it ends before the values of the request are closed.
-                await _enter(stack, steps.tenant, steps.writes)
+                await _enter(stack, steps.tenant, steps.writes, rights)
                 # The rules of the route, in the scope and transaction of the handler.
                 if (check := steps.rules()) is not None:
                     await check
@@ -128,12 +134,15 @@ async def scoped(steps, sink):
         if tenant is not None:
             release(tenant)
             running.reset(before)
+        if ruled is not None:
+            box_of_rights[0] = None
+            _rights.current.reset(ruled)
 
 
-async def _enter(stack, tenant, writes):
+async def _enter(stack, tenant, writes, rights):
     """Enters what the modules put around a handler."""
     for enter in around:
-        await stack.enter_async_context(enter(tenant, writes))
+        await stack.enter_async_context(enter(tenant, writes, rights))
 
 
 def release(held):
@@ -184,8 +193,10 @@ async def nested(call, enter, writes, check, flows=False):
                 stack.push(box)
             if enter:
                 tenant = running.get()[0]
+                # A contract runs for the caller of the request: nothing is added.
+                rights = _rights.held()
                 for one in around:
-                    await stack.enter_async_context(one(tenant, writes))
+                    await stack.enter_async_context(one(tenant, writes, rights))
             result = await call
             if flows:
                 result = _reading(result)
@@ -240,14 +251,22 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
         app._open_modules()
         stack.callback(app._close_modules)
         await _started(app, "prepare")
+        app._use_rules()
         for prepare in on_open:
             prepare(app._units())
         steps = app._steps()
+        # The providers of the app are the app's own work, when they are made and
+        # when they are closed. The first pushed runs last.
+        own = _rights.Owner()
+        stack.callback(own.end)
         try:
-            await _make(steps, stack)
+            with _rights.owned():
+                await _make(steps, stack)
         except BaseException as error:
+            own.begin()
             error.add_note(steps.note())
             raise
+        stack.callback(own.begin)
         await stack.enter_async_context(_hooks(app._hooks(steps)))
         server = app._server(steps, loop, loop.create_future(), host, port, shared, listen)
         try:
@@ -340,7 +359,8 @@ async def _hooks(hooks):
                 continue
             try:
                 async with asyncio.timeout(timeout):
-                    await call()
+                    with _rights.owned():
+                        await call()
             except TimeoutError as error:
                 ready = unit
                 raise StartupError(f"{name} did not finish starting within {timeout:g}s. "
@@ -355,7 +375,8 @@ async def _hooks(hooks):
                 continue
             try:
                 async with asyncio.timeout(timeout):
-                    await call()
+                    with _rights.owned():
+                        await call()
             except TimeoutError:
                 log.error("%s did not finish stopping within %gs and was cut off", name, timeout)
             except Exception:
@@ -408,6 +429,7 @@ async def _command(app, jobs, folder, flavor):
         stack.callback(app._close_modules)
         # An error here stops the command: to go on would look like success.
         await _started(app, "prepare")
+        app._use_rules()
         for prepare in on_open:
             prepare(app._units())
         while (job := jobs.next()) is not None:

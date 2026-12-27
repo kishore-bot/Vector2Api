@@ -6,7 +6,7 @@ import contextlib
 import contextvars
 import logging
 
-from vector2 import _loop
+from vector2 import _loop, _rights
 from vector2._flows import scope as sending
 from vector2.errors import DeadlineExceeded
 
@@ -66,12 +66,16 @@ async def _computed(run):
     _loop.asker.set(holder)
     tenant = [run.tenant]
     _loop.running.set(tenant)
+    # One run for many readers, so no caller: a ruled model is an error here.
+    rights = _rights.no_caller(run.name)
+    box = [rights]
+    _rights.current.set(box)
     limit = asyncio.timeout(run.deadline)
     try:
         async with limit:
             async with contextlib.AsyncExitStack() as stack:
                 for enter in _loop.around:
-                    await stack.enter_async_context(enter(run.tenant, False))
+                    await stack.enter_async_context(enter(run.tenant, False, rights))
                 return await run.call()
     except TimeoutError as error:
         # A time limit of the method's own is not this one.
@@ -79,6 +83,7 @@ async def _computed(run):
             raise
         raise DeadlineExceeded(f"a @state run took longer than {run.deadline}s") from error
     finally:
+        box[0] = None
         _loop.release(tenant)
         _loop.asker.set(None)
         if holder is not None:

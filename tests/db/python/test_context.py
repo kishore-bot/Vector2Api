@@ -52,7 +52,7 @@ async def write() -> None:
 
 def test_two_calls_share_one_transaction_that_commits(engine) -> None:
     async def main() -> None:
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             await write()
             await write()
 
@@ -63,7 +63,7 @@ def test_two_calls_share_one_transaction_that_commits(engine) -> None:
 
 def test_an_error_of_the_handler_rolls_back_and_is_kept(engine) -> None:
     async def main() -> None:
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             await write()
             raise ValueError("mine")
 
@@ -74,7 +74,7 @@ def test_an_error_of_the_handler_rolls_back_and_is_kept(engine) -> None:
 
 def test_a_failed_call_that_was_caught_cannot_commit(engine) -> None:
     async def main() -> None:
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             engine.fails = ValueError("no")
             try:
                 await write()
@@ -89,7 +89,7 @@ def test_a_failed_call_that_was_caught_cannot_commit(engine) -> None:
 def test_the_commit_waits_for_a_call_of_a_task(engine) -> None:
     async def main() -> None:
         engine.gate = asyncio.Event()
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             left = asyncio.create_task(write())
             while ("db.run/1" not in [service for service, _ in engine.asked]):
                 await asyncio.sleep(0)
@@ -104,7 +104,7 @@ def test_the_commit_waits_for_a_call_of_a_task(engine) -> None:
 def test_a_task_that_waits_for_the_lock_cannot_begin_after_the_end(engine) -> None:
     async def main() -> None:
         engine.gate = asyncio.Event()
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             first = asyncio.create_task(write())
             second = asyncio.create_task(write())
             while ("db.run/1" not in [service for service, _ in engine.asked]):
@@ -120,7 +120,7 @@ def test_a_task_that_waits_for_the_lock_cannot_begin_after_the_end(engine) -> No
 
 def test_a_reading_handler_needs_no_transaction(engine) -> None:
     async def main() -> None:
-        async with context.around("a", False):
+        async with context.around("a", False, None):
             await write()
 
     asyncio.run(main())
@@ -129,7 +129,7 @@ def test_a_reading_handler_needs_no_transaction(engine) -> None:
 
 def test_a_begin_that_answers_after_the_cancellation_is_rolled_back(engine) -> None:
     async def handler() -> None:
-        async with context.around("a", True):
+        async with context.around("a", True, None):
             await write()
 
     async def main() -> None:

@@ -90,6 +90,12 @@ impl StateRun {
 
 #[pymethods]
 impl StateRun {
+    /// `Board.live`, for a message that names the method.
+    #[getter]
+    fn name(&self, py: Python<'_>) -> PyResult<String> {
+        self.method.bind(py).getattr("__qualname__")?.extract()
+    }
+
     /// Called once, by the task itself, before the first `begin`.
     fn watch(&self, py: Python<'_>) -> PyResult<()> {
         let asyncio = py.import("asyncio")?;
