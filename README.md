@@ -13,7 +13,5 @@ A backend framework: you write simple Python, a Rust engine does the work.
 | `engine/` | The engine that every app has |
 | `modules/` | One folder for each module, with a `module.toml` that says what it needs |
 | `docs/` | One page for each feature that works |
-| `examples/` | Small apps |
-| `bench/` | Speed tests |
 
 License: Apache-2.0
