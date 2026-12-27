@@ -27,7 +27,7 @@ impl Builder {
     /// the start.
     pub fn has_checks(&self) -> bool {
         match self {
-            Self::Object(_, fields, checks) => *checks || fields.iter().any(|(_, one)| one.has_checks()),
+            Self::Object(_, fields, checks, _) => *checks || fields.iter().any(|(_, one)| one.has_checks()),
             Self::List(one) | Self::Many(one) => one.has_checks(),
             Self::Tuple(places) => places.iter().any(Self::has_checks),
             Self::Union(members) => members.iter().any(|(_, one)| one.has_checks()),
@@ -66,16 +66,15 @@ impl Builder {
                 let made = all(places.iter().zip(items.iter()), py)?;
                 Ok(PyTuple::new(py, made)?.into_any())
             }
-            (Data::Object(values), Self::Object(class, fields, checks)) => {
+            (Data::Object(values), Self::Object(class, fields, checks, said)) => {
                 let arguments = PyDict::new(py);
                 let mut refused = Vec::new();
-                for (value, (name, one)) in values.iter().zip(fields) {
+                for ((value, (name, one)), said) in values.iter().zip(fields).zip(said.iter()) {
                     let Some(value) = value else { continue };
                     match one.build(py, value) {
                         Ok(made) => arguments.set_item(name, made)?,
                         Err(Stop::Refused(found)) => {
-                            let name = name.bind(py).to_string_lossy();
-                            refused.extend(found.into_iter().map(|(at, text)| (join(&name, &at), text)));
+                            refused.extend(found.into_iter().map(|(at, text)| (join(said, &at), text)));
                         }
                         Err(fault) => return Err(fault),
                     }

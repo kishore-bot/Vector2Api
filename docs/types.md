@@ -100,6 +100,56 @@ keeps its own status. Every other exception is a 500, and the traceback is in th
 log. It is for the body of a route; a session message and the arguments of a
 job are not answered this way. A route with such a class always runs in Python.
 
+## Other names in JSON
+
+Python writes `first_name`, many clients write `firstName`. Say it once:
+
+```python
+from dataclasses import dataclass
+from typing import Annotated
+
+from vector2 import App, Json, command, unit
+
+
+@dataclass
+class NewUser:
+    first_name: str
+    mail: Annotated[str, Json("e-mail")]
+
+
+@unit
+class Users:
+    @command(public=True)
+    def create(self, new: NewUser) -> NewUser:
+        return new
+
+
+app = App(Users, json_names="camel")
+```
+
+```http
+POST /users/create {"firstName":"Ann","e-mail":"a@b"} -> 200 {"firstName":"Ann","e-mail":"a@b"}
+POST /users/create {"first_name":"Ann","e-mail":"a@b"} -> 422
+```
+
+- `json_names="camel"` stands on `App`, `Feature` or `@unit`; the nearest wins,
+  and `"python"` turns it off again. `Json("name")` on a field wins over it, and
+  counts also without it.
+- It counts for bodies and answers, also nested classes, pages, a wrapper of
+  `answer=`, the items of a stream, the problems in `fields` and the OpenAPI
+  document.
+- Names of the query are named the same way (`page_size` is `?pageSize=`, and
+  so are the fields of a filter class). Path, header and cookie names are not.
+- Two names that become one are refused at the start.
+- Python names stay everywhere else: jobs, events, calls between services,
+  messages of a `@session`, the dataclass of an `@on_error(status=)` answer, and
+  in a test with `client.call`. `client.get` and `client.post` speak as a client
+  does.
+- The names are made at the start. A route without Python stays without Python:
+  its answer gets the new keys in one pass over the bytes. When one Python name
+  is renamed in one class of an answer and not in another, that route runs in
+  Python.
+
 ## What a wrong body gives back
 
 A body that breaks a rule gets 422 and `E_VALIDATION`. Each problem is one entry

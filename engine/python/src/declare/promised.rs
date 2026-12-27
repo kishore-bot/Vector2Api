@@ -92,7 +92,7 @@ fn build<'py>(
                 crate::errors::stop!("{place}: {}.{text} needs a type", class.name()?);
             };
             let mut key = Vec::new();
-            json::write_str(&mut key, &text);
+            json::write_str(&mut key, &tools.outside(&text, Some(&hint), place)?);
             key.push(b':');
             let (kinds, nullable) = kinds_of(tools, &hint, &inner)?;
             fields.push(Field {

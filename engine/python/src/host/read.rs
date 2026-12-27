@@ -29,12 +29,13 @@ use crate::checking;
 use crate::circles;
 use crate::declare::{
     answers_tables, check_error_classes, forgotten, Access, After, Chain, Collected, Features, PyWorld, Tools, UNIT, UnitMark, WorkArg,
-    WorkDraft, app_wrapper, caller_globals, collect_after, collect_work, compile, forgotten_after,
+    Naming, WorkDraft, app_wrapper, caller_globals, collect_after, collect_work, compile, forgotten_after,
     find_givers, hooks_of, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
 use crate::values::Caller;
 
+#[allow(clippy::too_many_arguments)] // The keywords of `App`.
 pub(super) fn app<'py>(
     arguments: &Bound<'py, PyTuple>,
     provide: Option<&Bound<'py, PyAny>>,
@@ -43,6 +44,7 @@ pub(super) fn app<'py>(
     config: Option<&str>,
     (guards, around): (Option<&Bound<'py, PyAny>>, Option<&Bound<'py, PyAny>>),
     answer: Option<&Bound<'py, PyAny>>,
+    json_names: Option<&str>,
 ) -> PyResult<App> {
     let py = arguments.py();
     let flavor = std::env::var(FLAVOR_VARIABLE).unwrap_or_else(|_| "dev".into());
@@ -204,6 +206,15 @@ pub(super) fn app<'py>(
             feature.map(|one| one.bind(py).clone()).or_else(|| answer.cloned())
         })
         .collect();
+    Naming::read(json_names, "App")?;
+    let mut names_of = Vec::new();
+    for unit in &providers {
+        let feature = unit.feature.and_then(|at| world.features.list[at as usize].get().json_names.clone());
+        if let Some(said) = &feature {
+            Naming::read(Some(said), "a Feature")?;
+        }
+        names_of.push(feature.or_else(|| json_names.map(str::to_owned)));
+    }
     let units: Vec<_> = providers.iter().cloned().zip(units).collect();
 
     let unit_features: Vec<_> = units.iter().map(|(unit, _)| unit.feature).collect();
@@ -217,7 +228,7 @@ pub(super) fn app<'py>(
         }
         // Docstrings and answer types: for modules, and for `explain`.
         let describe = modules.is_some() || atlas::wanted();
-        let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer, &wrappers)?;
+        let drafts = compile(&tools, &mut graph, &units, describe, &access, &outer, &wrappers, &names_of)?;
         let collected = collect_work(&tools, &mut graph, &units, &installed, &direct)?;
         let after = collect_after(&tools, &mut graph, &units, &drafts)?;
         let plan = match graph.finish() {
@@ -428,7 +439,12 @@ pub(super) fn app<'py>(
     let security = config.security().map_err(from_core)?;
     let dpop = dpop::asked(&mut config, &security)?;
     let unrouted = match answer {
-        Some(class) => app_wrapper(&tools, class)?,
+        Some(class) => {
+            tools.names.naming.set(Naming::read(json_names, "App")?);
+            let made = app_wrapper(&tools, class);
+            tools.names.naming.set(Naming::Internal);
+            made?
+        }
         None => None,
     };
     let wrapped = compiled.iter().filter(|(one, _)| one.answers.as_ref().is_some_and(|said| said.wrapper.is_some()));

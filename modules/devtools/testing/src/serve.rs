@@ -129,7 +129,17 @@ pub(crate) fn call(call: Call<State>) -> Work {
         let route = routes.named(args.text(0)?)?;
         let schema = input::Schema::read(&route.input, &route.places)?;
         let input = input::of_handler(&schema, &names, args.bytes(2)?, args.bytes(3)?)?;
-        state.run(route.number, handle(&args, 4)?, input, false).await
+        let reply = state.run(route.number, handle(&args, 4)?, input, false).await?;
+        // The method's own names, so the client can build its classes.
+        Ok(match reply {
+            Reply::Value(Val::List(mut answer)) if answer.len() == 2 => {
+                if let Some(Val::Bytes(body)) = answer.get(1) {
+                    answer[1] = Val::Bytes(schema.answered(body));
+                }
+                Reply::Value(Val::List(answer))
+            }
+            other => other,
+        })
     })
 }
 

@@ -124,3 +124,50 @@ fn plain_len(bytes: &[u8]) -> usize {
     let special = |b: &u8| *b < 0x20 || *b == b'"' || *b == b'\\';
     start + tail.iter().position(special).unwrap_or(tail.len())
 }
+
+/// The same JSON with other names for some keys: `names` are pairs of the name
+/// that is written and the name that stands for it. A key is a text before `:`;
+/// values stay byte for byte. Keys are names of fields, so none has an escape.
+#[must_use]
+pub fn rename_keys(json: &[u8], names: &[(Box<str>, Box<str>)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(json.len() + 16);
+    // `copied`: everything before it stands in `out`.
+    let (mut at, mut copied) = (0, 0);
+    while at < json.len() {
+        if json[at] != b'"' {
+            at += 1;
+            continue;
+        }
+        let start = at + 1;
+        at = start;
+        while at < json.len() && json[at] != b'"' {
+            at += if json[at] == b'\\' { 2 } else { 1 };
+        }
+        let end = at.min(json.len());
+        at = end + 1;
+        if json.get(at) != Some(&b':') {
+            continue;
+        }
+        if let Some((_, other)) = names.iter().find(|one| one.0.as_bytes() == &json[start..end]) {
+            out.extend_from_slice(&json[copied..start - 1]);
+            write_str(&mut out, other);
+            copied = at;
+        }
+    }
+    out.extend_from_slice(&json[copied..]);
+    out
+}
+
+#[cfg(test)]
+mod renaming {
+    use super::rename_keys;
+
+    #[test]
+    fn only_keys_change() {
+        let names = [("first_name".into(), "firstName".into()), ("a".into(), "b\"".into())];
+        let json = br#"{"first_name":"first_name","x":["a",{"a":"\":"}],"a":1}"#;
+        let made = rename_keys(json, &names);
+        assert_eq!(made, br#"{"firstName":"first_name","x":["a",{"b\"":"\":"}],"b\"":1}"#);
+        assert_eq!(rename_keys(b"[1]", &names), b"[1]");
+    }
+}

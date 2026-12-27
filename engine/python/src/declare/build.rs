@@ -1,5 +1,7 @@
 //! Makes Python objects from checked values.
 
+use std::sync::Arc;
+
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -24,7 +26,8 @@ pub(crate) enum Builder {
     /// A class and its fields in order. Called with the fields that were sent,
     /// so the class applies its own defaults.
     /// The flag: the class has a `__post_init__`, which may refuse the values.
-    Object(Py<PyAny>, Vec<(Py<PyString>, Builder)>, bool),
+    /// The last: the name of each field outside, for the place of a problem.
+    Object(Py<PyAny>, Vec<(Py<PyString>, Builder)>, bool, Arc<[Box<str>]>),
     /// One for each member of a union, with the JSON kind it reads.
     Union(Vec<(&'static str, Builder)>),
 }
@@ -74,7 +77,7 @@ impl Builder {
                 let items = items.iter().zip(places).map(|(item, build)| build.data(py, item));
                 Ok(PyTuple::new(py, items.collect::<PyResult<Vec<_>>>()?)?.into_any())
             }
-            (Data::Object(values), Self::Object(class, fields, _)) => {
+            (Data::Object(values), Self::Object(class, fields, ..)) => {
                 let arguments = PyDict::new(py);
                 for (value, (name, build)) in values.iter().zip(fields) {
                     if let Some(value) = value {

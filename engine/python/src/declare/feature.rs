@@ -27,12 +27,14 @@ pub(crate) struct Feature {
     pub around: Option<Py<PyAny>>,
     /// `answer=`, as written.
     pub answer: Option<Py<PyAny>>,
+    pub json_names: Option<String>,
 }
 
 #[pymethods]
 impl Feature {
     #[new]
-    #[pyo3(signature = (*members, needs = None, max_inflight = None, name = None, guards = None, around = None, answer = None))]
+    #[pyo3(signature = (*members, needs = None, max_inflight = None, name = None, guards = None, around = None, answer = None, json_names = None))]
+    #[allow(clippy::too_many_arguments)] // The keywords of `Feature`.
     fn new(
         members: &Bound<'_, PyTuple>,
         needs: Option<&Bound<'_, PyAny>>,
@@ -41,6 +43,7 @@ impl Feature {
         guards: Option<Py<PyAny>>,
         around: Option<Py<PyAny>>,
         answer: Option<Py<PyAny>>,
+        json_names: Option<String>,
     ) -> PyResult<Self> {
         let globals = caller_globals(members.py())?;
         let module: String = match globals.get_item("__name__")? {
@@ -80,6 +83,7 @@ impl Feature {
             guards,
             around,
             answer,
+            json_names,
         })
     }
 

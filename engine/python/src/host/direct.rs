@@ -23,6 +23,7 @@ use v2_core::error::{error_response, fault_response};
 use v2_core::{Error, Response};
 use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
+use v2_schema::json::rename_keys;
 use v2_security::Verified;
 use super::forward::{self, Behind, Owners, Step};
 use super::modules;
@@ -46,6 +47,8 @@ pub(super) struct Direct {
     /// The rule sets of the route; None in an app without rules with `only`.
     rules: Option<Box<[i64]>>,
     replica: bool,
+    /// The keys of the module's JSON that are written otherwise outside.
+    renames: Box<[(Box<str>, Box<str>)]>,
 }
 
 /// Whether any method of the class calls a module. It reads the class and its
@@ -72,6 +75,8 @@ pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
         "a rule is asked in Python"
     } else if operation.hooks.is_some() {
         "guards or an around run in Python"
+    } else if operation.answer_names.clash {
+        "one name of its answer is renamed in one class and not in another"
     } else if operation.once {
         "once=True claims its key in Python's transaction"
     } else if !operation.after.is_empty() {
@@ -153,6 +158,7 @@ pub(super) fn of(
         number,
         needs_tenant,
         inputs,
+        renames: operation.answer_names.pairs.clone().into(),
         // A module step may have written before this operation runs.
         replica: replica && reads && operation.door.is_none() && service == "db.run/1",
         rules: sets
@@ -225,6 +231,8 @@ impl Direct {
             return Reply::Now(error_response(status, "E_FORBIDDEN", NO_TENANT, &[]));
         }
         let keep = Keep::default();
+        // Empty for most routes: then the bytes of the module go out as they are.
+        let renames = (!self.renames.is_empty()).then(|| self.renames.clone());
         let answer = match self.start::<REPLICA>(&set, call, tenant, &keep) {
             Ok(answer) => answer,
             // Only a value that is too long for a cell.
@@ -234,7 +242,10 @@ impl Direct {
             match answer.await {
                 Ok(json) => Response::empty(StatusCode::OK)
                     .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-                    .body(json),
+                    .body(match &renames {
+                        Some(names) => rename_keys(&json, names).into(),
+                        None => json,
+                    }),
                 Err(error) => refusal(&error),
             }
         }))

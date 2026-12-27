@@ -88,6 +88,14 @@ class Query:
 
 
 @dataclass(frozen=True, slots=True)
+class Json:
+    """The name of a field in JSON and in the query:
+    `first_name: Annotated[str, Json("givenName")]`. It wins over `json_names`."""
+
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class Named:
     """Picks one provider when several give the same type:
     `reports: Annotated[Pool, Named("reports")]`."""

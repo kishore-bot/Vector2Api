@@ -24,6 +24,7 @@ pub(crate) struct UnitMark<'py> {
     pub guards: Bound<'py, PyAny>,
     pub around: Bound<'py, PyAny>,
     pub answer: Option<Bound<'py, PyAny>>,
+    pub json_names: Option<String>,
 }
 
 #[derive(FromPyObject)]

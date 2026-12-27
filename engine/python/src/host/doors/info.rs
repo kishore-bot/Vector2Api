@@ -10,7 +10,7 @@ use v2_abi::{Cell, Value};
 use v2_loader::Owned;
 use v2_schema::{Named, Slot, Type, input_schema, schema_of};
 
-use crate::declare::Operation;
+use crate::declare::{Operation, Renames};
 
 /// One route of the app, as a module sees it.
 pub(crate) struct Info {
@@ -34,6 +34,8 @@ pub(crate) struct Info {
     pub(super) params: Vec<Named>,
     /// The type of the answer, when it can be described.
     output: Option<Type>,
+    /// The names that are others outside, of what goes in and of the answer.
+    names: (Renames, Renames),
     /// `success=`, the wrapper and `errors=`, as JSON.
     answers: Option<String>,
     /// The JSON Schemas of the input and the answer, made at the first ask.
@@ -56,6 +58,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             about: operation.about.clone(),
             params: operation.params.clone(),
             output: operation.output.clone(),
+            names: (operation.sent_names.clone(), operation.answer_names.clone()),
             answers: operation.answers.as_ref().map(|answers| answers.told()),
             schemas: OnceLock::new(),
         })
@@ -102,7 +105,7 @@ pub(super) fn list(infos: &[Info], [body, once, answers, placed]: [bool; 4]) -> 
                 row.push(info.answers.clone().map_or(Owned::Null, Owned::Text));
             }
             if placed {
-                row.push(Owned::Text(places(&info.params)));
+                row.push(Owned::Text(places(&info.params, &info.names)));
             }
             Owned::List(row)
         })
@@ -112,8 +115,9 @@ pub(super) fn list(infos: &[Info], [body, once, answers, placed]: [bool; 4]) -> 
 /// Where each value of the query, of a header and of a cookie is read, as JSON:
 /// `{"shop": {"in": "header", "name": "X-Shop"}}`. Without it a list in the
 /// query would look like a body. A field of a filter class also says `of`, the
-/// parameter that holds it.
-fn places(params: &[Named]) -> String {
+/// parameter that holds it. `$names` has the renames of `json_names` and
+/// `Json()`, as `[Python name, name outside]`, for a test client.
+fn places(params: &[Named], (sent, answered): &(Renames, Renames)) -> String {
     let found = params.iter().filter_map(|param| {
         let found = match &param.slot {
             Slot::Query => json!({"in": "query", "name": param.name}),
@@ -124,7 +128,12 @@ fn places(params: &[Named]) -> String {
         };
         Some((param.name.clone(), found))
     });
-    Json::Object(found.collect()).to_string()
+    let mut found: serde_json::Map<String, Json> = found.collect();
+    if !sent.pairs.is_empty() || !answered.pairs.is_empty() {
+        let pairs = |names: &Renames| names.pairs.iter().map(|one| json!([one.0, one.1])).collect::<Vec<_>>();
+        found.insert("$names".into(), json!({"sent": pairs(sent), "answer": pairs(answered)}));
+    }
+    Json::Object(found).to_string()
 }
 
 /// Whether the arguments of `engine.routes/1` hold the text `word`.

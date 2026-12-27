@@ -32,6 +32,7 @@ class UnitMark:
     guards: tuple[type, ...]
     around: tuple[type, ...]
     answer: type | None = None
+    json_names: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,9 +106,9 @@ def unit[T](cls: type[T], /) -> type[T]: ...
 @overload
 def unit[T](
     *, path: str | None = None, max_inflight: int | None = None, guards: tuple[type, ...] = (),
-    around: tuple[type, ...] = (), answer: type | None = None,
+    around: tuple[type, ...] = (), answer: type | None = None, json_names: Literal["camel", "python"] | None = None,
 ) -> Callable[[type[T]], type[T]]: ...
-def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), answer=None):
+def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), answer=None, json_names=None):
     """Marks a class as a unit. Its path comes from its name: `Orders` is
     `/orders`. Annotated attributes are filled in by type.
 
@@ -118,8 +119,12 @@ def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), ans
     route of the unit.
 
     `answer`: the wrapper of its answers, `Wrapped`, an own one, or `Plain`.
+
+    `json_names="camel"`: `first_name` is `firstName` in its bodies, answers and
+    query. It wins over the one of the feature and of the app.
     """
-    return _marking("__vector_unit__", UnitMark(path, max_inflight, guards, around, answer), cls)
+    mark = UnitMark(path, max_inflight, guards, around, answer, json_names)
+    return _marking("__vector_unit__", mark, cls)
 
 
 def provider[T: Callable](

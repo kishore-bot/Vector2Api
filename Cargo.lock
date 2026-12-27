@@ -7063,6 +7063,7 @@ dependencies = [
  "tempfile",
  "v2-config",
  "v2-router",
+ "v2-schema",
  "v2-sdk",
 ]
 

@@ -169,7 +169,11 @@ pub(super) fn compile<'py>(
     }
     let (ty, builder) = shape.checked();
     let default = default_of(parameter, &ty, here)?;
-    let param = Param::new(&parameter.name, ty.clone());
+    let outside = match &marked.mark {
+        Mark::Query => tools.outside(&parameter.name, Some(hint), here)?,
+        _ => parameter.name.clone(),
+    };
+    let param = Param::new(&outside, ty.clone());
     let param = match default {
         Some(_) => param.or(Value::Null),
         None => param,
@@ -204,7 +208,11 @@ pub(super) fn compile<'py>(
         }
     };
     let named = Named {
-        name: parameter.name.clone(),
+        // A query value is sent under its name outside.
+        name: match slot {
+            Slot::Query => outside,
+            _ => parameter.name.clone(),
+        },
         slot,
         ty: param.ty().clone(),
         required: param.required(),
@@ -263,7 +271,7 @@ fn filter<'py>(
     if shape.nullable || parameter.default.is_some() {
         stop!("{here} is a class of filters. It is always built, so it needs no default and no `| None`.");
     }
-    let Shape { ty: Type::Object(mut fields), builder: Builder::Object(class, builders, checks), .. } = shape else {
+    let Shape { ty: Type::Object(mut fields), builder: Builder::Object(class, builders, checks, said), .. } = shape else {
         stop!("{here}: Query() takes a dataclass, a list or one value");
     };
     let hints = tools.hints(class.bind(tools.py), here)?;
@@ -296,7 +304,7 @@ fn filter<'py>(
         required: field.required,
     });
     let params = params.collect();
-    let builder = Builder::Object(class, builders, checks);
+    let builder = Builder::Object(class, builders, checks, said);
     Ok(Placed { param, argument: Argument { builder, default: None }, params })
 }
 

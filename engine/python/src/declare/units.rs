@@ -17,6 +17,7 @@ use v2_security::{AdaptiveLimit, RouteRate};
 
 use super::access::Access;
 use super::answers::Answers;
+use super::naming::{Naming, Renames};
 use super::{raised, success, wrapper};
 use super::argument::Argument;
 use super::build::Builder;
@@ -89,6 +90,9 @@ pub(crate) struct Operation {
     pub sources: Vec<Source>,
     /// What a client sends, by the names of the parameters.
     pub params: Vec<Named>,
+    /// The names that are others outside, of what goes in and of the answer.
+    pub sent_names: Renames,
+    pub answer_names: Renames,
     /// The docstring and the type of the answer. Empty without modules in use.
     pub about: String,
     pub output: Option<Type>,
@@ -221,6 +225,7 @@ fn language_type(hint: &Bound<'_, PyAny>) -> PyResult<bool> {
 pub(super) type Wiring<'w, 't, 'py> = Graph<'w, PyWorld<'t, 'py>>;
 
 /// Every operation of the units, in order.
+#[allow(clippy::too_many_arguments)] // One list for each thing that a unit inherits.
 pub(crate) fn compile<'py>(
     tools: &Tools<'py>,
     graph: &mut Wiring<'_, '_, 'py>,
@@ -232,6 +237,8 @@ pub(crate) fn compile<'py>(
     outer: &[Chain<'py>],
     // `answer=` of the feature of each unit, or of the app.
     wrappers: &[Option<Bound<'py, PyAny>>],
+    // `json_names=` of the feature of each unit, or of the app.
+    names_of: &[Option<String>],
 ) -> PyResult<Vec<Draft>> {
     let mut drafts: Vec<Draft> = Vec::new();
     let mut taken: HashMap<(Method, String), String> = HashMap::new();
@@ -269,6 +276,10 @@ pub(crate) fn compile<'py>(
                 }
                 continue;
             };
+            let said = unit.json_names.as_deref().or(names_of[number].as_deref());
+            let naming = Naming::read(said, &format!("{}.{name}", type_name(class)))?;
+            tools.names.naming.set(naming);
+            tools.names.seen.take();
             let handler = Handler {
                 tools,
                 class,
@@ -285,7 +296,9 @@ pub(crate) fn compile<'py>(
                 chain: &chain,
                 wrapper: wrappers[number].as_ref(),
             };
-            let draft = match handler.compile(graph) {
+            let compiled = handler.compile(graph);
+            tools.names.naming.set(Naming::Internal);
+            let draft = match compiled {
                 Ok(draft) => draft,
                 Err(error) => {
                     let written = member.getattr_opt("__func__")?.unwrap_or_else(|| member.clone());
@@ -410,7 +423,10 @@ impl<'py> Handler<'_, 'py> {
                 if session.is_some() {
                     stop!("{here}: there is one session. Remove the second Session.");
                 }
+                // Messages of a session keep the Python names.
+                let naming = tools.names.naming.replace(Naming::Internal);
                 session = Some(Arc::new(tools.session_shape(&hint, &here)?));
+                tools.names.naming.set(naming);
                 sources.push(Source::Session);
                 continue;
             }
@@ -489,7 +505,11 @@ impl<'py> Handler<'_, 'py> {
                 });
                 continue;
             }
-            let (param, argument) = single(&parameter, shape, &here)?;
+            let outside = match at {
+                Some(_) => parameter.name.clone(),
+                None => tools.outside(&parameter.name, Some(&hint), &here)?,
+            };
+            let (param, argument) = single(&parameter, &outside, shape, &here)?;
             match at {
                 Some(_) if argument.default.is_some() => {
                     stop!("{here} is part of the path and cannot have a default")
@@ -502,7 +522,7 @@ impl<'py> Handler<'_, 'py> {
                 }
                 None => {
                     let required = argument.default.is_none();
-                    params.push(named(&parameter.name, Slot::Query, param.ty().clone(), required));
+                    params.push(named(&outside, Slot::Query, param.ty().clone(), required));
                     sources.push(Source::Query(query_params.len(), argument));
                     query_params.push(param);
                 }
@@ -575,10 +595,14 @@ impl<'py> Handler<'_, 'py> {
             Some(hint) if !mark.session => Some(hint),
             _ => None,
         };
+        // What goes in is named by now: the answer is collected apart.
+        let taken = tools.names.seen.take();
         let promise = match promised {
-            Some(hint) => Promise::of(tools, &hint, place)?.map(Arc::new),
-            None => None,
+            Some(hint) if !mark.session => Promise::of(tools, &hint, place)?.map(Arc::new),
+            _ => None,
         };
+        let answered = tools.names.seen.replace(taken);
+        let sent_names = Renames::of(&tools.names.seen.borrow());
         Ok(Draft {
             operation: Operation {
                 name: place.clone(),
@@ -615,6 +639,8 @@ impl<'py> Handler<'_, 'py> {
                     true => describe::item(tools, &hints, place),
                     false => describe::output(tools, &hints, place),
                 },
+                sent_names,
+                answer_names: Renames::of(&answered),
                 needs: Request::default(),
                 rules,
                 hooks,
@@ -973,7 +999,7 @@ fn unique(params: &[Named], query: &[Param], place: &str) -> PyResult<()> {
 }
 
 /// A path or query parameter: one value, never null when it is sent.
-fn single(parameter: &Parameter<'_>, shape: Shape, here: &str) -> PyResult<(Param, Argument)> {
+fn single(parameter: &Parameter<'_>, name: &str, shape: Shape, here: &str) -> PyResult<(Param, Argument)> {
     if shape.is_body() {
         stop!("{here} is part of the path and must be a single value");
     }
@@ -998,7 +1024,7 @@ fn single(parameter: &Parameter<'_>, shape: Shape, here: &str) -> PyResult<(Para
             default.repr()?
         );
     }
-    let param = Param::new(&parameter.name, ty);
+    let param = Param::new(name, ty);
     let default = parameter
         .default
         .as_ref()

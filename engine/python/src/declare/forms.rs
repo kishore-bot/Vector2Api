@@ -98,7 +98,7 @@ fn form(tools: &Tools<'_>, ty: &Type, builder: &Builder) -> PyResult<Option<Form
             Some(Form::Union(members))
         }
         // A class with `__post_init__` is built in Python, so that its check runs.
-        (Type::Object(types), Builder::Object(class, builders, false)) => {
+        (Type::Object(types), Builder::Object(class, builders, false, _)) => {
             let Some(defaults) = defaults(tools, class.bind(tools.py), types.len())? else {
                 return Ok(None);
             };

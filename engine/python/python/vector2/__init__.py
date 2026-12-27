@@ -13,12 +13,12 @@ from vector2.errors import (
 )
 from vector2.hooks import Call, around, guard, on_error
 from vector2.fields import (
-    AdaptiveLimit, Cookie, Email, MaxLen, MinLen, Named, Pattern, Query, Range, Rate, Schemes, Url,
+    AdaptiveLimit, Cookie, Email, Json, MaxLen, MinLen, Named, Pattern, Query, Range, Rate, Schemes, Url,
 )
 
 __all__ = [
     "Accepted", "AdaptiveLimit", "App", "Call", "Caller", "ClientAddress", "Conflict", "Cookie", "Created",
-    "DeadlineExceeded", "Email", "Feature", "Flow", "Forbidden", "Header", "Inject", "Invalid", "IsSuccess",
+    "DeadlineExceeded", "Email", "Feature", "Flow", "Forbidden", "Header", "Inject", "Invalid", "IsSuccess", "Json",
     "LastEventId", "MaxLen", "MessageText", "MinLen", "Named", "NoContent", "NotFound", "Ok", "Pattern",
     "Plain", "Problem", "Query", "Range", "Rate", "RateLimited", "Schemes", "Secret", "Send", "Server",
     "Session", "SessionClosed", "StartupError", "Stats", "TooLarge", "Unauthorized", "Unavailable",

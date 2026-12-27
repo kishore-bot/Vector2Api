@@ -354,7 +354,9 @@ impl<'py> Tools<'py> {
         let hints = self.hints(class, &name)?;
         let parameters = self.parameters(class)?;
         let mut fields = Vec::new();
-        let mut builders = Vec::new();
+        let mut builders: Vec<(Py<PyString>, Builder)> = Vec::new();
+        // The names outside, in the order of the fields.
+        let mut said: Vec<Box<str>> = Vec::new();
         inside.push(class.clone());
         for field in self
             .dataclasses
@@ -377,8 +379,13 @@ impl<'py> Tools<'py> {
             }
             let (ty, builder) = self.shape_in(&hint, &place, inside)?.checked();
             let default = self.default_of(&field)?;
+            let outside = self.outside(key.to_str()?, Some(&hint), &place)?;
+            if fields.iter().any(|other: &Field| *other.name == *outside) {
+                stop!("{here}: two fields of {name} are '{outside}' in JSON. Rename one of them.");
+            }
+            said.push(outside.as_str().into());
             fields.push(Field {
-                name: key.to_str()?.into(),
+                name: outside.into(),
                 ty,
                 required: default.is_none(),
                 // One that JSON cannot write stays out of a stored value.
@@ -390,27 +397,25 @@ impl<'py> Tools<'py> {
         }
         inside.pop();
         // The constructor must work with exactly these fields.
+        let mut keys = Vec::with_capacity(builders.len());
+        for (key, _) in &builders {
+            keys.push(key.bind(self.py).to_str()?.to_owned());
+        }
         for parameter in &parameters {
-            if parameter.default.is_none()
-                && !parameter.collects()
-                && !fields.iter().any(|field| *field.name == *parameter.name)
-            {
+            if parameter.default.is_none() && !parameter.collects() && !keys.contains(&parameter.name) {
                 stop!(
                     "{here}: {name} cannot be built, because '{}' is not a field",
                     parameter.name
                 );
             }
         }
-        for field in &fields {
-            if !parameters
-                .iter()
-                .any(|parameter| *parameter.name == *field.name)
-            {
-                stop!("{here}: {name}(...) does not take '{}'", field.name);
+        for key in &keys {
+            if !parameters.iter().any(|parameter| parameter.name == *key) {
+                stop!("{here}: {name}(...) does not take '{key}'");
             }
         }
         let checks = class.hasattr("__post_init__")?;
-        let builder = Builder::Object(class.clone().unbind(), builders, checks);
+        let builder = Builder::Object(class.clone().unbind(), builders, checks, said.into());
         Ok(Shape::of(Type::Object(fields), builder))
     }
 

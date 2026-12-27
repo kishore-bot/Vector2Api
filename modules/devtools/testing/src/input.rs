@@ -2,6 +2,7 @@
 //! handler's parameters.
 
 use serde_json::{Map, Value as Json};
+use v2_schema::json::rename_keys;
 use v2_sdk::Error;
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -69,6 +70,39 @@ impl Schema {
         found.map(|(parameter, _)| parameter.as_str())
     }
 
+    /// The renames of `json_names` and `Json()`: of what is sent, or `answer`.
+    fn renames(&self, of: &str) -> Vec<(Box<str>, Box<str>)> {
+        let pairs = self.places["$names"][of].as_array().into_iter().flatten();
+        let pair = |one: &Json| Some((one[0].as_str()?.into(), one[1].as_str()?.into()));
+        pairs.filter_map(pair).collect()
+    }
+
+    /// A value of the test with the keys as they are written outside.
+    fn said(&self, value: Json) -> Result<Json, Error> {
+        let names = self.renames("sent");
+        if names.is_empty() {
+            return Ok(value);
+        }
+        json(&rename_keys(value.to_string().as_bytes(), &names), "a value")
+    }
+
+    /// The name outside of a parameter that the test names as Python does.
+    fn outside<'a>(&'a self, name: &'a str) -> &'a str {
+        if self.has(name) || self.is_filter(name) {
+            return name;
+        }
+        let pairs = self.places["$names"]["sent"].as_array().into_iter().flatten();
+        let mut found = pairs.filter(|one| one[0] == name).filter_map(|one| one[1].as_str());
+        found.next().unwrap_or(name)
+    }
+
+    /// The body of an answer with the Python names, as the method returns it.
+    #[must_use]
+    pub fn answered(&self, body: &[u8]) -> Vec<u8> {
+        let back: Vec<_> = self.renames("answer").into_iter().map(|(name, outside)| (outside, name)).collect();
+        rename_keys(body, &back)
+    }
+
     /// Whether `parameter` is a class of filters.
     fn is_filter(&self, parameter: &str) -> bool {
         let places = self.places.as_object();
@@ -76,8 +110,10 @@ impl Schema {
     }
 }
 
-/// Puts `value` under `name`. A filter class is spread into its fields.
+/// Puts `value` under `name`, with the names that the route has outside. A
+/// filter class is spread into its fields.
 fn put(schema: &Schema, object: &mut Map<String, Json>, name: &str, value: Json) -> Result<(), Error> {
+    let value = schema.said(value)?;
     if let Json::Object(fields) = &value
         && schema.is_filter(name)
     {
@@ -88,7 +124,7 @@ fn put(schema: &Schema, object: &mut Map<String, Json>, name: &str, value: Json)
         }
         return Ok(());
     }
-    match object.insert(name.to_owned(), value) {
+    match object.insert(schema.outside(name).to_owned(), value) {
         None => Ok(()),
         Some(_) => Err(invalid(format!("{name} is given twice"))),
     }
@@ -106,7 +142,7 @@ pub fn of_handler(schema: &Schema, names: &[String], positional: &[u8], keywords
     else {
         return Err(invalid("the arguments are a list and the keywords an object"));
     };
-    let mut free = names.iter().filter(|name| schema.has(name) || schema.is_filter(name));
+    let mut free = names.iter().filter(|name| schema.has(schema.outside(name)) || schema.is_filter(name));
     let mut object = Map::new();
     for value in positional {
         let name = free.next().ok_or_else(|| invalid("more values than the route takes"))?;
@@ -260,5 +296,16 @@ mod tests {
         let names = ["filters".to_owned()];
         let made = of_handler(schema, &names, br#"[{"state":"open"}]"#, b"{}").expect("valid");
         assert_eq!(made, br#"{"state":"open"}"#);
+    }
+
+    #[test]
+    fn python_names_go_out_as_the_route_says_them() {
+        let input = r#"{"properties":{"userId":{"type":"integer"},"new":{"type":"object"}},"required":["new"]}"#;
+        let places = r#"{"userId":{"in":"query","name":"userId"},"$names":{"sent":[["user_id","userId"],["first_name","firstName"]],"answer":[["first_name","firstName"]]}}"#;
+        let schema = &Schema::read(input, places).expect("JSON");
+        let names = ["user_id", "new"].map(String::from);
+        let made = of_handler(schema, &names, br#"[3,{"first_name":"first_name"}]"#, b"{}").expect("valid");
+        assert_eq!(made, br#"{"new":{"firstName":"first_name"},"userId":3}"#);
+        assert_eq!(schema.answered(br#"{"firstName":"a"}"#), br#"{"first_name":"a"}"#);
     }
 }
