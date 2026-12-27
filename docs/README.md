@@ -26,4 +26,5 @@
 - [openapi.md](openapi.md): the description of your API.
 - [grpc.md](grpc.md): your routes over gRPC.
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
+- [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
