@@ -11,6 +11,7 @@ use v2_core::Response;
 use v2_security::Verified;
 
 use crate::bridge::encode::Encoder;
+use crate::declare::check_header;
 use super::once::Stored;
 use super::server::{Handler, Output, Server};
 use crate::bridge::inbox::Answer;
@@ -189,6 +190,8 @@ pub(super) fn public(error: &PyErr, py: Python<'_>, encoder: &Encoder) -> PyResu
         for pair in headers.call_method0(intern!(py, "items"))?.try_iter()? {
             // Checked by `VectorError`; a wrong one is still never sent.
             let (name, value): (String, String) = pair?.extract()?;
+            // Again: the dict may have changed since the error was made.
+            check_header(&name, &value)?;
             let wrong = |_| PyValueError::new_err(format!("the header {name:?} cannot be sent"));
             let name = HeaderName::from_bytes(name.as_bytes()).map_err(|e| wrong(e.to_string()))?;
             let value = HeaderValue::from_str(&value).map_err(|e| wrong(e.to_string()))?;

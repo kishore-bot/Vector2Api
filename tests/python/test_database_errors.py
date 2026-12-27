@@ -53,6 +53,12 @@ class Shelves:
     def more(self, id: int, by: int) -> None:
         change(Shelf, where=[Shelf.id == id], count=Shelf.count + by)
 
+    # Answered without Python.
+    @db
+    @command(path="/straight/{id}/{by}", public=True)
+    def straight(self, id: int, by: int) -> None:
+        change(Shelf, where=[Shelf.id == id], count=Shelf.count + by)
+
     @db
     def drop(self, id: int) -> None:
         remove(Shelf, where=[Shelf.id == id])
@@ -142,5 +148,8 @@ async def test_the_errors_of_a_database(serving, tmp_path, backend):
             assert said(over)[:2] == (422, "E_VALIDATION"), over.text
             # `@on_error(Invalid)` also words what a database refuses.
             assert over.json["error"]["message"].startswith("worded: "), over.text
+            straight = await client.call("POST", f"/shelves/straight/{shelf}/{MOST}")
+            assert straight.status == 422, straight.text
+            assert straight.json["error"]["message"].startswith("worded: "), straight.text
         for reply in (used, missing, over):
             assert SECRET not in reply.text and "errors_" not in reply.text and "SELECT" not in reply.text, reply.text

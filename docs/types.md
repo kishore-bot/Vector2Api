@@ -93,8 +93,9 @@ body), `rule` is `check`, and `message` is the text of the error. So write no
 value of the request into it that must not come back.
 
 It runs when every field fits its type and rules. A class is not built when a
-class inside it refused. Every other exception is a 500, and the traceback is in
-the log. It is for the body of a route; a session message and the arguments of a
+class inside it refused. Another `VectorError` raised there, such as `Forbidden`,
+keeps its own status. Every other exception is a 500, and the traceback is in the
+log. It is for the body of a route; a session message and the arguments of a
 job are not answered this way. A route with such a class always runs in Python.
 
 ## What a wrong body gives back

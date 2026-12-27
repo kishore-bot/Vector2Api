@@ -310,9 +310,11 @@ pub(super) fn app<'py>(
         faults.push(made);
     }
     // A method that nobody reaches is said, not silently left out.
-    let of_units = units.iter().map(|(_, class)| module_of(class)).collect::<Vec<_>>();
     let taken: Vec<&str> = faults.iter().map(|one| one.method.info.name.as_str()).collect();
-    forgotten(py, &of_units, &taken)?;
+    forgotten(py, &folder, &taken, &|class| {
+        let feature = world.features.of(class, &module_of(class));
+        part.as_ref().zip(feature).is_some_and(|(part, at)| !part.has(&world.features.list[at as usize].get().name))
+    })?;
     let drafts_info: Vec<_> = works.iter().map(|one| one.method.info.clone()).collect();
     if looking {
         let classes = circles::classes(world.sources.iter().map(|one| &one.object));

@@ -259,10 +259,11 @@ in the log.
 
 ## A 500 and its id
 
-A fault of the app is `500 E_INTERNAL` with the text `internal error`. The answer
-has the header `X-Request-Id`, and the log line says
-`Shop.pay failed, request 3f9a0c1d5e6b7a80` with the traceback. The engine makes
-the id itself; an `X-Request-Id` of a client is not used.
+A fault of the app is `500 E_INTERNAL` with the text `internal error`. When a
+handler, an `@on_error` method, a route without Python or the answer of a module
+route fails, the answer has the header `X-Request-Id` and the log line ends with
+the same id: `Shop.pay failed, request 3f9a0c1d5e6b7a80`. The engine makes the
+id itself; an `X-Request-Id` of a client is not used.
 
 ## In OpenAPI
 

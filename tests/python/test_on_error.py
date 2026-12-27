@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from conftest import TCP
+from conftest import TCP, Client
 from vector2 import (
     App, Call, Caller, Conflict, Feature, Forbidden, Inject, Invalid, NotFound, Problem, StartupError, Unavailable,
     VectorError, command, on_error, provider, query, service, stream, unit,
@@ -430,6 +430,42 @@ class Forgotten:
     @on_error(PaymentDown)
     def payment(self, error: PaymentDown) -> VectorError:
         return Conflict("never")
+
+
+def test_a_method_in_a_file_of_its_own_is_said_too(tmp_path, monkeypatch, caplog):
+    # A `faults.py` that is imported and named nowhere: the usual way to forget.
+    (tmp_path / "forgot_faults.py").write_text(
+        "from vector2 import Conflict, VectorError, on_error, service\n\n\n"
+        "@service\nclass Lost:\n    @on_error(KeyError)\n    def key(self, error: KeyError) -> VectorError:\n"
+        "        return Conflict('never')\n", encoding="utf-8")
+    (tmp_path / "forgot_app.py").write_text(
+        "import forgot_faults\nfrom vector2 import App, query, unit\n\n\n"
+        "@unit\nclass Only:\n    @query(public=True)\n    def it(self) -> str:\n        return 'x'\n\n\n"
+        f"def make():\n    return App(Only, config={TCP!r})\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    import forgot_app
+
+    with caplog.at_level(logging.WARNING, logger="vector2"):
+        forgot_app.make()
+    assert "Lost.key is marked @on_error" in caplog.text, caplog.text
+
+
+def test_a_header_put_in_later_is_still_not_sent():
+    error = Conflict("no", headers={"X-A": "1"})
+    error.headers["Set-Cookie"] = "a=b"
+
+    @unit
+    class Late:
+        @query(public=True)
+        def it(self) -> str:
+            raise error
+
+    async def ask():
+        async with App(Late, config=TCP).serve(port=0) as server:
+            reply = await Client(server.port).call("GET", "/late/it")
+            assert (reply.status, "set-cookie" in reply.headers) == (500, False), reply.text
+
+    asyncio.run(ask())
 
 
 def test_a_method_that_is_not_part_of_the_app_is_said(caplog):

@@ -39,7 +39,7 @@ pub(crate) use access_stored::StoredCode;
 pub(crate) use borders::{base_of, borders, shown};
 pub(crate) use build::Builder;
 pub(crate) use contract::{ContractSpec, mark_contract, travel};
-pub(crate) use error_classes::{check_error_classes, error_extras, forgotten};
+pub(crate) use error_classes::{check_error_classes, check_header, error_extras, forgotten};
 pub(crate) use faults::{Passed, Takes};
 pub(crate) use feature::{Feature, Features, caller_globals};
 pub(crate) use forms::inputs;

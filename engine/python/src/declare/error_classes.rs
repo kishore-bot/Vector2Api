@@ -1,6 +1,8 @@
 //! What a `VectorError` may carry, the error classes of the app, and the
 //! `@on_error` methods that no app takes. Python only declares them.
 
+use std::path::{Path, PathBuf};
+
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -66,7 +68,7 @@ pub(crate) fn error_extras(
     Ok(())
 }
 
-fn check_header(name: &str, value: &str) -> PyResult<()> {
+pub(crate) fn check_header(name: &str, value: &str) -> PyResult<()> {
     let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
     let visible = |b: u8| b.is_ascii_graphic();
     let bytes = value.as_bytes();
@@ -137,17 +139,32 @@ fn check_class(class: &Bound<'_, PyAny>) -> PyResult<()> {
     Ok(())
 }
 
-/// Says which `@on_error` methods of the modules of the units are not part of the
-/// app. `taken` are the names of those that are.
-pub(crate) fn forgotten(py: Python<'_>, modules: &[String], taken: &[&str]) -> PyResult<()> {
+/// Says which `@on_error` methods in the folder of the app are not part of it.
+/// `taken` are the names of those that are; `elsewhere` says that the class
+/// belongs to a feature of another service.
+pub(crate) fn forgotten(
+    py: Python<'_>,
+    folder: &Path,
+    taken: &[&str],
+    elsewhere: &dyn Fn(&Bound<'_, PyAny>) -> bool,
+) -> PyResult<()> {
     let marked = py.import("vector2.hooks")?.getattr("_marked")?;
+    let loaded = py.import("sys")?.getattr("modules")?;
     let log = py.import("logging")?.call_method1("getLogger", ("vector2",))?;
     for method in marked.call_method0("copy")?.try_iter()? {
         let method = method?;
         let name: String = method.getattr("__qualname__")?.extract()?;
         let module: String = method.getattr("__module__")?.extract()?;
-        if modules.contains(&module) && !name.contains("<locals>") && !taken.contains(&name.as_str()) {
-            let owner = name.split('.').next().unwrap_or_default();
+        if name.contains("<locals>") || taken.contains(&name.as_str()) {
+            continue;
+        }
+        let owner = name.split('.').next().unwrap_or_default();
+        let Ok(module) = loaded.get_item(&module) else { continue };
+        let file = module.getattr_opt("__file__")?.and_then(|file| file.extract::<PathBuf>().ok());
+        let ours = file.is_some_and(|file| {
+            file.starts_with(folder) && !file.components().any(|part| part.as_os_str() == "site-packages")
+        });
+        if ours && !module.getattr_opt(owner)?.is_some_and(|class| elsewhere(&class)) {
             log.call_method(
                 "warning",
                 (
