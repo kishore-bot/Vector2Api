@@ -13,6 +13,7 @@
 - [container.md](container.md): the container file, for Podman and Docker.
 - [format.md](format.md): `vector2 format`, layout and unused imports.
 - [testing.md](testing.md): test an app without a port, as any caller.
+- [decision.md](decision.md): why the code is as it is, and a warning when that code changed.
 - [doctor.md](doctor.md): `vector2 audit` (known faults in packages) and `vector2 doctor`.
 - [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.
 - [sessions_live.md](sessions_live.md): `@session`, live talk with a client over a WebSocket.
@@ -31,6 +32,8 @@
 - [mqtt.md](mqtt.md): `@on_message` for messages of devices, and events out over MQTT 5.
 - [services.md](services.md): one code base as several services, calls between them, certificates.
 - [languages.md](languages.md): texts and errors in the language of the client.
+- [flags.md](flags.md): switch parts of the app on by tenant, user or percent.
+- [locks.md](locks.md): only one worker at a time does a thing.
 - [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
 - [openapi.md](openapi.md): the description of your API.
 - [agent-memory.md](agent-memory.md): agents that remember notes about their user.
@@ -40,7 +43,7 @@
 - [grpc.md](grpc.md): your routes over gRPC.
 - [graphql.md](graphql.md): your routes over GraphQL.
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
-- [http.md](http.md) covers outgoing HTTP calls with typed JSON answers.
+- [http.md](http.md): calls to other services, with typed answers.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
