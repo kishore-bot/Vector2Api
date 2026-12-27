@@ -30,5 +30,6 @@
 - [graphql.md](graphql.md): your routes over GraphQL.
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
+- [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
 - [userdata.md](userdata.md): export and erase the data of one person.
