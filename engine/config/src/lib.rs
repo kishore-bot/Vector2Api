@@ -12,6 +12,7 @@ pub mod redact;
 mod rows;
 pub mod rules;
 mod security;
+pub mod shown;
 pub mod vault_cli;
 mod settings;
 mod shape;

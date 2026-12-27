@@ -4,12 +4,14 @@
 use v2_config::FLAVORS;
 
 use crate::args_checks::{Audit, Doctor, parse_audit, parse_doctor};
+use crate::args_config::parse_config;
 use crate::args_modules::{parse_modules, parse_secrets};
 use crate::args_new::{NewApp, NewFeature, Reshape, parse_new, parse_reshape};
 use crate::args_tools::{Call, Explain, parse_call, parse_explain};
 use crate::modules::Job;
 use crate::target::Target;
 use crate::texts;
+use v2_config::shown::ConfigAction;
 use v2_config::vault_cli::Action;
 
 const DEFAULT_TARGET: &str = "app.py";
@@ -88,6 +90,8 @@ pub enum Command {
     Modules(Job),
     /// `secrets set|list|remove`: the vault of the app.
     Secrets(Action),
+    /// `config show|explain|diff|check`: the settings and where they come from.
+    Config(ConfigAction),
     /// A command of a module in use, or one that the catalog has.
     Named(Named),
 }
@@ -151,6 +155,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         "install" | "remove" | "list" | "info" => Ok(Command::Modules(parse_modules(word, rest)?)),
         "secrets" => Ok(Command::Secrets(parse_secrets(rest)?)),
+        "config" => Ok(Command::Config(parse_config(rest)?)),
         "new" => parse_new(rest),
         "split" | "join" => Ok(Command::Reshape(parse_reshape(word, rest)?)),
         "explain" => Ok(Command::Explain(parse_explain(rest)?)),
@@ -381,7 +386,7 @@ mod tests {
 
     #[test]
     fn engine_words_never_become_named_commands() {
-        for word in ["_child", "audit", "call", "check", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
+        for word in ["_child", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
             assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
         }
     }

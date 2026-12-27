@@ -366,7 +366,7 @@ pub(crate) fn bad_toml(file: &str, text: &str, error: &toml::de::Error) -> Start
 }
 
 /// Dates and times become text, as in a request body. None: not a finite number.
-fn json(value: Toml) -> Option<Json> {
+pub(crate) fn json(value: Toml) -> Option<Json> {
     Some(match value {
         Toml::String(text) => Json::String(text),
         Toml::Integer(number) => number.into(),

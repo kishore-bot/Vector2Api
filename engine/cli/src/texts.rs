@@ -29,6 +29,17 @@ Usage:
       Send one request to a route of the app, in dev only. The body comes on
       standard input, the token in VECTOR_TOKEN. Without --url the app is
       started for this one request.
+  vector2 config show [--flavor FLAVOR]
+  vector2 config explain SECTION.KEY [--flavor FLAVOR]
+  vector2 config diff FLAVOR FLAVOR
+  vector2 config check [--flavor FLAVOR] [--json]
+      What each setting of the app in this folder is, and where it comes from.
+      No app start, no network, no secret is printed. check: the rules of each
+      flavor, exit code 1 on a broken one.
+  vector2 secrets set|remove NAME [--flavor FLAVOR]
+  vector2 secrets list|services [--flavor FLAVOR]
+      The encrypted secrets of the app in this folder. The flavor is dev by
+      default. A value is asked for, never given as a word.
   vector2 doctor [--flavor FLAVOR] [--app FILE] [--json]
       Whether this computer can run the app: Python, modules, port, databases,
       certificates, disk. Changes nothing. Exit code 1 on a fault.

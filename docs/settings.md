@@ -73,6 +73,46 @@ currency = "USD"
 page = 50
 ```
 
+## Where a setting comes from: `vector2 config`
+
+Run these in the folder of `vector.toml`. The app is not started, nothing is asked
+over the network, and no secret is printed.
+
+| Command | What it says |
+| --- | --- |
+| `vector2 config show [--flavor F]` | Every setting of a flavor and where its value comes from |
+| `vector2 config explain SECTION.KEY [--flavor F]` | One setting in every layer |
+| `vector2 config diff F1 F2` | The settings that differ between two flavors |
+| `vector2 config check [--flavor F] [--json]` | The rules of the engine for each flavor; exit code 1 on a broken one |
+
+Without `--flavor` it is `dev`; `check` without it looks at `dev` and at every
+flavor that the files name.
+
+The sources are the default, `vector.toml` with its line, `[flavors.F...]`, the
+environment variable (`VECTOR_LOOP` wins over `server.loop`) and the vault.
+
+```text
+server.port = 9100  (from flavor, vector.toml line 14, flavor uat)
+  default:  8443
+  file:     9000  (vector.toml line 2)
+  flavor:   9100  (vector.toml line 14)
+  env:      no environment variable changes this setting now
+  vault:    not set
+```
+
+- The engine knows the defaults of its own sections. For a section of your app or
+  of a module it shows what the files say, and says so. `vector2 check` imports the
+  app and checks those.
+- `limits` that the code sets with `App(limits=...)` are not seen.
+- Printed as `<REDACTED>`: every value of the vault; a value of the files whose
+  name says secret (`password`, `token`, `key`, `secret`, `dsn`, `authorization` and
+  the like); and an address or text that carries a password under any name. A
+  secret under an ordinary name, with no such form, cannot be recognised: put
+  secrets into the vault.
+- `diff` does not compare two vault values: it says that each flavor has its own.
+- `check` opens the vault of each flavor to judge the strength of its secrets, so
+  a flavor whose key is not on this computer is an error. No value is printed.
+
 ## The engine's sections
 
 Keys that are not in the file keep their default.

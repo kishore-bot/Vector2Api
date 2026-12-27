@@ -4,6 +4,7 @@
 
 mod args;
 mod args_checks;
+mod args_config;
 mod args_modules;
 mod args_new;
 mod args_tools;

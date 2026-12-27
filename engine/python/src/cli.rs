@@ -97,6 +97,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Reshape(asked) => reshape_command(py, &asked),
         Command::Modules(job) => return modules_command(py, &job),
         Command::Secrets(action) => return secrets_command(&action),
+        Command::Config(action) => return config_command(&action),
         Command::Named(named) => named_command(py, named),
     };
     match outcome {
@@ -196,6 +197,21 @@ fn service_certificates(folder: &Path, flavor: &str) -> Result<String, String> {
     ))
 }
 
+/// `vector2 config`: the settings of the app folder, without the app.
+fn config_command(action: &v2_config::shown::ConfigAction) -> i32 {
+    let result = std::env::current_dir()
+        .map_err(|error| error.to_string())
+        .and_then(|folder| v2_config::shown::run(action, &folder));
+    match result {
+        // 1: `config check` found a broken rule.
+        Ok((text, broken)) => {
+            println!("{text}");
+            i32::from(broken)
+        }
+        Err(text) => finish_text(Err(text)),
+    }
+}
+
 /// Prints the error of a command as `error: ...` and gives the exit code.
 fn finish_text(result: Result<(), String>) -> i32 {
     match result {
@@ -229,7 +245,8 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         | Command::Doctor(_)
         | Command::New(_)
         | Command::Modules(_)
-        | Command::Secrets(_) => None,
+        | Command::Secrets(_)
+        | Command::Config(_) => None,
     }
 }
 
