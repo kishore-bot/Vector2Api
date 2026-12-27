@@ -51,16 +51,13 @@ pub(super) fn kind(table: &Table) -> Option<&str> {
     table.get("shape")?.get("kind")?.as_str()
 }
 
-/// Whether the module `testing` is in use in the flavor dev.
-pub(super) fn testing_in_dev(text: &str) -> bool {
-    let Ok(table) = parse(text) else {
-        return false;
-    };
+/// The modules in use in the flavor dev. Its own list stands in for the base one.
+pub(super) fn dev_modules(table: &Table) -> Vec<String> {
     let dev = table
         .get("flavors")
         .and_then(|flavors| flavors.get("dev")?.get("modules")?.get("use"));
     let base = table.get("modules").and_then(|modules| modules.get("use"));
-    texts(dev.or(base)).iter().any(|name| name == "testing")
+    texts(dev.or(base))
 }
 
 /// For `new feature` in a split app: the text with the feature in one service.

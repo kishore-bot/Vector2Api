@@ -1,0 +1,41 @@
+{{imports}}from vector2.testing import caller
+
+from features.{{name}}.dto import New{{One}}
+from features.{{name}}.unit import {{Unit}}
+
+ADA = caller("ada", allow=["{{name}}:read", "{{name}}:write"])
+{{values}}
+
+def added(client):
+    return client.call({{Unit}}.add, NEW, caller=ADA)
+
+
+def test_add(client):
+    reply = client.post("/{{name}}", json=NEW, caller=ADA)
+    assert reply.status == 201, reply.body
+    assert reply.json["{{first}}"] is not None and "tenant_id" not in reply.json
+
+
+def test_page(client):
+    one = added(client)
+    assert one in client.call({{Unit}}.page, size=100, caller=ADA).items
+
+
+def test_one(client):
+    one = added(client)
+    assert client.call({{Unit}}.one, one.id, caller=ADA) == one
+    assert client.get(f"/{{name}}/{one.id}").status == 401
+    assert client.get(f"/{{name}}/{one.id}", caller=caller("bob")).status == 403
+{{other_tenant}}
+
+def test_change(client):
+    one = added(client)
+    changed = client.call({{Unit}}.change, one.id, CHANGED, caller=ADA)
+    assert changed.{{first}} == CHANGED.{{first}} != one.{{first}}
+
+
+def test_remove(client):
+    one = added(client)
+    client.call({{Unit}}.remove, one.id, caller=ADA)
+    gone = client.get(f"/{{name}}/{one.id}", caller=ADA)
+    assert (gone.status, gone.error) == (404, "E_{{CODE}}_NOT_FOUND")

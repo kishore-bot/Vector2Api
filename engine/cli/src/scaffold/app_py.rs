@@ -13,34 +13,78 @@ pub struct Spots {
     pub close: usize,
     /// The end of the last import above the call. `None`: the file has none.
     pub after_imports: Option<usize>,
+    /// The end of the last argument of the call, of either kind.
+    pub after_last: Option<usize>,
+    /// The call has `tokens=`.
+    pub has_tokens: bool,
+    /// `app.py` imports `Caller` already.
+    pub imports_caller: bool,
 }
 
-/// The text with `features.NAME` imported and `NAME` given to `App`.
-pub fn wire(text: &str, spots: &Spots, name: &str) -> Result<String, String> {
+#[cfg(test)]
+impl Spots {
+    /// A call that ends at `close`, in a file without imports.
+    pub(super) fn of(close: usize) -> Self {
+        Self {
+            after_arguments: None,
+            first_keyword: None,
+            close,
+            after_imports: None,
+            after_last: None,
+            has_tokens: false,
+            imports_caller: false,
+        }
+    }
+}
+
+/// The text with `features.NAME` imported and `NAME` given to `App`. With `token`
+/// the call also gets a caller of dev who may use the feature.
+pub fn wire(text: &str, spots: &Spots, name: &str, token: Option<&str>) -> Result<String, String> {
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let (at, added) = match (spots.after_arguments, spots.first_keyword) {
         (Some(after), _) => (after, format!("{}{name}", separator(text, after, eol))),
         (None, Some(keyword)) => (keyword, format!("{name}, ")),
         (None, None) => (spots.close, name.to_owned()),
     };
-    let import = format!("from features.{name} import {name}");
     let wrong = || "app.py cannot be changed safely".to_owned();
     let head = text.get(..at).ok_or_else(wrong)?;
     let tail = text.get(at..).ok_or_else(wrong)?;
-    let called = format!("{head}{added}{tail}");
-    Ok(match spots.after_imports {
+    let mut called = format!("{head}{added}{tail}");
+    let token = token.filter(|_| !spots.has_tokens);
+    if let Some(token) = token {
+        let end = match spots.after_last {
+            Some(end) if end < at => end,
+            Some(end) => end + added.len(),
+            None => at + added.len(),
+        };
+        let tokens = format!(
+            "tokens={{\"{token}\": Caller(\"dev\", \"dev\", (\"{name}:read\", \"{name}:write\"))}}"
+        );
+        let between = separator(called.get(..end).ok_or_else(wrong)?, end, eol);
+        called.insert_str(end, &format!("{between}{tokens}"));
+    }
+    let import = format!("from features.{name} import {name}");
+    let mut out = match spots.after_imports {
         // The import stands above the call, so its place did not move.
         Some(end) if end <= at => {
             let line = called.get(end..).ok_or_else(wrong)?.find('\n');
-            let next = line.map(|found| end + found + 1);
-            match next {
+            match line.map(|found| end + found + 1) {
                 Some(next) => format!("{}{import}{eol}{}", &called[..next], &called[next..]),
                 None => format!("{called}{eol}{import}{eol}"),
             }
         }
         Some(_) => return Err(wrong()),
         None => format!("{import}{eol}{called}"),
-    })
+    };
+    // Last, because it moves the places that were read from `text`.
+    if token.is_some() && !spots.imports_caller {
+        let line = format!("from vector2 import App{eol}");
+        match out.find(&line) {
+            Some(found) => out.insert_str(found + line.len() - eol.len(), ", Caller"),
+            None => out.insert_str(0, &format!("from vector2 import Caller{eol}")),
+        }
+    }
+    Ok(out)
 }
 
 /// `, ` in a call on one line; a new line with the same indent when the last

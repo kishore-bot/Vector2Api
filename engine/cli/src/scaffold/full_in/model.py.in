@@ -1,0 +1,7 @@
+{{imports}}
+from vector2.db import Model, key, now
+
+
+class {{Row}}(Model{{table}}):
+    id: int = key()
+{{tenant_field}}{{fields}}    created: datetime = now()

@@ -1,0 +1,37 @@
+from typing import Annotated
+
+from vector2 import Created, NoContent, {{vector_words}}command, query, unit
+
+from features.{{name}}.dto import New{{One}}, {{One}}Out, {{One}}Page
+from features.{{name}}.errors import {{One}}NotFound
+from features.{{name}}.service import {{One}}Service
+
+
+@unit
+class {{Unit}}:
+    service: {{One}}Service
+
+    @command(path="/", allow="{{name}}:write", success=Created("/{{name}}/{id}"))
+    async def add(self, new: New{{One}}) -> {{One}}Out:
+        return await self.service.add(new)
+
+    @query(path="/", allow="{{name}}:read")
+    async def page(
+        self, size: Annotated[int, Range(min=1, max=100)] = 20, cursor: {{cursor}} = None
+    ) -> {{One}}Page:
+        return await self.service.page(size, cursor)
+
+    @query(path="/{id}", allow="{{name}}:read", errors=[{{One}}NotFound])
+    async def one(self, id: int) -> {{One}}Out:
+        return await self.service.one(id)
+
+    @command(path="/{id}", method="PUT", allow="{{name}}:write", errors=[{{One}}NotFound])
+    async def change(self, id: int, new: New{{One}}) -> {{One}}Out:
+        return await self.service.change(id, new)
+
+    @command(
+        path="/{id}", method="DELETE", allow="{{name}}:write",
+        success=NoContent(), errors=[{{One}}NotFound],
+    )
+    async def remove(self, id: int) -> None:
+        await self.service.remove(id)

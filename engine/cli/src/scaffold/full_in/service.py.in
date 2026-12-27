@@ -1,0 +1,32 @@
+from vector2 import service
+
+from features.{{name}}.dto import New{{One}}, {{One}}Out, {{One}}Page
+from features.{{name}}.errors import {{One}}NotFound
+from features.{{name}}.model import {{Row}}
+from features.{{name}}.repo import {{One}}Repo
+
+
+@service
+class {{One}}Service:
+    repo: {{One}}Repo
+
+    async def add(self, new: New{{One}}) -> {{Row}}:
+        return await self.repo.add(new)
+
+    async def page(self, size: int, cursor: str | None) -> {{One}}Page:
+        return await self.repo.page(size, cursor)
+
+    async def one(self, id: int) -> {{One}}Out:
+        found = await self.repo.find(id)
+        if not found:
+            raise {{One}}NotFound(f"there is no {{words}} {id}")
+        return found[0]
+
+    async def change(self, id: int, new: New{{One}}) -> {{One}}Out:
+        await self.one(id)
+        await self.repo.change(id, new)
+        return await self.one(id)
+
+    async def remove(self, id: int) -> None:
+        await self.one(id)
+        await self.repo.remove(id)

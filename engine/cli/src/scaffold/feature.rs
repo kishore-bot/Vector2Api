@@ -4,6 +4,9 @@
 
 use std::path::Path;
 
+use super::fields::Field;
+use super::full::{self, Plan};
+use super::look::{self, Has};
 use super::names::{Taken, check_feature};
 use super::new::Made;
 use super::{templates, toml_text, write};
@@ -16,6 +19,18 @@ pub struct AppSource<'a> {
     /// The new text with the feature in `App(...)`, parsed once. `Err`: why it
     /// cannot be changed.
     pub wired: Result<(String, String), String>,
+    pub callers: Callers,
+}
+
+/// Who can call the routes of the made feature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Callers {
+    /// A module in use says who calls.
+    Module,
+    /// `app.py` got this token for dev.
+    Token(String),
+    /// `app.py` has `tokens=` already.
+    Tokens,
 }
 
 /// Makes the feature in the app folder `root`.
@@ -53,18 +68,15 @@ pub fn new_feature(
         name,
         asked.service.as_deref(),
     )?;
-    let testing = config.as_deref().is_some_and(toml_text::testing_in_dev);
+    let has = look::look(root, config.as_deref());
 
     let mut files = Vec::new();
     if !has_folder {
         files.push(("features/__init__.py".to_owned(), String::new()));
     }
-    files.extend(templates::feature_files(name));
-    if testing {
-        files.push(templates::test_file(name));
-        if !write::is_file(&root.join("conftest.py"))? {
-            files.push(("conftest.py".to_owned(), templates::CONFTEST.to_owned()));
-        }
+    files.extend(feature_files(name, &has));
+    if has.testing && !write::is_file(&root.join("conftest.py"))? {
+        files.push(("conftest.py".to_owned(), templates::CONFTEST.to_owned()));
     }
     let mut made = Made {
         files: write::create(root, &files)?,
@@ -106,10 +118,58 @@ pub fn new_feature(
             made.left.push(format!("then {service_line}"));
         }
     }
-    if testing {
+    if has.database {
+        made.left.extend(notes(name, &has, &app.callers, wired));
+    }
+    if has.testing {
         made.left.push("run the new test with pytest".into());
     }
     Ok(made)
+}
+
+/// The files with their texts. Without `testing` no test is written.
+fn feature_files(name: &str, has: &Has) -> Vec<(String, String)> {
+    if !has.database {
+        let mut files = templates::feature_files(name);
+        if has.testing {
+            files.push(templates::test_file(name));
+        }
+        return files;
+    }
+    let fields = [Field::title()];
+    let plan = Plan { name, fields: &fields, tenants: has.tenants };
+    let mut files = full::files(&plan);
+    if !has.testing {
+        files.retain(|(path, _)| !path.ends_with(&format!("/test_{name}.py")));
+    }
+    files
+}
+
+/// What the developer must know about who may call, and the database.
+fn notes(name: &str, has: &Has, callers: &Callers, wired: bool) -> Vec<String> {
+    let permissions = format!("\"{name}:read\", \"{name}:write\"");
+    let mut out = vec![match callers {
+        Callers::Module => format!("give the permissions {permissions} to those who may use it"),
+        Callers::Token(token) if wired => format!(
+            "app.py now has a token for dev only: send `Authorization: Bearer {token}`. Before \
+             uat or release add a login module (vector2 install login) and remove tokens="
+        ),
+        Callers::Token(_) => format!(
+            "the routes need a caller: add tokens= (dev only) with {permissions}, or a login module"
+        ),
+        Callers::Tokens => format!("add {permissions} to a token of tokens= in app.py"),
+    }];
+    if has.tenants {
+        out.push("the table has tenant=True, as other tables of the app do".into());
+    }
+    if has.testing && has.unmarked {
+        out.push(
+            "the tests take only a database with `test` in its name, and empty it: \
+             [flavors.dev.db] name = \"app_test.db\""
+                .into(),
+        );
+    }
+    out
 }
 
 fn by_hand(name: &str, why: &str) -> String {

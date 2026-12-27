@@ -9,7 +9,7 @@ use super::facts::{Facts, FeatureFacts, Link};
 use super::names::{Taken, check_feature, check_project};
 use super::new::new_app;
 use super::reshape::{join, reshape, split, verify};
-use super::{AppSource, Shape, Spots, new_feature, templates, wire};
+use super::{AppSource, Callers, Shape, Spots, new_feature, templates, wire};
 use crate::modules::Env;
 use crate::{NewApp, NewFeature, Reshape, Target};
 
@@ -133,7 +133,7 @@ fn a_link_is_never_followed() {
     std::os::unix::fs::symlink(&outside, root.join("features")).expect("link");
     let asked = NewFeature { name: "orders".into(), service: None, target: Target::parse("app.py") };
     let app = root.join("app.py");
-    let source = AppSource { file: &app, wired: Err("x".into()) };
+    let source = AppSource { file: &app, wired: Err("x".into()), callers: Callers::Module };
     assert!(new_feature(&root, &asked, &taken(), &source).is_err());
     assert_eq!(fs::read_dir(&outside).expect("read").count(), 0);
     let _ = fs::remove_dir_all(&root);
@@ -150,7 +150,7 @@ fn a_new_feature_joins_the_app_and_the_only_service() {
     let first = fs::read_to_string(root.join("features/greetings/unit.py")).expect("read");
     let after = format!("{before}# wired\n");
     let asked = NewFeature { name: "orders".into(), service: None, target: Target::parse("app.py") };
-    let source = AppSource { file: &app, wired: Ok((before, after.clone())) };
+    let source = AppSource { file: &app, wired: Ok((before, after.clone())), callers: Callers::Module };
     new_feature(&root, &asked, &taken(), &source).expect("made");
     assert_eq!(fs::read_to_string(&app).expect("read"), after);
     let config = fs::read_to_string(root.join("vector.toml")).expect("read");
@@ -169,7 +169,7 @@ fn a_split_app_keeps_its_config_when_app_py_is_not_changed() {
     let app = root.join("app.py");
     let config = fs::read_to_string(root.join("vector.toml")).expect("read");
     let asked = NewFeature { name: "orders".into(), service: None, target: Target::parse("app.py") };
-    let source = AppSource { file: &app, wired: Err("two calls".into()) };
+    let source = AppSource { file: &app, wired: Err("two calls".into()), callers: Callers::Module };
     let made = new_feature(&root, &asked, &taken(), &source).expect("made");
     assert_eq!(fs::read_to_string(root.join("vector.toml")).expect("read"), config);
     assert!(made.left.iter().any(|line| line.contains("[services.NAME]")), "{:?}", made.left);
@@ -185,15 +185,16 @@ fn app_py_gets_the_import_and_the_argument() {
         first_keyword: Some(at("tokens")),
         close: at("{})") + 2,
         after_imports: Some(at("import a\n") + "import a".len()),
+        ..Spots::of(at("{})") + 2)
     };
-    let out = wire(text, &spots, "b").expect("wired");
+    let out = wire(text, &spots, "b", None).expect("wired");
     assert!(out.contains("from features.a import a\nfrom features.b import b\n"), "{out}");
     assert!(out.contains("app = App(a, b, tokens={})"), "{out}");
-    let spots = Spots { after_arguments: None, first_keyword: None, close: 10, after_imports: None };
-    assert_eq!(wire("app = App()\n", &spots, "b").expect("wired"), "from features.b import b\napp = App(b)\n");
+    let spots = Spots::of(10);
+    assert_eq!(wire("app = App()\n", &spots, "b", None).expect("wired"), "from features.b import b\napp = App(b)\n");
     let lines = "app = App(\n    a,\n)\n";
-    let spots = Spots { after_arguments: Some(16), first_keyword: None, close: 18, after_imports: None };
-    let out = wire(lines, &spots, "b").expect("wired");
+    let spots = Spots { after_arguments: Some(16), ..Spots::of(18) };
+    let out = wire(lines, &spots, "b", None).expect("wired");
     assert!(out.ends_with("app = App(\n    a,\n    b,\n)\n"), "{out}");
     parses("app.py", &out);
 }
@@ -300,4 +301,47 @@ fn dry_run_writes_nothing_and_a_plan_is_never_overwritten() {
     let plan = fs::read_to_string(root.join("plans/split-order_items-2.md")).expect("read");
     assert!(plan.contains("| orders | order_items | order-items |"), "{plan}");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn app_py_gets_a_token_of_dev_and_the_import_of_caller() {
+    let text = "from vector2 import App\n\nfrom features.a import a\n\napp = App(a)\n";
+    let end = text.find("App(a").expect("there") + 5;
+    let spots = Spots {
+        after_arguments: Some(end),
+        after_last: Some(end),
+        after_imports: Some(text.find("import a\n").expect("there") + 8),
+        ..Spots::of(end)
+    };
+    let out = wire(text, &spots, "b", Some("dev-1")).expect("wired");
+    assert!(out.starts_with("from vector2 import App, Caller\n"), "{out}");
+    assert!(out.contains("from features.a import a\nfrom features.b import b\n"), "{out}");
+    let call = "app = App(a, b, tokens={\"dev-1\": Caller(\"dev\", \"dev\", (\"b:read\", \"b:write\"))})\n";
+    assert!(out.ends_with(call), "{out}");
+    parses("app.py", &out);
+    // An app with tokens keeps its own.
+    let with = Spots { has_tokens: true, ..spots };
+    assert!(!wire(text, &with, "b", Some("dev-1")).expect("wired").contains("dev-1"));
+}
+
+#[test]
+fn a_class_name_is_never_another_one_of_the_feature() {
+    use super::names::{Names, plural};
+    let of = |name: &str| {
+        let names = Names::of(name);
+        (names.unit, names.one, names.row)
+    };
+    let three = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+    assert_eq!(of("orders"), three("Orders", "Order", "Order"));
+    assert_eq!(of("categories"), three("Categories", "Category", "Category"));
+    assert_eq!(of("order_items"), three("OrderItems", "OrderItem", "OrderItem"));
+    assert_eq!(of("billing"), three("Billing", "Billing", "BillingRow"));
+    assert_eq!(of("status"), three("Status", "Status", "StatusRow"));
+    assert_eq!(of("boxes"), three("Boxes", "Box", "Box"));
+    assert_eq!((plural("Order"), plural("Category"), plural("Box"), plural("Day")),
+        ("orders".into(), "categories".into(), "boxes".into(), "days".into()));
+    assert_eq!(plural("OrderItem"), "order_items");
+    for name in ["range", "created", "model"] {
+        assert!(check_feature(name, &taken()).is_err(), "{name}");
+    }
 }

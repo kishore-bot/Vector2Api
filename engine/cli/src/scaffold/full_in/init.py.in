@@ -1,0 +1,7 @@
+"""The feature {{name}}. Others may import only `features.{{name}}.api`."""
+
+from vector2 import Feature
+
+from features.{{name}}.unit import {{Unit}}
+
+{{name}} = Feature({{Unit}})

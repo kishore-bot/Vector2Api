@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use v2_cli::scaffold::{self, AppSource, Facts, Made, Setup, Spots, Taken};
+use v2_cli::scaffold::{self, AppSource, Callers, Facts, Made, Setup, Spots, Taken};
 use v2_cli::{NewApp, NewFeature, Reshape, Target};
 
 use super::load::load;
@@ -48,10 +48,22 @@ pub(super) fn feature_command(py: Python<'_>, asked: &NewFeature) -> Outcome {
     let taken = taken(py)?;
     // The name is checked before it is put into Python code.
     scaffold::check_feature(&asked.name, &taken).map_err(Failed::Say)?;
-    let source = AppSource {
-        file: &file,
-        wired: wired(py, &file, &asked.name),
+    let package = module_env(py)?.package;
+    // Without somebody who says who calls, the closed routes would stop the start.
+    let token = match scaffold::names_callers(&root, &package) {
+        true => None,
+        false => Some(dev_token(py)?),
     };
+    let (wired, had_tokens) = match wired(py, &file, &asked.name, token.as_deref()) {
+        Ok((before, after, had)) => (Ok((before, after)), had),
+        Err(why) => (Err(why), false),
+    };
+    let callers = match token {
+        None => Callers::Module,
+        Some(_) if had_tokens => Callers::Tokens,
+        Some(token) => Callers::Token(token),
+    };
+    let source = AppSource { file: &file, wired, callers };
     let made = scaffold::new_feature(&root, asked, &taken, &source).map_err(Failed::Say)?;
     println!("made the feature {}:", asked.name);
     tell(&made);
@@ -91,16 +103,24 @@ fn tell(made: &Made) {
     }
 }
 
+/// A token that nobody can guess, also when dev listens on a network.
+fn dev_token(py: Python<'_>) -> PyResult<String> {
+    let secrets = py.import("secrets")?;
+    let random: String = secrets.call_method1("token_hex", (12,))?.extract()?;
+    Ok(format!("dev-{random}"))
+}
+
 /// `(before, after)` of `app.py` with the feature in `App(...)`, parsed by the
-/// running Python. `Err`: why it must be done by hand.
-fn wired(py: Python<'_>, file: &Path, name: &str) -> Result<(String, String), String> {
+/// running Python, and whether it has `tokens=`. `Err`: why it must be done by
+/// hand.
+fn wired(py: Python<'_>, file: &Path, name: &str, token: Option<&str>) -> Result<(String, String, bool), String> {
     let text = std::fs::read_to_string(file).map_err(|error| error.to_string())?;
     let spots = spots(py, &text, name).map_err(|error| format!("app.py cannot be read: {error}"))??;
-    let after = scaffold::wire(&text, &spots, name)?;
+    let after = scaffold::wire(&text, &spots, name, token)?;
     py.import("ast")
         .and_then(|ast| ast.call_method1("parse", (&after,)))
         .map_err(|error| format!("the changed app.py would not parse: {error}"))?;
-    Ok((text, after))
+    Ok((text, after, spots.has_tokens))
 }
 
 /// Where the feature goes. The inner error: the file is not one that is changed.
@@ -118,6 +138,7 @@ fn spots(py: Python<'_>, text: &str, name: &str) -> PyResult<Result<Spots, Strin
     };
     let (call_kind, name_kind, alias_kind) = (ast.getattr("Call")?, ast.getattr("Name")?, ast.getattr("alias")?);
     let mut calls = Vec::new();
+    let mut imports_caller = false;
     for node in ast.call_method1("walk", (&tree,))?.try_iter()? {
         let node = node?;
         if node.is_instance(&call_kind)? {
@@ -135,6 +156,7 @@ fn spots(py: Python<'_>, text: &str, name: &str) -> PyResult<Result<Spots, Strin
                 Some(written) => written,
                 None => node.getattr("name")?.extract()?,
             };
+            imports_caller |= written == "Caller";
             if written == name {
                 return Ok(Err(format!("app.py already imports the name {name}")));
             }
@@ -145,13 +167,22 @@ fn spots(py: Python<'_>, text: &str, name: &str) -> PyResult<Result<Spots, Strin
     };
     let call_start = at(call, "lineno", "col_offset")?;
     let mut after_arguments = None;
+    let mut after_last = None;
     for argument in call.getattr("args")?.try_iter()? {
         after_arguments = Some(at(&argument?, "end_lineno", "end_col_offset")?);
+        after_last = after_arguments;
     }
     let mut first_keyword = None;
     let keywords = call.getattr("keywords")?;
-    if let Some(keyword) = keywords.try_iter()?.next() {
-        first_keyword = Some(at(&keyword?, "lineno", "col_offset")?);
+    let mut has_tokens = false;
+    for keyword in keywords.try_iter()? {
+        let keyword = keyword?;
+        let named: Option<String> = keyword.getattr("arg")?.extract()?;
+        has_tokens |= named.as_deref() == Some("tokens");
+        if first_keyword.is_none() {
+            first_keyword = Some(at(&keyword, "lineno", "col_offset")?);
+        }
+        after_last = after_last.max(Some(at(&keyword, "end_lineno", "end_col_offset")?));
     }
     let imports = (ast.getattr("Import")?, ast.getattr("ImportFrom")?);
     let mut after_imports = None;
@@ -176,6 +207,9 @@ fn spots(py: Python<'_>, text: &str, name: &str) -> PyResult<Result<Spots, Strin
         first_keyword,
         close: at(call, "end_lineno", "end_col_offset")?.saturating_sub(1),
         after_imports: after_imports.or(docstring),
+        after_last,
+        has_tokens,
+        imports_caller,
     }))
 }
 

@@ -40,10 +40,42 @@ vector2 new feature orders
 vector2 new feature orders --service billing    # in an app with several services
 ```
 
-It writes `features/orders/` (`__init__.py`, `unit.py`, `service.py`), adds the
-feature to `App(...)` in `app.py`, and in a split app to one service. No file of
-another feature is changed. When `app.py` does not have exactly one `App(...)`
-call, or already uses the name, it is left alone and the command says what to add.
+When a database module is in use in the flavor `dev`, the feature has all its
+files, and they work:
+
+```text
+features/orders/
+  __init__.py      orders = Feature(Orders)
+  unit.py          the paths, who may call them, success= and errors=
+  dto.py           NewOrder, OrderOut, OrderPage: what comes in and goes out
+  service.py       the rules of the business
+  repo.py          the @db functions
+  model.py         the table; private to the feature
+  errors.py        OrderNotFound
+  test_orders.py   a test of each route (with the module testing)
+```
+
+| Route | Who | Answer |
+| --- | --- | --- |
+| `POST /orders` | `orders:write` | 201, `Location` |
+| `GET /orders?size=&cursor=` | `orders:read` | a page |
+| `GET /orders/{id}` | `orders:read` | one, or 404 |
+| `PUT /orders/{id}` | `orders:write` | the changed one, or 404 |
+| `DELETE /orders/{id}` | `orders:write` | 204, or 404 |
+
+- The table has `id`, `title` and `created`, and `tenant_id` when another table
+  of the app says `tenant=True`. No answer has `tenant_id`.
+- **Who calls.** Every route asks for a permission. When no module in use says
+  who calls, `app.py` also gets `tokens=` with one random token for `dev`, and
+  the command prints it. Outside `dev` the app refuses `tokens=`: add a login
+  module and remove them. An app that has `tokens=` keeps them; give a token the
+  two permissions.
+- **Tests** run on a database with `test` in its name only, and empty it.
+
+It adds the feature to `App(...)` in `app.py`, and in a split app to one service.
+No file of another feature is changed, and no file is written over. When
+`app.py` does not have exactly one `App(...)` call, or already uses the name, it
+is left alone and the command says what to add.
 
 ## split and join
 
