@@ -17,7 +17,7 @@ class VectorError(Exception):
 class Invalid(VectorError):
     """A value in the request breaks a rule."""
 
-    status = 400
+    status = 422
     code = "E_VALIDATION"
 
 

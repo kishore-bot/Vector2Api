@@ -107,9 +107,9 @@ async def test_a_call_takes_the_parameters_by_name_and_the_caller_of_the_asker(s
         assert found.status == 200
         assert json.loads(found.body) == {"id": 3, "name": "x", "loud": True, "user": "ann"}
         refused = await acted(client, number, {"id": 3, "item": {"name": "x"}, "more": 1})
-        assert refused.status == 400
+        assert refused.status == 422
         missing = await acted(client, number, {"item": {"name": "x"}})
-        assert missing.status == 400
+        assert missing.status == 422
 
 
 async def test_a_web_path_of_a_module_has_no_number(serving):
@@ -128,7 +128,7 @@ async def test_a_circle_through_a_handler_stops_at_eight(serving):
         answer, calls = reply.json, 1
         while answer["status"] == 200:
             answer, calls = json.loads(answer["body"]), calls + 1
-        assert answer["status"] == 400
+        assert answer["status"] == 422
         assert calls == 9
 
 

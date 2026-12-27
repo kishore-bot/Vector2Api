@@ -164,7 +164,7 @@ fn untyped<'py>(py: Python<'py>, value: Value<'_>) -> PyResult<Bound<'py, PyAny>
 }
 
 /// The engine's own error classes, by the code of a refusal. Any other code is
-/// `Invalid`, so the client gets a 400 and not a crash.
+/// `Invalid`, so the client gets a 422 and not a crash.
 fn refusal(py: Python<'_>, code: &str, message: &str) -> PyErr {
     let class = match code {
         "E_NOT_FOUND" => "NotFound",

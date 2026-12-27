@@ -76,7 +76,8 @@ impl Problem {
 /// The class of a status, and what may be said without the words of the route.
 fn class(status: i64) -> (&'static str, &'static str) {
     match status {
-        400 | 422 => ("E_VALIDATION", "the request is not valid"),
+        400 => ("E_BAD_REQUEST", "the request cannot be read"),
+        422 => ("E_VALIDATION", "the request is not valid"),
         401 => ("E_UNAUTHORIZED", "send one valid bearer token"),
         402 => ("E_PAYMENT_REQUIRED", "this field has to be paid"),
         403 => ("E_FORBIDDEN", "not permitted"),

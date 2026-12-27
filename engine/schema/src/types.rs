@@ -105,10 +105,48 @@ pub struct Problem {
     pub place: Place,
     /// Such as `items[2].price`. Empty for the whole part.
     pub field: String,
+    /// A short fixed name of the rule, such as `min_length`. A website shows
+    /// its own words for it.
+    pub rule: &'static str,
+    /// The number of the rule, written as JSON, when a number belongs to it.
+    pub limit: Option<Box<str>>,
     pub message: String,
 }
 
-pub(crate) type Checked = Result<Value, String>;
+impl Problem {
+    pub fn new(place: Place, field: impl Into<String>, fault: Fault) -> Self {
+        let Fault { rule, limit, message } = fault;
+        Self { place, field: field.into(), rule, limit, message }
+    }
+
+    /// Whether the request could not be read at all, which is a 400. Any other
+    /// problem is a value that was read and breaks a rule, which is a 422.
+    pub fn unreadable(&self) -> bool {
+        matches!(self.rule, "json" | "form" | "head")
+    }
+}
+
+/// Why a value does not fit, before its place is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fault {
+    pub rule: &'static str,
+    pub limit: Option<Box<str>>,
+    pub message: String,
+}
+
+impl Fault {
+    pub fn new(rule: &'static str, message: impl Into<String>) -> Self {
+        Self { rule, limit: None, message: message.into() }
+    }
+
+    /// A rule with a number, such as the least length of a text.
+    pub fn with(rule: &'static str, limit: impl Display, message: impl Into<String>) -> Self {
+        let limit = Some(limit.to_string().into_boxed_str());
+        Self { rule, limit, message: message.into() }
+    }
+}
+
+pub(crate) type Checked = Result<Value, Fault>;
 
 impl Type {
     /// Any 64-bit integer.
@@ -142,13 +180,27 @@ impl Type {
         }
     }
 
-    pub(crate) fn expected(&self) -> String {
+    /// The fault of a value of the wrong kind.
+    pub(crate) fn expected(&self) -> Fault {
+        let rule = match self.unwrapped() {
+            Self::Choice(_) => "one_of",
+            Self::Date => "date",
+            Self::DateTime => "datetime",
+            Self::Uuid => "uuid",
+            Self::Decimal => "decimal",
+            Self::Bytes { .. } => "base64",
+            _ => "type",
+        };
+        Fault::new(rule, self.kind_message())
+    }
+
+    fn kind_message(&self) -> String {
         match self.unwrapped() {
             Self::Bool => "must be true or false",
             Self::Int { .. } => "must be a whole number",
             Self::Float { .. } => "must be a number",
             Self::Text { .. } => "must be text",
-            Self::Choice(values) => return one_of(values),
+            Self::Choice(values) => return one_of(values).message,
             Self::Date => "must be a date like 2026-12-20",
             Self::DateTime => "must be a time with an offset, like 2026-12-20T10:00:00Z",
             Self::Uuid => "must be a UUID",
@@ -216,7 +268,8 @@ impl Type {
                 // Length counts characters. The byte limit is a separate ceiling.
                 length(text.chars().count(), *min_len, *max_len, "characters")?;
                 if text.len() > MAX_TEXT_BYTES {
-                    return Err(format!("must have at most {MAX_TEXT_BYTES} bytes in UTF-8"));
+                    let message = format!("must have at most {MAX_TEXT_BYTES} bytes in UTF-8");
+                    return Err(Fault::with("max_bytes", MAX_TEXT_BYTES, message));
                 }
                 if let Some(rule) = rule {
                     rule.check(text)?;
@@ -251,7 +304,7 @@ impl Type {
 fn union_expected(members: &[Type]) -> String {
     let parts: Vec<String> = members
         .iter()
-        .map(|member| member.expected().trim_start_matches("must be ").to_string())
+        .map(|member| member.kind_message().trim_start_matches("must be ").to_string())
         .collect();
     format!("must be {}", parts.join(" or "))
 }
@@ -275,7 +328,7 @@ fn pick(values: &[Value], wanted: impl Fn(&Value) -> bool) -> Checked {
         .ok_or_else(|| one_of(values))
 }
 
-fn one_of(values: &[Value]) -> String {
+fn one_of(values: &[Value]) -> Fault {
     let mut message = String::from("must be one of: ");
     for (i, value) in values.iter().enumerate() {
         if i > 0 {
@@ -287,14 +340,14 @@ fn one_of(values: &[Value]) -> String {
             other => write!(message, "{other:?}"),
         };
     }
-    message
+    Fault::new("one_of", message)
 }
 
-fn within<T: PartialOrd + Display>(number: &T, min: &T, max: &T) -> Result<(), String> {
+fn within<T: PartialOrd + Display>(number: &T, min: &T, max: &T) -> Result<(), Fault> {
     if number < min {
-        Err(format!("must be at least {min}"))
+        Err(Fault::with("min", min, format!("must be at least {min}")))
     } else if number > max {
-        Err(format!("must be at most {max}"))
+        Err(Fault::with("max", max, format!("must be at most {max}")))
     } else {
         Ok(())
     }
@@ -306,11 +359,16 @@ fn counted(count: usize, unit: &str) -> String {
     format!("{count} {}", one.unwrap_or(unit))
 }
 
-pub(crate) fn length(len: usize, min: usize, max: usize, unit: &str) -> Result<(), String> {
+pub(crate) fn length(len: usize, min: usize, max: usize, unit: &str) -> Result<(), Fault> {
+    let rules = match unit {
+        "items" => ("min_items", "max_items"),
+        "bytes" => ("min_bytes", "max_bytes"),
+        _ => ("min_length", "max_length"),
+    };
     if len < min {
-        Err(format!("must have at least {}", counted(min, unit)))
+        Err(Fault::with(rules.0, min, format!("must have at least {}", counted(min, unit))))
     } else if len > max {
-        Err(format!("must have at most {}", counted(max, unit)))
+        Err(Fault::with(rules.1, max, format!("must have at most {}", counted(max, unit))))
     } else {
         Ok(())
     }

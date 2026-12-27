@@ -308,7 +308,7 @@ async def test_both_ways_answer_the_same_and_store_the_same(serving, ran, tmp_pa
         assert one == two
     assert seen["f"][1] == seen["p"][1]
     statuses = {answer[2] for answer in seen["f"][0]}
-    assert {200, 400, 401, 403, 404, 409} <= statuses, statuses
+    assert {200, 401, 403, 404, 409, 422} <= statuses, statuses
     rows, log = seen["f"][1]
     assert "|ann|" in rows and "|ann|" in log and log, (rows, log)
 

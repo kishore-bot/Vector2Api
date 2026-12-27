@@ -299,16 +299,47 @@ fn the_error_body_has_one_shape() {
         br#"{"lines":[{"product":"a","quantity":"x"}],"\"":1}"#,
     );
     let response = invalid(&found.unwrap_err());
-    assert_eq!(response.status, 400);
+    assert_eq!(response.status, 422);
     assert_eq!(
         response.body,
         concat!(
             r#"{"error":{"code":"E_VALIDATION","message":"the request is not valid","fields":["#,
-            r#"{"in":"body","field":"lines[0].quantity","message":"must be a whole number"},"#,
-            r#"{"in":"body","field":"\"","message":"is not a known field"},"#,
-            r#"{"in":"body","field":"customer","message":"is required"}]}}"#
+            r#"{"in":"body","field":"lines[0].quantity","rule":"type","message":"must be a whole number"},"#,
+            r#"{"in":"body","field":"\"","rule":"unknown","message":"is not a known field"},"#,
+            r#"{"in":"body","field":"customer","rule":"required","message":"is required"}]}}"#
         )
     );
+}
+
+#[test]
+fn each_problem_names_its_rule_and_number() {
+    let rules = |ty: &Type, json: &str| -> Vec<(&str, Option<String>)> {
+        let found = parse_json(ty, json.as_bytes()).expect_err(json);
+        found
+            .iter()
+            .map(|one| (one.rule, one.limit.as_deref().map(str::to_owned)))
+            .collect()
+    };
+    let some = |text: &str| Some(text.to_owned());
+    let text = Type::Text {
+        min_len: 2,
+        max_len: 3,
+        rule: None,
+    };
+    assert_eq!(rules(&text, "\"a\""), [("min_length", some("2"))]);
+    assert_eq!(rules(&text, "\"abcd\""), [("max_length", some("3"))]);
+    let number = Type::Int { min: 1, max: 9 };
+    assert_eq!(rules(&number, "0"), [("min", some("1"))]);
+    assert_eq!(rules(&number, "10"), [("max", some("9"))]);
+    assert_eq!(rules(&number, "null"), [("type", None)]);
+    assert_eq!(rules(&Type::Uuid, "\"x\""), [("uuid", None)]);
+    // Not JSON cannot be read, which is a 400 and not a 422.
+    let found = parse_json(&number, b"{").expect_err("broken");
+    assert_eq!(found[0].rule, "json");
+    let response = invalid(&found);
+    assert_eq!(response.status, 400);
+    let body = String::from_utf8_lossy(&response.body).into_owned();
+    assert!(body.contains("E_BAD_REQUEST") && body.contains("line 1, column 1"), "{body}");
 }
 
 #[test]

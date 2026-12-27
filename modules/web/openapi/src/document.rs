@@ -9,14 +9,15 @@ use crate::settings::Config;
 pub(crate) const VERSION: &str = "3.2.1";
 
 /// The statuses that the engine answers with, and their names in `components`.
-const ERRORS: [(u16, &str, &str); 11] = [
-    (400, "Invalid", "The request does not fit."),
+const ERRORS: [(u16, &str, &str); 12] = [
+    (400, "BadRequest", "The request cannot be read: a broken head, body or JSON."),
     (401, "Unauthorized", "Send one valid bearer token."),
     (403, "Forbidden", "The caller may not do this."),
     (404, "NotFound", "There is no such thing."),
     (409, "Conflict", "The request clashes with the current state."),
     (413, "TooLarge", "The body is too large."),
     (415, "MediaType", "Send the body as content-type application/json."),
+    (422, "Invalid", "A value breaks a rule. `fields` has every problem."),
     (429, "TooMany", "Too many requests."),
     (500, "Internal", "Internal error."),
     (503, "Busy", "The server is busy, try again."),
@@ -28,13 +29,17 @@ const METHODS: [&str; 9] = ["get", "put", "post", "delete", "options", "head", "
 
 fn applies(status: u16, route: &Route) -> bool {
     match status {
-        400 => !route.in_path.is_empty() || !route.query.is_empty() || route.body.is_some(),
+        400 | 422 => takes_input(route),
         401 | 403 => !route.public,
         404 => !route.in_path.is_empty(),
         409 => route.method != "GET" && route.method != "QUERY",
         413 | 415 => route.body.is_some(),
         _ => true,
     }
+}
+
+fn takes_input(route: &Route) -> bool {
+    !route.in_path.is_empty() || !route.query.is_empty() || route.body.is_some()
 }
 
 fn content(media: &str, schema: Option<Value>, example: Option<&Value>) -> Value {
@@ -80,10 +85,15 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
         }
     }
     if route.once {
-        responses.insert("422".to_owned(), json!({"description": "The Idempotency-Key was used for another request.",
+        let reused = "The Idempotency-Key was used for another request (`E_IDEMPOTENCY_KEY`).";
+        let description = match takes_input(route) {
+            true => format!("A value breaks a rule (`E_VALIDATION`), or: {reused}"),
+            false => reused.to_owned(),
+        };
+        responses.insert("422".to_owned(), json!({"description": description,
             "content": content(media, Some(json!({"$ref": "#/components/schemas/Error"})), None)}));
         // Also for a key that is not 1 to 255 visible characters.
-        responses.insert("400".to_owned(), json!({"$ref": "#/components/responses/Invalid"}));
+        responses.insert("400".to_owned(), json!({"$ref": "#/components/responses/BadRequest"}));
     }
     let security = match route.public {
         true => json!([]),
@@ -120,7 +130,8 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
 /// The shape of every error of the engine.
 fn error_schema(problem: bool) -> Value {
     let fields = json!({"type": "array", "items": {"type": "object", "properties": {
-        "in": {"type": "string"}, "field": {"type": "string"}, "message": {"type": "string"}}}});
+        "in": {"type": "string"}, "field": {"type": "string"}, "rule": {"type": "string"},
+        "limit": {"type": "number"}, "message": {"type": "string"}}}});
     if problem {
         return json!({"type": "object", "required": ["type", "title", "status", "detail", "code"], "properties": {
             "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"},

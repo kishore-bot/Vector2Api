@@ -136,7 +136,7 @@ async def _whole_way(app: App) -> None:
 
         assert (await ask("GET", items + "?bbox=1,2,3,4)%3BDROP%20TABLE%20geo_parks", "acme"))[0] == 400
         assert (await ask("GET", items + "?filter=1%3D1", "acme"))[0] == 400
-        assert (await ask("POST", f"/broken?park={ids[0]}", "acme"))[0] == 400
+        assert (await ask("POST", f"/broken?park={ids[0]}", "acme"))[0] == 422
 
 
 @pytest.mark.skipif(not DATABASE, reason="VECTOR2_TEST_GEO_DB is not set")

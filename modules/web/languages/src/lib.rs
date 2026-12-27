@@ -96,8 +96,11 @@ fn error(messages: &Messages, args: Args<'_>) -> Result<Reply, Error> {
     if code.len() > 128 || tag.len() > 64 {
         return Ok(Val::Null.into());
     }
+    // The third value is the `{limit}` of a rule, such as `rule.min_length`.
+    let limit = if args.is_null(2) { None } else { Some(args.text(2)?) };
+    let values: Vec<_> = limit.map(|limit| ("limit".to_owned(), limit.to_owned())).into_iter().collect();
     // A code without an application translation keeps the original message.
-    let translated = messages.0.text(tag, &format!("error.{code}"), &[]);
+    let translated = messages.0.text(tag, &format!("error.{code}"), &values);
     Ok(translated.map_or(Val::Null, Val::Text).into())
 }
 

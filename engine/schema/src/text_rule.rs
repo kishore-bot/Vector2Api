@@ -9,6 +9,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::{Regex, RegexBuilder};
 
+use crate::types::Fault;
+
 /// Longest compiled pattern, in bytes. A larger one is refused at startup.
 const MAX_COMPILED: usize = 1 << 20;
 
@@ -67,22 +69,20 @@ impl TextRule {
         }
     }
 
-    pub(crate) fn check(&self, text: &str) -> Result<(), String> {
+    pub(crate) fn check(&self, text: &str) -> Result<(), Fault> {
         match &self.format {
             Some(Format::Email) if !is_email(text) => {
-                return Err("must be an e-mail address".into());
+                return Err(Fault::new("email", "must be an e-mail address"));
             }
             Some(Format::Url(schemes)) if !is_url(text, schemes) => {
-                return Err(format!(
-                    "must be a URL that starts with {}://",
-                    schemes.join(":// or ")
-                ));
+                let schemes = schemes.join(":// or ");
+                return Err(Fault::new("url", format!("must be a URL that starts with {schemes}://")));
             }
             _ => {}
         }
         match &self.pattern {
             Some(pattern) if !pattern.is_match(text) => {
-                Err("does not have the expected form".into())
+                Err(Fault::new("pattern", "does not have the expected form"))
             }
             _ => Ok(()),
         }

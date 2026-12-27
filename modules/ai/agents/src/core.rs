@@ -281,7 +281,7 @@ impl Doors for Core {
                 let rag = self.rag.ok_or_else(|| odd("rag.context/1"))?;
                 let given: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
                 let Some(question) = given.get("question").and_then(serde_json::Value::as_str) else {
-                    return Ok((400, "Give a text `question`.".to_owned()));
+                    return Ok((422, "Give a text `question`.".to_owned()));
                 };
                 let args = Val::list([
                     who.cell.clone(),

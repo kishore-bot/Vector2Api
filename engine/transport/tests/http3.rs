@@ -217,7 +217,7 @@ async fn bodies_follow_the_rules() {
         let code = if status == 413 {
             "E_TOO_LARGE"
         } else {
-            "E_VALIDATION"
+            "E_BAD_REQUEST"
         };
         assert!(has_code(&refused.body, code), "{refused:?}");
     }

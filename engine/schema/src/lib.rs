@@ -14,7 +14,9 @@ pub use json_schema::{input_schema, schema_of};
 pub use formats::micros;
 pub use read::{parse_foreign_json, parse_json, shorten};
 pub use text_rule::TextRule;
-pub use types::{Data, Field, MAX_PROBLEMS, MAX_TEXT_BYTES, Place, Problem, Type, data_kind};
+pub use types::{
+    Data, Fault, Field, MAX_PROBLEMS, MAX_TEXT_BYTES, Place, Problem, Type, data_kind,
+};
 
 /// A single value: a query argument, a table cell or a JSON value.
 #[derive(Debug, Clone, PartialEq)]

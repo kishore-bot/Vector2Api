@@ -12,7 +12,7 @@ use v2_core::error::{invalid, too_many};
 use v2_core::limits::Permit;
 use v2_core::pulse::{SpanKind, Trace};
 use v2_core::{Error, Response, etag};
-use v2_schema::{MAX_PROBLEMS, Place, Problem, Value};
+use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem, Value};
 use v2_security::{Access, AdaptivePermit, Caller, Identity, RateRefusal};
 
 use crate::app::App;
@@ -276,11 +276,9 @@ pub(crate) fn body_type(route: &Route, head: &Head<'_>) -> Result<(), Response> 
     }
     // RFC 10008: a QUERY without a content type is a bad request.
     if route.json_query() && !head.headers.contains_key(CONTENT_TYPE) {
-        let problem = Problem {
-            place: Place::Header,
-            field: CONTENT_TYPE.as_str().into(),
-            message: "is required. Send application/json".into(),
-        };
+        // Nothing says how to read the body, so this is a 400 (RFC 10008).
+        let fault = Fault::new("head", "is required. Send application/json");
+        let problem = Problem::new(Place::Header, CONTENT_TYPE.as_str(), fault);
         return Err(accept_query(invalid(&[problem])));
     }
     let refusal = Response::from(Error::NotJson);

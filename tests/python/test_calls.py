@@ -124,7 +124,7 @@ async def test_request_provider_closes_when_the_handler_fails(serving):
 async def test_domain_errors_become_answers_with_their_status_and_code(serving):
     app = App(Calls, provide=[session], config=TCP)
     expected = {
-        "invalid": (400, "E_VALIDATION", "the amount is too small"),
+        "invalid": (422, "E_VALIDATION", "the amount is too small"),
         "forbidden": (403, "E_FORBIDDEN", "not for you"),
         "conflict": (409, "E_CONFLICT", "already paid"),
         "unavailable": (503, "E_UNAVAILABLE", "the bank is down"),

@@ -58,6 +58,13 @@ impl LanguageCatalog for ModuleLanguages {
     fn message(&self, tag: &str, code: &str) -> Option<String> {
         self.text(self.message, &[Cell::text(tag).ok()?, Cell::text(code).ok()?], MAX_MESSAGE)
     }
+
+    fn rule(&self, tag: &str, rule: &str, limit: Option<&str>) -> Option<String> {
+        // `error.rule.NAME` of the catalog, with its `{limit}`.
+        let key = format!("rule.{rule}");
+        let limit = limit.map_or(Ok(Cell::NULL), Cell::text).ok()?;
+        self.text(self.message, &[Cell::text(tag).ok()?, Cell::text(&key).ok()?, limit], MAX_MESSAGE)
+    }
 }
 
 impl ModuleLanguages {
