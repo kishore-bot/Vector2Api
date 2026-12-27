@@ -254,7 +254,7 @@ pub(super) async fn request(
         }
     };
     // The same seat as an event stream, once the answer is known to stay open.
-    if let Some(claim) = live_body.filter(|_| response.parts.is_some()) {
+    if let Some(claim) = live_body.filter(|_| response.stays_open()) {
         match claim.take() {
             Ok(seat) => event_seat = Some(seat),
             Err(refusal) => {

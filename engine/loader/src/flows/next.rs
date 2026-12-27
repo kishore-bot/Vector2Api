@@ -10,6 +10,7 @@ use v2_abi::{Answer, CANCELLED, Cell, DoneFn, FAILED, FLOW_CLOSE, FLOW_NEXT, NOW
 use super::table::Denied;
 use super::{By, Entry};
 use crate::answer::failure;
+use crate::doors::OPEN;
 use crate::host::{Core, forward};
 use crate::instance::Started;
 use crate::registry::Registry;
@@ -56,7 +57,10 @@ pub(super) fn begin(registry: &Registry, number: u64, by: By) -> Result<(u32, i6
 }
 
 /// Asks the module, after [`begin`].
-pub(super) fn send(registry: &Registry, number: u64, (source, own): (u32, i64), max: i64, to: To) -> Asked {
+pub(super) fn send(registry: &Arc<Registry>, number: u64, (source, own): (u32, i64), max: i64, to: To) -> Asked {
+    if source == OPEN {
+        return super::engine::send(registry, number, own, max.clamp(1, MAX_ITEMS), to);
+    }
     let Some((provider, core, instance, _)) = route_flow(registry, source) else {
         settle(registry, number, &no_flow());
         return Asked::Now(no_flow());
@@ -101,6 +105,9 @@ pub(crate) fn settle(registry: &Registry, number: u64, answer: &Answer) {
 
 /// Tells the module that gives the flow to end it.
 pub(super) fn tell_closed(registry: &Registry, source: u32, own: i64) {
+    if source == OPEN {
+        return registry.flows.engine.close(own);
+    }
     let Some((provider, core, instance, _)) = route_flow(registry, source) else {
         return;
     };

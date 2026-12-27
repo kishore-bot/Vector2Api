@@ -43,6 +43,15 @@ impl Parts {
         }
     }
 
+    /// A body that is complete already and ends with trailers.
+    #[must_use]
+    pub fn whole(body: Bytes, trailers: HeaderMap) -> Self {
+        let mut body = Some(body).filter(|body| !body.is_empty());
+        let mut parts = Self::new(Bytes::new(), move |_| Poll::Ready(body.take().map(Ok)));
+        parts.end = Some(Arc::new(OnceLock::from(trailers)));
+        parts
+    }
+
     /// The source fills `end` to close the answer with trailers.
     #[must_use]
     pub fn with_trailers(mut self, end: Trailers) -> Self {
@@ -106,6 +115,13 @@ impl Response {
         self
     }
 
+    /// Whether the body waits for a source, so the answer needs a place of `max_live`.
+    /// Trailers come last: a body whose trailers are known is complete.
+    #[must_use]
+    pub fn stays_open(&self) -> bool {
+        self.parts.as_ref().is_some_and(|parts| parts.end.as_ref().is_none_or(|end| end.get().is_none()))
+    }
+
     pub fn parts(mut self, parts: Parts) -> Self {
         self.parts = Some(parts);
         self
@@ -134,4 +150,24 @@ pub fn response_header(name: &str, value: &str) -> Result<(HeaderName, HeaderVal
     let value =
         HeaderValue::from_str(value).map_err(|_| "has a control character or a line break")?;
     Ok((name, value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_body_gives_its_bytes_once_then_the_trailers_and_needs_no_place() {
+        let mut end = HeaderMap::new();
+        end.insert("grpc-status", HeaderValue::from_static("0"));
+        let mut parts = Parts::whole(Bytes::from_static(b"ab"), end);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        assert_eq!(parts.poll_next(&mut cx), Poll::Ready(Some(Ok(Bytes::from_static(b"ab")))));
+        assert_eq!(parts.poll_next(&mut cx), Poll::Ready(None));
+        assert_eq!(parts.trailers().map(|end| end.len()), Some(1));
+        let answer = Response::empty(StatusCode::OK).parts(Parts::whole(Bytes::new(), HeaderMap::new()));
+        assert!(!answer.stays_open());
+        let open = Parts::new(Bytes::new(), |_| Poll::Pending);
+        assert!(Response::empty(StatusCode::OK).parts(open).stays_open());
+    }
 }

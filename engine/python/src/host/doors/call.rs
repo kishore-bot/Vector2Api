@@ -12,10 +12,12 @@ use v2_abi::{Answer, Cell, FAILED, OK, REFUSED, Value};
 use v2_core::error::error_response;
 use v2_core::limits::Permit;
 use v2_core::{Error, Response};
+use v2_security::Identity;
 use v2_loader::{Completer, Holder, Owned, Switch, attach_handle, cell_answer, failure, handle_holder};
 use v2_runtime::{App as Routes, InnerParts, Reply, Service};
 use v2_schema::split_input;
 
+use super::info::Info;
 use super::{Engine, read};
 
 /// The most module calls that lead to one another.
@@ -64,62 +66,97 @@ fn answer_of(app: &Routes, response: Response) -> Answer {
 /// The permits that a call holds until its answer.
 type Held = ([Option<Permit>; 3], Permit);
 
+/// The route that `[number, handle, input]` names, and who asks for it.
+pub(super) struct Target {
+    pub index: usize,
+    pub infos: Arc<[Info]>,
+    pub input: Vec<u8>,
+    pub handle: Option<u64>,
+    /// The request that asks, from its handle. Never from the module's own words.
+    pub holder: Option<Holder>,
+}
+
+impl Target {
+    pub(super) fn identity(&self) -> Option<Arc<Identity>> {
+        self.holder.as_ref().map(|holder| holder.who.identity.clone())
+    }
+
+    pub(super) fn depth(&self) -> u8 {
+        self.holder.as_ref().map_or(0, |holder| holder.depth)
+    }
+
+    /// The request parts of the input, by the parameters of the route.
+    pub(super) fn parts(&self) -> Result<InnerParts, String> {
+        let parts = split_input(&self.input, &self.infos[self.index].params)?;
+        Ok(InnerParts { path: parts.path, query: parts.query, body: parts.body })
+    }
+}
+
+/// Why a route is not run.
+pub(super) enum Stop {
+    /// A failed call: the module gets no status.
+    Call(Answer),
+    /// A refusal of the app, with its status and body.
+    App(Response),
+}
+
+pub(super) fn ended() -> Answer {
+    failure(REFUSED, "E_FORBIDDEN", "the request that asks has ended")
+}
+
 impl Engine {
-    pub(super) fn call(&self, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {
-        let ask = match parse(args) {
-            Ok(ask) => ask,
-            Err(message) => return done.answer(failure(FAILED, "args", message)),
+    /// Reads the arguments of `engine.call/1` or `engine.open/1` (`usage` names it)
+    /// and finds the route, under the checks that are the same for both.
+    pub(super) fn target(&self, args: &Cell<'_>) -> Result<Target, Stop> {
+        let ask = parse(args).map_err(|message| Stop::Call(failure(FAILED, "args", message)))?;
+        let holder: Option<Holder> = match ask.handle {
+            None => None,
+            Some(handle) => Some(handle_holder(handle).ok_or_else(|| Stop::Call(ended()))?),
         };
+        let infos = read(&self.infos).clone();
+        // Only the listed routes: the web paths of modules come after them.
+        let index = usize::try_from(ask.number).ok().filter(|&index| infos.get(index).is_some_and(|info| !info.hidden));
+        let Some(index) = index else {
+            return Err(Stop::Call(failure(REFUSED, "E_NOT_FOUND", "no route has this number")));
+        };
+        let target = Target { index, infos, input: ask.input, handle: ask.handle, holder };
+        if target.depth() >= MAX_DEPTH {
+            let message = "8 module calls already lead to this one. A route calls itself through a module.";
+            let refused = error_response(StatusCode::BAD_REQUEST, "E_VALIDATION", message, &[]);
+            return Err(Stop::App(refused));
+        }
+        Ok(target)
+    }
+
+    pub(super) fn call(&self, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {
         let (Some(app), Some(runtime)) = (self.app(), self.runtime()) else {
             return done.answer(failure(FAILED, "unavailable", "the app is not running"));
         };
-        let ended = || failure(REFUSED, "E_FORBIDDEN", "the request that asks has ended");
-        // The request that asks, from its handle. Never from the module's own words.
-        let holder: Option<Holder> = match ask.handle {
-            None => None,
-            Some(handle) => match handle_holder(handle) {
-                Some(holder) => Some(holder),
-                None => return done.answer(ended()),
-            },
+        let target = match self.target(args) {
+            Ok(target) => target,
+            Err(Stop::Call(answer)) => return done.answer(answer),
+            Err(Stop::App(response)) => return done.answer(answer_of(&app, response)),
         };
-        let identity = holder.as_ref().map(|holder| holder.who.identity.clone());
-        let infos = read(&self.infos).clone();
-        // Only the listed routes: the web paths of modules come after them.
-        let found = usize::try_from(ask.number)
-            .ok()
-            .and_then(|index| Some((index, infos.get(index)?)))
-            .filter(|(_, info)| !info.hidden);
-        let Some((index, info)) = found else {
-            return done.answer(failure(REFUSED, "E_NOT_FOUND", "no route has this number"));
-        };
-        let depth = holder.as_ref().map_or(0, |holder| holder.depth);
-        if depth >= MAX_DEPTH {
-            let message = "8 module calls already lead to this one. A route calls itself through a module.";
-            let refused = error_response(StatusCode::BAD_REQUEST, "E_VALIDATION", message, &[]);
-            return done.answer(answer_of(&app, refused));
-        }
         // The end of the request that asks. A stream has none, so its calls get their own.
-        let until = holder
+        let until = target
+            .holder
             .as_ref()
             .and_then(|holder| holder.until)
             .unwrap_or_else(|| Instant::now() + self.deadline());
         let Some(inner) = self.inner.enter() else {
             return done.answer(answer_of(&app, Response::from(Error::Busy)));
         };
-        if let Some(handle) = ask.handle
+        if let Some(handle) = target.handle
             && !attach_handle(handle, switch)
         {
             return done.answer(ended());
         }
-        let parts = || {
-            let parts = split_input(&ask.input, &info.params)?;
-            Ok(InnerParts { path: parts.path, query: parts.query, body: parts.body })
-        };
-        let (mut call, body) = match app.admit_inner(index, identity, parts) {
+        let admitted = app.admit_inner(target.index, target.identity(), || target.parts());
+        let (mut call, body) = match admitted {
             Ok(admitted) => admitted,
             Err(response) => return done.answer(answer_of(&app, response)),
         };
-        call.depth = depth + 1;
+        call.depth = target.depth() + 1;
         call.until = Some(until);
         // The places of the route stay with the call until its answer, as for a request.
         let held: Held = (std::mem::take(&mut call.permits), inner);

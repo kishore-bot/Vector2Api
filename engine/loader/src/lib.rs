@@ -40,7 +40,7 @@ mod waiter;
 
 pub use answer::{CallError, Kind, failure, into_result};
 pub use call::{Call, Cancel};
-pub use doors::{BASE as ENGINE_BASE, Completer, Doors, SERVICES as ENGINE_SERVICES, Switch};
+pub use doors::{BASE as ENGINE_BASE, Completer, DoorFlow, Doors, FlowDone, SERVICES as ENGINE_SERVICES, Switch};
 pub use owned::{Owned, cell_answer};
 pub use error::LoadError;
 pub use flows::{Block, FlowReader, holds_flow};

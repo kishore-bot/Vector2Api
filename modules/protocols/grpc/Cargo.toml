@@ -5,18 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 bytes = "1"
-http = "1"
 prost-reflect = "=0.16.5"
 serde_json = "1"
-v2-core = { path = "../../../engine/core" }
-v2-runtime = { path = "../../../engine/runtime" }
-v2-transport = { path = "../../../engine/transport" }
-
-[dev-dependencies]
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
-v2-kit = { path = "../../../tests/kit" }
-v2-router = { path = "../../../engine/router" }
-v2-schema = { path = "../../../engine/schema" }
-v2-security = { path = "../../../engine/security" }
+tokio = { version = "1", default-features = false, features = ["time"] }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }

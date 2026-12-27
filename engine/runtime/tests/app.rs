@@ -508,3 +508,31 @@ fn a_module_call_for_a_capped_caller_stays_inside_the_cap() {
     assert_eq!(refused.status, 403);
     assert_eq!(app.admit_inner(0, None, parts).unwrap_err().status, 401);
 }
+
+#[test]
+fn a_stream_is_opened_only_as_a_stream_and_under_the_checks_of_a_call() {
+    let route = |path: &str, streams| {
+        let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
+        Route::new(Method::GET, path, ok)
+            .identity_bearer(Arc::new(Words))
+            .allow("write")
+            .streams(streams)
+    };
+    let app = App::new(vec![route("/once", false), route("/stream", true)]).unwrap();
+    let parts = || {
+        Ok(InnerParts {
+            path: Vec::new(),
+            query: String::new(),
+            body: Vec::new(),
+        })
+    };
+    let who = |names: &[&str]| {
+        let names = names.iter().map(|&name| name.to_owned()).collect();
+        Some(Arc::new(Identity::new("t".into(), "u".into(), names, None)))
+    };
+    assert!(app.admit_inner_stream(1, who(&["write"]), parts).is_ok());
+    assert_eq!(app.admit_inner_stream(1, None, parts).unwrap_err().status, 401);
+    assert_eq!(app.admit_inner_stream(1, who(&[]), parts).unwrap_err().status, 403);
+    assert_eq!(app.admit_inner_stream(0, who(&["write"]), parts).unwrap_err().status, 400);
+    assert_eq!(app.admit_inner(1, who(&["write"]), parts).unwrap_err().status, 400);
+}

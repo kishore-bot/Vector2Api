@@ -6,8 +6,8 @@
 use bytes::Bytes;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE, SET_COOKIE};
 use http::{HeaderName, HeaderValue, StatusCode};
-use v2_abi::{Answer, Value, shape};
-use v2_core::{Error, Response};
+use v2_abi::{Answer, Cell, Value, shape};
+use v2_core::{Error, Parts, Response};
 use v2_loader::{CallError, write_log};
 use v2_security::check_set_cookie;
 
@@ -27,6 +27,26 @@ pub(super) fn response_of(answer: Answer, sets_cookies: bool, head_only: bool) -
         shape::CELL => cell_response(answer.cell(), sets_cookies, head_only).unwrap_or_else(|wrong| wrong),
         _ => broken("answered nothing"),
     }
+}
+
+/// The answer of a route with `trailers = true` that is no flow: also
+/// `[status, headers, BYTES body, trailers]`, for a body that is complete. It is
+/// sent at once, so it takes no place of `max_live`.
+pub(super) fn trailed(answer: Answer) -> Response {
+    if answer.shape == shape::CELL
+        && let Value::List([status, headers, body, end]) = answer.cell()
+    {
+        return whole([*status, *headers, *body], end.get()).unwrap_or_else(|wrong| wrong);
+    }
+    response_of(answer, false, false)
+}
+
+fn whole(head: [Cell<'_>; 3], end: Value<'_>) -> Result<Response, Response> {
+    let mut response = cell_response(Value::List(&head), false, false)?;
+    // The same names are refused as in the head of the answer.
+    let trailers = headers_of(end)?.into_iter().collect();
+    let body = std::mem::take(&mut response.body);
+    Ok(response.parts(Parts::whole(body, trailers)))
 }
 
 /// The status and the headers of an answer that is a list. `Err`: the answer is
@@ -140,8 +160,6 @@ fn broken(reason: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use v2_abi::Cell;
-
     use super::*;
 
     fn answered(headers: &[[&str; 2]], sets_cookies: bool) -> Response {
@@ -160,6 +178,18 @@ mod tests {
         for (status, good) in [(200, true), (503, true), (204, false)] {
             let items = [Cell::int(status), Cell::list(&[]).unwrap(), Cell::list(&tag).unwrap()];
             assert_eq!(cell_response(Cell::list(&items).unwrap().get(), false, false).is_ok(), good, "{status}");
+        }
+    }
+
+    #[test]
+    fn a_complete_body_with_trailers_stays_not_open() {
+        let status = [Cell::text("grpc-status").unwrap(), Cell::text("0").unwrap()];
+        let framing = [Cell::text("transfer-encoding").unwrap(), Cell::text("chunked").unwrap()];
+        for (pair, good) in [(status, true), (framing, false)] {
+            let rows = [Cell::list(&pair).unwrap()];
+            let head = [Cell::int(200), Cell::list(&[]).unwrap(), Cell::bytes(b"ab").unwrap()];
+            let found = whole(head, Cell::list(&rows).unwrap().get());
+            assert_eq!(found.is_ok_and(|one| !one.stays_open() && one.parts.is_some()), good);
         }
     }
 

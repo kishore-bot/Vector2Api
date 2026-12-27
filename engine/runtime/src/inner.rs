@@ -48,9 +48,36 @@ impl App {
         identity: Option<Arc<Identity>>,
         parts: impl FnOnce() -> Result<InnerParts, String>,
     ) -> Result<(Call, Bytes), Response> {
+        self.admit_module(index, identity, false, parts)
+    }
+
+    /// The same checks for a stream route, which a module reads as a flow
+    /// (`engine.open/1`). A route that answers once is refused.
+    ///
+    /// # Errors
+    /// The refusals of [`App::admit_inner`].
+    pub fn admit_inner_stream(
+        &self,
+        index: usize,
+        identity: Option<Arc<Identity>>,
+        parts: impl FnOnce() -> Result<InnerParts, String>,
+    ) -> Result<(Call, Bytes), Response> {
+        self.admit_module(index, identity, true, parts)
+    }
+
+    fn admit_module(
+        &self,
+        index: usize,
+        identity: Option<Arc<Identity>>,
+        stream: bool,
+        parts: impl FnOnce() -> Result<InnerParts, String>,
+    ) -> Result<(Call, Bytes), Response> {
         let route = self.routes.get(index).ok_or_else(|| Response::from(Error::NotFound))?;
-        if route.streams {
-            return Err(refuse("this route is a stream, which a module cannot call"));
+        if route.streams != stream {
+            return Err(refuse(match stream {
+                true => "this route answers once. Call it, do not open it as a stream",
+                false => "this route is a stream, which a module cannot call",
+            }));
         }
         let (identity, access) = match (&route.auth, identity) {
             (None, _) => (None, None),

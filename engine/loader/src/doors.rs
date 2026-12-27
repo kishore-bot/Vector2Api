@@ -14,7 +14,7 @@ use crate::instance::Started;
 use crate::waiter::SendPtr;
 
 /// The names of the engine services. A number is `BASE` plus the place of the name.
-pub const SERVICES: [&str; 13] = [
+pub const SERVICES: [&str; 14] = [
     "engine.routes/1",
     "engine.call/1",
     "engine.flow_next/1",
@@ -29,6 +29,7 @@ pub const SERVICES: [&str; 13] = [
     "engine.session_next/1",
     "engine.session_send/1",
     "engine.session_close/1",
+    "engine.open/1",
 ];
 
 /// The first number of an engine service. Module services are numbered from zero.
@@ -38,6 +39,14 @@ pub const BASE: u32 = NOT_FOUND - 16;
 pub(crate) const FLOW_NEXT: u32 = BASE + 2;
 /// The number of `engine.flow_close/1`.
 pub(crate) const FLOW_CLOSE: u32 = BASE + 3;
+
+/// The number of `engine.open/1`, the one engine service that gives a flow.
+pub(crate) const OPEN: u32 = BASE + 13;
+
+/// Whether this number is of a service that gives a flow.
+pub(crate) fn gives_flow(number: u32) -> bool {
+    (crate::registry::FLOW_BASE..BASE).contains(&number) || number == OPEN
+}
 
 /// The number of an engine service, or `None` for any other name.
 #[must_use]
@@ -142,6 +151,40 @@ impl Drop for Completer {
     }
 }
 
+/// A flow that the engine gives. Dropping it ends the flow: a block that is
+/// being made is then stopped, and its [`FlowDone`] answers that it was.
+pub trait DoorFlow: Send + Sync {
+    /// Makes the next block of `max` items at most, and answers `done` with
+    /// `[LIST of items, BOOL ended]` or a failure. One ask at a time.
+    fn next(&self, max: usize, done: FlowDone);
+}
+
+/// The one answer of an ask for a block of an engine flow. Dropped without an
+/// answer, it answers `CANCELLED`, so the asker always gets exactly one.
+pub struct FlowDone(Option<Box<dyn FnOnce(Answer) + Send>>);
+
+impl FlowDone {
+    /// The engine makes one for each ask; a test of a flow makes its own.
+    #[must_use]
+    pub fn new(deliver: impl FnOnce(Answer) + Send + 'static) -> Self {
+        Self(Some(Box::new(deliver)))
+    }
+
+    pub fn answer(mut self, answer: Answer) {
+        if let Some(deliver) = self.0.take() {
+            deliver(answer);
+        }
+    }
+}
+
+impl Drop for FlowDone {
+    fn drop(&mut self) {
+        if let Some(deliver) = self.0.take() {
+            deliver(failure(CANCELLED, "cancelled", "the flow ended before it had a block"));
+        }
+    }
+}
+
 /// The engine services. The app binds one object for the set; it gets each call once.
 pub trait Doors: Send + Sync {
     /// The answer of a service that answers at once, such as `engine.about/1`.
@@ -150,6 +193,16 @@ pub trait Doors: Send + Sync {
         None
     }
 
+
+    /// Opens the flow of `engine.open/1`. It answers at once: the flow, or a
+    /// refusal. `switch` is cancelled when the flow is closed, and the host may
+    /// attach it to the handle of a request, so the flow ends with the request.
+    ///
+    /// # Errors
+    /// The answer that the module gets instead of a flow.
+    fn open(&self, _args: &Cell<'_>, _switch: &Arc<Switch>) -> Result<Arc<dyn DoorFlow>, Answer> {
+        Err(failure(FAILED, "unavailable", "the engine gives no flows here"))
+    }
 
     /// Starts `service` (one of [`SERVICES`]) for the module `asker`, whose name the
     /// engine knows from the instance that asks, never from the arguments. `args` is

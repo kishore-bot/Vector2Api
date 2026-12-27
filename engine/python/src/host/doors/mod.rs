@@ -1,4 +1,5 @@
-//! The engine's own services for modules: `engine.routes/1`, `engine.call/1` and
+//! The engine's own services for modules: `engine.routes/1`, `engine.call/1`,
+//! `engine.open/1` and
 //! `engine.works/1`, `engine.work/1`. One `Engine` per open set. The app binds its
 //! routes and work when its server is made, and the network thread attaches its
 //! runtime when it starts. Until then a call fails.
@@ -10,6 +11,7 @@ mod asker;
 mod body;
 mod call;
 mod info;
+mod open;
 mod paths;
 mod pulse;
 mod session;
@@ -24,7 +26,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::Duration;
 
 use v2_core::limits::Gate;
-use v2_loader::{Completer, Doors, Owned, Switch, cell_answer};
+use v2_loader::{Completer, DoorFlow, Doors, Owned, Switch, cell_answer};
 use v2_abi::{Answer, Cell, OK};
 use v2_runtime::App as Routes;
 
@@ -40,7 +42,10 @@ pub(crate) use work_rights::Rights;
 
 /// Calls from modules that run at once in one worker. A call past it is refused
 /// at once, never waited for, so a circle of calls cannot hold the worker.
-const INNER_CALLS: usize = 64;
+const INNER_CALLS: usize = 512;
+
+/// Streams of routes that modules read at once in one worker.
+const INNER_STREAMS: usize = 256;
 
 pub(crate) struct Engine {
     app: RwLock<Option<Weak<Routes>>>,
@@ -49,6 +54,8 @@ pub(crate) struct Engine {
     deadline: RwLock<Duration>,
     runtime: RwLock<Option<tokio::runtime::Handle>>,
     inner: Arc<Gate>,
+    /// Streams of `engine.open/1`: apart, so they never starve `engine.call/1`.
+    streams: Arc<Gate>,
     work: RwLock<Option<WorkDoor>>,
     about: RwLock<Option<About>>,
     access: RwLock<Option<AccessDoor>>,
@@ -66,6 +73,7 @@ impl Engine {
             deadline: RwLock::new(Duration::ZERO),
             runtime: RwLock::new(None),
             inner: Gate::new(INNER_CALLS),
+            streams: Gate::new(INNER_STREAMS),
             work: RwLock::new(None),
             about: RwLock::new(None),
             access: RwLock::new(None),
@@ -121,6 +129,10 @@ impl Engine {
 impl Doors for Engine {
     fn now(&self, service: &'static str) -> Option<Answer> {
         (service == "engine.about/1").then(|| about::answer(read(&self.about).as_ref()))
+    }
+
+    fn open(&self, args: &Cell<'_>, switch: &Arc<Switch>) -> Result<Arc<dyn DoorFlow>, Answer> {
+        self.open_stream(args, switch)
     }
 
     fn start(&self, asker: &str, service: &'static str, args: &Cell<'_>, switch: &Arc<Switch>, done: Completer) {

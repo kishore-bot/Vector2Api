@@ -400,7 +400,7 @@ impl TcpRequests {
 
     /// The seat of `max_live` for an answer whose body stays open.
     fn claim(&self, response: AppResponse, finish: &mut Finish) -> AppResponse {
-        match finish.live_body.take().filter(|_| response.parts.is_some()).map(Claim::take) {
+        match finish.live_body.take().filter(|_| response.stays_open()).map(Claim::take) {
             None => response,
             Some(Ok(seat)) => {
                 finish.session = Some(seat);

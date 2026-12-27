@@ -19,7 +19,7 @@ use crate::host::Core;
 use crate::instance::{Instance, Started, start_on};
 use crate::library::{Loaded, load};
 use crate::order::open_order;
-use crate::registry::{FLOW_BASE, Kinds, Provider, Registry};
+use crate::registry::{Kinds, Provider, Registry};
 use crate::route::{route, unknown};
 use crate::settings::Section;
 use crate::stop::STOP_LEAST;
@@ -105,7 +105,7 @@ impl Set {
                 .map(|target| match target {
                     Some(number) => Use {
                         target: *number,
-                        kind: if (FLOW_BASE..crate::doors::BASE).contains(number) {
+                        kind: if crate::doors::gives_flow(*number) {
                             service_kind::FLOW
                         } else {
                             service_kind::CALL

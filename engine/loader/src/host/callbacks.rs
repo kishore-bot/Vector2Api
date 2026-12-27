@@ -68,6 +68,10 @@ pub(super) unsafe extern "C" fn find(this: *mut c_void, service: Text, entry: Te
         };
         // The engine's own services need no module; an entry name does not apply to them.
         if let Some(number) = doors::number_of(service) {
+            if number == doors::OPEN {
+                core.log(level::ERROR, &flow_by_name(service));
+                return NOT_FOUND;
+            }
             return number;
         }
         let found = core.registry.find(service, entry);
@@ -77,12 +81,15 @@ pub(super) unsafe extern "C" fn find(this: *mut c_void, service: Text, entry: Te
         // A flow is read only through `uses`: there the SDK closes it with the
         // work that opened it. A plain ask would leave it open and unread.
         if (FLOW_BASE..doors::BASE).contains(&found) {
-            let message = format!("{service} gives a flow. Name it in `uses` of module.toml and read it as a flow");
-            core.log(level::ERROR, &message);
+            core.log(level::ERROR, &flow_by_name(service));
             return NOT_FOUND;
         }
         found
     })
+}
+
+fn flow_by_name(service: &str) -> String {
+    format!("{service} gives a flow. Name it in `uses` of module.toml and read it as a flow")
 }
 
 /// The ask of a module for another one: counts it, and starts the service.
@@ -95,6 +102,7 @@ fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>) -> Result<
         return match target {
             doors::FLOW_NEXT => Ok(flows::ask_next(asker, ticket, args)),
             doors::FLOW_CLOSE => Ok(flows::ask_close(asker, args)),
+            doors::OPEN => Ok(flows::ask_engine(asker, args)),
             _ => doors::ask(asker, target, ticket, args),
         };
     }

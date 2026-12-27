@@ -18,7 +18,7 @@ use v2_runtime::{Call, Reply, Route};
 use v2_security::{Origins, RateStore, RouteRate, Twice, cookie_value, local_rates};
 
 use super::asker::{Lease, with_asker};
-use super::web_answer::{failed, head_of, response_of};
+use super::web_answer::{failed, head_of, response_of, trailed};
 use super::web_body;
 use crate::host::auth::Door;
 use crate::host::modules;
@@ -242,7 +242,10 @@ fn run(
             Err(error) => return failed(&error),
         };
         if !holds_flow(&answer) {
-            return response_of(answer, sets_cookies, head_only);
+            return match trailers {
+                true => trailed(answer),
+                false => response_of(answer, sets_cookies, head_only),
+            };
         }
         // The head is read from the answer before the flow takes it over.
         // Err: the answer was wrong. A 5xx that the module says is an answer.
