@@ -23,7 +23,7 @@ goes out as it is.
 | 408 | `E_TIMEOUT` | The request took too long to arrive. |
 | 409 | `E_CONFLICT` | `Conflict`: the request clashes with the current state. |
 | 413 | `E_TOO_LARGE` | The body is larger than `max_body_bytes`. `TooLarge`. |
-| 415 | `E_MEDIA_TYPE` | The body is not sent as `application/json`. |
+| 415 | `E_MEDIA_TYPE` | The body is not sent as `application/json`, or a [form](forms.md) not as one. |
 | 422 | `E_VALIDATION` | The request was read and a value breaks a type or a rule. `Invalid`. |
 | 422 | `E_IDEMPOTENCY_KEY` | The `Idempotency-Key` belongs to another request. `KeyReused`. |
 | 429 | `E_RATE_LIMIT` | Too many requests. `RateLimited`. |
@@ -60,7 +60,7 @@ modules, calls of one route by another, agents and tools.
  {"in":"body","field":"age","rule":"max","limit":150,"message":"must be at most 150"}]}}
 ```
 
-`in` is `body`, `path`, `query` or `header`. `rule` is a short fixed name, so a
+`in` is `body`, `path`, `query`, `header` or `form` ([forms](forms.md)). `rule` is a short fixed name, so a
 website can show its own words. `limit` is there when a number belongs to the
 rule.
 

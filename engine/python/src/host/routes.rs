@@ -18,8 +18,9 @@ use super::verified;
 use super::doors::Around;
 use super::direct::{self, Direct};
 use super::share::{self, Sharing};
+use super::form_in::{self, Takes};
 use crate::bridge::inbox::{Inbox, localized_operation, operation};
-use crate::declare::Operation;
+use crate::declare::{Operation, Source};
 use crate::errors::stop;
 
 /// The limits of each tenant, for all routes of the app and of its modules. Per
@@ -135,6 +136,8 @@ pub(super) fn routes<'a>(
     languages: Option<&Arc<Languages>>,
     // By the number of the route: Python answers what the engine refuses.
     answered: &[bool],
+    // `[limits] max_body_bytes`.
+    max_body_bytes: usize,
 ) -> PyResult<Vec<Route>> {
     let mut gates: HashMap<usize, Arc<Gate>> = HashMap::new();
     let mut routes = Vec::new();
@@ -151,7 +154,20 @@ pub(super) fn routes<'a>(
             Some(step) => (Some(step.around), step.max_body, step.rate),
             None => (None, None, None),
         };
-        let route = if from.takes_language() {
+        let form = from.sources.iter().find_map(|source| match source {
+            Source::Form(form) => Some(form.layout.clone()),
+            _ => None,
+        });
+        let form_most = form.as_ref().map(|layout| layout.most(max_body_bytes));
+        let route = if let Some(layout) = form {
+            let languages = match from.takes_language() {
+                true => languages.cloned(),
+                false => None,
+            };
+            let answered = answered[number];
+            let takes = Takes { inbox: inbox.clone(), number, layout, limit: max_body_bytes, answered, languages };
+            at(method).route(&sharing, form_in::operation(takes), around).request(true).body_flow(true)
+        } else if from.takes_language() {
             let Some(languages) = languages else {
                 stop!("{} takes a Language. Add \"languages\" to [modules] use in vector.toml.", from.name);
             };
@@ -229,7 +245,7 @@ pub(super) fn routes<'a>(
         if let Some(seconds) = from.fresh {
             route = route.fresh(seconds);
         }
-        if let Some(most) = max_body {
+        if let Some(most) = max_body.or(form_most) {
             route = route.max_body(most);
         }
         // The rate of the handler wins over the one of the module's step.

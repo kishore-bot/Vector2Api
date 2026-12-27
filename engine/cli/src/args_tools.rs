@@ -26,6 +26,8 @@ pub enum Asked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub asked: Asked,
+    /// `--form name=value` or `name=@file`, in the order given.
+    pub form: Vec<String>,
     pub url: Option<String>,
     pub target: Target,
     pub flavor: String,
@@ -39,6 +41,7 @@ struct Found {
     url: Option<String>,
     json: bool,
     words: Vec<String>,
+    form: Vec<String>,
 }
 
 fn read(command: &str, rest: &[String]) -> Result<Found, String> {
@@ -61,6 +64,11 @@ fn read(command: &str, rest: &[String]) -> Result<Found, String> {
             return Err("there is no --token: a command line is seen by others. Put the token in \
                         the variable VECTOR_TOKEN"
                 .into());
+        }
+        if name == "--form" && command == "call" {
+            let value = inline.or_else(|| words.next().cloned());
+            found.form.push(value.filter(|value| value.contains('=')).ok_or_else(|| texts::needs_value(name))?);
+            continue;
         }
         let slot = match name {
             "--app" => &mut found.app,
@@ -133,6 +141,7 @@ pub fn parse_call(rest: &[String]) -> Result<Call, String> {
     };
     Ok(Call {
         asked,
+        form: found.form,
         url: found.url,
         target: target(found.app),
         flavor: found.flavor.unwrap_or_else(|| "dev".into()),

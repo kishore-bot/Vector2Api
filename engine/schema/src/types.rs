@@ -88,6 +88,8 @@ pub enum Place {
     Query,
     Body,
     Header,
+    /// A field of a form.
+    Form,
 }
 
 impl Place {
@@ -97,6 +99,7 @@ impl Place {
             Self::Query => "query",
             Self::Body => "body",
             Self::Header => "header",
+            Self::Form => "form",
         }
     }
 }

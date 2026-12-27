@@ -9,14 +9,16 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
-use http::StatusCode;
+use bytes::Bytes;
+use http::header::CONTENT_TYPE;
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use v2_abi::{Answer, Cell, FAILED, OK, REFUSED, Value};
 use v2_core::error::error_response;
 use v2_core::limits::Permit;
 use v2_core::{Error, Response};
 use v2_security::Identity;
 use v2_loader::{Completer, Holder, Owned, Switch, attach_handle, cell_answer, failure, handle_holder};
-use v2_runtime::{App as Routes, InnerParts, Reply, Service};
+use v2_runtime::{App as Routes, BodyPieces, InnerParts, RawRequest, Reply, Service};
 use v2_schema::split_input;
 
 use super::info::Info;
@@ -33,6 +35,8 @@ struct Ask {
     client: bool,
     /// The fuzz run of the module `testing`: the data alone, of any route.
     fuzz: bool,
+    /// The content type and the body of a form, from the test client.
+    form: Option<(String, Bytes)>,
 }
 
 fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
@@ -44,6 +48,12 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
     };
     let client = more.first().is_some_and(|one| matches!(one.get(), Value::Bool(true)));
     let fuzz = more.first().is_some_and(|one| matches!(one.get(), Value::Text("fuzz")));
+    let form = match (more.get(1).map(|one| one.get()), more.get(2).map(|one| one.get())) {
+        (Some(Value::Text(kind)), Some(Value::Bytes(body))) if client => {
+            Some((kind.to_owned(), Bytes::copy_from_slice(body)))
+        }
+        _ => None,
+    };
     let Value::Int(number) = number.get() else {
         return Err("the number of the route must be an INT");
     };
@@ -56,7 +66,7 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
     let Value::Bytes(input) = input.get() else {
         return Err("the input must be BYTES: one JSON object");
     };
-    Ok(Ask { number, handle, input: input.to_vec(), client, fuzz })
+    Ok(Ask { number, handle, input: input.to_vec(), client, fuzz, form })
 }
 
 /// The answer for a response of the app: `[status, body]`, in the error form of the app.
@@ -83,6 +93,7 @@ pub(super) struct Target {
     pub holder: Option<Holder>,
     /// The answer goes as to an HTTP client.
     pub client: bool,
+    pub form: Option<(String, Bytes)>,
 }
 
 impl Target {
@@ -134,7 +145,8 @@ impl Engine {
                            client takes. It cannot be a tool or be called by a module: return a DTO.";
             return Err(Stop::Call(failure(REFUSED, "E_VALIDATION", message)));
         }
-        let target = Target { index, infos, input: ask.input, handle: ask.handle, holder, client: ask.client };
+        let form = ask.form;
+        let target = Target { index, infos, input: ask.input, handle: ask.handle, holder, client: ask.client, form };
         if target.depth() >= MAX_DEPTH {
             let message = "8 module calls already lead to this one. A route calls itself through a module.";
             let refused = error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[]);
@@ -147,7 +159,7 @@ impl Engine {
         let (Some(app), Some(runtime)) = (self.app(), self.runtime()) else {
             return done.answer(failure(FAILED, "unavailable", "the app is not running"));
         };
-        let target = match self.target(args) {
+        let mut target = match self.target(args) {
             Ok(target) => target,
             Err(Stop::Call(answer)) => return done.answer(answer),
             Err(Stop::App(response)) => return done.answer(answer_of(&app, response)),
@@ -166,6 +178,7 @@ impl Engine {
         {
             return done.answer(ended());
         }
+        let form = target.form.take();
         let admitted = app.admit_inner(target.index, target.identity(), || target.parts());
         let (mut call, body) = match admitted {
             Ok(admitted) => admitted,
@@ -176,6 +189,14 @@ impl Engine {
                 return done.answer(answer_of(&app, response));
             }
         };
+        if let Some((kind, body)) = form {
+            if body.len() > call.max_body {
+                let mut response = Response::from(Error::BodyTooLarge);
+                app.dress(target.index, &[], &mut response);
+                return done.answer(answer_of(&app, response));
+            }
+            call.request = Some(sent_form(&runtime, &kind, body));
+        }
         let dressed = target.client.then(|| (target.index, call.path.clone()));
         call.depth = target.depth() + 1;
         call.until = Some(until);
@@ -204,6 +225,31 @@ impl Engine {
             }
         }
     }
+}
+
+/// The body of a form as a route reads one, for the test client: one piece.
+fn sent_form(runtime: &tokio::runtime::Handle, kind: &str, body: Bytes) -> Box<RawRequest> {
+    let (pieces, mut demands) = BodyPieces::channel();
+    runtime.spawn(async move {
+        let mut body = Some(body);
+        while let Some(demand) = demands.recv().await {
+            let _ = demand.send(Ok(body.take()));
+        }
+    });
+    let mut headers = HeaderMap::new();
+    if let Ok(kind) = HeaderValue::from_str(kind) {
+        headers.insert(CONTENT_TYPE, kind);
+    }
+    Box::new(RawRequest {
+        method: Method::POST,
+        path: "".into(),
+        query: "".into(),
+        headers,
+        body: Bytes::new(),
+        flow: true,
+        pieces: Some(pieces),
+        params: Vec::new(),
+    })
 }
 
 /// Runs the work of a route that waits, on the network runtime, until the end of

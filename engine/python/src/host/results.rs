@@ -269,6 +269,7 @@ fn problems(fields: &Bound<'_, PyAny>) -> PyResult<Vec<Problem>> {
                 "path" => Place::Path,
                 "query" => Place::Query,
                 "header" => Place::Header,
+                "form" => Place::Form,
                 _ => Place::Body,
             };
             let limit = one.getattr(intern!(py, "limit"))?;

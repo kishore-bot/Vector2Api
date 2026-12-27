@@ -136,8 +136,9 @@ pub(crate) fn call(call: Call<State>) -> Work {
     })
 }
 
-/// `testing.request/1`: `[method, path with query, body JSON or NULL, asker or
-/// NULL]`. Answers `[status, body]`.
+/// `testing.request/1`: `[method, path with query, body or NULL, asker or NULL,
+/// content type or NULL]`. With a content type the body is a form, else JSON.
+/// Answers `[status, body]`.
 pub(crate) fn request(call: Call<State>) -> Work {
     Box::pin(async move {
         let args = call.args()?;
@@ -147,8 +148,15 @@ pub(crate) fn request(call: Call<State>) -> Work {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let (route, values) = routes.found(args.text(0)?, path)?;
         let body = (!args.is_null(2)).then(|| args.bytes(2)).transpose()?;
-        let input = input::of_path(&route.input, values, query, body)?;
-        state.run(route.number, handle(&args, 3)?, input, true).await
+        if args.is_null(4) {
+            let input = input::of_path(&route.input, values, query, body)?;
+            return state.run(route.number, handle(&args, 3)?, input, true).await;
+        }
+        let input = input::of_path(&route.input, values, query, None)?;
+        let form = [Val::Bool(true), Val::from(args.text(4)?), Val::Bytes(body.unwrap_or_default().to_vec())];
+        let mut asked = vec![Val::Int(route.number), handle(&args, 3)?, Val::Bytes(input)];
+        asked.extend(form);
+        state.call.ask(Val::list(asked)).await
     })
 }
 

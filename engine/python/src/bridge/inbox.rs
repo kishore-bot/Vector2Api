@@ -21,7 +21,7 @@ use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
 use super::work_queue::WorkJob;
 use crate::flows::{self, Taken};
-use crate::host::{FileAsk, FileOut, Sent, refusal, verified};
+use crate::host::{FileAsk, FileOut, Filled, Sent, refusal, verified};
 
 /// One request for a Python handler.
 pub(crate) struct Job {
@@ -43,6 +43,8 @@ pub(crate) struct Job {
     pub session: Option<Arc<SessionLink>>,
     /// The `Idempotency-Key` of a route with `once=True`.
     pub once: Option<Box<Sent>>,
+    /// The checked form of a route that takes one.
+    pub form: Option<Box<Filled>>,
     /// How many module calls lead to it.
     pub depth: u8,
     /// Set for a module call: the end of the request that asked.
@@ -200,6 +202,7 @@ impl Inbox {
         call: Call,
         once: Option<Box<Sent>>,
         language: Option<Arc<str>>,
+        form: Option<Box<Filled>>,
     ) -> Option<(u64, oneshot::Receiver<Answer>)> {
         let (reply, answer) = oneshot::channel();
         let mut state = self.lock();
@@ -227,6 +230,7 @@ impl Inbox {
             essential: call.essential,
             session: call.session,
             once,
+            form,
             depth: call.depth,
             until: call.until,
             trace: call.trace,
@@ -399,55 +403,65 @@ pub(crate) fn localized_operation(
     handler: usize,
     languages: Option<Arc<Languages>>,
 ) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
-    move |call, body| {
-        let once = call.key.as_ref().map(|key| Sent::of(key, &body));
-        let spoken = languages.as_ref().map(|languages| {
-            let language = call.request.as_deref().map_or(0, |request| languages.chosen(&request.headers));
-            (languages.clone(), language)
-        });
-        let tag = spoken.as_ref().map(|(languages, language)| languages.tag(*language));
-        // Only a route with a File asks for its headers.
-        let file_ask = call.request.as_deref().and_then(FileAsk::of);
-        let Some((id, answer)) = inbox.call(handler, call, once, tag) else {
-            return Reply::Now(Error::Busy.into());
-        };
-        let mut ticket = Ticket {
-            inbox: inbox.clone(),
-            id,
-            answered: false,
-        };
-        let inbox = inbox.clone();
-        Reply::Later(Box::pin(async move {
-            let mut response = match answer.await {
-                Ok(Answer::Stream(pipe, events)) => pipe::response(pipe, events, inbox, ticket),
-                Ok(Answer::Flow(mut flow, events)) => {
-                    if let Some(error) = flow.refused().await {
-                        ticket.finish();
-                        refusal(&error)
-                    } else {
-                        flows::response(*flow, events, ticket)
-                    }
-                }
-                Ok(Answer::Full(response)) => {
+    move |call, body| submit(&inbox, handler, languages.as_ref(), call, body, None)
+}
+
+/// Puts a checked request into the queue for Python, and waits for its answer.
+pub(crate) fn submit(
+    inbox: &Arc<Inbox>,
+    handler: usize,
+    languages: Option<&Arc<Languages>>,
+    call: Call,
+    body: Bytes,
+    form: Option<Box<Filled>>,
+) -> Reply {
+    let once = call.key.as_ref().map(|key| Sent::of(key, &body));
+    let spoken = languages.map(|languages| {
+        let language = call.request.as_deref().map_or(0, |request| languages.chosen(&request.headers));
+        (languages.clone(), language)
+    });
+    let tag = spoken.as_ref().map(|(languages, language)| languages.tag(*language));
+    // Only a route with a File asks for its headers.
+    let file_ask = call.request.as_deref().and_then(FileAsk::of);
+    let Some((id, answer)) = inbox.call(handler, call, once, tag, form) else {
+        return Reply::Now(Error::Busy.into());
+    };
+    let mut ticket = Ticket {
+        inbox: inbox.clone(),
+        id,
+        answered: false,
+    };
+    let inbox = inbox.clone();
+    Reply::Later(Box::pin(async move {
+        let mut response = match answer.await {
+            Ok(Answer::Stream(pipe, events)) => pipe::response(pipe, events, inbox, ticket),
+            Ok(Answer::Flow(mut flow, events)) => {
+                if let Some(error) = flow.refused().await {
                     ticket.finish();
-                    response
+                    refusal(&error)
+                } else {
+                    flows::response(*flow, events, ticket)
                 }
-                Ok(Answer::File(file)) => {
-                    ticket.finish();
-                    file.serve(file_ask.unwrap_or_default()).await
-                }
-                // The Python side is gone, for example after its loop has closed.
-                _ => {
-                    ticket.finish();
-                    Error::Internal.into()
-                }
-            };
-            if let Some((languages, language)) = spoken {
-                languages.label(language, &mut response);
             }
-            response
-        }))
-    }
+            Ok(Answer::Full(response)) => {
+                ticket.finish();
+                response
+            }
+            Ok(Answer::File(file)) => {
+                ticket.finish();
+                file.serve(file_ask.unwrap_or_default()).await
+            }
+            // The Python side is gone, for example after its loop has closed.
+            _ => {
+                ticket.finish();
+                Error::Internal.into()
+            }
+        };
+        if let Some((languages, language)) = spoken {
+            languages.label(language, &mut response);
+        }
+        response
+    }))
 }
 
 #[cfg(all(test, target_os = "linux"))]

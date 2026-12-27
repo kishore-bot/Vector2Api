@@ -23,6 +23,8 @@ pub(super) struct Request {
     pub method: String,
     /// With its query.
     pub path: String,
+    /// None: the body is JSON.
+    pub content_type: Option<String>,
     pub body: Vec<u8>,
     pub token: Option<String>,
     pub ca: PathBuf,
@@ -123,7 +125,7 @@ fn build(url: &str, request: &Request, nonce: Option<&str>) -> Result<http::Requ
         builder = builder.header("dpop", proof);
     }
     if !request.body.is_empty() {
-        builder = builder.header(CONTENT_TYPE, "application/json");
+        builder = builder.header(CONTENT_TYPE, request.content_type.as_deref().unwrap_or("application/json"));
     }
     if let Some(token) = &request.token {
         // The error must not hold the token.

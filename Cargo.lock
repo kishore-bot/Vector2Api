@@ -6758,6 +6758,8 @@ dependencies = [
  "bytes",
  "futures-util",
  "http",
+ "memchr",
+ "percent-encoding",
  "pyo3",
  "ring",
  "rustix",

@@ -95,6 +95,8 @@ With `fresh=True`, the default, each client starts with empty databases:
 
 `fresh=False` keeps the files and uses the database of your settings.
 
+A form is sent with `form=` and `files=`, see [forms](forms.md#trying-and-testing).
+
 ## What was sent
 
 While a client runs, nothing leaves the computer. A mail is checked and built and

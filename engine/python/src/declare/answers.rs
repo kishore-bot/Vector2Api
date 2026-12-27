@@ -17,6 +17,8 @@ pub(crate) struct Answers {
     pub content: Vec<String>,
     /// The method may answer a `Redirect`.
     pub redirect: bool,
+    /// The schema of the form that the route takes.
+    pub form: Option<serde_json::Value>,
 }
 
 impl Answers {
@@ -77,6 +79,9 @@ impl Answers {
         }
         if self.redirect {
             told["redirect"] = serde_json::json!(true);
+        }
+        if let Some(form) = &self.form {
+            told["form"] = form.clone();
         }
         if let Some(wrapper) = &self.wrapper {
             let field = |role| {

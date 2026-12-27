@@ -41,7 +41,7 @@ impl Builder {
         match self.build(py, data) {
             Ok(value) => Ok(value),
             Err(Stop::Fault(error)) => Err(error),
-            Err(Stop::Refused(found)) => Err(invalid(py, found)?),
+            Err(Stop::Refused(found)) => Err(invalid(py, "body", found)?),
         }
     }
 
@@ -86,6 +86,15 @@ impl Builder {
             _ => Ok(self.data(py, data)?),
         }
     }
+}
+
+/// What `__post_init__` of a form class raised, as the 422 of a form.
+pub(crate) fn check_refusal(py: Python<'_>, checks: bool, error: PyErr) -> PyErr {
+    if !(checks && refuses(py, &error)) {
+        return error;
+    }
+    let found = vec![(String::new(), error.value(py).to_string())];
+    invalid(py, "form", found).unwrap_or_else(|failed| failed)
 }
 
 /// Every item, also after one that refused, so that all are told at once.
@@ -134,12 +143,12 @@ fn refuses(py: Python<'_>, error: &PyErr) -> bool {
 
 /// The answer of the engine to wrong input, as an error of the request, so that
 /// `@on_error(Invalid)` gets it.
-fn invalid(py: Python<'_>, found: Vec<(String, String)>) -> PyResult<PyErr> {
+fn invalid(py: Python<'_>, place: &str, found: Vec<(String, String)>) -> PyResult<PyErr> {
     let errors = py.import("vector2.errors")?;
     let class = errors.getattr("Problem")?;
     let fields = PyList::empty(py);
     for (field, message) in found.into_iter().take(MAX_PROBLEMS) {
-        fields.append(class.call1(("body", field, "check", message))?)?;
+        fields.append(class.call1((place, field, "check", message))?)?;
     }
     let kwargs = PyDict::new(py);
     kwargs.set_item("fields", fields)?;
