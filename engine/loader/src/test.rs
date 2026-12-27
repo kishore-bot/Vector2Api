@@ -2,6 +2,7 @@
 //! engine writes them, and only for a set that a test client opened.
 
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant, SystemTime};
 
 use v2_abi::Test;
 
@@ -31,4 +32,26 @@ pub fn set_test_offset(microseconds: i64) {
     if testing() {
         SHARED.offset.store(microseconds, Relaxed);
     }
+}
+
+/// The time of day, as the test moved it.
+#[inline]
+#[must_use]
+pub fn test_now() -> SystemTime {
+    let offset = test_offset();
+    let by = Duration::from_micros(offset.unsigned_abs());
+    let now = SystemTime::now();
+    let moved = if offset < 0 { now.checked_sub(by) } else { now.checked_add(by) };
+    moved.unwrap_or(now)
+}
+
+/// The clock for what has an end and is kept in memory. Never for a time limit.
+#[inline]
+#[must_use]
+pub fn test_instant() -> Instant {
+    let offset = test_offset();
+    let by = Duration::from_micros(offset.unsigned_abs());
+    let now = Instant::now();
+    let moved = if offset < 0 { now.checked_sub(by) } else { now.checked_add(by) };
+    moved.unwrap_or(now)
 }

@@ -1,7 +1,7 @@
 //! The Date header, the Message-ID and MIME boundaries. Random values come from the
 //! operating system (getrandom). A key of the caller only shapes the Message-ID.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use sha2::{Digest, Sha256};
 use v2_sdk::Error;
@@ -13,7 +13,7 @@ const MONTHS: [&str; 12] = [
 
 /// The current time as an RFC 2822 date in UTC, such as `Sat, 26 Dec 2026 10:00:00 +0000`.
 pub(crate) fn date_now() -> String {
-    let seconds = SystemTime::now()
+    let seconds = v2_sdk::test::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0) as i64;

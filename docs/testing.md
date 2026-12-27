@@ -126,6 +126,38 @@ put in, and the schedules that are due. It gives a `JobRun` for each. When one
 does not end well it raises `JobFailed` with the class of its error; the text
 and the traceback are in the log, as for every job.
 
+## The clock
+
+```python
+from vector2.clock import Clock
+
+@unit
+class Orders:
+    clock: Clock          # self.clock.now() and .today(), UTC
+
+async with Client(app) as client:
+    await client.call(Orders.place, Order("tea"), caller=ada)
+    client.clock.move(days=3)                      # or hours=, minutes=, seconds=
+    client.clock.set(datetime(2030, 1, 1, tzinfo=UTC))
+    await client.run_jobs()
+```
+
+The clock runs on from where the test put it, and is the real one again after the
+client. There is one clock for the process. It moves:
+
+- `Clock`, `now()` fields and the database clock of SQLite;
+- the due time and the retries of jobs, their schedules;
+- the ends of tokens, sessions, API keys and other `login` times;
+- `@cached` answers, idempotency keys, storage links, the day of an AI quota.
+
+It does not move:
+
+- `datetime.now()` and `time.time()` in your own code: read `Clock`;
+- `now()` and the database clock **inside PostgreSQL and MySQL**. There a delayed
+  job, a retry and a lock lease do not end by `client.clock`;
+- time limits and waiting: sockets, timeouts, rates, leases of running jobs;
+- how old loaded roles and sign-in keys may be.
+
 ## pytest
 
 Pytest discovers the plugin from the installed testing wheel.

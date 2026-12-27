@@ -3,7 +3,7 @@
 //! is never blocked, and no connection of a pool is taken or waited for.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use v2_sdk::{Error, Level, Reply, Val};
 
@@ -73,7 +73,7 @@ impl<B: Backend> Glue<B> {
         let hours: i64 = hours.parse().map_err(|_| Error::refused("E_VALIDATION", "sweep-once takes the hours"))?;
         let databases: Vec<_> =
             self.lock().loads.iter().filter(|load| load.entry == entry && !load.fixed).map(|load| Arc::clone(&load.db)).collect();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = v2_sdk::test::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |since| i64::try_from(since.as_micros()).unwrap_or(i64::MAX));
         let before = now.saturating_sub(hours.saturating_mul(3_600_000_000));
         let mut removed = 0;

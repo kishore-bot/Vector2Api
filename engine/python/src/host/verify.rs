@@ -53,7 +53,7 @@ impl ModuleAuth {
         let mut refusal = Refusal::Unknown;
         for (module, service) in &self.doors {
             match set.call_now(*service, &args) {
-                Ok(answer) => match read(&answer, SystemTime::now()) {
+                Ok(answer) => match read(&answer, v2_loader::test_now()) {
                     Ok(found) => return Ok(found),
                     Err(why) => {
                         self.log(module, why);
@@ -101,7 +101,8 @@ impl ModuleAuth {
 
 impl IdentityAuthenticator for ModuleAuth {
     fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal> {
-        let (key, now) = (token_key(token), Instant::now());
+        // The cache ends with the clock of a test, so a token that ended is asked about again.
+        let (key, now) = (token_key(token), v2_loader::test_instant());
         if let Some(identity) = self.cache.get(&key, now) {
             return Ok(identity);
         }

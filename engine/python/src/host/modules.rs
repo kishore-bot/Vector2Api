@@ -3,7 +3,6 @@
 //! through `vector2._engine`.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use pyo3::exceptions::PyRuntimeError;
@@ -402,23 +401,11 @@ pub(crate) fn open_only(py: Python<'_>, plan: Option<&Plan>, names: &[String]) -
     open_set(py, plan, &loaded)
 }
 
-/// Set by the test client around its run of the app. A variable of the
-/// environment alone does not stop a mail from going out.
-static TEST_CLIENT: AtomicBool = AtomicBool::new(false);
-
-/// The test client starts or ends. Only the modules that open while it runs, and
-/// only with the module `testing` (which never opens in release), keep what they
-/// would send and follow the clock of the test.
-#[pyo3::pyfunction]
-pub(crate) fn test_run(on: bool) {
-    TEST_CLIENT.store(on, Relaxed);
-}
-
 fn open_set(py: Python<'_>, plan: &Plan, loaded: &[Loaded]) -> PyResult<()> {
     v2_loader::set_sink(delivery::log_line);
     delivery::listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
     delivery::open_log();
-    v2_loader::set_test(TEST_CLIENT.load(Relaxed) && plan.uses("testing"));
+    v2_loader::set_test(super::testing::asked() && plan.uses("testing"));
     let set = Set::open(loaded, &plan.sections, plan.kinds.clone(), CALLS);
     let set = set.map_err(|error| {
         // Writes the lines that say why, and takes the reader away again.

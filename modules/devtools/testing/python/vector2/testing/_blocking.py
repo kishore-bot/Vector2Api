@@ -48,6 +48,10 @@ class Blocking:
                 raise
             ready.set_exception(error)
 
+    @property
+    def clock(self):
+        return self._client.clock
+
     def __getattr__(self, name: str):
         """`call`, `get`, `post` and the others of the client, waited for."""
         return self._waited(getattr(self._client, name))

@@ -17,6 +17,7 @@ from uuid import UUID
 
 from vector2 import _engine, _loop, errors
 from vector2._engine import App, Caller, Secret
+from vector2.testing._clock import MovedClock
 from vector2.testing._jobs import JobFailed, JobRun
 from vector2.testing._reply import Reply
 from vector2.testing._sent import Sent
@@ -124,6 +125,7 @@ class Client:
         self._fresh = fresh
         self._serving = None
         self.sent = Sent()
+        self.clock = MovedClock()
 
     async def __aenter__(self):
         # A broken rule of the flavor stops the start before anything changes.

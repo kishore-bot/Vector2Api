@@ -6323,6 +6323,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "v2-client",
+ "v2-sdk",
  "zeroize",
 ]
 

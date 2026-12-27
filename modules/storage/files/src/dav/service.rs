@@ -2,7 +2,7 @@
 //! `[status, headers, body]`, with `[entry, rest]` after the body.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
@@ -60,7 +60,7 @@ pub(crate) fn http(call: Call<Arc<State>>) -> Work {
     let asked = call.args().and_then(read);
     Box::pin(async move {
         let (who, request) = asked?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
+        let now = v2_sdk::test::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
         let mut body = Pieces { ask: state.body, number: request.pieces };
         let answer = serve(&state.store, &state.config, &state.dav, &who, request, &mut body, now).await?;
         reply(&state, &who, answer).await

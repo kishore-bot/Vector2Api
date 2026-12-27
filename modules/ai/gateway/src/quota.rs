@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use v2_sdk::Error;
 
@@ -170,7 +170,7 @@ fn prune(groups: &mut HashMap<Key, Group>) {
 
 /// The day and the month of now, in UTC, as numbers that change at each period.
 fn periods() -> (u64, u64) {
-    let days = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+    let days = v2_sdk::test::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
     let (year, month) = civil_month(days);
     (days, year * 12 + u64::from(month))
 }

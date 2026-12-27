@@ -2,7 +2,7 @@
 //! the run of an equal call, or a run of its own.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::cache::store::{Found, Lead};
 use crate::cache::{key, Keep, MOST_ONE};
@@ -29,7 +29,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
     ) -> Result<Out, Failure> {
         let cache = &self.cache;
         let reads = &ready.tables.reads;
-        let mut began = Instant::now();
+        let mut began = v2_sdk::test::instant();
         let stamp = cache.stamp(reads, began);
         let Some(mut stamp) = stamp.filter(|_| cache.budget > 0) else {
             return self.alone(ready, variant, ctx, json).await;
@@ -58,7 +58,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 }
                 // The other run failed or was cancelled: this one runs for itself,
                 // and does not queue again behind a database that does not answer.
-                began = Instant::now();
+                began = v2_sdk::test::instant();
                 let Some(now) = cache.stamp(reads, began) else {
                     return self.alone(ready, variant, ctx, json).await;
                 };
@@ -69,7 +69,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let out = self.alone(ready, variant, ctx, json).await?;
         // Counted from before the read, so no answer is older than `seconds`.
         let until = began + Duration::from_secs(u64::from(keep.seconds));
-        lead.answered(&out, key::share(ctx.tenant), until, cache.stamp(reads, Instant::now()));
+        lead.answered(&out, key::share(ctx.tenant), until, cache.stamp(reads, v2_sdk::test::instant()));
         Ok(out)
     }
 }

@@ -1,7 +1,7 @@
 //! Every limit of storage in one place. Each one is there so that a client cannot
 //! make the server hold more than a fixed amount of memory, disk or open files.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 /// The size of one read from disk or a provider, in bytes.
 pub const CHUNK: usize = 64 * 1024;
@@ -45,5 +45,5 @@ pub const MAX_LINK_BYTES: usize = 2048;
 
 /// The current time in whole seconds since 1970, for links and expiry.
 pub fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |age| age.as_secs())
+    v2_sdk::test::now().duration_since(UNIX_EPOCH).map_or(0, |age| age.as_secs())
 }

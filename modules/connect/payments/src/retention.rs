@@ -3,7 +3,7 @@
 //! receipt and the row stay. Every worker may run it: a row changes once.
 
 use std::future::Future;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use v2_db_use::{Arg, Fun, Function, Param, Time, change, find, none};
 use v2_sdk::Error;
@@ -57,7 +57,7 @@ pub(crate) fn without_payer(receipt: &str) -> Option<String> {
 }
 
 pub(crate) fn now_micros() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_micros());
+    let since = v2_sdk::test::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_micros());
     i64::try_from(since).unwrap_or(i64::MAX)
 }
 
