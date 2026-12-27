@@ -1,5 +1,6 @@
 //! Runs every rule over a change.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
@@ -93,8 +94,13 @@ pub(crate) fn check(
             python.extend(parsed(file, &mut out));
         }
     }
-    pair_moved(&mut python);
     let paths: Vec<String> = change.files.iter().map(|file| file.path.clone()).collect();
+    let parts = project_parts(root, &paths);
+    for file in &mut python {
+        python::own_marks(&mut file.before, &|name| parts.contains(name));
+        python::own_marks(&mut file.after, &|name| parts.contains(name));
+    }
+    pair_moved(&mut python);
     let areas = rules::borders::areas(root, &paths);
     for file in &python {
         rules::secrets::code(file, policy, &mut out);
@@ -105,9 +111,37 @@ pub(crate) fn check(
         let apart = shape(&root.join(rules::borders::app_of(&file.path))) != Some("monolith".to_owned());
         rules::borders::check(file, &areas, apart, policy, &mut out);
     }
-    let tests: Vec<&Python> = python.iter().filter(|file| file.is_test()).collect();
+    let (tests, others): (Vec<&Python>, Vec<&Python>) =
+        python.iter().partition(|file| file.is_test());
+    rules::guards::calls(&others, &mut out);
     rules::tests_weakened::check(&tests, &mut out);
     out
+}
+
+/// The first names a module of this project can have: the usual folders, those
+/// of the changed files, and the packages and files of each app.
+fn project_parts(root: &Path, paths: &[String]) -> BTreeSet<String> {
+    let mut parts: BTreeSet<String> = ["app", "core", "features"].map(str::to_owned).into();
+    let mut add = |name: &str| {
+        parts.insert(name.strip_suffix(".py").unwrap_or(name).to_owned());
+    };
+    let mut homes = BTreeSet::from([root.to_path_buf()]);
+    for path in paths.iter().filter(|path| path.ends_with(".py")) {
+        // Every folder can be where imports start, such as `src/shop`.
+        path.split('/').for_each(&mut add);
+        homes.insert(root.join(rules::borders::app_of(path)));
+    }
+    for home in homes {
+        for entry in std::fs::read_dir(home).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if (path.is_dir() || path.extension().is_some_and(|one| one == "py"))
+                && let Ok(name) = entry.file_name().into_string()
+            {
+                add(&name);
+            }
+        }
+    }
+    parts
 }
 
 fn shape(root: &Path) -> Option<String> {

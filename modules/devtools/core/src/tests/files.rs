@@ -39,7 +39,7 @@ fn settings_of_the_app() {
     assert!(toml("", "[limits]\ntenant_rate = 5\n").is_empty());
     let flavor = "[flavors.release.security]\nheaders = false\n";
     assert_eq!(toml("", flavor), ["setting.security"]);
-    assert!(toml("", "[orders]\npage = 50\n").is_empty());
+    assert!(toml("", "[openapi]\ntitle = \"Orders\"\n").is_empty());
 }
 
 #[test]

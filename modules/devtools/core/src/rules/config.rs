@@ -9,13 +9,24 @@ use super::{CORS, RAISED, SETTING, UNREAD_SETTING};
 use crate::change::FileChange;
 use crate::finding::Finding;
 
-/// Any change of a key in these sections is a matter for a person.
-const SECURITY: [&str; 6] = ["security", "server", "pulse", "login", "oidc", "roles"];
+/// A change of any key is a matter for a person, also of the app's own
+/// sections: any of them may name money, an address, a key, a folder or a
+/// right. Only these are quiet: texts of the API description, how answers are
+/// compressed and how often a queue is looked at. None of them decides who may
+/// do what, or where data goes.
+const HARMLESS: [&str; 8] = [
+    "compression.codings", "compression.enabled", "compression.threshold", "events.poll_ms",
+    "jobs.poll_ms", "openapi.description", "openapi.title", "openapi.version",
+];
 /// Adding one of these only takes something away from a caller.
 const TIGHTENS: [&str; 3] = ["tenant_inflight", "tenant_rate", "max_memory"];
 
 fn flat(value: &Value, key: String, out: &mut BTreeMap<String, Value>) {
     match value {
+        // An empty section counts too: it can be enough to switch a thing on.
+        Value::Table(table) if table.is_empty() && !key.is_empty() => {
+            out.insert(key, value.clone());
+        }
         Value::Table(table) => {
             for (name, inner) in table {
                 let dot = if key.is_empty() { "" } else { "." };
@@ -84,6 +95,11 @@ pub fn check(file: &FileChange, out: &mut Vec<Finding>) {
         let plain = key.strip_prefix("flavors.").and_then(|rest| rest.split_once('.'));
         let plain = plain.map_or(key.as_str(), |(_, rest)| rest);
         let (section, name) = plain.split_once('.').unwrap_or((plain, ""));
+        // Nothing is raised, opened or switched off by an empty one of these.
+        let empty = new.or(old).and_then(Value::as_table).is_some_and(toml::Table::is_empty);
+        if HARMLESS.contains(&plain) || (empty && matches!(section, "cors" | "limits" | "shape")) {
+            continue;
+        }
         match section {
             "cors" if name == "origins" => {
                 let had = list(old);
@@ -91,8 +107,10 @@ pub fn check(file: &FileChange, out: &mut Vec<Finding>) {
                     push(CORS, format!("`{key}` lets another website call the app"));
                 }
             }
-            "cors" if name == "credentials" && new == Some(&Value::Boolean(true)) => {
-                push(CORS, format!("`{key}`: other websites may now send cookies"));
+            "cors" if name == "credentials" => {
+                if new == Some(&Value::Boolean(true)) {
+                    push(CORS, format!("`{key}`: other websites may now send cookies"));
+                }
             }
             "limits" => {
                 let raised = match (old.and_then(number), new.and_then(number)) {
@@ -104,11 +122,12 @@ pub fn check(file: &FileChange, out: &mut Vec<Finding>) {
                     push(RAISED, format!("`{key}` was raised, set or removed"));
                 }
             }
-            "shape" if new.and_then(Value::as_str) == Some("monolith") => {
-                push(SETTING, "`monolith` switches the borders between features off".into());
+            "shape" if name == "kind" => {
+                if new.and_then(Value::as_str) == Some("monolith") {
+                    push(SETTING, "`monolith` switches the borders between features off".into());
+                }
             }
-            _ if SECURITY.contains(&section) => push(SETTING, format!("`{key}` changed")),
-            _ => {}
+            _ => push(SETTING, format!("`{key}` changed")),
         }
     }
 }

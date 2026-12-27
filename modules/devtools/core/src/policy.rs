@@ -1,6 +1,7 @@
-//! `vector.guard.toml`, the own rules of a project. It is read from the base
-//! commit, so a change to it counts only after a person has granted and
-//! committed it.
+//! `vector.guard.toml`, the own rules of a project. It is read from the commit
+//! that a change is compared with: the start of a running task for `check`,
+//! `HEAD` for the staged change of the gate. So a change cannot bring the rules
+//! that judge it.
 
 use std::path::Path;
 

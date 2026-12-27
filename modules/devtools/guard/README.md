@@ -20,12 +20,38 @@ lets the agent write only in the project keeps it from the state, not from the
 rest. Rules that hold against an agent belong on a server it cannot write to:
 run `vector2 guard check --base main` there.
 
-The `before` hook does not stop an edit of the guard's files or of a file
-outside the task; `check` and `gate` find both afterwards. Not seen at all: a
-changed expected value in a test, limits set in code on `Server` or `Feature`,
-route options passed as `**options`, and a request to an address that comes
-from the caller.
+## Which rules count
+
+`vector.guard.toml` is read from the commit that a change is compared with, so
+a change cannot bring the rules that judge it. During a task, `check` compares
+with the commit at the start of the task, so that commits of the agent stay in
+view, also in its rules. Rules that a person changes and commits during a task
+reach `check` only after `vector2 task end` and a new `vector2 task start`. The
+gate of a commit compares with `HEAD` and reads the rules from there.
+
+## Settings
+
+A changed key in any section of `vector.toml` is told, also in the app's own
+sections. Quiet are only `[openapi]` `title`, `version` and `description`,
+`[compression]`, `poll_ms` of `[jobs]` and `[events]`, a lower limit and a
+narrower CORS.
+
+## What it does not see
+
+- The `before` hook does not stop an edit of the guard's files or of a file
+  outside the task; `check` and `gate` find both afterwards.
+- A changed expected value in a test.
+- Limits set in code on `Server` or `Feature`.
+- Keywords passed as `**options`, and marks used under another name
+  (`q = query`).
+- Guards in a variable whose content changes (`guards=GUARDS`).
+- A unit that moves into a file that was there before, or a file that is moved
+  while all its classes and functions get new names.
+- SQL whose parts are collected in a list variable and joined later, or that
+  comes from another function or file.
+- A request to an address that comes from the caller.
+- Package sources replaced in `.cargo/config.toml` or `pip.conf`.
+- Files that Git ignores.
 
 The rules read Python, `vector.toml`, package lists and file names. They do not
 follow values through the program, and they do not judge whether code is right.
-Files that Git ignores are not looked at.

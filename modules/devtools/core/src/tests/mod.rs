@@ -1,6 +1,8 @@
 //! Every rule with a change that must be reported and one that must not.
 
 mod files;
+mod holes;
+mod holes_files;
 mod python;
 
 use std::path::Path;

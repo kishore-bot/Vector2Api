@@ -1,12 +1,15 @@
 //! The walk over the syntax tree that fills [`Module`].
 
+mod calls;
+mod held;
+
 use std::collections::HashMap;
 
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_keyword, walk_parameter, walk_stmt};
 use ruff_python_ast::{Expr, Keyword, Operator, Parameter, Stmt};
 use ruff_text_size::{Ranged, TextRange};
 
-use super::{Assign, Call, Decl, Import, Mark, Module, Unread, sql};
+use super::{Assign, Decl, Import, Mark, Module, Unread, sql, weak};
 
 pub(super) fn read(source: &str) -> Result<Module, Unread> {
     let mut walker = Walker {
@@ -15,6 +18,9 @@ pub(super) fn read(source: &str) -> Result<Module, Unread> {
         aliases: HashMap::new(),
         open: Vec::new(),
         in_sum: false,
+        fixed_sql: false,
+        sql_names: HashMap::new(),
+        target: None,
         found: Module::default(),
     };
     let parsed = ruff_python_parser::parse_module(source)
@@ -34,21 +40,12 @@ struct Walker<'s> {
     found: Module,
     /// Inside a `+` or `%` that was already looked at.
     in_sum: bool,
-}
-
-/// Keywords, keys and attributes that switch a check off when `False`.
-const CHECKS: [&str; 6] = [
-    "verify", "verify_ssl", "check_hostname", "verify_signature", "verify_aud", "verify_iss",
-];
-
-/// `"none"`, or a list that holds it.
-fn names_none(expr: &Expr) -> bool {
-    let none = |one: &Expr| literal(one).is_some_and(|text| text.eq_ignore_ascii_case("none"));
-    match expr {
-        Expr::List(list) => list.elts.iter().any(none),
-        Expr::Tuple(tuple) => tuple.elts.iter().any(none),
-        other => none(other),
-    }
+    /// Inside a sum of fixed texts that was told as one SQL text.
+    fixed_sql: bool,
+    /// Names that hold SQL text where the walk is now.
+    sql_names: HashMap<String, String>,
+    /// The call that is being assigned, and the name it goes to.
+    target: Option<(TextRange, String)>,
 }
 
 fn dotted(expr: &Expr) -> String {
@@ -112,13 +109,18 @@ impl Walker<'_> {
 
     /// Notes `name` set to `value` when that switches a check off.
     fn setting(&mut self, name: &str, value: &Expr) {
-        let no = matches!(value, Expr::BooleanLiteral(one) if !one.value);
-        let off = (no && CHECKS.contains(&name))
-            || (matches!(name, "algorithm" | "algorithms") && names_none(value))
-            || (matches!(name, "cert_reqs" | "verify_mode") && literal(value) == Some("CERT_NONE"));
-        if off {
+        if weak::switches_off(name, value) {
             let line = self.line(value.range());
             self.found.weak.push((name.to_owned(), line));
+        }
+    }
+
+    /// A name that stands for a switched off check, called or only handed on.
+    fn weak_name(&mut self, name: &str, range: TextRange) {
+        let last = name.rsplit('.').next().unwrap_or(name);
+        if weak::NAMES.contains(&last) {
+            let line = self.line(range);
+            self.found.weak.push((last.to_owned(), line));
         }
     }
 
@@ -127,24 +129,6 @@ impl Walker<'_> {
             let line = self.line(expr.range());
             self.found.assigns.push(Assign { name: name.to_owned(), value: value.to_owned(), line });
         }
-    }
-
-    fn mark(&self, expr: &Expr, range: TextRange) -> Mark {
-        let keywords = match expr {
-            Expr::Call(call) => call
-                .arguments
-                .keywords
-                .iter()
-                .filter_map(|keyword| {
-                    let name = keyword.arg.as_ref()?.as_str().to_owned();
-                    let value = self.source.get(keyword.value.range().start().to_usize()..)?;
-                    let length = keyword.value.range().len().to_usize();
-                    Some((name, value.get(..length)?.to_owned()))
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        Mark { name: self.resolve(expr), keywords, line: self.line(range) }
     }
 
     fn open_decl(&mut self, name: &str, class: bool, line: u32, marks: Vec<Mark>, fields: Vec<String>) {
@@ -170,36 +154,14 @@ impl Walker<'_> {
         });
     }
 
-    fn call(&mut self, call: &ruff_python_ast::ExprCall) {
-        let name = self.resolve(&call.func);
-        let short = name.rsplit('.').next().unwrap_or("").to_owned();
-        if short.starts_with("assert") || short == "raises" {
-            self.each_open(|decl| decl.checks += 1);
-        }
-        if matches!(short.as_str(), "skip" | "xfail" | "importorskip") {
-            self.each_open(|decl| decl.skips += 1);
-        }
-        let mut reads = Reads::default();
-        for argument in &call.arguments.args {
-            reads.visit_expr(argument);
-        }
-        for keyword in &call.arguments.keywords {
-            reads.visit_expr(&keyword.value);
-            let Some(key) = keyword.arg.as_ref().map(|key| key.as_str()) else { continue };
-            self.setting(key, &keyword.value);
-            self.assign(key, &keyword.value);
-        }
-        let line = self.line(call.func.range());
-        if short == "_create_unverified_context" {
-            self.found.weak.push((short.clone(), line));
-        }
-        self.found.calls.push(Call { name, line, reads: reads.0 });
-    }
 }
 
 impl<'a> Visitor<'a> for Walker<'_> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         let depth = self.open.len();
+        // What a function or class assigns stays inside it.
+        let inner = matches!(stmt, Stmt::ClassDef(_) | Stmt::FunctionDef(_));
+        let outer_names = inner.then(|| self.sql_names.clone());
         match stmt {
             Stmt::ClassDef(class) => {
                 let marks = class.decorator_list.iter();
@@ -222,6 +184,12 @@ impl<'a> Visitor<'a> for Walker<'_> {
                 let fields =
                     function.parameters.iter().map(|one| one.name().as_str().to_owned()).collect();
                 self.open_decl(function.name.as_str(), false, line, marks, fields);
+                let p = &function.parameters;
+                for one in p.posonlyargs.iter().chain(p.args.iter()).chain(p.kwonlyargs.iter()) {
+                    if let Some(default) = &one.default {
+                        self.setting(one.parameter.name.as_str(), default);
+                    }
+                }
             }
             // `assert True` checks nothing.
             Stmt::Assert(assert) if !assert.test.is_literal_expr() => {
@@ -242,9 +210,10 @@ impl<'a> Visitor<'a> for Walker<'_> {
                 for alias in &import.names {
                     let name = alias.name.as_str();
                     let local = alias.asname.as_ref().map_or(name, |asname| asname.as_str());
-                    if import.level == 0 {
-                        self.aliases.insert(local.into(), format!("{module}.{name}"));
-                    }
+                    // A relative import keeps its dots: it is of the project.
+                    let dots = ".".repeat(import.level as usize);
+                    let dot = if module.is_empty() { "" } else { "." };
+                    self.aliases.insert(local.into(), format!("{dots}{module}{dot}{name}"));
                     self.import(module, name, import.level, line);
                 }
             }
@@ -257,44 +226,72 @@ impl<'a> Visitor<'a> for Walker<'_> {
                         let skips = reads.0.iter().filter(|one| one.starts_with("skip") || *one == "xfail");
                         self.found.module_skips += u32::try_from(skips.count()).unwrap_or(0);
                     }
-                    let short = name.rsplit('.').next().unwrap_or("");
+                    // `cfg["password"] = ".."` names its value by the key.
+                    let short = match target {
+                        Expr::Subscript(one) => literal(&one.slice).unwrap_or(""),
+                        _ => name.rsplit('.').next().unwrap_or(""),
+                    };
                     self.setting(short, &assign.value);
                     self.assign(short, &assign.value);
                 }
+                if let (Some(target), Expr::Call(call)) = (assign.targets.first(), &*assign.value) {
+                    self.target = Some((call.range(), dotted(target)));
+                }
+            }
+            Stmt::AugAssign(assign) if matches!(assign.op, Operator::Add) => {
+                self.grown(&assign.target, &assign.value, assign.range());
             }
             Stmt::AnnAssign(assign) => {
                 if let Some(value) = &assign.value {
                     let name = dotted(&assign.target);
-                    self.assign(name.rsplit('.').next().unwrap_or(""), value);
+                    let short = name.rsplit('.').next().unwrap_or("");
+                    self.setting(short, value);
+                    self.assign(short, value);
                 }
             }
             _ => {}
         }
         walk_stmt(self, stmt);
+        match stmt {
+            Stmt::Assign(assign) => {
+                for target in &assign.targets {
+                    self.keep(target, &assign.value);
+                }
+            }
+            Stmt::AnnAssign(assign) => {
+                if let Some(value) = &assign.value {
+                    self.keep(&assign.target, value);
+                }
+            }
+            _ => {}
+        }
+        if let Some(names) = outer_names {
+            self.sql_names = names;
+        }
         self.open.truncate(depth);
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {
         let sum = matches!(expr, Expr::BinOp(one) if matches!(one.op, Operator::Add | Operator::Mod));
-        let outer = self.in_sum;
+        let (outer, outer_sql) = (self.in_sum, self.fixed_sql);
         // A long sum is looked at once, from its outside.
-        if !(sum && outer)
-            && let Some(text) = sql::assembled(expr)
-        {
-            let line = self.line(expr.range());
-            self.found.assembled.push((line, text));
+        if !(sum && outer) {
+            self.statement(expr, outer_sql);
         }
         self.in_sum = sum;
         match expr {
-            Expr::Name(one) => self.named(one.id.as_str()),
-            Expr::Attribute(one) => {
-                if one.attr.as_str() == "CERT_NONE" {
-                    let line = self.line(expr.range());
-                    self.found.weak.push(("CERT_NONE".into(), line));
+            Expr::Name(one) => {
+                self.named(one.id.as_str());
+                if one.ctx.is_load() {
+                    let name = self.resolve(expr);
+                    self.weak_name(&name, one.range());
                 }
+            }
+            Expr::Attribute(one) => {
+                self.weak_name(one.attr.as_str(), one.range());
                 self.named(one.attr.as_str());
             }
-            Expr::StringLiteral(one) if sql::looks_like(one.value.to_str()) => {
+            Expr::StringLiteral(one) if !self.fixed_sql && sql::looks_like(one.value.to_str()) => {
                 let line = self.line(expr.range());
                 self.found.sql.push((line, one.value.to_str().to_owned()));
             }
@@ -310,7 +307,7 @@ impl<'a> Visitor<'a> for Walker<'_> {
             _ => {}
         }
         walk_expr(self, expr);
-        self.in_sum = outer;
+        (self.in_sum, self.fixed_sql) = (outer, outer_sql);
     }
 
     fn visit_parameter(&mut self, parameter: &'a Parameter) {

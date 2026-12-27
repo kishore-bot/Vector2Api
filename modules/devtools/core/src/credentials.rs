@@ -1,9 +1,9 @@
 //! What looks like a secret: a known shape of a key, or a fixed text given to a
 //! name such as `password`.
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 12] = [
     "password", "passwd", "secret", "api_key", "apikey", "private_key", "access_key", "token",
-    "client_secret",
+    "client_secret", "secret_key", "signing_key", "encryption_key",
 ];
 
 /// Values that stand for a secret and are none.

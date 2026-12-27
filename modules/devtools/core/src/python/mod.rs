@@ -1,8 +1,12 @@
 //! One Python file as the rules see it, read by the parser of ruff. Nothing of
 //! the file runs.
 
+mod own;
 mod sql;
 mod walk;
+mod weak;
+
+pub use own::own_marks;
 
 /// A decorator: `@query(path="/x", public=True)`.
 #[derive(Debug, Clone, Default)]
@@ -59,6 +63,18 @@ pub struct Call {
     pub line: u32,
     /// Names that the arguments read.
     pub reads: Vec<String>,
+    /// Keyword and the source text of its value.
+    pub keywords: Vec<(String, String)>,
+    /// The first positional argument, when it is a name or a call.
+    pub first: String,
+    /// The name that the call is assigned to.
+    pub target: String,
+}
+
+impl Call {
+    pub fn keyword(&self, name: &str) -> Option<&str> {
+        self.keywords.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
 }
 
 /// A fixed text given to a name, key or keyword.

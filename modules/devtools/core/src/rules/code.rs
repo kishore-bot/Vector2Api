@@ -4,6 +4,7 @@ use super::{
     ALLOW_CHANGED, ALLOW_REMOVED, GUARD_REMOVED, LOG_SECRET, PUBLIC, Python, RAISED, SQL_PARTS,
     SQL_TEXT, TENANT, TLS, added,
 };
+use super::guards::names;
 use crate::credentials::secret_name;
 use crate::finding::Finding;
 use crate::python::{Call, Decl, Mark};
@@ -11,17 +12,64 @@ use crate::python::{Call, Decl, Mark};
 /// Keywords of a route or unit that bound what it may take.
 const LIMITS: [&str; 3] = ["rate", "adaptive", "max_inflight"];
 
+const ROUTES: [&str; 4] = ["query", "command", "stream", "session"];
+
+fn is_route(mark: &Mark) -> bool {
+    ROUTES.iter().any(|word| mark.is(word))
+}
+
 fn route(decl: &Decl) -> Option<&Mark> {
-    decl.marks.iter().find(|mark| ["query", "command", "stream"].iter().any(|word| mark.is(word)))
+    decl.marks.iter().find(|mark| is_route(mark))
+}
+
+/// Every mark of Vector2API on a declaration, whatever its name is.
+fn own(decl: &Decl) -> impl Iterator<Item = &Mark> {
+    decl.marks.iter().filter(|mark| mark.name.starts_with("vector2."))
+}
+
+fn allow(mark: &Mark) -> Option<&str> {
+    mark.keyword("allow").filter(|value| *value != "None")
+}
+
+fn public(mark: &Mark) -> Option<&str> {
+    mark.keyword("public").filter(|value| *value != "False")
+}
+
+/// The permissions of the old declaration that the new one no longer asks
+/// for, and whether it is open to anyone now.
+fn permissions(before: Option<&Decl>, decl: &Decl) -> Vec<(crate::finding::Rule, String)> {
+    let name = &decl.name;
+    let mut out = Vec::new();
+    for mark in own(decl) {
+        let was = before.is_some_and(|b| own(b).any(|was| public(was) == public(mark)));
+        if public(mark).is_some() && !was {
+            out.push((PUBLIC, format!("{name} is now open to anyone")));
+        }
+    }
+    // Without any mark it is no longer called from outside.
+    if own(decl).next().is_none() {
+        return out;
+    }
+    for was in before.into_iter().flat_map(own) {
+        let Some(had) = allow(was) else { continue };
+        // The same mark, else whatever took its place.
+        let now = match own(decl).find(|mark| mark.name == was.name) {
+            Some(same) => allow(same),
+            None => own(decl).filter_map(allow).find(|new| *new == had).or_else(|| own(decl).find_map(allow)),
+        };
+        match now {
+            None => out.push((ALLOW_REMOVED, format!("{name} lost allow={had}"))),
+            Some(new) if new != had => {
+                out.push((ALLOW_CHANGED, format!("{name} changed allow={had} to {new}")));
+            }
+            Some(_) => {}
+        }
+    }
+    out
 }
 
 fn unit(decl: &Decl) -> Option<&Mark> {
     decl.marks.iter().find(|mark| mark.is("unit"))
-}
-
-/// The names in `(Owner, Signed)`.
-fn names(text: &str) -> Vec<&str> {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect()
 }
 
 fn numbers(text: &str) -> Vec<f64> {
@@ -68,21 +116,8 @@ pub fn protections(file: &Python, out: &mut Vec<Finding>) {
         let before = old(&decl.name);
         let name = &decl.name;
         let mut push = |rule, text: String| out.push(Finding::new(rule, path, decl.line, text));
-        if let Some(mark) = route(decl) {
-            let was = before.and_then(route);
-            let public = mark.keyword("public").filter(|value| *value != "False");
-            if public.is_some() && was.and_then(|was| was.keyword("public")) != public {
-                push(PUBLIC, format!("{name} is now open to anyone"));
-            }
-            if let Some(had) = was.and_then(|was| was.keyword("allow")) {
-                match mark.keyword("allow") {
-                    None | Some("None") => push(ALLOW_REMOVED, format!("{name} lost allow={had}")),
-                    Some(new) if new != had => {
-                        push(ALLOW_CHANGED, format!("{name} changed allow={had} to {new}"));
-                    }
-                    Some(_) => {}
-                }
-            }
+        for (rule, text) in permissions(before, decl) {
+            push(rule, text);
         }
         let Some(before) = before else { continue };
         for (was, mark) in pairs(before, decl) {
@@ -117,13 +152,14 @@ pub fn protections(file: &Python, out: &mut Vec<Finding>) {
         }
     }
     moved_without_allow(file, out);
+    super::guards::renamed(file, out);
 }
 
 fn pairs<'a>(before: &'a Decl, after: &'a Decl) -> Vec<(&'a Mark, &'a Mark)> {
     [route(before).zip(route(after)), unit(before).zip(unit(after))].into_iter().flatten().collect()
 }
 
-/// A renamed or moved route that lost its permission on the way.
+/// A renamed or moved route, job or step that lost its permission on the way.
 fn moved_without_allow(file: &Python, out: &mut Vec<Finding>) {
     let gone = |decl: &&Decl, other: &[Decl]| !other.iter().any(|one| one.name == decl.name);
     let lost: Vec<&Decl> = file
@@ -131,11 +167,19 @@ fn moved_without_allow(file: &Python, out: &mut Vec<Finding>) {
         .decls
         .iter()
         .filter(|decl| gone(decl, &file.after.decls))
-        .filter(|decl| route(decl).is_some_and(|mark| mark.keyword("allow").is_some()))
+        .filter(|decl| own(decl).any(|mark| allow(mark).is_some()))
         .collect();
-    let Some(first) = lost.first() else { return };
     for decl in file.after.decls.iter().filter(|decl| gone(decl, &file.before.decls)) {
-        if route(decl).is_some_and(|m| m.keyword("allow").is_none() && m.keyword("public").is_none()) {
+        if own(decl).any(|mark| allow(mark).is_some() || public(mark).is_some()) {
+            continue;
+        }
+        // A route takes the place of a route, another mark of the same mark.
+        let like = |was: &&&Decl| {
+            own(was).filter(|mark| allow(mark).is_some()).any(|mark| {
+                own(decl).any(|new| new.name == mark.name || (is_route(new) && is_route(mark)))
+            })
+        };
+        if let Some(first) = lost.iter().find(like) {
             let text = format!("{} may be {} without its allow=", decl.name, first.name);
             out.push(Finding::new(ALLOW_REMOVED, &file.path, decl.line, text));
         }

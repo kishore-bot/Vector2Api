@@ -16,12 +16,16 @@ struct Count {
     line: u32,
 }
 
-fn skips(decl: &Decl) -> u32 {
+fn marked(decl: &Decl) -> u32 {
     let marks = decl.marks.iter().filter(|mark| {
         let last = mark.name.rsplit('.').next().unwrap_or("");
         matches!(last, "skip" | "skipif" | "skipIf" | "xfail" | "expectedFailure")
     });
-    decl.skips + u32::try_from(marks.count()).unwrap_or(0)
+    u32::try_from(marks.count()).unwrap_or(0)
+}
+
+fn skips(decl: &Decl) -> u32 {
+    decl.skips + marked(decl)
 }
 
 fn add(out: &mut BTreeMap<String, Count>, path: &str, module: &Module) {
@@ -29,7 +33,12 @@ fn add(out: &mut BTreeMap<String, Count>, path: &str, module: &Module) {
         let count = out.entry(decl.name.clone()).or_default();
         count.tests += 1;
         count.checks += decl.checks;
-        count.skips += skips(decl);
+        // A mark on a class skips each test in it. Its `skips` would count the
+        // calls inside its methods a second time, so only the marks count.
+        let around = module.decls.iter().filter(|class| {
+            class.class && decl.name.strip_prefix(&class.name).is_some_and(|r| r.starts_with('.'))
+        });
+        count.skips += skips(decl) + around.map(marked).sum::<u32>();
         count.file = path.to_owned();
         count.line = decl.line;
     }
