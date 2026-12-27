@@ -4,7 +4,12 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use v2_userdata_contract::Removed;
+use v2_userdata_contract::{Part, Removed};
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "the form that serde asks for")]
+fn none(count: &i64) -> bool {
+    *count == 0
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Table {
@@ -13,6 +18,9 @@ pub(crate) struct Table {
     /// Rows that the run saw removed. A crash between a delete and its record can
     /// leave this below the truth; the last walk says that nothing is left.
     pub(crate) removed: i64,
+    /// Rows that an export gave out. A block that is asked twice counts twice.
+    #[serde(default, skip_serializing_if = "none")]
+    pub(crate) given: i64,
     /// "" for rows that are removed, else why they stay.
     pub(crate) kept: String,
 }
@@ -27,6 +35,14 @@ impl Report {
     pub(crate) fn add(&mut self, removed: &[Removed]) {
         for one in removed {
             self.tables.entry(one.table.clone()).or_default().removed += one.count;
+        }
+    }
+
+    pub(crate) fn give(&mut self, parts: &[Part]) {
+        for part in parts {
+            let table = self.tables.entry(part.table.clone()).or_default();
+            table.given += i64::try_from(part.rows.len()).unwrap_or(i64::MAX);
+            table.kept.clone_from(&part.kept);
         }
     }
 

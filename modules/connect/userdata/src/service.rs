@@ -15,7 +15,7 @@ use crate::holders::{self, Holders};
 use crate::people::People;
 use crate::report::{Report, Table};
 use crate::runner;
-use crate::store::{ADD, ASKER, ID, KIND, ONE, PERSON, REPORT, STATE, TENANT};
+use crate::store::{ADD, ASKER, GIVEN, ID, KIND, ONE, PERSON, REPORT, STATE, TENANT};
 use crate::walk::{Count, count, plan_digest};
 
 /// The one person, for the audit row and for a finished request.
@@ -45,7 +45,7 @@ fn asked(call: &Call<Shared>) -> Result<(Caller, String), Error> {
 /// The report of a plan.
 fn planned(holders: &Holders, counts: &[Count]) -> Report {
     let tables = counts.iter().map(|one| {
-        (one.table.clone(), Table { planned: one.rows, removed: 0, kept: one.kept.clone() })
+        (one.table.clone(), Table { planned: one.rows, removed: 0, given: 0, kept: one.kept.clone() })
     });
     Report { tables: tables.collect(), notes: holders.notes.clone() }
 }
@@ -99,23 +99,24 @@ async fn block(core: &Core, caller: &Caller, person: &str, cursor: Option<&str>)
     let holders = core.holders()?;
     let names = holders.names();
     let wrong = || invalid("this cursor is not from the block before");
-    let (id, at, after) = match cursor {
+    let (id, at, after, mut report) = match cursor {
         None => {
             let id = record(core, None, (caller, person), "export", "done", ("", &Report::default())).await?;
-            (id, 0, None)
+            (id, 0, None, Report::default())
         }
         Some(cursor) => {
             let mut parts = cursor.splitn(3, '\n');
             let (id, name, after) = (parts.next(), parts.next(), parts.next());
             let (Some(id), Some(name), Some(after)) = (id, name, after) else { return Err(wrong()) };
             let row = request(core, id).await?.ok_or_else(wrong)?;
+            let report = Report::read(&row.get::<String>(REPORT)?);
             let row = [KIND, TENANT, ASKER, PERSON].map(|col| row.get::<String>(col));
             let [kind, tenant, asker, stored] = row;
             if !same_export((&kind?, &tenant?, &asker?, &stored?), caller, person) {
                 return Err(wrong());
             }
             let at = names.iter().position(|one| one == name).ok_or_else(wrong)?;
-            (id.to_owned(), at, (!after.is_empty()).then(|| after.to_owned()))
+            (id.to_owned(), at, (!after.is_empty()).then(|| after.to_owned()), report)
         }
     };
     if at >= names.len() {
@@ -123,6 +124,11 @@ async fn block(core: &Core, caller: &Caller, person: &str, cursor: Option<&str>)
     }
     let ask = Ask { tenant: caller.tenant.clone(), user: person.to_owned(), after };
     let (parts, next) = holders.export(at, &ask).await?;
+    // Counted before the rows leave, so none leaves without a trace.
+    if parts.iter().any(|part| !part.rows.is_empty()) {
+        report.give(&parts);
+        core.store.run(GIVEN, None, None, &[id.as_str().into(), report.text().as_str().into()]).await?;
+    }
     let next = match next {
         Some(next) => Some(format!("{id}\n{}\n{next}", names[at])),
         None => names.get(at + 1).map(|name| format!("{id}\n{name}\n")),

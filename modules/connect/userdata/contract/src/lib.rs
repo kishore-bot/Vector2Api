@@ -14,7 +14,7 @@
 mod source;
 mod wire;
 
-pub use source::{Goes, Shown, Source, erase, export};
+pub use source::{Other, Shown, Source, erase, export};
 pub use wire::{Ask, Part, Removed, erase_reply, export_reply, read_args, read_export, read_erase};
 
 /// The user column holds the user id itself.

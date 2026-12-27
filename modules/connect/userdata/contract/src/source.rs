@@ -18,8 +18,17 @@ pub enum Shown {
     Time(Col),
 }
 
-/// Says which rows go another way.
-pub type Goes = fn(&Row) -> Result<bool, Error>;
+/// Rows of a table that do not go like the others.
+pub struct Other {
+    /// Says which rows these are.
+    pub goes: fn(&Row) -> Result<bool, Error>,
+    /// What is done with them, such as a job that stays without the user. None:
+    /// they cannot go yet, such as a saga that runs.
+    pub instead: Option<Fun>,
+    /// Of the rest, what something that runs still needs. Each takes `[ids]` and
+    /// gives, in this column, those that cannot go yet.
+    pub needed: &'static [(Fun, Col)],
+}
 
 /// One table with rows of a person.
 ///
@@ -34,9 +43,7 @@ pub struct Source {
     pub page: Fun,
     /// None only for rows that are kept.
     pub drop: Option<Fun>,
-    /// Some rows go another way, such as jobs of a module, which stay without the
-    /// user. Without a function they cannot go yet, such as a saga that runs.
-    pub other: Option<(Goes, Option<Fun>)>,
+    pub other: Option<Other>,
     /// The database module adds the tenant itself.
     pub scoped: bool,
     pub key: Col,
@@ -139,10 +146,44 @@ pub async fn export(
     Ok((vec![part], after(at, next, sources.len())))
 }
 
-/// One block of an erase. It always removes the first rows that are left, so a
+/// Removes the rows of a page that may go now, and counts them.
+async fn take(store: &Store, source: &Source, drop: Fun, ask: &Ask, rows: &[Row]) -> Result<i64, Error> {
+    let scope = source.scoped.then_some(ask.tenant.as_str());
+    let mut ids = Vec::with_capacity(rows.len());
+    let mut others = Vec::new();
+    for row in rows {
+        let id = row.get::<String>(source.key)?;
+        match &source.other {
+            Some(other) if (other.goes)(row)? => others.push(id),
+            _ => ids.push(id),
+        }
+    }
+    for &(needed, column) in source.other.as_ref().map_or(&[][..], |other| other.needed) {
+        if ids.is_empty() {
+            break;
+        }
+        for row in store.run(needed, None, scope, &[ids.clone().into()]).await?.rows()? {
+            let stays = row.get::<String>(column)?;
+            ids.retain(|id| *id != stays);
+        }
+    }
+    let mut count = 0;
+    if !ids.is_empty() {
+        count += store.run(drop, None, scope, &[ids.into()]).await?.count()?;
+    }
+    if let Some(instead) = source.other.as_ref().and_then(|other| other.instead)
+        && !others.is_empty()
+    {
+        count += store.run(instead, None, scope, &[others.into()]).await?.count()?;
+    }
+    Ok(count)
+}
+
+/// One block of an erase. It always removes the first rows that can go, so a
 /// block that runs again after a crash finds only what is still there. The cursor
-/// of a source stays until nothing is left of it; when rows are left and none
-/// could go (a job that runs), the count is 0.
+/// of a source stays until none of its rows can go. Those that cannot go yet (a
+/// job that runs) hold back neither the rows behind them nor the next source: the
+/// module `userdata` counts at the end, finds them and comes again.
 ///
 /// # Errors
 /// The cursor is wrong, or the database says no.
@@ -166,33 +207,14 @@ pub async fn erase(
     let mut cursor = None;
     loop {
         let (rows, next) = page(store, source, ask, cursor).await?;
-        if rows.is_empty() {
-            match next {
-                Some(next) => cursor = Some(next),
-                None => return Ok(done(0, false)),
-            }
-            continue;
+        let count = take(store, source, drop, ask, &rows).await?;
+        if count > 0 {
+            return Ok(done(count, true));
         }
-        let mut ids = Vec::with_capacity(rows.len());
-        let mut others = Vec::new();
-        for row in &rows {
-            let id = row.get::<String>(source.key)?;
-            match source.other {
-                Some((goes, _)) if goes(row)? => others.push(id),
-                _ => ids.push(id),
-            }
+        match next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(done(0, false)),
         }
-        let scope = source.scoped.then_some(ask.tenant.as_str());
-        let mut count = 0;
-        if !ids.is_empty() {
-            count += store.run(drop, None, scope, &[ids.into()]).await?.count()?;
-        }
-        if let Some((_, Some(fun))) = source.other
-            && !others.is_empty()
-        {
-            count += store.run(fun, None, scope, &[others.into()]).await?.count()?;
-        }
-        return Ok(done(count, true));
     }
 }
 

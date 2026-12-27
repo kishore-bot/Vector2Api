@@ -120,10 +120,11 @@ status = await self.userdata.status(request)         # "running" or "done", and 
   refused: ask for a new plan.
 - The erase runs as a job in blocks and goes on after a crash. At the end it
   looks again, and is done only when nothing that can go is left. A job that
-  runs is waited for.
+  runs, and the jobs that a running saga or batch still needs, are waited for;
+  everything else goes at once.
 - An export is stored nowhere, and its next block is only for who started it.
   Every export and erase leaves a row: who asked and
-  the counts, never a value. After an erase the user id in it is a hash.
+  the counts (`given` for an export), never a value. After an erase the user id in it is a hash.
 - `removed` in a report can be below `planned` after a crash, or when one delete
   took other rows with it.
 
@@ -144,7 +145,7 @@ work_seconds = 60                # the time limit of one marked method
 | agents | runs, spend | the same | |
 | rag | queued documents | the name of who queued them | the documents are the tenant's |
 | notify | preferences, notices | the same | |
-| payments | payments | nothing | a record of charges |
+| payments | payments | nothing; with `[payments] keep_days` the names go when that time is over | a record of charges |
 | uploads | files of unfinished uploads | the same | finished files belong to the app |
 
 The rows of your own models are covered by their marks, above.

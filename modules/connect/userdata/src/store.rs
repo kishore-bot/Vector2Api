@@ -24,6 +24,7 @@ pub(crate) const SEEN: Col = Col::time("seen");
 pub(crate) const ADD: Fun = Fun("add");
 pub(crate) const ONE: Fun = Fun("one");
 pub(crate) const SAVE: Fun = Fun("save");
+pub(crate) const GIVEN: Fun = Fun("given");
 pub(crate) const END: Fun = Fun("end");
 pub(crate) const HIDE: Fun = Fun("hide");
 pub(crate) const RUNNING: Fun = Fun("running");
@@ -60,7 +61,7 @@ pub(crate) fn tables() -> [Table; 1] {
         .index(&[STATE, MADE])]
 }
 
-pub(crate) fn functions() -> [Function; 6] {
+pub(crate) fn functions() -> [Function; 7] {
     [
         Function::new(ADD, &[A_TENANT, A_PERSON, A_ASKER, A_KIND, A_STATE, A_DIGEST, A_REPORT])
             .then(
@@ -86,6 +87,16 @@ pub(crate) fn functions() -> [Function; 6] {
                     .when(STATE.eq("running"))
                     .set(PLACE.set(A_PLACE))
                     .set(AFTER.set(A_AFTER))
+                    .set(REPORT.set(A_REPORT))
+                    .set(SEEN.set(clock())),
+            )
+            .gives_count(),
+        // The counts of an export, block by block.
+        Function::new(GIVEN, &[A_ID, A_REPORT])
+            .then(
+                change(REQUESTS)
+                    .when(ID.eq(A_ID))
+                    .when(KIND.eq("export"))
                     .set(REPORT.set(A_REPORT))
                     .set(SEEN.set(clock())),
             )

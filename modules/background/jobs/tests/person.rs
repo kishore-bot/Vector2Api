@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{App, Options, open, text};
+use common::{App, Options, job, open, text};
 use v2_abi::{Cell, Value};
 
 /// A job of a module for an hour from now.
@@ -73,6 +73,23 @@ fn the_same_user_id_in_another_tenant_is_never_shown_or_erased() {
     // Again, as after a crash: nothing more goes.
     assert_eq!(walk(&app, "jobs.person_erase/1", "acme", "ann").0, 0);
     assert_eq!((export("other", "ann"), export("acme", "bob"), export("ACME", "ann")), (1, 1, 1));
+}
+
+/// The members of a batch that runs stay, or it would never end. What it does not
+/// need goes at once.
+#[test]
+fn a_running_batch_keeps_its_jobs_and_holds_back_nothing_else() {
+    let folder = tempfile::TempDir::new().expect("temp");
+    let app = open(folder.path(), Options { jobs: vec![job("Mail.send", &[])], lease: 60, workers: 1 });
+    // One runs and is never answered, the others wait.
+    app.batch("Mail.send", 3, None, None);
+    // More than one page, so the members may stand before and between them.
+    for _ in 0..203 {
+        put(&app, "acme", "ann");
+    }
+    assert_eq!(walk(&app, "jobs.person_erase/1", "acme", "ann").0, 203);
+    // The batch and its three jobs.
+    assert_eq!(walk(&app, "jobs.person_export/1", "acme", "ann").0, 4);
 }
 
 #[test]

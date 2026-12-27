@@ -9,6 +9,7 @@ use v2_userdata_contract::{Ask, Part, Removed};
 use crate::access::Caller;
 use crate::holders::marked;
 use crate::people::People;
+use crate::report::{Report, Table};
 use crate::service::{hash, same_export};
 use crate::walk::{Book, Count, Progress, Ran, count, plan_digest, run};
 
@@ -204,4 +205,17 @@ fn an_api_key_cannot_erase() {
     let key = Caller { tenant: "acme".into(), user: "ann".into(), limited: true, ..Caller::default() };
     assert!(key.full().is_err());
     assert!(Caller::default().full().is_ok());
+}
+
+#[test]
+fn an_export_leaves_the_counts_of_all_its_blocks() {
+    let part = |rows: usize| Part { table: "notes".into(), kept: String::new(), rows: vec!["{}".into(); rows] };
+    let mut report = Report::default();
+    report.give(&[part(2)]);
+    // The next block reads what the one before has stored.
+    let mut report = Report::read(&report.text());
+    report.give(&[part(3)]);
+    assert_eq!(report.tables["notes"].given, 5);
+    // An erase does not speak of it.
+    assert!(!Report { tables: [("notes".to_owned(), Table::default())].into(), notes: Vec::new() }.text().contains("given"));
 }

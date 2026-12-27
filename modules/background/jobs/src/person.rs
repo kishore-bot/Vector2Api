@@ -2,19 +2,22 @@
 //! hold the user who asked for them. A job that runs is not removed under its
 //! worker; a job of another module stays and only forgets the user.
 
-use v2_db_use::{Arg, Col, Fun, Function, Row, Store, change, page, remove};
+use v2_db_use::{Arg, Col, Fun, Function, Row, Store, change, find, page, remove};
 use v2_sdk::Error;
-use v2_userdata_contract::{Shown, Source, person_services, same};
+use v2_userdata_contract::{Other, Shown, Source, person_services, same};
 
 use crate::core::Core;
-use crate::state::{ENDED, READY, RUNNING, SAGA_RUNNING, SAGA_UNDOING, WAITING};
+use crate::state::{ENDED, MEMBER_OPEN, READY, RUNNING, SAGA_RUNNING, SAGA_UNDOING, WAITING};
 use crate::store::batches::{BATCH, BATCHES, MEMBERS};
-use crate::store::sagas::{ANSWERS, SAGAS};
+use crate::store::sagas::{ANSWERS, JOB, SAGAS};
 use crate::store::tables::{ID, INPUT, JOBS, MADE, NAME, PERMS, STATE, TENANT, USER};
 
 const JOBS_OF: Fun = Fun("jobs_of");
 const DROP_JOBS: Fun = Fun("drop_jobs_of");
 const FORGET_IN_JOBS: Fun = Fun("forget_in_jobs");
+const NEEDED_BY_BATCHES: Fun = Fun("jobs_needed_by_batches");
+const NEEDED_BY_SAGAS: Fun = Fun("jobs_needed_by_sagas");
+const NEEDED_BY_UNDOING: Fun = Fun("jobs_needed_by_undoing");
 const BATCHES_OF: Fun = Fun("batches_of");
 const DROP_BATCHES: Fun = Fun("drop_batches_of");
 const SAGAS_OF: Fun = Fun("sagas_of");
@@ -44,13 +47,13 @@ fn batch_runs(row: &Row) -> Result<bool, Error> {
 }
 
 const SOURCES: &[Source] = &[
-    // Sagas and batches first: one that runs waits for its jobs, which come last.
+    // Sagas and batches first, so that the jobs of those that ended go in one run.
     Source {
         table: "job sagas",
         kept: "",
         page: SAGAS_OF,
         drop: Some(DROP_SAGAS),
-        other: Some((saga_runs, None)),
+        other: Some(Other { goes: saga_runs, instead: None, needed: &[] }),
         scoped: false,
         key: ID,
         tenant: Some(TENANT),
@@ -63,7 +66,7 @@ const SOURCES: &[Source] = &[
         kept: "",
         page: BATCHES_OF,
         drop: Some(DROP_BATCHES),
-        other: Some((batch_runs, None)),
+        other: Some(Other { goes: batch_runs, instead: None, needed: &[] }),
         scoped: false,
         key: ID,
         tenant: Some(TENANT),
@@ -76,7 +79,12 @@ const SOURCES: &[Source] = &[
         kept: "",
         page: JOBS_OF,
         drop: Some(DROP_JOBS),
-        other: Some((of_a_module, Some(FORGET_IN_JOBS))),
+        // A saga or batch that runs waits for its jobs: without them it would never end.
+        other: Some(Other {
+            goes: of_a_module,
+            instead: Some(FORGET_IN_JOBS),
+            needed: &[(NEEDED_BY_BATCHES, ID), (NEEDED_BY_SAGAS, JOB), (NEEDED_BY_UNDOING, JOB)],
+        }),
         scoped: false,
         key: ID,
         tenant: Some(TENANT),
@@ -86,7 +94,14 @@ const SOURCES: &[Source] = &[
     },
 ];
 
-pub(crate) fn functions() -> [Function; 7] {
+/// The jobs that sagas in this state wait for.
+fn saga_jobs(fun: Fun, state: i32) -> Function {
+    Function::new(fun, &[A_IDS])
+        .then(find(SAGAS).when(JOB.among(A_IDS)).when(STATE.eq(i64::from(state))).limit(PART))
+        .gives(&[JOB])
+}
+
+pub(crate) fn functions() -> [Function; 10] {
     let of = |fun, table, columns: &[Col]| {
         Function::new(fun, &[A_TENANT, A_USER, A_CURSOR])
             .then(page(table, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(USER.eq(A_USER)).by(ID.asc()))
@@ -96,6 +111,11 @@ pub(crate) fn functions() -> [Function; 7] {
         of(JOBS_OF, JOBS, &[ID, TENANT, USER, NAME, INPUT, STATE, MADE]),
         of(BATCHES_OF, BATCHES, &[ID, TENANT, USER, NAME, STATE]),
         of(SAGAS_OF, SAGAS, &[ID, TENANT, USER, NAME, INPUT, ANSWERS, STATE]),
+        Function::new(NEEDED_BY_BATCHES, &[A_IDS])
+            .then(find(MEMBERS).when(ID.among(A_IDS)).when(STATE.eq(i64::from(MEMBER_OPEN))).limit(PART))
+            .gives(&[ID]),
+        saga_jobs(NEEDED_BY_SAGAS, SAGA_RUNNING),
+        saga_jobs(NEEDED_BY_UNDOING, SAGA_UNDOING),
         Function::new(DROP_JOBS, &[A_IDS])
             .then(remove(JOBS).when(ID.among(A_IDS)).when(STATE.ne(i64::from(RUNNING))))
             .gives_count(),
