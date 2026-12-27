@@ -35,6 +35,8 @@ pub(crate) struct Method {
     answer: Option<Travel>,
     /// It answers `Flow[T]`, which the caller reads.
     pub flows: bool,
+    /// One item of the flow, when it can cross services.
+    item: Option<Travel>,
 }
 
 /// A contract, read once.
@@ -182,6 +184,8 @@ impl ContractSpec {
             };
             methods.push(Method {
                 flows: flows.is_some(),
+                // In one process any item that passes the check will do.
+                item: flows.as_ref().and_then(|item| travel(tools, item, &place).ok()),
                 writes: mark.method != "GET",
                 name: member,
                 values,
@@ -347,6 +351,28 @@ impl ContractSpec {
         }
     }
 
+    /// The first method whose items cannot cross services.
+    pub fn stays_here(&self) -> Option<&str> {
+        let stays = self.methods.iter().find(|one| one.flows && one.item.is_none());
+        stays.map(|one| one.name.as_str())
+    }
+
+    /// One item of a flow as it travels.
+    pub fn outgoing_item(&self, method: &Method, given: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+        let place = || format!("{}.{} gives", self.name, method.name);
+        let travel = method.item.as_ref().ok_or_else(|| PyTypeError::new_err(format!("{} no flow", place())))?;
+        let json = self.write(given, place)?;
+        read(given.py(), travel, &json, place)?;
+        Ok(json)
+    }
+
+    /// One item that came from another service.
+    pub fn incoming_item<'py>(&self, py: Python<'py>, method: &Method, json: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+        let place = || format!("{}.{} gives", self.name, method.name);
+        let travel = method.item.as_ref().ok_or_else(|| PyTypeError::new_err(format!("{} no flow", place())))?;
+        read(py, travel, json, place)
+    }
+
     /// What both sides of a split app must agree on.
     pub fn describe(&self) -> serde_json::Value {
         let schema = |travel: &Travel| {
@@ -362,6 +388,7 @@ impl ContractSpec {
                 "writes": method.writes,
                 "args": {"type": "object", "properties": fields, "required": needed},
                 "answer": method.answer.as_ref().map(schema),
+                "flow": method.item.as_ref().map(schema),
             });
             (method.name.clone(), described)
         });
@@ -397,7 +424,8 @@ pub(crate) fn travel<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, here: &s
 fn travels(tools: &Tools<'_>, builder: &Builder, here: &str) -> PyResult<()> {
     match builder {
         Builder::Secret => stop!("{here}: a Secret cannot travel. Pass what stands for it."),
-        Builder::List(item) => travels(tools, item, here),
+        Builder::List(item) | Builder::Many(item) => travels(tools, item, here),
+        Builder::Tuple(places) => places.iter().try_for_each(|place| travels(tools, place, here)),
         Builder::Union(members) => members
             .iter()
             .try_for_each(|(_, member)| travels(tools, member, here)),

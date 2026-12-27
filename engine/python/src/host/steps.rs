@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyList, PyTuple, PyType};
 use v2_inject::From;
+use v2_core::pulse::Trace;
 use v2_security::Verified;
 
 use super::asker::Asker;
@@ -72,6 +73,8 @@ pub(crate) struct Steps {
     target: Option<Target>,
     /// Set in a service of a split app.
     pub(super) carry: Option<Arc<Carry>>,
+    /// The record of the request, for the trace of those calls.
+    pub(super) trace: Option<Arc<Trace>>,
     /// The app sends or reads events, so the request gets a `Scope`.
     pub(crate) flows: bool,
     /// Made at the first ask, when a module wants it. Ended with the request.
@@ -90,6 +93,7 @@ impl Steps {
             lineage: (0, None),
             target: None,
             carry: None,
+            trace: None,
             flows: false,
             asker: OnceLock::new(),
         }
@@ -121,6 +125,7 @@ impl Steps {
                 hooks: scopes.hooks,
             }),
             carry: None,
+            trace: None,
             flows: false,
             asker: OnceLock::new(),
         }
@@ -152,6 +157,7 @@ impl Steps {
                 hooks: None,
             }),
             carry: None,
+            trace: None,
             flows: false,
             asker: OnceLock::new(),
         }
@@ -298,7 +304,7 @@ impl Steps {
             .map(Some)
     }
 
-    /// `(tag, tenant, user, permissions, seconds left, depth)`, for the calls to other
+    /// `(tag, tenant, user, permissions, seconds left, depth, traceparent)`, for the calls to other
     /// services. None when the whole app runs here.
     #[getter]
     fn carry<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
@@ -321,6 +327,7 @@ impl Steps {
             PyTuple::new(py, permissions)?,
             left,
             self.lineage.0,
+            self.trace.as_ref().and_then(|trace| trace.context()).map_or_else(String::new, |one| one.to_text()),
         )
             .into_pyobject(py)
             .map(Some)

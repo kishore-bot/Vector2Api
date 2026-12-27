@@ -40,6 +40,9 @@ pub struct Statement {
     pub access: String,
     pub ends: u64,
     pub nonce: String,
+    /// The `traceparent` of the caller. Signed, so nobody can add one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub trace: String,
 }
 
 /// Who the call is for, as the app says it.
@@ -50,6 +53,7 @@ pub struct Claims {
     pub user: String,
     pub permissions: Vec<String>,
     pub depth: u8,
+    pub trace: String,
 }
 
 pub fn now_ms() -> u64 {
@@ -79,6 +83,7 @@ pub fn make(identity: &Identity, to: &str, access: &str, method: &str, body: &[u
         access: hash(access.as_bytes()),
         ends: now_ms() + LIFE_MS,
         nonce: STANDARD.encode(nonce),
+        trace: claims.trace.clone(),
     };
     let payload = serde_json::to_vec(&statement).ok()?;
     let signature = identity.sign(&payload)?;

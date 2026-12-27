@@ -90,6 +90,27 @@ split app does not start when a service sends such events and no broker in
 `receive`. A service that does both needs `receive` for the events of others;
 that one is not checked.
 
+## Flows
+
+A `@query` of a contract may answer `Flow[T]`, where `T` is an `@event`
+dataclass, `str`, `int` or `bool`. The items travel as they do in one process:
+the reader's pace holds the sender. The end, an error with its class and a lost
+line are different things: a flow that was cut raises `Unavailable`, it never
+just ends. The deadline of the request holds until the first item; after it the
+method may give nothing for `flow_idle` seconds, else the flow ends with
+`DeadlineExceeded`. A slow reader holds only its own flow; one that nobody has
+read for five minutes is closed. When a reader leaves, the method stops. A flow is sent again
+only before the other service has accepted it. A service that stops ends its
+open flows with `Unavailable`.
+
+## Trace
+
+With `[pulse]` on, a call carries the W3C `traceparent` of the request
+inside its signed statement, and the called service records its part below it.
+A header that a client writes is not passed on, and does not change what the
+inside keeps. Update the services that are called before the ones that call: an
+older one refuses the new statement.
+
 ## Settings
 
 ```toml
@@ -99,13 +120,12 @@ that one is not checked.
 host = "0.0.0.0"               # the address of the listener for services
 max_message = 1048576          # bytes of one call and of one answer
 max_inflight = 64              # calls at once for each other service
+max_flows = 32                 # open flows at once for each other service, up to 256
+flow_idle = 60                 # seconds without an item after the first one
 ```
 
 ## Not there yet
 
-- A contract method that answers `Flow[T]` cannot cross services; the app says
-  so at the start.
-- A trace id does not travel.
 - `@on_start` cannot call another service, and neither can a command of a module
   that runs without the port.
 - A call that arrived from another service never counts as a full account.

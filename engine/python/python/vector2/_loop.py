@@ -47,7 +47,7 @@ asker = contextvars.ContextVar("vector2_asker", default=None)
 # It is emptied when the request ends, so a task left behind has no tenant.
 running = contextvars.ContextVar("vector2_running", default=(None,))
 # In a service of a split app: a list with what a call to another service says,
-# `(tag, tenant, user, permissions, until, depth)`, emptied when the request ends.
+# `(tag, tenant, user, permissions, until, depth, traceparent)`, emptied when the request ends.
 carried = contextvars.ContextVar("vector2_carried", default=None)
 # What the module calls the work that runs here, the same over all its tries.
 work_id = contextvars.ContextVar("vector2_work_id", default=None)
@@ -81,10 +81,10 @@ async def scoped(steps, sink):
     before = None if tenant is None else running.set(tenant)
     onward = None
     if tenant is not None and (carry := steps.carry) is not None:
-        tag, its_tenant, user, permissions, left, depth = carry
+        tag, its_tenant, user, permissions, left, depth, trace = carry
         # Negative: the time of each call, for a stream or a session.
         until = left if left < 0 else asyncio.get_running_loop().time() + left
-        onward = [(tag, its_tenant, user, permissions, until, depth)]
+        onward = [(tag, its_tenant, user, permissions, until, depth, trace)]
         carried.set(onward)
     # The events: their tenant, and what a command holds until it has committed.
     box = steps.sending
@@ -118,8 +118,13 @@ async def scoped(steps, sink):
             passes = sink is not None and steps.passes
             if sink is not None and not passes:
                 result = await pump(result, sink)
-            elif steps.is_async:
-                result = await result
+            else:
+                if steps.is_async:
+                    result = await result
+                # A flow of another service: its items are built here, one by one.
+                if passes and getattr(result, "remote", False):
+                    passes = False
+                    result = await pump(result, sink)
             if box is not None:
                 box.returned()
             ended = True

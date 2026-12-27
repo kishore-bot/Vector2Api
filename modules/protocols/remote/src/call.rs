@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, HOST};
-use http::{Method, Request};
+use http::{Method, Request, Response};
 use http_body_util::{BodyExt as _, Full, Limited};
+use hyper::body::Incoming;
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::time::{Instant, sleep, timeout_at};
-use v2_sdk::{Call, Error, Host, Level, Reply, Val, Work};
+use v2_sdk::{Args, Call, Error, Host, Level, Reply, Val, Work};
 
 use crate::compat;
 use crate::listener::{CALL, CODE, DESCRIBE, MOST_HEADERS, NOT_RUN};
@@ -23,21 +24,21 @@ use crate::statement::{self, Claims, MOST_DEPTH};
 /// The longest wait for a new connection.
 const CONNECT: Duration = Duration::from_secs(2);
 /// Attempts of one call, when the repeats of the peer allow them.
-const ATTEMPTS: usize = 3;
+pub(crate) const ATTEMPTS: usize = 3;
 /// The description of a peer is never longer.
 const DESCRIPTION: usize = 1 << 20;
 
-struct Ask<'a> {
+pub(crate) struct Ask<'a> {
     contract: &'a str,
-    method: String,
+    pub(crate) method: String,
     writes: bool,
     claims: Claims,
     body: Bytes,
-    until: Instant,
-    most: usize,
+    pub(crate) until: Instant,
+    pub(crate) most: usize,
 }
 
-enum Failed {
+pub(crate) enum Failed {
     /// The method surely did not run.
     NotSent(String),
     /// It may have run.
@@ -55,10 +56,10 @@ fn outcome(code: &str, message: impl Into<String>) -> Outcome {
 }
 
 /// Gives the count of calls in flight back.
-struct Busy<'a>(&'a AtomicUsize);
+pub(crate) struct Busy<'a>(&'a AtomicUsize);
 
 impl<'a> Busy<'a> {
-    fn new(count: &'a AtomicUsize) -> (Self, usize) {
+    pub(crate) fn new(count: &'a AtomicUsize) -> (Self, usize) {
         let before = count.fetch_add(1, Relaxed);
         (Self(count), before)
     }
@@ -71,44 +72,66 @@ impl Drop for Busy<'_> {
 }
 
 /// `[service, contract, method, writes, tag, tenant, user, permissions, left_ms,
-/// depth, body]`, and the answer `[code, message, body]`.
+/// depth, body, traceparent]`: what `remote.call/1` and `remote.flow/1` take.
+pub(crate) fn read_ask<'a>(args: &Args<'a>, most: usize) -> Result<(&'a str, Ask<'a>), Error> {
+    let (service, contract) = (args.text(0)?, args.text(1)?);
+    let list = args.list(7)?;
+    let permissions = (0..list.len()).map(|at| list.text(at).map(str::to_owned));
+    let depth = u8::try_from(args.int(9)?).unwrap_or(u8::MAX);
+    let left = u64::try_from(args.int(8)?).unwrap_or(0);
+    let ask = Ask {
+        contract,
+        method: format!("{contract}.{}", args.text(2)?),
+        writes: args.bool(3)?,
+        claims: Claims {
+            tag: args.text(4)?.into(),
+            tenant: args.text(5)?.into(),
+            user: args.text(6)?.into(),
+            permissions: permissions.collect::<Result<_, _>>()?,
+            depth,
+            trace: args.text(11)?.into(),
+        },
+        body: Bytes::copy_from_slice(args.bytes(10)?),
+        until: Instant::now() + Duration::from_millis(left),
+        most,
+    };
+    Ok((service, ask))
+}
+
+/// What is refused before anything is sent.
+pub(crate) fn early(ask: &Ask<'_>) -> Option<Outcome> {
+    if ask.claims.depth > MOST_DEPTH {
+        Some(outcome("E_UNAVAILABLE", "more than 8 calls between services: do they call each other in a circle?"))
+    } else if ask.body.len() > ask.most {
+        Some(outcome("E_TOO_LARGE", "the arguments are larger than [remote] max_message"))
+    } else if ask.until <= Instant::now() {
+        Some(outcome("E_DEADLINE", "no time is left for the call"))
+    } else {
+        None
+    }
+}
+
+/// The wait before a repeat.
+pub(crate) fn pause(attempt: usize) -> Duration {
+    let mut random = [0; 1];
+    let _ = SystemRandom::new().fill(&mut random);
+    Duration::from_millis(5 * attempt as u64 + u64::from(random[0]) % 20)
+}
+
+/// The answer is `[code, message, body]`.
 pub(crate) fn call(call: Call<State>) -> Work {
     Box::pin(async move {
         let state = call.instance();
         let running = state.running()?;
         let args = call.args()?;
-        let (service, contract) = (args.text(0)?, args.text(1)?);
-        let list = args.list(7)?;
-        let permissions = (0..list.len()).map(|at| list.text(at).map(str::to_owned));
-        let depth = u8::try_from(args.int(9)?).unwrap_or(u8::MAX);
-        let left = u64::try_from(args.int(8)?).unwrap_or(0);
-        let ask = Ask {
-            contract,
-            method: format!("{contract}.{}", args.text(2)?),
-            writes: args.bool(3)?,
-            claims: Claims {
-                tag: args.text(4)?.into(),
-                tenant: args.text(5)?.into(),
-                user: args.text(6)?.into(),
-                permissions: permissions.collect::<Result<_, _>>()?,
-                depth,
-            },
-            body: Bytes::copy_from_slice(args.bytes(10)?),
-            until: Instant::now() + Duration::from_millis(left),
-            most: state.config.max_message,
-        };
+        let (service, ask) = read_ask(&args, state.config.max_message)?;
         let peer = running
             .peers
             .get(service)
             .ok_or_else(|| Error::failed("no_service", "there is no such service"))?;
-        let answer = if depth > MOST_DEPTH {
-            outcome("E_UNAVAILABLE", "more than 8 calls between services: do they call each other in a circle?")
-        } else if ask.body.len() > ask.most {
-            outcome("E_TOO_LARGE", "the arguments are larger than [remote] max_message")
-        } else if left == 0 {
-            outcome("E_DEADLINE", "no time is left for the call")
-        } else {
-            run(running, peer, &ask, state.config.max_inflight, state.host).await
+        let answer = match early(&ask) {
+            Some(refused) => refused,
+            None => run(running, peer, &ask, state.config.max_inflight, state.host).await,
         };
         Ok(Reply::Value(Val::list([
             Val::from(answer.code),
@@ -154,9 +177,7 @@ async fn run(running: &Running, peer: &Peer, ask: &Ask<'_>, most: usize, host: H
             Failed::Lost(why) => (true, why, "E_UNAVAILABLE"),
         };
         address.failed();
-        let mut random = [0; 1];
-        let _ = SystemRandom::new().fill(&mut random);
-        let pause = Duration::from_millis(5 * attempt as u64 + u64::from(random[0]) % 20);
+        let pause = pause(attempt);
         if !again || attempt == ATTEMPTS || Instant::now() + pause >= ask.until || !peer.may_repeat() {
             return hidden(code, &why);
         }
@@ -165,12 +186,20 @@ async fn run(running: &Running, peer: &Peer, ask: &Ask<'_>, most: usize, host: H
     }
 }
 
-async fn attempt_once(running: &Running, peer: &Peer, address: &Address, ask: &Ask<'_>, host: Host) -> Result<Outcome, Failed> {
-    let (_busy, _) = Busy::new(&address.inflight);
+/// Connects, compares what both sides say and sends one signed request to
+/// `path`. `flows`: the connection of flows, and how many it may carry.
+pub(crate) async fn request(
+    running: &Running,
+    peer: &Peer,
+    address: &Address,
+    ask: &Ask<'_>,
+    path: &str,
+    flows: Option<usize>,
+) -> Result<Response<Incoming>, Failed> {
     let late = || format!("{} did not answer in time", peer.name);
     // Short, so that one dead address leaves time for the next one.
     let soon = ask.until.min(Instant::now() + CONNECT);
-    let conn = timeout_at(soon, address.connect(&peer.name, &running.identity.client))
+    let conn = timeout_at(soon, address.connect(&peer.name, &running.identity.client, flows))
         .await
         .map_err(|_| Failed::NotSent(late()))?
         .map_err(Failed::NotSent)?;
@@ -188,7 +217,7 @@ async fn attempt_once(running: &Running, peer: &Peer, address: &Address, ask: &A
     }
     let request = Request::builder()
         .method(Method::POST)
-        .uri(format!("https://{}{CALL}", address.authority))
+        .uri(format!("https://{}{path}", address.authority))
         .header(statement::HEADER, statement)
         .header(CONTENT_TYPE, "application/json")
         .body(Full::new(ask.body.clone()))
@@ -208,6 +237,13 @@ async fn attempt_once(running: &Running, peer: &Peer, address: &Address, ask: &A
         }
         Ok(Ok(response)) => response,
     };
+    Ok(response)
+}
+
+async fn attempt_once(running: &Running, peer: &Peer, address: &Address, ask: &Ask<'_>, host: Host) -> Result<Outcome, Failed> {
+    let (_busy, _) = Busy::new(&address.inflight);
+    let late = || format!("{} did not answer in time", peer.name);
+    let response = request(running, peer, address, ask, CALL, None).await?;
     let status = response.status();
     let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok());
     let code = header(CODE).map(str::to_owned);

@@ -26,6 +26,7 @@ __all__ = [
     "module_flow",
     "remote_asker",
     "remote_asker_end",
+    "remote_served",
     "remote_scope",
     "redact",
 ]
@@ -334,3 +335,9 @@ def remote_asker(tenant: str, user: str, permissions: list[str], seconds: float,
     """The asker of a call of another service."""
 
 def remote_asker_end(asker: Asker) -> None: ...
+
+class Served:
+    trace: str
+    def finish(self, failed: bool) -> None: ...
+
+def remote_served(traceparent: str, name: str) -> Served: ...

@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hash, RandomState};
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use http::Method;
@@ -16,6 +16,14 @@ const MAX_SPANS: u16 = 64;
 const MAX_EVENTS: usize = 32;
 const MAX_ROUTE_BYTES: usize = 256;
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+/// Random for each process, so that trace and span ids of two services differ.
+static ID_KEYS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn new_id() -> [u8; 8] {
+    // Never zero: the standard forbids it.
+    ID_KEYS.hash_one(NEXT_ID.fetch_add(1, Relaxed)).max(1).to_be_bytes()
+}
 
 macro_rules! labels {
     ($(#[$doc:meta])* $name:ident { $($variant:ident => $label:literal),+ $(,)? }) => {
@@ -108,6 +116,9 @@ pub struct Record {
     pub ended_unix_ns: u64,
     /// The position of a trusted caller in its trace.
     pub parent: Option<Parent>,
+    /// The ids that this request gave to the services it called. Its trace id is
+    /// that of `parent` when there is one.
+    pub own: Option<Parent>,
     pub status: Option<u16>,
     pub outcome: Outcome,
     pub duration_ns: u64,
@@ -230,15 +241,17 @@ impl Pulse {
     /// Begin a request. Dropping its guard early records cancellation.
     pub fn start(self: &Arc<Self>) -> Request {
         self.running.fetch_add(1, Relaxed);
+        let id = NEXT_REQUEST.fetch_add(1, Relaxed);
         Request {
             counted: true,
             pulse: self.clone(),
             trace: Arc::new(Trace {
-                id: NEXT_REQUEST.fetch_add(1, Relaxed),
+                id,
                 start: Instant::now(),
                 next_span: AtomicU16::new(1),
                 method: AtomicUsize::new(usize::MAX),
                 slot: AtomicUsize::new(0),
+                sampled: AtomicBool::new(self.sample_every > 0 && id.is_multiple_of(self.sample_every)),
                 state: Mutex::new(State::default()),
             }),
             status: None,
@@ -255,6 +268,19 @@ impl Pulse {
         self.running.fetch_sub(1, Relaxed);
         if name.len() <= MAX_ROUTE_BYTES - "job/".len() {
             request.trace.route(&Arc::from(format!("job/{name}")));
+        }
+        request
+    }
+
+    /// Begin the record of a call that another service of the app made. `from`
+    /// is what its signed statement says, never a header of a client.
+    pub fn start_served(self: &Arc<Self>, name: &str, from: Option<Parent>) -> Request {
+        let request = self.start_job(name);
+        if let Some(from) = from {
+            request.trace.parent(from);
+            if from.flags & 1 == 1 {
+                request.trace.sampled.store(true, Relaxed);
+            }
         }
         request
     }
@@ -303,6 +329,7 @@ struct State {
     route: Option<Arc<str>>,
     tenant: Option<u64>,
     parent: Option<Parent>,
+    own: Option<Parent>,
     spans: Vec<SpanRecord>,
     events: Vec<EventRecord>,
     closed: bool,
@@ -317,6 +344,8 @@ pub struct Trace {
     method: AtomicUsize,
     /// The route: 0 without one, else its number plus one.
     slot: AtomicUsize,
+    /// Kept by the sampling: here, or by the service that called.
+    sampled: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -383,6 +412,31 @@ impl Trace {
         if let Ok(mut state) = self.state.try_lock() {
             state.parent = Some(parent);
         }
+    }
+
+    /// What a call to another service carries: the trace of the trusted caller,
+    /// or a new one, and the id of this request's own span. The flag says that
+    /// this request is kept by the sampling.
+    pub fn context(&self) -> Option<Parent> {
+        let mut state = self.state.lock().ok()?;
+        if state.closed {
+            return None;
+        }
+        let parent = state.parent;
+        let flags = u8::from(self.sampled.load(Relaxed));
+        Some(*state.own.get_or_insert_with(|| Parent {
+            trace_id: parent.map_or_else(
+                || {
+                    let mut id = [0; 16];
+                    id[..8].copy_from_slice(&new_id());
+                    id[8..].copy_from_slice(&new_id());
+                    id
+                },
+                |parent| parent.trace_id,
+            ),
+            span_id: new_id(),
+            flags,
+        }))
     }
 
     pub fn tenant(&self, pulse: &Pulse, tenant: &impl Hash) {
@@ -473,8 +527,7 @@ impl Request {
         let keep = slow
             || outcome != Outcome::Completed
             || self.status.is_some_and(|status| status >= 400)
-            || (self.pulse.sample_every > 0
-                && self.trace.id.is_multiple_of(self.pulse.sample_every));
+            || self.trace.sampled.load(Relaxed);
         let Ok(mut state) = self.trace.state.try_lock() else {
             if keep {
                 self.pulse.dropped.fetch_add(1, Relaxed);
@@ -489,6 +542,7 @@ impl Request {
         let mut events = std::mem::take(&mut state.events);
         let route = state.route.take().or_else(|| tally.and_then(|tally| tally.route(slot)).map(Arc::from));
         let parent = state.parent.take();
+        let own = state.own.take();
         let tenant = state.tenant.take();
         drop(state);
         // Reserve space for the final conditions, even if the handler filled its event budget.
@@ -529,6 +583,7 @@ impl Request {
             method: METHODS.get(self.trace.method.load(Relaxed)).copied(),
             ended_unix_ns: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, nanos),
             parent,
+            own,
             status: self.status,
             outcome,
             duration_ns,
@@ -675,5 +730,43 @@ mod tests {
         pulse.start().finish(Some(200), Outcome::Completed);
         drop(lock);
         assert_eq!(pulse.snapshot().dropped, 1);
+    }
+}
+
+#[cfg(test)]
+mod traces {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::{Outcome, Pulse};
+    use crate::parent::Parent;
+
+    const FROM: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+    #[test]
+    fn a_served_call_goes_on_with_the_trace_and_is_kept_when_the_caller_keeps_it() {
+        let pulse = Arc::new(Pulse::new(4, 0, Duration::MAX).expect("size"));
+        let from = Parent::parse(FROM.as_bytes()).expect("valid");
+        let request = pulse.start_served("P.price", Some(from));
+        let onward = request.trace().context().expect("context");
+        assert_eq!(onward.trace_id, from.trace_id);
+        assert_ne!(onward.span_id, from.span_id);
+        assert_eq!(Parent::parse(onward.to_text().as_bytes()), Some(onward));
+        request.finish(Some(200), Outcome::Completed);
+        let record = pulse.snapshot().records.remove(0);
+        assert_eq!((record.parent, record.own), (Some(from), Some(onward)));
+    }
+
+    #[test]
+    fn without_a_caller_the_trace_is_new_and_the_sampling_is_ours() {
+        let pulse = Arc::new(Pulse::new(4, 0, Duration::MAX).expect("size"));
+        let request = pulse.start();
+        let one = request.trace().context().expect("context");
+        assert_eq!((one.flags, request.trace().context()), (0, Some(one)));
+        assert_ne!(one.trace_id, pulse.start().trace().context().expect("context").trace_id);
+        // A header of a client never turns the sampling on.
+        request.trace().parent(Parent::parse(FROM.as_bytes()).expect("valid"));
+        request.finish(Some(200), Outcome::Completed);
+        assert!(pulse.snapshot().records.is_empty());
     }
 }

@@ -6,12 +6,12 @@
 //! only for the database entries of the app, `[entry TEXT, ...]`, which answers
 //! also when nothing is recorded: `/readyz` looks at them. A record is
 //! `[sequence, method, route, status, outcome, ended_ns, duration_ns, tenant,
-//! trace_id, parent_span, flags, spans, events]`; `about` is `[app, sample_every,
+//! trace_id, parent_span, flags, spans, events, span_id]`; `about` is `[app, sample_every,
 //! slow_ms, dropped, bounds_ns, totals]`; a total is `[method, route, status,
 //! [2xx, 3xx, 4xx, 5xx, cancelled], slow, sum_ns, buckets]`. Only this process.
 
 use std::net::IpAddr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use http::HeaderMap;
@@ -37,6 +37,13 @@ pub(super) fn local(address: Option<IpAddr>, headers: &HeaderMap) -> bool {
     let forwarded = ["forwarded", "x-forwarded-for", "x-real-ip", "via"];
     address.is_some_and(|address| address.to_canonical().is_loopback())
         && !forwarded.iter().any(|name| headers.contains_key(*name))
+}
+
+/// For calls of other services, which come on no route of the app.
+static SERVED: Mutex<Option<Arc<Pulse>>> = Mutex::new(None);
+
+pub(crate) fn served_pulse() -> Option<Arc<Pulse>> {
+    SERVED.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// `[pulse]` of the app, checked when the app is made.
@@ -76,7 +83,9 @@ impl Recording {
         let Some(pulse) = Pulse::new(self.settings.keep, self.settings.sample_every, slow) else {
             stop!("vector.toml [pulse] keep must be from 1 to 65536");
         };
-        let app = app.with_pulse(Arc::new(pulse));
+        let pulse = Arc::new(pulse);
+        *SERVED.lock().unwrap_or_else(PoisonError::into_inner) = Some(pulse.clone());
+        let app = app.with_pulse(pulse);
         // The header name is not used: only the list of addresses is asked.
         Ok(match Proxies::new(self.trust.clone(), "forwarded") {
             Some(trust) if !self.trust.is_empty() => app.with_pulse_trust(trust),
@@ -130,6 +139,7 @@ fn record(record: &Record) -> Owned {
         ])
     });
     let parent = record.parent.as_ref();
+    let trace = parent.or(record.own.as_ref());
     Owned::List(vec![
         unsigned(record.sequence),
         text(record.method),
@@ -140,11 +150,12 @@ fn record(record: &Record) -> Owned {
         unsigned(record.duration_ns),
         // A hash: its bits matter, not its sign.
         record.tenant.map_or(Owned::Null, |tenant| Owned::Int(tenant as i64)),
-        parent.map_or(Owned::Null, |parent| Owned::Bytes(parent.trace_id.to_vec().into())),
+        trace.map_or(Owned::Null, |one| Owned::Bytes(one.trace_id.to_vec().into())),
         parent.map_or(Owned::Null, |parent| Owned::Bytes(parent.span_id.to_vec().into())),
         parent.map_or(Owned::Null, |parent| unsigned(parent.flags.into())),
         Owned::List(spans.collect()),
         Owned::List(events.collect()),
+        record.own.map_or(Owned::Null, |own| Owned::Bytes(own.span_id.to_vec().into())),
     ])
 }
 

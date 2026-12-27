@@ -3,7 +3,7 @@
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyString};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use v2_schema::{Data, Value, data_kind};
 
 use crate::values::Secret;
@@ -17,6 +17,10 @@ pub(crate) enum Builder {
     /// From the JSON value to the enum member.
     Choice(Py<PyDict>),
     List(Box<Builder>),
+    /// `tuple[X, ...]`, and `tuple[X, X]`: a list that becomes a tuple.
+    Many(Box<Builder>),
+    /// `tuple[X, Y]`: one for each place.
+    Tuple(Vec<Builder>),
     /// A class and its fields in order. Called with the fields that were sent,
     /// so the class applies its own defaults.
     Object(Py<PyAny>, Vec<(Py<PyString>, Builder)>),
@@ -60,6 +64,14 @@ impl Builder {
             (Data::List(items), Self::List(build)) => {
                 let items = items.iter().map(|item| build.data(py, item));
                 Ok(PyList::new(py, items.collect::<PyResult<Vec<_>>>()?)?.into_any())
+            }
+            (Data::List(items), Self::Many(build)) => {
+                let items = items.iter().map(|item| build.data(py, item));
+                Ok(PyTuple::new(py, items.collect::<PyResult<Vec<_>>>()?)?.into_any())
+            }
+            (Data::List(items), Self::Tuple(places)) => {
+                let items = items.iter().zip(places).map(|(item, build)| build.data(py, item));
+                Ok(PyTuple::new(py, items.collect::<PyResult<Vec<_>>>()?)?.into_any())
             }
             (Data::Object(values), Self::Object(class, fields)) => {
                 let arguments = PyDict::new(py);

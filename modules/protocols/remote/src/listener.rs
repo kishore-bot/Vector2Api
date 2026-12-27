@@ -5,26 +5,27 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, Method, StatusCode, Uri};
-use rustls::pki_types::CertificateDer;
 use tokio::net::TcpListener;
 use v2_core::Response;
 use v2_runtime::{App, Call as Request, Reply as Answer, Route};
 use v2_sdk::{Call, Error, Reply, Val, Work};
 use v2_transport::protocol::Protocols;
-use v2_transport::{Limits, PEER_CERTIFICATE, Sessions, TcpOptions, TcpServer};
+use v2_transport::{Limits, Sessions, TcpOptions, TcpServer};
 
-use crate::identity::{self, Identity};
+use crate::check::check;
+use crate::identity::Identity;
 use crate::pool::Peer;
-use crate::state::{Item, Job, Once, Outcome, Running, State};
-use crate::statement;
+use crate::serve_flow;
+use crate::state::{Item, Job, Outcome, Running, State};
 
 /// Room for the statement and the certificate of a request.
 pub const MOST_HEADERS: u64 = 64 * 1024;
 pub const CALL: &str = "/v2/call";
 pub const DESCRIBE: &str = "/v2/describe";
+/// A call whose answer is a flow.
+pub const FLOW: &str = "/v2/flow";
 /// The code of a refusal or failure.
 pub const CODE: &str = "v2-code";
 /// Set when the method surely did not run, so the call may be sent again.
@@ -85,9 +86,18 @@ pub(crate) fn start(call: Call<State>) -> Work {
         };
         let mut server = TcpServer::serve_on(socket, tls, limits, app, sessions, options).map_err(refuse)?;
         let host = call.host().clone();
+        let flows = call.instance().running.clone();
         call.background(async move {
             // New calls go to another copy; those that run get the drain time.
             host.stopping().await;
+            // Open flows end with an error, never as if they were complete.
+            if let Some(running) = flows.get() {
+                for sender in running.flows.finish_all() {
+                    tokio::spawn(async move {
+                        let _ = sender.send(serve_flow::stopped()).await;
+                    });
+                }
+            }
             server.stop();
             server.finished().await;
         })?;
@@ -101,11 +111,18 @@ fn limits(state: &State) -> Limits {
         max_body_bytes: state.config.max_message,
         // The statement names every permission of the caller.
         max_header_bytes: MOST_HEADERS,
-        max_inflight: state.config.max_inflight * peers,
+        max_inflight: (state.config.max_inflight + state.config.max_flows) * peers,
+        max_live: state.config.max_flows * peers,
+        // A response that waits longer ends its whole connection, with every other
+        // flow on it. A slow reader must not do that: the engine of the reader
+        // closes a flow that nobody reads, and the pings catch a dead peer.
+        write_timeout: Duration::from_secs(3600),
         // Every peer is one address or a few, and carries many users.
         tcp_connections_per_address: 256,
         // A peer with one connection reaches its whole share; one more describes.
-        max_streams_per_connection: u32::try_from(state.config.max_inflight).unwrap_or(u32::MAX).saturating_add(1),
+        max_streams_per_connection: u32::try_from(state.config.max_inflight).unwrap_or(u32::MAX)
+            .saturating_add(u32::try_from(state.config.max_flows).unwrap_or(u32::MAX))
+            .saturating_add(1),
         // Each call has what is left of the deadline of the first request.
         request_deadline: Duration::from_secs(3600),
         ..Limits::default()
@@ -119,14 +136,20 @@ fn routes(call: &Call<State>) -> Result<Arc<App>, Error> {
         running: call.instance().running.clone(),
         max_inflight: call.instance().config.max_inflight,
         max_message: call.instance().config.max_message,
+        max_flows: call.instance().config.max_flows,
+        flow_idle: call.instance().config.flow_idle,
     };
     let most = call.instance().config.max_message;
     let calls = shared.clone();
     let call_route = Route::new(Method::POST, CALL, move |request: Request, _: Bytes| calls.call(request))
         .request(true)
         .max_body(most);
+    let flows = shared.clone();
+    let flow_route = Route::new(Method::POST, FLOW, move |request: Request, _: Bytes| flows.flow(request))
+        .request(true)
+        .max_body(most);
     let describe = Route::new(Method::GET, DESCRIBE, move |_: Request, _: Bytes| Answer::Now(shared.describe()));
-    let app = App::new(vec![call_route, describe]).map_err(refuse)?;
+    let app = App::new(vec![call_route, flow_route, describe]).map_err(refuse)?;
     Ok(Arc::new(app))
 }
 
@@ -135,10 +158,13 @@ pub(crate) struct Shared {
     pub(crate) running: Arc<OnceLock<Running>>,
     pub(crate) max_inflight: usize,
     pub(crate) max_message: usize,
+    pub(crate) max_flows: usize,
+    /// Seconds.
+    pub(crate) flow_idle: u64,
 }
 
 /// An answer that is no success. `not_run`: the method did not start.
-fn failure(status: StatusCode, code: &str, message: &str, not_run: bool) -> Response {
+pub(crate) fn failure(status: StatusCode, code: &str, message: &str, not_run: bool) -> Response {
     let mut response = Response::json(message.as_bytes().to_vec());
     response.status = status;
     if let Ok(code) = HeaderValue::from_str(code) {
@@ -175,6 +201,15 @@ impl Shared {
         Response::json(described.to_string().into_bytes())
     }
 
+    fn flow(&self, mut request: Request) -> Answer {
+        let Some(raw) = request.request.take() else {
+            return Answer::Now(failure(StatusCode::BAD_REQUEST, "E_VALIDATION", "no request", true));
+        };
+        match serve_flow::serve(self, &raw.headers, &raw.body) {
+            Ok(response) | Err(response) => Answer::Now(response),
+        }
+    }
+
     fn call(&self, mut request: Request) -> Answer {
         let shared = self.clone();
         let Some(raw) = request.request.take() else {
@@ -190,61 +225,17 @@ impl Shared {
 
 pub(crate) async fn serve(shared: &Shared, headers: &http::HeaderMap, body: &[u8]) -> Result<Response, Response> {
     let unavailable = |why: &str| failure(StatusCode::SERVICE_UNAVAILABLE, "E_UNAVAILABLE", why, true);
-    let forbidden = |why: &str| failure(StatusCode::FORBIDDEN, "E_FORBIDDEN", why, true);
-    let running = shared.running.get().ok_or_else(|| unavailable("not started"))?;
-    let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    // Written by the server from the handshake, over anything the peer wrote.
-    let certificate = text(PEER_CERTIFICATE).and_then(|value| STANDARD.decode(value).ok());
-    let certificate = CertificateDer::from(certificate.ok_or_else(|| forbidden("no certificate"))?);
-    let mut named = running.peers.keys().filter(|name| identity::names(&certificate, name));
-    let (Some(peer), None) = (named.next(), named.next()) else {
-        return Err(forbidden("the certificate is not of one service of this app"));
-    };
-    let header = text(statement::HEADER).ok_or_else(|| forbidden("no statement"))?;
-    let me = &running.identity.name;
-    let found = statement::open(header, &certificate, peer, me, body).map_err(forbidden)?;
-    // The rules are looked up by permission name, so both must have the same.
-    if found.access != statement::hash(running.access.as_bytes()) {
-        return Err(unavailable("Access(roles=..., rules=...) is not the same in both services"));
-    }
-    let (contract, method) = found.method.split_once('.').ok_or_else(|| forbidden("no method"))?;
-    if !running.allowed.contains(&(peer.clone(), contract.to_owned())) {
-        return Err(forbidden(&format!(
-            "no feature of {peer} names the feature of {contract} in needs=, so it may not call it"
-        )));
-    }
-    let Some(described) = running.contracts.get(contract).and_then(|one| one.get(method)) else {
-        return Err(forbidden(&format!("{me} has no {contract}.{method}")));
-    };
-    let writes = described.get("writes").and_then(serde_json::Value::as_bool).unwrap_or(true);
-    // A read may be repeated; a command runs for one statement once.
-    if writes {
-        match running.use_once(&found.nonce, found.ends, statement::now_ms()) {
-            Once::First => {}
-            Once::Again => return Err(forbidden("this statement was used already")),
-            Once::Full => return Err(unavailable("too many commands in the last seconds")),
-        }
-    }
+    let checked = check(shared, headers, body, false)?;
+    let (running, writes, left_ms) = (checked.running, checked.writes, checked.found.left_ms);
+    let peer = checked.peer.clone();
     let _seat = running
-        .seat(peer, shared.max_inflight)
+        .seat(&peer, shared.max_inflight)
         .ok_or_else(|| unavailable("too many calls of this service at once"))?;
     let id = running.id();
     let answer = running.wait_for(id);
     let _waiting = Waiting { running: shared.running.clone(), id };
-    let left = Duration::from_millis(found.left_ms);
-    let job = Job {
-        id,
-        contract: contract.into(),
-        method: method.into(),
-        tag: found.tag,
-        tenant: found.tenant,
-        user: found.user,
-        permissions: found.permissions,
-        left_ms: found.left_ms,
-        depth: found.depth,
-        writes,
-        body: body.to_vec(),
-    };
+    let left = Duration::from_millis(left_ms);
+    let job = checked.job(id, body);
     running
         .queue
         .try_send(Item::Call(Box::new(job)))
@@ -274,32 +265,39 @@ pub(crate) fn next(call: Call<State>) -> Work {
     Box::pin(async move {
         let running = call.instance().running()?;
         let item = tokio::select! {
+            // Calls first: a flow is taken before it can be cancelled.
+            biased;
             item = async { running.taken.lock().await.recv().await } => item,
+            Some(id) = async { running.cancelled.lock().await.recv().await } => Some(Item::Cancel(id)),
             () = call.host().drained() => None,
         };
         Ok(match item {
             None => Reply::Nothing,
             Some(Item::Cancel(id)) => Reply::Value(Val::list([Val::from("cancel"), Val::Int(id as i64)])),
-            Some(Item::Call(job)) => {
-                let job = *job;
-                let permissions = job.permissions.into_iter().map(Val::from);
-                Reply::Value(Val::list([
-                    Val::from("call"),
-                    Val::Int(job.id as i64),
-                    Val::from(job.contract),
-                    Val::from(job.method),
-                    Val::from(job.tag),
-                    Val::from(job.tenant),
-                    Val::from(job.user),
-                    Val::list(permissions),
-                    Val::Int(i64::try_from(job.left_ms).unwrap_or(i64::MAX)),
-                    Val::Int(i64::from(job.depth)),
-                    Val::from(job.body),
-                    Val::Bool(job.writes),
-                ]))
-            }
+            Some(Item::Call(job)) => Reply::Value(listed("call", *job)),
+            Some(Item::Flow(job)) => Reply::Value(listed("flow", *job)),
         })
     })
+}
+
+fn listed(kind: &str, job: Job) -> Val {
+    let permissions = job.permissions.into_iter().map(Val::from);
+    Val::list([
+        Val::from(kind),
+        Val::Int(job.id as i64),
+        Val::from(job.contract),
+        Val::from(job.method),
+        Val::from(job.tag),
+        Val::from(job.tenant),
+        Val::from(job.user),
+        Val::list(permissions),
+        Val::Int(i64::try_from(job.left_ms).unwrap_or(i64::MAX)),
+        Val::Int(i64::from(job.depth)),
+        Val::from(job.body),
+        Val::Bool(job.writes),
+        Val::from(job.trace),
+        Val::Int(i64::try_from(job.idle_ms).unwrap_or(i64::MAX)),
+    ])
 }
 
 /// `[id, code, message, body]`: how a call of `remote.next/1` ended.

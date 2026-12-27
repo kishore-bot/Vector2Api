@@ -9,6 +9,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use v2_sdk::{Error, Host};
 
+use crate::flow_table::FlowTable;
 use crate::identity::Identity;
 use crate::pool::Peer;
 use crate::settings::Config;
@@ -30,10 +31,14 @@ pub struct Job {
     /// A `@command`.
     pub writes: bool,
     pub body: Vec<u8>,
+    pub trace: String,
+    /// How long a flow may give no item. 0 for a call.
+    pub idle_ms: u64,
 }
 
 pub enum Item {
     Call(Box<Job>),
+    Flow(Box<Job>),
     /// The peer stopped waiting.
     Cancel(u64),
 }
@@ -58,6 +63,11 @@ pub struct Running {
     pub allowed: HashSet<(String, String)>,
     pub queue: mpsc::Sender<Item>,
     pub taken: tokio::sync::Mutex<mpsc::Receiver<Item>>,
+    /// The flows that this service gives.
+    pub flows: FlowTable,
+    /// Flows whose reader left. No bound of its own: each open flow is named once.
+    pub cancels: mpsc::UnboundedSender<u64>,
+    pub cancelled: tokio::sync::Mutex<mpsc::UnboundedReceiver<u64>>,
     answers: Mutex<HashMap<u64, oneshot::Sender<Outcome>>>,
     /// Nonces of commands that are still valid.
     nonces: Mutex<Nonces>,
@@ -150,6 +160,7 @@ impl Running {
         allowed: HashSet<(String, String)>,
     ) -> Self {
         let (queue, taken) = mpsc::channel(WAITING);
+        let (cancels, cancelled) = mpsc::unbounded_channel();
         Self {
             identity,
             peers,
@@ -158,6 +169,9 @@ impl Running {
             allowed,
             queue,
             taken: tokio::sync::Mutex::new(taken),
+            flows: FlowTable::default(),
+            cancels,
+            cancelled: tokio::sync::Mutex::new(cancelled),
             answers: Mutex::default(),
             nonces: Mutex::default(),
             inflight: Mutex::default(),

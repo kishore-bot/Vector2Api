@@ -1,6 +1,7 @@
 //! Starts the handler of a request.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Instant;
 
 use pyo3::exceptions::PyRuntimeError;
@@ -10,6 +11,7 @@ use pyo3::types::PyBool;
 use v2_core::Error;
 use v2_inject::From;
 use v2_schema::{Data, Value};
+use v2_core::pulse::Trace;
 use v2_security::Verified;
 
 use super::make::make_now;
@@ -41,6 +43,7 @@ struct Input {
     session: Option<Py<Session>>,
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
+    trace: Option<Arc<Trace>>,
 }
 
 impl Server {
@@ -66,6 +69,7 @@ impl Server {
             data: job.data,
             client: job.client,
             last_event_id: job.last_event_id,
+            trace: job.trace,
             // A stream has no end of its own.
             lineage: (
                 job.depth,
@@ -147,6 +151,7 @@ impl Server {
             steps.flows = flows || operation.passes;
             steps.lineage = input.lineage;
             steps.carry = handler.carry.clone();
+            steps.trace = handler.carry.is_some().then(|| input.trace.clone()).flatten();
             let steps = Bound::new(py, steps)?.into_any();
             let sink = match sink {
                 Some(sink) => sink.into_any(),

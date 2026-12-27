@@ -29,7 +29,7 @@ mod _engine {
     #[pymodule_export]
     use crate::host::{module_ask, module_call, module_drain, module_flow};
     #[pymodule_export]
-    use crate::host::{remote_asker, remote_asker_end, remote_scope};
+    use crate::host::{remote_asker, remote_asker_end, remote_scope, remote_served};
     #[pymodule_export]
     use crate::host::{App, Asker, Server, Stats, Steps};
     #[pymodule_export]

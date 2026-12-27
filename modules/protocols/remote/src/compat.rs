@@ -23,6 +23,10 @@ pub fn check(contract: &str, access: &str, mine: &Value, theirs: &Value) -> Resu
         // I send the arguments, they send the answer.
         fits(&mine["args"], &theirs["args"], &place)?;
         fits(&theirs["answer"], &mine["answer"], &format!("{place} answers"))?;
+        if mine["flow"].is_null() != theirs["flow"].is_null() {
+            return Err(format!("{place} answers a Flow on one side and not on the other"));
+        }
+        fits(&theirs["flow"], &mine["flow"], &format!("{place} gives"))?;
     }
     Ok(())
 }

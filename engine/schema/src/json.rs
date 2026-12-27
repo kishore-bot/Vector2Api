@@ -35,6 +35,16 @@ pub fn write_data(out: &mut Vec<u8>, ty: &Type, data: &Data) {
             }
             out.push(b']');
         }
+        (Data::List(items), Type::Tuple(types)) => {
+            out.push(b'[');
+            for (i, (data, ty)) in items.iter().zip(types).enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_data(out, ty, data);
+            }
+            out.push(b']');
+        }
         (Data::Object(values), Type::Object(fields)) => {
             out.push(b'{');
             let mut first = true;

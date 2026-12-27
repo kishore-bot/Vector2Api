@@ -94,6 +94,8 @@ impl Read<'_> {
                 _ if json.get("pattern").and_then(Json::as_str) == Some(DECIMAL) => Scalar::Decimal,
                 _ => Scalar::String,
             }),
+            // Different types in each place have no GraphQL type: any JSON.
+            Some("array") if json.get("prefixItems").is_some() => self.scalar(Scalar::Json),
             Some("array") => {
                 let items = json.get("items").ok_or(Refused::CannotBeSaid)?;
                 let (item, nullable) = self.ty(items, name, depth + 1)?;

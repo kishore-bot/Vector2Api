@@ -2,7 +2,9 @@
 //! builder that makes the Python object.
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyNone, PyString, PyType};
+use pyo3::types::{
+    PyBool, PyBytes, PyDict, PyEllipsis, PyFloat, PyInt, PyList, PyNone, PyString, PyTuple, PyType,
+};
 use v2_schema::{Field, TextRule, Type, Value};
 
 use super::build::Builder;
@@ -22,7 +24,7 @@ const MAX_TEXT_CHARS: usize = 262_144;
 const MAX_BYTES: usize = 8 << 20;
 
 const SUPPORTED: &str = "int, float, str, Secret, bool, bytes, date, datetime, UUID, Decimal, an Enum, a \
-     Literal, a dataclass, a list of these, one of them with `| None`, or a union of them";
+     Literal, a dataclass, a list or a tuple of these, one of them with `| None`, or a union of them";
 
 pub(crate) struct Shape {
     pub ty: Type,
@@ -41,7 +43,7 @@ impl Shape {
 
     /// Only the body of a request can hold it.
     pub fn is_body(&self) -> bool {
-        matches!(self.ty, Type::Object(_) | Type::List { .. })
+        matches!(self.ty, Type::Object(_) | Type::List { .. } | Type::Tuple(_))
     }
 
     /// The check, with `null` where that is allowed.
@@ -233,6 +235,9 @@ impl<'py> Tools<'py> {
             };
             return Ok(Shape::of(ty, Builder::List(Box::new(builder))));
         }
+        if origin.as_ref().is_some_and(is_class::<PyTuple>) {
+            return self.tuple(hint, here, rules, inside);
+        }
         let class = origin.as_ref().unwrap_or(hint);
         if class.is_instance_of::<PyType>() && self.is_dataclass(class)? {
             // `Page[Order]` fills in the type parameters of `Page`.
@@ -249,6 +254,51 @@ impl<'py> Tools<'py> {
             "{here}: {} is not supported yet. Use {SUPPORTED}.",
             type_name(hint)
         )
+    }
+
+    /// `tuple[X, ...]` and `tuple[X, X]` are lists. Different places need a
+    /// type of their own.
+    fn tuple(
+        &self,
+        hint: &Bound<'py, PyAny>,
+        here: &str,
+        rules: &mut Rules<'_, 'py>,
+        inside: &mut Vec<Bound<'py, PyAny>>,
+    ) -> PyResult<Shape> {
+        let mut args = self.args(hint)?;
+        let repeated = args.len() == 2 && args[1].is_instance_of::<PyEllipsis>();
+        if repeated {
+            args.truncate(1);
+        }
+        if args.is_empty() {
+            stop!("{here}: tuple[()] holds nothing. Leave it out, or use None.");
+        }
+        let place = format!("{here}, in the tuple");
+        let mut same = true;
+        for other in &args[1..] {
+            same &= other.eq(&args[0])?;
+        }
+        if repeated || same {
+            let (min_len, max_len) = match repeated {
+                true => rules.length(MAX_ITEMS)?,
+                false => (args.len(), args.len()),
+            };
+            let (item, builder) = self.shape_in(&args[0], &place, inside)?.checked();
+            let ty = Type::List {
+                item: Box::new(item),
+                min_len,
+                max_len,
+            };
+            return Ok(Shape::of(ty, Builder::Many(Box::new(builder))));
+        }
+        let mut types = Vec::with_capacity(args.len());
+        let mut builders = Vec::with_capacity(args.len());
+        for arg in &args {
+            let (ty, builder) = self.shape_in(arg, &place, inside)?.checked();
+            types.push(ty);
+            builders.push(builder);
+        }
+        Ok(Shape::of(Type::Tuple(types), Builder::Tuple(builders)))
     }
 
     fn choice(

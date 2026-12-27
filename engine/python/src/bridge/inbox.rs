@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use tokio::sync::{Notify, oneshot};
+use v2_core::pulse::Trace;
 use v2_core::{Error, Response};
 use v2_runtime::{Call, Reply, SessionLink};
 use v2_schema::{Data, Value};
@@ -43,6 +44,8 @@ pub(crate) struct Job {
     pub depth: u8,
     /// Set for a module call: the end of the request that asked.
     pub until: Option<Instant>,
+    /// What Pulse records of the request; None without Pulse.
+    pub trace: Option<Arc<Trace>>,
     /// When it was queued.
     pub since: Instant,
     pub reply: oneshot::Sender<Answer>,
@@ -203,6 +206,7 @@ impl Inbox {
             session: call.session,
             depth: call.depth,
             until: call.until,
+            trace: call.trace,
             since: Instant::now(),
             reply,
         };

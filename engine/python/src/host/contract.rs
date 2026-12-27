@@ -51,6 +51,12 @@ impl Contract {
         self.spec.incoming(py, self.spec.method(method)?, body)
     }
 
+    /// One item of the flow of `method`, for the service that asked.
+    fn _item<'py>(&self, method: &str, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
+        let json = self.spec.outgoing_item(self.spec.method(method)?, value)?;
+        Ok(PyBytes::new(value.py(), &json))
+    }
+
     /// What `method` answered, for the service that asked.
     fn _outgoing<'py>(&self, method: &str, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
         let json = self.spec.outgoing_answer(self.spec.method(method)?, value)?;

@@ -20,6 +20,8 @@ pub struct Record {
     /// The trace of a trusted caller: its id, its span and its flags.
     pub trace_id: Option<Vec<u8>>,
     pub parent_span: Option<Vec<u8>>,
+    /// The id of the server span, when other services were told it.
+    pub span_id: Option<Vec<u8>>,
     pub flags: u8,
     pub spans: Vec<Span>,
     pub events: Vec<Event>,
@@ -146,8 +148,13 @@ impl Batch {
 }
 
 fn record(value: Val) -> Result<Record, Error> {
+    let Val::List(mut values) = value else {
+        return Err(unknown());
+    };
+    // Values after the known ones are of a newer engine.
+    let span = values.split_off(values.len().min(13)).into_iter().next();
     let [sequence, method, route, status, outcome, ended, duration, tenant, trace, parent, flags, spans, events] =
-        list(value)?;
+        list(Val::List(values))?;
     Ok(Record {
         sequence: number(sequence)?,
         method: maybe(method, text)?,
@@ -164,6 +171,10 @@ fn record(value: Val) -> Result<Record, Error> {
         },
         trace_id: maybe(trace, bytes)?,
         parent_span: maybe(parent, bytes)?,
+        span_id: match span {
+            Some(span) => maybe(span, bytes)?,
+            None => None,
+        },
         flags: maybe(flags, small)?.unwrap_or(0),
         spans: items(spans, |value| {
             let [id, parent, kind, start, duration] = list(value)?;

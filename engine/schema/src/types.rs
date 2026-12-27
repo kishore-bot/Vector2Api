@@ -51,6 +51,8 @@ pub enum Type {
         max_len: usize,
     },
     Object(Vec<Field>),
+    /// A list of exactly these, each in its own place: `tuple[int, str]`.
+    Tuple(Vec<Type>),
     /// Two or more types, one for each kind of JSON value (see `json_kind`).
     /// Python refuses a union with two members of one kind, so the JSON value
     /// always names the one member that reads it.
@@ -126,7 +128,7 @@ impl Type {
                 "text"
             }
             Self::Decimal | Self::Bytes { .. } => "text",
-            Self::List { .. } => "list",
+            Self::List { .. } | Self::Tuple(_) => "list",
             Self::Object(_) => "object",
             Self::Union(_) => "union",
             Self::Nullable(_) => "null",
@@ -152,7 +154,7 @@ impl Type {
             Self::Uuid => "must be a UUID",
             Self::Decimal => "must be a decimal number in quotes, like \"12.50\"",
             Self::Bytes { .. } => "must be bytes written as base64url text",
-            Self::List { .. } => "must be a list",
+            Self::List { .. } | Self::Tuple(_) => "must be a list",
             Self::Object(_) => "must be an object",
             Self::Union(members) => return union_expected(members),
             Self::Nullable(_) => unreachable!("unwrapped"),

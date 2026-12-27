@@ -27,7 +27,8 @@ pub(crate) fn spans(record: &Record, source: &SystemRandom) -> Vec<Vec<u8>> {
         .as_deref()
         .and_then(|id| id.try_into().ok())
         .unwrap_or_else(|| random(source));
-    let root: [u8; 8] = random(source);
+    let told = record.span_id.as_deref().and_then(|id| id.try_into().ok());
+    let root: [u8; 8] = told.unwrap_or_else(|| random(source));
     let start = record.ended_ns.saturating_sub(record.duration_ns);
     let ids: Vec<(u16, [u8; 8])> = record.spans.iter().map(|span| (span.id, random(source))).collect();
     let id_of = |local: Option<u16>| ids.iter().find(|(id, _)| Some(*id) == local).map(|(_, id)| *id);

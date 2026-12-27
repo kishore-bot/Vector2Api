@@ -20,10 +20,10 @@ use crate::state::Running;
 use crate::settings::Config;
 use crate::statement::{self, Claims};
 
-struct Folder(PathBuf);
+pub(super) struct Folder(PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("v2-remote-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
@@ -38,15 +38,17 @@ impl Folder {
             host: "127.0.0.1".into(),
             max_message: 1 << 20,
             max_inflight: 4,
+            max_flows: 2,
+            flow_idle: 5,
         }
     }
 
-    fn identity(&self, name: &str) -> Identity {
+    pub(super) fn identity(&self, name: &str) -> Identity {
         let services = ["orders".to_owned(), "payments".to_owned()];
         Identity::load(&self.config("dev"), name, &services).unwrap()
     }
 
-    fn certificate(&self, name: &str) -> CertificateDer<'static> {
+    pub(super) fn certificate(&self, name: &str) -> CertificateDer<'static> {
         let file = self.0.join(".vector/services/dev").join(format!("{name}.crt"));
         CertificateDer::from_pem_file(file).unwrap()
     }
@@ -58,13 +60,14 @@ impl Drop for Folder {
     }
 }
 
-fn claims(tag: &str) -> Claims {
+pub(super) fn claims(tag: &str) -> Claims {
     Claims {
         tag: tag.into(),
         tenant: "acme".into(),
         user: "ann".into(),
         permissions: vec!["orders:read".into()],
         depth: 1,
+        trace: String::new(),
     }
 }
 
@@ -135,6 +138,8 @@ async fn a_service_that_no_needs_names_is_refused_by_the_receiver() {
         running: Arc::new(OnceLock::from(running)),
         max_inflight: 1,
         max_message: 1024,
+        max_flows: 1,
+        flow_idle: 5,
     };
     let header = statement::make(&orders, "payments", "", "P.price", b"{}", &claims("own"), 5_000).unwrap();
     let certificate = STANDARD.encode(folder.certificate("orders"));

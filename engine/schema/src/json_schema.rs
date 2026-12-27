@@ -78,6 +78,10 @@ fn node(ty: &Type) -> Json {
             json!({"type": "array", "items": node(item), "minItems": min_len, "maxItems": max_len})
         }
         Type::Object(fields) => fields_node(fields),
+        Type::Tuple(types) => {
+            let places: Vec<Json> = types.iter().map(node).collect();
+            json!({"type": "array", "prefixItems": places, "items": false, "minItems": types.len(), "maxItems": types.len()})
+        }
         Type::Union(types) => json!({"anyOf": types.iter().map(node).collect::<Vec<_>>()}),
         Type::Nullable(inner) => json!({"anyOf": [node(inner), {"type": "null"}]}),
     }
@@ -112,5 +116,35 @@ mod tests {
         assert_eq!(schema["required"][0], "x");
         assert_eq!(schema["additionalProperties"], false);
         assert!(schema["properties"]["x"].get("minimum").is_none());
+    }
+}
+
+#[cfg(test)]
+mod tuples {
+    use super::schema_of;
+    use crate::json::write_data;
+    use crate::{Type, parse_json};
+
+    fn pair() -> Type {
+        Type::Tuple(vec![Type::INT, Type::Bool])
+    }
+
+    #[test]
+    fn a_tuple_checks_each_place_and_its_length() {
+        let data = parse_json(&pair(), b"[1,true]").expect("fits");
+        let mut out = Vec::new();
+        write_data(&mut out, &pair(), &data);
+        assert_eq!(out, b"[1,true]");
+        for wrong in ["[1]", "[1,true,2]", "[true,1]", "[]", "{}", "null"] {
+            assert!(parse_json(&pair(), wrong.as_bytes()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_schema_of_a_tuple_names_each_place() {
+        let schema: serde_json::Value = serde_json::from_str(&schema_of(&pair())).expect("JSON");
+        assert_eq!(schema["prefixItems"][1]["type"], "boolean");
+        assert_eq!(schema["items"], false);
+        assert_eq!((&schema["minItems"], &schema["maxItems"]), (&2.into(), &2.into()));
     }
 }

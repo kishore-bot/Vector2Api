@@ -210,6 +210,30 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
         if let Some(member) = self.member("list") {
             return member.visit_seq(json);
         }
+        if let Type::Tuple(types) = self.ty.unwrapped() {
+            let mut items = Vec::with_capacity(types.len());
+            for ty in types {
+                let seed = Seed {
+                    ty,
+                    report: self.report,
+                };
+                let next = self
+                    .report
+                    .inside(Step::Index(items.len()), || json.next_element_seed(seed))?;
+                match next {
+                    Some(data) => items.push(data),
+                    None => break,
+                }
+            }
+            let mut len = items.len();
+            while json.next_element::<IgnoredAny>()?.is_some() {
+                len += 1;
+            }
+            return Ok(match length(len, types.len(), types.len(), "items") {
+                Ok(()) => Data::List(items),
+                Err(message) => self.refuse(message),
+            });
+        }
         let Type::List {
             item,
             min_len,

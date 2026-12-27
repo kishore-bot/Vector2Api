@@ -22,9 +22,17 @@ impl Parent {
         }
     }
 
+    /// The header value, version 00.
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        format!("00-{}-{}-{:02x}", hex(&self.trace_id), hex(&self.span_id), self.flags)
+    }
+
     /// `version-trace-span-flags` in lower case hex. A newer version may add
     /// more after the flags; version 00 may not.
-    fn parse(text: &[u8]) -> Option<Self> {
+    #[must_use]
+    pub fn parse(text: &[u8]) -> Option<Self> {
         if !(55..=512).contains(&text.len()) || text[2] != b'-' || text[35] != b'-' || text[52] != b'-' {
             return None;
         }

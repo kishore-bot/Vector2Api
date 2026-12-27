@@ -2,11 +2,13 @@
 //! this process has, the object that stands for a contract of another service,
 //! and what the module `remote` is told at the start.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
+use v2_core::parent::Parent;
+use v2_core::pulse::{Outcome, Request};
 use v2_config::{Config, SERVICE_VARIABLE, ServiceSettings, Shape};
 use v2_security::{Identity, Verified};
 
@@ -143,21 +145,35 @@ impl RemoteCall {
         self.spec.methods[self.at].writes
     }
 
+    #[getter]
+    fn flows(&self) -> bool {
+        self.spec.methods[self.at].flows
+    }
+
+    /// One item of the flow that this method answers.
+    fn item<'py>(&self, py: Python<'py>, json: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+        self.spec.incoming_item(py, &self.spec.methods[self.at], json)
+    }
+
     fn answer<'py>(&self, py: Python<'py>, body: &[u8]) -> PyResult<Bound<'py, PyAny>> {
         self.spec.incoming_answer(py, &self.spec.methods[self.at], body)
     }
 }
 
-/// The object that is injected for a contract of `service`.
-pub(super) fn object(py: Python<'_>, spec: &Arc<ContractSpec>, service: &str) -> PyResult<Py<PyAny>> {
-    if let Some(flow) = spec.methods.iter().find(|one| one.flows) {
+fn crosses(spec: &ContractSpec) -> PyResult<()> {
+    if let Some(method) = spec.stays_here() {
         stop!(
-            "{}.{} answers a Flow, which cannot cross services yet. Keep both features in one \
-             service.",
-            spec.name,
-            flow.name
+            "{}.{method} answers a Flow of a type that cannot cross services. Use an @event dataclass, \
+             str, int or bool.",
+            spec.name
         );
     }
+    Ok(())
+}
+
+/// The object that is injected for a contract of `service`.
+pub(super) fn object(py: Python<'_>, spec: &Arc<ContractSpec>, service: &str) -> PyResult<Py<PyAny>> {
+    crosses(spec)?;
     let send = py.import("vector2._remote")?.getattr("send")?;
     let (object, methods) = contract::empty(py, spec)?;
     for (at, method) in spec.methods.iter().enumerate() {
@@ -184,9 +200,7 @@ pub(super) fn told<'py>(py: Python<'py>, part: &Part, steps: &Bound<'py, Steps>)
     let found: Vec<Py<PyAny>> = part.served.iter().map(|(_, step, _)| values[*step].clone_ref(py)).collect();
     drop(values);
     for ((spec, _, reached), service) in part.served.iter().zip(&found) {
-        if spec.methods.iter().any(|one| one.flows) {
-            stop!("{} answers a Flow, which cannot cross services yet", spec.name);
-        }
+        crosses(spec)?;
         // Values do not travel by reference here, so no copy is made as in dev.
         let made = contract::make(spec, service.bind(py), reached, false, part.events)?;
         objects.set_item(&spec.name, made)?;
@@ -219,13 +233,50 @@ pub(crate) fn remote_scope(tenant: &str, user: &str) -> Scope {
 }
 
 /// The asker of a call of another service, for the modules that say `caller =
-/// true`. Without it they would take the call for the app's own work. It is
+/// true`. A negative `seconds`: no end of its own, as for a stream. Without it they would take the call for the app's own work. It is
 /// never a full account: the statement does not say that.
 #[pyfunction]
 pub(crate) fn remote_asker(tenant: String, user: String, permissions: Vec<String>, seconds: f64, depth: u8) -> PyResult<Asker> {
     let identity = Identity::new(tenant, user, permissions.clone(), Some(permissions));
-    let until = Instant::now() + Duration::from_secs_f64(seconds.clamp(0.0, 31_536_000.0));
-    Asker::open(Verified::new(Arc::new(identity)), depth, Some(until))
+    let until = (seconds >= 0.0).then(|| Instant::now() + Duration::from_secs_f64(seconds.min(31_536_000.0)));
+    Asker::open(Verified::new(Arc::new(identity)), depth, until)
+}
+
+/// The record of one call of another service, and the trace that calls made
+/// from it carry on.
+#[pyclass(frozen, module = "vector2._engine")]
+pub(crate) struct Served {
+    request: Mutex<Option<Request>>,
+    /// The `traceparent` for calls made while this one runs.
+    #[pyo3(get)]
+    trace: String,
+}
+
+#[pymethods]
+impl Served {
+    /// Without this the record says that the call was cancelled.
+    fn finish(&self, failed: bool) {
+        if let Some(request) = self.request.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            request.finish(Some(if failed { 500 } else { 200 }), Outcome::Completed);
+        }
+    }
+}
+
+/// Opens the record of `name` (`Contract.method`) below the position that the
+/// signed statement names. A text that is not a `traceparent` starts a new trace.
+/// Without Pulse the text goes on as it came.
+#[pyfunction]
+pub(crate) fn remote_served(traceparent: &str, name: &str) -> Served {
+    let from = Parent::parse(traceparent.as_bytes());
+    let request = super::doors::served_pulse().map(|pulse| pulse.start_served(name, from));
+    let trace = match &request {
+        Some(request) => request.trace().context(),
+        None => from,
+    };
+    Served {
+        request: Mutex::new(request),
+        trace: trace.map_or_else(String::new, |one| one.to_text()),
+    }
 }
 
 #[pyfunction]

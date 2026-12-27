@@ -37,7 +37,7 @@ pub(crate) use access::AccessDoor;
 pub(crate) use around::{Around, Opened, seats as around_seats};
 pub(crate) use info::{Info, of as infos_of};
 pub(crate) use paths::{check as check_web, placed as place_web};
-pub(crate) use pulse::{Recording, switched};
+pub(crate) use pulse::{Recording, served_pulse, switched};
 pub(crate) use web::{Shared as WebShared, routes as web_routes};
 pub(crate) use work::{Marked, WorkDoor};
 pub(crate) use work_rights::Rights;

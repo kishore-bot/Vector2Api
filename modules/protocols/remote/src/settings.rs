@@ -15,6 +15,10 @@ pub struct Config {
     pub max_message: usize,
     /// The most calls in flight for each peer, in and out.
     pub max_inflight: usize,
+    /// The most open flows for each peer, in and out.
+    pub max_flows: usize,
+    /// Seconds that a flow may give no item after its first one.
+    pub flow_idle: u64,
 }
 
 impl Settings for Config {
@@ -26,6 +30,8 @@ impl Settings for Config {
             host: "0.0.0.0".into(),
             max_message: 1 << 20,
             max_inflight: 64,
+            max_flows: 32,
+            flow_idle: 60,
         };
         for (key, value) in settings::pairs("remote", args)? {
             match (key.as_str(), value) {
@@ -39,7 +45,16 @@ impl Settings for Config {
                 ("max_inflight", value) => {
                     config.max_inflight = settings::int("remote", &key, &value, 1..=1024)? as usize;
                 }
-                _ => return Err(settings::unknown("remote", &key, &["certs", "host", "max_message", "max_inflight"])),
+                ("max_flows", value) => {
+                    config.max_flows = settings::int("remote", &key, &value, 1..=256)? as usize;
+                }
+                ("flow_idle", value) => {
+                    config.flow_idle = settings::int("remote", &key, &value, 1..=3600)? as u64;
+                }
+                _ => {
+                    let known = ["certs", "host", "max_message", "max_inflight", "max_flows", "flow_idle"];
+                    return Err(settings::unknown("remote", &key, &known));
+                }
             }
         }
         Ok(config)
