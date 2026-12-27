@@ -22,23 +22,38 @@ With Vector2API 2.0 as it is today:
 | Live log of the app | Output panel, "Vector2API app" |
 | The app ends with the editor | Also when the editor or the extension crashes |
 | The version of `vector2` | Tooltip of the status bar |
+| Problems in the editor after each save, with quick fixes; **Suggestions** and **Advisor** (below) | `vector2 check --json` |
 
 These parts need commands that `vector2` does not have yet. Until your version has them, the extension says "this vector2 is too old for ..." and shows nothing in their place:
 
 | Part | Needs |
 | --- | --- |
 | Features, routes, contracts and classes in the side bar; lenses **Call**, **Explain**, **Copy as curl** above routes; **Service** and **Used by** above contracts; hover on `@unit`, `@service`, `@repo`, `@contract`, `@query`, `@command`, `@db`; go to definition and references of a contract; the route list and forms of Vector Studio | `vector2 explain --json` |
-| Problems in the editor after each save, with quick fixes | `vector2 check --json` |
 | Sending a call from Vector Studio | `vector2 call --json` |
 | One line for each request, and numbers each second ("Vector2API pulse") | `vector2 pulse --follow --json` |
 
 After you update `vector2`, run **Vector2API: Reload the app**.
 
+## Suggestions and Advisor
+
+The view **Suggestions** lists what `vector2 check` found: circles first, then personal data, then the rest, each with its file and line. The number on the view counts them.
+
+| Button | What it does |
+| --- | --- |
+| **Show** | Opens the line |
+| **Fix** | Makes the first change that may be made. Only there when there is one |
+| **Ignore with a reason** | Asks why and writes `# vector2: allow CODE REASON` above the line. Only for warnings about circles, the one kind that reads this comment |
+| **Check**, **Format** (top of the view) | `vector2 check`, `vector2 format`. **Format** needs the module: `vector2 install format` |
+
+The tab **Advisor** of Vector Studio shows one suggestion: what, why, the ideas, a drawing of a circle with the step to cut, the change as a diff with **Apply**, and **Copy for my AI agent**.
+
+A change is made only when you click, only to files of the project, and only when they are saved and not changed since the check. Undo of the editor takes it back. It is not tried before: the check runs by itself after it.
+
 ## Vector Studio
 
 Routes by feature on the left, a form made from the route's types in the middle, the answer with status, time, headers and body on the right.
 
-- `Ctrl+K` filters the routes, the arrow keys move in the list, `Ctrl+Enter` sends.
+- `Ctrl+K` filters the routes, the arrow keys move in the lists and between the tabs, `Ctrl+Enter` sends.
 - "Call as" picks an identity. Store its token with **Vector2API: Store a token for an identity**.
 
 ## What protects you
@@ -55,6 +70,7 @@ Routes by feature on the left, a form made from the route's types in the middle,
 | --- | --- | --- |
 | `vector2api.target` | `app.py` | The app, as `vector2 dev` takes it |
 | `vector2api.flavor` | `dev` | `dev`, `uat` or `release` |
+| `vector2api.formatOnSave` | off | Format a Python file when it is saved |
 | `vector2api.url` | `https://localhost:8443` | Where calls go when the extension does not run the app |
 
 ## Not there

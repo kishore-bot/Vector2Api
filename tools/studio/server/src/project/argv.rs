@@ -47,6 +47,20 @@ pub fn check(target: &str, flavor: &str) -> Result<Vec<String>, String> {
     ]))
 }
 
+/// Answers only whether `format` is there.
+pub fn format_probe() -> Vec<String> {
+    words(&["format", "--help"])
+}
+
+pub fn format_all() -> Vec<String> {
+    words(&["format", "--json"])
+}
+
+/// The text of the file `name` goes on standard input.
+pub fn format_stdin(name: &str) -> Result<Vec<String>, String> {
+    Ok(words(&["format", "--stdin", &value(name)?]))
+}
+
 pub fn explain(target: &str, flavor: &str) -> Result<Vec<String>, String> {
     let target = value(target)?;
     Ok(words(&[

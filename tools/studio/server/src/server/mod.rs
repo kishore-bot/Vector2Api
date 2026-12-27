@@ -1,8 +1,10 @@
 //! The server: one loop, fed by the editor, by short commands and by the
 //! programs that run on. Only this thread writes to the editor.
 
+mod advice;
 mod client;
 mod commands;
+mod format;
 mod messages;
 mod project;
 mod pulse_line;
@@ -19,6 +21,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use v2_studio_format::{Explain, Problem};
 
+use crate::features::change::Checked;
 use crate::lsp::documents::Documents;
 use crate::lsp::frame;
 use crate::lsp::message::{self, Incoming};
@@ -41,12 +44,20 @@ pub enum Event {
     /// The number tells an old program from the current one.
     App(u64, Told),
     Pulse(u64, Told),
+    FormatProbe(Done),
+    FormattedAll(Done),
+    /// The id of the question, the address, the text that was sent.
+    Formatted(Value, String, String, Done),
 }
 
 /// What waits for the answer to a question.
 pub enum Pending {
     Serve,
     Call(Spec, Option<Token>),
+    /// The reason to ignore the problem with this key.
+    Reason(String),
+    /// Whether the editor made the change.
+    Applied,
 }
 
 pub struct Server {
@@ -61,6 +72,20 @@ pub struct Server {
     /// Why the last `explain` gave nothing.
     failure: Option<String>,
     problems: Vec<Problem>,
+    /// The files of the problems, as the check saw them.
+    checked: Checked,
+    /// Why the problems are not known.
+    check_note: Option<String>,
+    /// The problem that "Advisor" shows.
+    advised: Option<String>,
+    /// The two regions of "Advisor" that the page holds.
+    shown_advice: (String, String),
+    /// `vector2 format` of the whole project runs.
+    formatting: bool,
+    /// Formats one file at a time.
+    formatter: SyncSender<format::Job>,
+    /// Addresses with offers whose open text is not saved.
+    unsaved: HashSet<String>,
     /// Addresses that hold diagnostics now.
     marked: HashSet<String>,
     /// Words this `vector2` does not have, with the text for the developer.
@@ -106,6 +131,7 @@ impl Server {
             },
         );
         Self {
+            formatter: format::formatter(events.clone()),
             checker: worker(events.clone(), 120, Event::Checked),
             explainer: worker(events.clone(), 120, Event::Explained),
             caller,
@@ -119,6 +145,12 @@ impl Server {
             explain: None,
             failure: None,
             problems: Vec::new(),
+            checked: Checked::default(),
+            check_note: Some("Not checked yet.".into()),
+            advised: None,
+            shown_advice: Default::default(),
+            formatting: false,
+            unsaved: HashSet::new(),
             marked: HashSet::new(),
             missing: HashMap::new(),
             serving: Serving::default(),
@@ -163,6 +195,11 @@ impl Server {
             Event::Called(done, token) => self.called(&done, token.as_ref()),
             Event::App(number, told) => self.app_told(number, told),
             Event::Pulse(number, told) => self.pulse_told(number, told),
+            Event::FormatProbe(done) => self.format_probed(&done),
+            Event::FormattedAll(done) => self.formatted_all(&done),
+            Event::Formatted(id, address, input, done) => {
+                self.formatted(id, &address, &input, &done);
+            }
         }
         true
     }

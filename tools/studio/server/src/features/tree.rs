@@ -17,6 +17,13 @@ pub struct Node {
     /// Set for a route: it can be called and copied.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
+    /// The key of a line of "Suggestions", and which buttons it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tooltip: Option<String>,
     pub children: Vec<Node>,
 }
 

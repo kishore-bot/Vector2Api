@@ -31,7 +31,7 @@ impl Server {
         (url.to_string(), flavor)
     }
 
-    fn effect(&mut self, effect: Value) {
+    pub(super) fn effect(&mut self, effect: Value) {
         self.notify("v2/effect", effect);
     }
 
@@ -48,6 +48,10 @@ impl Server {
                 }
             }
             "vector2.refresh" => self.reload(),
+            "vector2.format" => self.format_project(),
+            "vector2.suggestion.show" => self.show_suggestion(id, None),
+            "vector2.suggestion.fix" => self.apply(id, None),
+            "vector2.suggestion.ignore" => self.ask_reason(id),
             // Typed into a terminal and not run: the developer reads it first.
             "vector2.setup" => {
                 if let Some(folder) = self.project.as_ref().map(|p| p.root.display().to_string()) {
@@ -63,6 +67,7 @@ impl Server {
             "vector2.call" => {
                 self.selected = Some(id.to_string());
                 self.effect(json!({"kind": "studio"}));
+                self.notify("v2/studio/patch", json!({"tab": "routes"}));
                 self.refresh_studio();
             }
             "vector2.goto" => {

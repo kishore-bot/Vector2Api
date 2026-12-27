@@ -48,6 +48,14 @@ impl Documents {
         shown.trim_start_matches('\u{feff}') != saved.trim_start_matches('\u{feff}')
     }
 
+    /// Whether an open file below `root` has changes that are not on disk.
+    pub fn any_unsaved(&self, root: &Path) -> bool {
+        let paths = self.open.keys().filter_map(|address| uri::to_path(address));
+        paths
+            .filter(|path| path.ancestors().any(|up| uri::same(up, root)))
+            .any(|path| self.unsaved(&path))
+    }
+
     pub fn path(address: &str) -> Option<PathBuf> {
         uri::to_path(address)
     }

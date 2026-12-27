@@ -5,12 +5,13 @@ use v2_studio_format::Place;
 
 use super::{Pending, Server};
 use crate::features;
+use crate::features::suggestions::Known;
 use crate::lsp::documents::{self, Documents};
 use crate::lsp::message::{self, Incoming, METHOD_NOT_FOUND};
 use crate::lsp::uri;
 use crate::project::files::inside;
 
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 13] = [
     "vector2.run",
     "vector2.stop",
     "vector2.restart",
@@ -20,6 +21,10 @@ const COMMANDS: [&str; 9] = [
     "vector2.curl",
     "vector2.call",
     "vector2.goto",
+    "vector2.format",
+    "vector2.suggestion.show",
+    "vector2.suggestion.fix",
+    "vector2.suggestion.ignore",
 ];
 
 fn text_of<'a>(value: &'a Value, path: &str) -> &'a str {
@@ -43,6 +48,9 @@ impl Server {
             result,
         } = incoming;
         match (method, id) {
+            (Some(method), Some(id)) if method == "textDocument/formatting" => {
+                self.format_document(id, &params);
+            }
             (Some(method), Some(id)) => {
                 let answer = match self.request(&method, &params) {
                     Some(value) => message::result(id, value),
@@ -62,6 +70,11 @@ impl Server {
         let Some(pending) = id.and_then(|id| self.pending.remove(&id)) else {
             return;
         };
+        let pending = match pending {
+            Pending::Reason(key) => return self.typed(&key, result),
+            Pending::Applied => return self.applied(result),
+            other => other,
+        };
         if text_of(result, "/title") != super::messages::GO_ON {
             if matches!(pending, Pending::Call(..)) {
                 self.not_sent();
@@ -71,6 +84,7 @@ impl Server {
         match pending {
             Pending::Serve => self.start_app(),
             Pending::Call(spec, token) => self.send_call(spec, token),
+            Pending::Reason(_) | Pending::Applied => {}
         }
     }
 
@@ -116,6 +130,7 @@ impl Server {
                 "definitionProvider": true,
                 "referencesProvider": true,
                 "codeActionProvider": true,
+                "documentFormattingProvider": true,
                 "executeCommandProvider": {"commands": COMMANDS},
             },
             "serverInfo": {"name": "vector2-studio", "version": env!("CARGO_PKG_VERSION")},
@@ -142,18 +157,25 @@ impl Server {
                 let changes = params.pointer("/contentChanges").and_then(Value::as_array);
                 if let Some(last) = changes.and_then(|changes| changes.last()) {
                     self.documents
-                        .set(address, text_of(last, "/text").to_string());
+                        .set(address.clone(), text_of(last, "/text").to_string());
+                    self.typed_in(&address);
                 }
             }
-            "textDocument/didClose" => self.documents.close(&address),
-            "textDocument/didSave" => self.saved(&address),
+            "textDocument/didClose" => {
+                self.documents.close(&address);
+                self.settled(&address);
+            }
+            "textDocument/didSave" => {
+                self.settled(&address);
+                self.saved(&address);
+            }
             _ => {}
         }
         true
     }
 
     /// The path of a document below the project, with `/`.
-    fn relative(&self, address: &str) -> Option<String> {
+    pub(super) fn relative(&self, address: &str) -> Option<String> {
         let root = &self.project.as_ref()?.root;
         let path = Documents::path(address)?;
         let mut up = path.as_path();
@@ -228,17 +250,16 @@ impl Server {
         let Some(project) = &self.project else {
             return json!([]);
         };
+        let known = Known {
+            root: &project.root,
+            documents: &self.documents,
+            checked: &self.checked,
+        };
         let lines = (
             number_of(params, "/range/start/line"),
             number_of(params, "/range/end/line"),
         );
         let address = text_of(params, "/textDocument/uri");
-        json!(features::problems::actions(
-            &project.root,
-            &self.documents,
-            &self.problems,
-            address,
-            lines
-        ))
+        json!(features::problems::actions(&known, &self.problems, address, lines))
     }
 }

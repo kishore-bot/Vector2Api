@@ -6,6 +6,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 use v2_studio_format::{Fix, Level, Problem};
 
+use super::change::plan;
+use super::suggestions::{Known, ways};
 use crate::lsp::documents::{Documents, position};
 use crate::lsp::uri;
 use crate::project::files::inside;
@@ -77,10 +79,9 @@ pub fn diagnostics(
 }
 
 /// Quick fixes for the problems of `address` that touch the lines `from..=to`.
-/// A fix with an edit outside the project is not offered at all.
+/// One is offered only when `change::plan` allows all of its edits.
 pub fn actions(
-    root: &Path,
-    documents: &Documents,
+    known: &Known<'_>,
     problems: &[Problem],
     address: &str,
     (from, to): (u32, u32),
@@ -94,42 +95,21 @@ pub fn actions(
             continue;
         };
         let line = at.line.saturating_sub(1);
-        let here = inside(root, &at.file).is_some_and(|path| uri::same(&path, &shown));
+        let here = inside(known.root, &at.file).is_some_and(|path| uri::same(&path, &shown));
         if !here || line < from || line > to {
             continue;
         }
-        // The ideas, the best first; `fix` for a problem without them.
-        let ways: Vec<&Fix> = match problem.ideas.is_empty() {
-            true => problem.fix.iter().collect(),
-            false => problem.ideas.iter().collect(),
-        };
-        all.extend(ways.into_iter().filter_map(|fix| action(root, documents, fix)));
+        all.extend(ways(problem).into_iter().filter_map(|fix| action(known, fix)));
     }
     all
 }
 
 /// One quick fix. None: it has no edit, or one that may not be made.
-fn action(root: &Path, documents: &Documents, fix: &Fix) -> Option<Value> {
-    if fix.edits.is_empty() {
-        return None;
-    }
-    let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    let complete = fix.edits.iter().all(|edit| {
-        let unsaved = inside(root, &edit.file).is_none_or(|path| documents.unsaved(&path));
-        let Some((target, text)) = file(root, documents, &edit.file).filter(|_| !unsaved)
-        else {
-            return false;
-        };
-        changes.entry(target).or_default().push(json!({
-            "range": {
-                "start": position(text.as_deref(), edit.line, edit.column),
-                "end": position(text.as_deref(), edit.end_line, edit.end_column),
-            },
-            "newText": edit.new_text,
-        }));
-        true
-    });
-    complete.then(|| json!({"title": fix.text, "kind": "quickfix", "edit": {"changes": changes}}))
+fn action(known: &Known<'_>, fix: &Fix) -> Option<Value> {
+    let files = plan(known.root, known.documents, known.checked, &fix.edits).ok()?;
+    let changes: BTreeMap<String, Vec<Value>> =
+        files.into_iter().map(|file| (file.uri, file.edits)).collect();
+    Some(json!({"title": fix.text, "kind": "quickfix", "edit": {"changes": changes}}))
 }
 
 #[cfg(test)]
@@ -137,8 +117,15 @@ mod tests {
     use v2_studio_format::Check;
 
     use super::{actions, diagnostics};
+    use crate::features::change::Checked;
+    use crate::features::suggestions::Known;
     use crate::lsp::documents::Documents;
     use crate::lsp::uri;
+
+    fn checked(root: &std::path::Path, check: &Check) -> Checked {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        Checked::after(root, &check.problems, Some(later))
+    }
 
     #[test]
     fn a_fix_outside_the_project_is_not_offered() {
@@ -152,8 +139,14 @@ mod tests {
             {"file":"../out.py","line":1,"column":1,"end_line":1,"end_column":1,"new_text":"x"}]}}]}"#;
         let check: Check = serde_json::from_str(&text.replace('\n', " ")).expect("sample");
         let documents = Documents::default();
+        let checked = checked(&root, &check);
+        let known = |documents| Known {
+            root: &root,
+            documents,
+            checked: &checked,
+        };
         let address = uri::from_path(&root.join("app.py"));
-        let fixes = actions(&root, &documents, &check.problems, &address, (0, 0));
+        let fixes = actions(&known(&documents), &check.problems, &address, (0, 0));
         assert_eq!(fixes.len(), 1);
         assert_eq!(fixes[0]["title"], "ok");
         assert_eq!(
@@ -162,7 +155,7 @@ mod tests {
         );
         let mut changed = Documents::default();
         changed.set(address.clone(), "new line\nabc\n".into());
-        assert!(actions(&root, &changed, &check.problems, &address, (0, 0)).is_empty());
+        assert!(actions(&known(&changed), &check.problems, &address, (0, 0)).is_empty());
     }
 
     #[test]
@@ -178,7 +171,13 @@ mod tests {
         let address = uri::from_path(&root.join("app.py"));
         let shown = diagnostics(&root, &documents, &check.problems);
         assert_eq!(shown[&address][0]["message"], "a\nWhy: bad\n1. first\n2. second");
-        let fixes = actions(&root, &documents, &check.problems, &address, (0, 0));
+        let checked = checked(&root, &check);
+        let known = Known {
+            root: &root,
+            documents: &documents,
+            checked: &checked,
+        };
+        let fixes = actions(&known, &check.problems, &address, (0, 0));
         assert_eq!(fixes.len(), 1);
         assert_eq!(fixes[0]["title"], "second");
     }

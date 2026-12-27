@@ -3,9 +3,25 @@
 const api = acquireVsCodeApi();
 const byId = (id) => document.getElementById(id);
 
+const tabs = () => [...document.querySelectorAll("[role=tab]")];
+
+function select(name) {
+  for (const tab of tabs()) {
+    const chosen = tab.dataset.tab === name;
+    tab.setAttribute("aria-selected", String(chosen));
+    tab.tabIndex = chosen ? 0 : -1;
+    byId(`panel-${tab.dataset.tab}`).hidden = !chosen;
+  }
+}
+
+// A button, or a part of a drawing: all its data goes along.
 addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-act]");
-  if (button) api.postMessage({ type: button.dataset.act, route: button.dataset.route });
+  const tab = event.target.closest("[role=tab]");
+  if (tab) return select(tab.dataset.tab);
+  const found = event.target.closest("[data-act]");
+  if (!found) return;
+  const { act, key, ...data } = found.dataset;
+  api.postMessage({ type: act, ...data });
 });
 
 addEventListener("submit", (event) => {
@@ -19,24 +35,60 @@ addEventListener("submit", (event) => {
 
 byId("filter").addEventListener("input", (event) => api.postMessage({ type: "filter", text: event.target.value }));
 
+function move(list, event, step) {
+  const at = list.indexOf(document.activeElement);
+  if (at >= 0) list[(at + step + list.length) % list.length].focus();
+  event.preventDefault();
+}
+
 addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-    document.querySelector("form")?.requestSubmit();
-  } else if ((event.ctrlKey || event.metaKey) && event.key === "k") {
+  const command = event.ctrlKey || event.metaKey;
+  const focused = document.activeElement;
+  if (focused?.getAttribute("role") === "tab" && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    const all = tabs();
+    const next = { Home: 0, End: all.length - 1 }[event.key] ?? all.indexOf(focused) + (event.key === "ArrowRight" ? 1 : -1);
+    const tab = all[(next + all.length) % all.length];
+    select(tab.dataset.tab);
+    tab.focus();
+  } else if (command && event.key === "Enter") {
+    if (!byId("panel-routes").hidden) document.querySelector("form")?.requestSubmit();
+  } else if (command && event.key === "k") {
+    select("routes");
     byId("filter").focus();
   } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    const routes = [...document.querySelectorAll("button.route")];
-    const at = routes.indexOf(document.activeElement);
-    if (at < 0 && document.activeElement !== byId("filter")) return;
-    routes[at + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const items = [...document.querySelectorAll("button.item")];
+    if (items.includes(focused)) return move(items, event, step);
+    const routes = [...document.querySelectorAll("button.route:not(.item)")];
+    const at = routes.indexOf(focused);
+    if (at < 0 && focused !== byId("filter")) return;
+    routes[at + step]?.focus();
   } else {
     return;
   }
   event.preventDefault();
 });
 
+// A changed region keeps the focus: on the same control, else on the region.
+function put(region, html) {
+  const held = region.contains(document.activeElement) ? document.activeElement : null;
+  const [name, value] = held?.dataset.key
+    ? ["data-key", held.dataset.key]
+    : held?.dataset.route
+      ? ["data-route", held.dataset.route]
+      : ["name", held?.getAttribute("name")];
+  region.innerHTML = html;
+  if (!held) return;
+  const again = value ? region.querySelector(`[${name}="${CSS.escape(value)}"]`) : null;
+  (again ?? region).focus();
+}
+
 addEventListener("message", ({ data }) => {
-  if (data.focus) byId(data.focus)?.focus();
+  if (data.tab) select(data.tab);
+  if (data.focus) {
+    select("routes");
+    byId(data.focus)?.focus();
+  }
   const region = byId(data.region);
-  if (region) region.innerHTML = data.html;
+  if (region) put(region, data.html);
 });

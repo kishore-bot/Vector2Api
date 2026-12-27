@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use v2_studio_format::{Check, Explain};
 
 use super::{Event, Server, messages};
+use crate::features::change::Checked;
 use crate::features::tree::{Node, tree};
 use crate::features::{names, problems};
 use crate::lsp::uri;
@@ -29,6 +30,7 @@ impl Server {
         }
         self.run_check();
         self.run_explain();
+        self.probe_format();
         self.push_state();
     }
 
@@ -36,6 +38,9 @@ impl Server {
     pub(super) fn reload(&mut self) {
         self.missing.clear();
         self.explain = None;
+        self.problems.clear();
+        self.checked = Checked::default();
+        self.check_note = Some("Not checked yet.".into());
         self.open_project();
     }
 
@@ -138,14 +143,14 @@ impl Server {
     }
 
     pub(super) fn checked(&mut self, done: &Done) {
-        let found = match read::answer::<Check>(&done.out) {
-            Ok(check) => check.problems,
-            Err(refused) => {
-                self.refused("check", &refused, done);
-                Vec::new()
-            }
+        (self.problems, self.check_note) = match read::answer::<Check>(&done.out) {
+            Ok(check) => (check.problems, None),
+            Err(refused) => (Vec::new(), Some(self.refused("check", &refused, done))),
         };
-        self.problems = found;
+        self.checked = match &self.project {
+            Some(project) => Checked::after(&project.root, &self.problems, done.started),
+            None => Checked::default(),
+        };
         let all = match &self.project {
             Some(project) => problems::diagnostics(&project.root, &self.documents, &self.problems),
             None => BTreeMap::new(),
@@ -165,6 +170,8 @@ impl Server {
                 json!({"uri": address, "diagnostics": diagnostics}),
             );
         }
+        self.push_state();
+        self.refresh_advisor();
     }
 
     pub(super) fn explained(&mut self, done: &Done) {
@@ -229,9 +236,17 @@ impl Server {
 
     pub(super) fn push_state(&mut self) {
         let message = self.message();
+        let (suggestions, count) = self.suggestion_tree();
+        let badge = (count > 0).then(|| {
+            json!({"value": count, "tooltip": format!("{count} suggestion(s)")})
+        });
         let state = json!({
             "message": message,
             "tree": self.shown_tree(),
+            "suggestions": suggestions,
+            "badge": badge,
+            "note": self.suggestion_note(),
+            "noFormat": self.missing.contains_key("format"),
             "project": self.project.is_some(),
             "app": self.serving.state(),
             "version": self.version,

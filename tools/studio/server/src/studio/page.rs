@@ -58,7 +58,20 @@ fn clean(value: &str) -> String {
         .collect()
 }
 
-pub fn page(nonce: &str, list: &Html, main: &Html) -> String {
+/// One tab: its id, its name and whether it is shown first.
+fn tab(html: &mut Html, id: &'static str, name: &'static str, first: bool) {
+    html.raw("<button type=\"button\" role=\"tab\"")
+        .attr("id", &format!("tab-{id}"))
+        .attr("data-tab", id)
+        .attr("aria-controls", &format!("panel-{id}"))
+        .attr("aria-selected", if first { "true" } else { "false" })
+        .attr("tabindex", if first { "0" } else { "-1" })
+        .raw(">")
+        .raw(name)
+        .raw("</button>");
+}
+
+pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html) -> String {
     let nonce = clean(nonce);
     let policy =
         format!("default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'");
@@ -73,15 +86,25 @@ pub fn page(nonce: &str, list: &Html, main: &Html) -> String {
         .raw(">")
         .raw(STYLE)
         .raw("</style></head><body>");
+    html.raw("<div role=\"tablist\" aria-label=\"Vector Studio\">");
+    tab(&mut html, "routes", "Routes", true);
+    tab(&mut html, "advisor", "Advisor", false);
+    html.raw("</div><div id=\"panel-routes\" class=\"panel routes\" role=\"tabpanel\" aria-labelledby=\"tab-routes\">");
     html.raw("<nav aria-label=\"Routes\"><input id=\"filter\" type=\"search\" aria-label=\"Filter routes\"");
     html.raw(" placeholder=\"Filter routes (Ctrl+K)\"><div id=\"routes\">")
         .add(list)
         .raw("</div></nav>");
-    html.raw("<main id=\"form\" aria-label=\"Request\">")
+    html.raw("<main id=\"form\" tabindex=\"-1\" aria-label=\"Request\">")
         .add(main)
         .raw("</main>");
     html.raw("<section id=\"answer\" aria-label=\"Answer\" aria-live=\"polite\">");
-    html.raw("<p class=\"hint\">The answer shows here.</p></section>");
+    html.raw("<p class=\"hint\">The answer shows here.</p></section></div>");
+    html.raw("<div id=\"panel-advisor\" class=\"panel advisor\" role=\"tabpanel\" aria-labelledby=\"tab-advisor\" hidden>");
+    html.raw("<nav id=\"advice\" tabindex=\"-1\" aria-label=\"Suggestions\">")
+        .add(advice)
+        .raw("</nav><main id=\"detail\" tabindex=\"-1\" aria-label=\"Advice\">")
+        .add(detail)
+        .raw("</main></div>");
     html.raw("<script")
         .attr("nonce", &nonce)
         .raw(">")
@@ -105,7 +128,8 @@ mod tests {
                 .contains("data-route=\"POST /orders\"")
         );
         assert!(routes(&explain, "delete").finish().contains("No route."));
-        let text = page("ab\"><", &Html::new(), &Html::new());
+        let none = Html::new();
+        let text = page("ab\"><", &none, &none, &none, &none);
         assert!(
             text.contains("script-src &#39;nonce-ab&#39;"),
             "{text:.300}"

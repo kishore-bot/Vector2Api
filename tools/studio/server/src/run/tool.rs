@@ -114,14 +114,20 @@ pub struct Done {
     pub code: Option<i32>,
     /// A newer job took its place; the output is not to be used.
     pub dropped: bool,
+    /// When the program was started.
+    pub started: Option<std::time::SystemTime>,
 }
 
 pub fn to_end(spec: &Spec, limit: Duration, dropped: &dyn Fn() -> bool) -> io::Result<Done> {
+    let started = std::time::SystemTime::now();
     let (mut running, out, errors) = Running::start(spec)?;
     let out = keep_end(out);
     let errors = keep_end(errors);
     let until = Instant::now() + limit;
-    let mut done = Done::default();
+    let mut done = Done {
+        started: Some(started),
+        ..Done::default()
+    };
     while running.exit_code().is_none() {
         done.dropped = dropped();
         done.timed_out = Instant::now() > until;

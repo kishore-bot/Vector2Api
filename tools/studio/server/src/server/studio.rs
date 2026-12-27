@@ -32,6 +32,26 @@ enum PageEvent {
     Curl {
         route: String,
     },
+    Advise {
+        id: String,
+    },
+    Show {
+        id: String,
+    },
+    Step {
+        id: String,
+        step: String,
+    },
+    Apply {
+        id: String,
+        idea: String,
+    },
+    Ignore {
+        id: String,
+    },
+    Ai {
+        id: String,
+    },
     Send {
         route: String,
         #[serde(default)]
@@ -88,7 +108,9 @@ impl Server {
     pub(super) fn studio_open(&mut self, nonce: &str) -> Value {
         let form = self.form();
         self.shown_form = form.clone().finish();
-        json!({"html": page::page(nonce, &self.list(), &form)})
+        let (list, detail) = self.advisor();
+        self.shown_advice = (list.clone().finish(), detail.clone().finish());
+        json!({"html": page::page(nonce, &self.list(), &form, &list, &detail)})
     }
 
     /// New knowledge of the app.
@@ -119,6 +141,20 @@ impl Server {
                 }
             }
             PageEvent::Curl { route } => self.copy_curl(&route),
+            PageEvent::Advise { id } => self.advise(id),
+            PageEvent::Show { id } => self.show_suggestion(&id, None),
+            PageEvent::Step { id, step } => {
+                if let Ok(step) = step.parse() {
+                    self.show_suggestion(&id, Some(step));
+                }
+            }
+            PageEvent::Apply { id, idea } => {
+                if let Ok(idea) = idea.parse() {
+                    self.apply(&id, Some(idea));
+                }
+            }
+            PageEvent::Ignore { id } => self.ask_reason(&id),
+            PageEvent::Ai { id } => self.copy_for_agent(&id),
             PageEvent::Send {
                 route,
                 fields,
@@ -189,6 +225,7 @@ impl Server {
                     timed_out: done.timed_out,
                     code: done.code,
                     dropped: false,
+                    started: done.started,
                 };
                 // A parse error can quote the output, and so the token.
                 let refused = match refused {

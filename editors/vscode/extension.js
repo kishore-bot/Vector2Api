@@ -6,9 +6,13 @@ const vscode = require("vscode");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const path = require("node:path");
+const { apply, range } = require("./edits");
 
 const SELECTOR = [{ scheme: "file", language: "python" }];
-const COMMANDS = ["run", "stop", "restart", "check", "refresh", "setup", "explain", "curl", "call", "goto"];
+const COMMANDS = [
+  ...["run", "stop", "restart", "check", "refresh", "setup", "explain", "curl", "call", "goto", "format"],
+  ...["suggestion.show", "suggestion.fix", "suggestion.ignore"],
+];
 let server;
 
 /** One running `vector2-studio` and its `Content-Length` framing. */
@@ -78,7 +82,6 @@ class Server {
   }
 }
 
-const range = (r) => new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
 const location = (l) => new vscode.Location(vscode.Uri.parse(l.uri), range(l.range));
 const textDocument = (document) => ({ uri: document.uri.toString() });
 const at = (document, position) => ({ textDocument: textDocument(document), position });
@@ -98,28 +101,33 @@ function activate(context) {
   const lensesChanged = new vscode.EventEmitter();
   const treeChanged = new vscode.EventEmitter();
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
-  let state = { tree: [] };
+  let state = { tree: [], suggestions: [] };
   let panel;
 
-  const tree = vscode.window.createTreeView("vector2api.app", {
-    treeDataProvider: {
-      onDidChangeTreeData: treeChanged.event,
-      getChildren: (node) => (node ? node.children : state.tree),
-      getTreeItem: (node) => {
-        const collapsed = node.children.length ? vscode.TreeItemCollapsibleState.Expanded : 0;
-        const item = new vscode.TreeItem(node.label, collapsed);
-        item.description = node.detail;
-        item.iconPath = new vscode.ThemeIcon(node.icon);
-        item.contextValue = node.route ? "route" : "";
-        if (node.file) {
-          const line = Math.max(0, node.line - 1);
-          const selection = new vscode.Range(line, 0, line, 0);
-          item.command = { command: "vscode.open", title: "Open", arguments: [vscode.Uri.parse(node.file), { selection }] };
-        }
-        return item;
+  const item = (node) => {
+    const collapsed = node.children.length ? vscode.TreeItemCollapsibleState.Expanded : 0;
+    const made = new vscode.TreeItem(node.label, collapsed);
+    made.description = node.detail;
+    made.tooltip = node.tooltip;
+    made.iconPath = new vscode.ThemeIcon(node.icon);
+    made.contextValue = node.context ?? (node.route ? "route" : "");
+    if (node.file) {
+      const line = Math.max(0, node.line - 1);
+      const selection = new vscode.Range(line, 0, line, 0);
+      made.command = { command: "vscode.open", title: "Open", arguments: [vscode.Uri.parse(node.file), { selection }] };
+    }
+    return made;
+  };
+  const view = (id, key) =>
+    vscode.window.createTreeView(id, {
+      treeDataProvider: {
+        onDidChangeTreeData: treeChanged.event,
+        getChildren: (node) => (node ? node.children : state[key]),
+        getTreeItem: item,
       },
-    },
-  });
+    });
+  const tree = view("vector2api.app", "tree");
+  const suggestions = view("vector2api.suggestions", "suggestions");
 
   // Identities: the names are kept for the workspace, the tokens in the secret storage.
   const identities = () => context.workspaceState.get("identities", []);
@@ -176,6 +184,9 @@ function activate(context) {
     "v2/state": (next) => {
       state = next;
       tree.message = next.message ?? undefined;
+      suggestions.message = next.note ?? undefined;
+      suggestions.badge = next.badge ?? undefined;
+      vscode.commands.executeCommand("setContext", "vector2.noFormat", next.noFormat);
       vscode.commands.executeCommand("setContext", "vector2.running", next.app.running);
       status.text = `$(${next.app.running ? "debug-start" : "circle-outline"}) Vector2API ${next.flavor}`;
       status.tooltip = [next.version, next.app.url].filter(Boolean).join("\n");
@@ -205,6 +216,8 @@ function activate(context) {
       return title ? { title } : null;
     },
     "workspace/codeLens/refresh": async () => (lensesChanged.fire(undefined), null),
+    "v2/apply": apply,
+    "v2/input": ({ title, prompt }) => vscode.window.showInputBox({ title, prompt, ignoreFocusOut: true }),
   };
 
   async function onMessage({ id, method, params }) {
@@ -240,6 +253,10 @@ function activate(context) {
       if (server !== started) return;
       diagnostics.clear();
       tree.message = "vector2-studio stopped.";
+      state = { tree: [], suggestions: [] };
+      suggestions.message = tree.message;
+      suggestions.badge = undefined;
+      treeChanged.fire(undefined);
       const text = why ? `vector2-studio cannot run: ${why}` : "vector2-studio stopped.";
       vscode.window.showErrorMessage(text, "Start again").then((choice) => choice && server === started && start());
     }
@@ -265,7 +282,22 @@ function activate(context) {
     server.notify("v2/settings", settings());
   }
 
+  const formatted = async (document, save) => {
+    const found = await server.request("textDocument/formatting", { textDocument: textDocument(document), save });
+    return found?.map((edit) => vscode.TextEdit.replace(range(edit.range), edit.newText));
+  };
+
   const providers = [
+    vscode.languages.registerDocumentFormattingEditProvider(SELECTOR, { provideDocumentFormattingEdits: (document) => formatted(document, false) }),
+    vscode.workspace.onWillSaveTextDocument((event) => {
+      const { document } = event;
+      const on = vscode.workspace.getConfiguration("vector2api", document).get("formatOnSave");
+      // Not on auto save after a delay: the text would move while it is typed.
+      const paused = event.reason === vscode.TextDocumentSaveReason.AfterDelay;
+      if (on && !paused && synced(document) && document.languageId === "python") {
+        event.waitUntil(formatted(document, true).then((edits) => edits ?? []));
+      }
+    }),
     vscode.languages.registerCodeLensProvider(SELECTOR, {
       onDidChangeCodeLenses: lensesChanged.event,
       provideCodeLenses: async (document) => {
@@ -309,6 +341,7 @@ function activate(context) {
     ...providers,
     diagnostics,
     tree,
+    suggestions,
     status,
     lensesChanged,
     treeChanged,
@@ -320,7 +353,10 @@ function activate(context) {
     ...COMMANDS.map((name) =>
       vscode.commands.registerCommand(`vector2.${name}`, (argument) =>
         // From the tree the argument is its node, from a lens the value itself.
-        server.request("workspace/executeCommand", { command: `vector2.${name}`, arguments: [argument?.route ?? argument] }),
+        server.request("workspace/executeCommand", {
+          command: `vector2.${name}`,
+          arguments: [argument?.route ?? argument?.suggestion ?? argument],
+        }),
       ),
     ),
     vscode.workspace.onDidOpenTextDocument(open),
