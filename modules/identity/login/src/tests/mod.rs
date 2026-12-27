@@ -15,6 +15,7 @@ mod keys;
 mod limited;
 mod lock;
 mod passkeys;
+mod publish;
 mod reset;
 mod rules;
 mod sessions;

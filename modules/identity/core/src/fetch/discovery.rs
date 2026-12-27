@@ -61,7 +61,17 @@ impl Metadata {
     }
 }
 
-async fn get(client: &Client, url: &str) -> Result<Vec<u8>, Setup> {
+/// Where the metadata of an OAuth server without OpenID Connect is (RFC 8414
+/// section 3.1): the well-known part goes between the host and the path.
+fn oauth_metadata_url(issuer: &str) -> String {
+    let issuer = issuer.trim_end_matches('/');
+    let host = issuer.find("://").map_or(0, |at| at + 3);
+    let path = issuer[host..].find('/').map_or(issuer.len(), |at| host + at);
+    format!("{}/.well-known/oauth-authorization-server{}", &issuer[..path], &issuer[path..])
+}
+
+/// `Ok(None)`: the server says that there is no such document (404).
+async fn get(client: &Client, url: &str) -> Result<Option<Vec<u8>>, Setup> {
     let request = Request::get(url)
         .header("accept", "application/json")
         .map_err(|_| Setup("the request to the provider could not be made"))?;
@@ -69,6 +79,9 @@ async fn get(client: &Client, url: &str) -> Result<Vec<u8>, Setup> {
         .send(request)
         .await
         .map_err(|_| Setup("the provider cannot be reached. Check the issuer, the network and the ca setting"))?;
+    if response.status() == 404 {
+        return Ok(None);
+    }
     if response.status() != 200 {
         return Err(Setup("the provider did not answer 200. Check the issuer and jwks_uri; redirects are not followed"));
     }
@@ -76,8 +89,11 @@ async fn get(client: &Client, url: &str) -> Result<Vec<u8>, Setup> {
         .body()
         .read_all(MAX_DOCUMENT)
         .await
+        .map(Some)
         .map_err(|_| Setup("the provider's answer is too large or broke off"))
 }
+
+const NOT_FOUND: Setup = Setup("the provider did not answer 200. Check the issuer and jwks_uri; redirects are not followed");
 
 impl Source {
     /// One load. The store changes only when everything was right.
@@ -85,15 +101,36 @@ impl Source {
         checked_url(&self.issuer, self.dev)?;
         let metadata = if self.discover || self.jwks_uri.is_none() {
             let url = format!("{}/.well-known/openid-configuration", self.issuer.trim_end_matches('/'));
-            Some(Metadata::parse(&get(client, &url).await?, &self.issuer, self.dev)?)
+            // Only a clear "not there" asks the other address; any other fault is one.
+            let document = match get(client, &url).await? {
+                Some(found) => found,
+                None => get(client, &oauth_metadata_url(&self.issuer)).await?.ok_or(NOT_FOUND)?,
+            };
+            Some(Metadata::parse(&document, &self.issuer, self.dev)?)
         } else {
             None
         };
         let jwks = self.jwks_uri.as_deref().or(metadata.as_ref().map(|found| found.jwks_uri.as_str()));
         let jwks = jwks.ok_or(Setup("there is no jwks_uri"))?;
         checked_url(jwks, self.dev)?;
-        let keys = KeySet::parse(&get(client, jwks).await?)?;
+        let keys = KeySet::parse(&get(client, jwks).await?.ok_or(NOT_FOUND)?)?;
         store.install(keys, metadata, Instant::now());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::oauth_metadata_url;
+
+    #[test]
+    fn the_well_known_part_goes_before_the_path_of_the_issuer() {
+        for (issuer, url) in [
+            ("https://a.example", "https://a.example/.well-known/oauth-authorization-server"),
+            ("https://a.example/", "https://a.example/.well-known/oauth-authorization-server"),
+            ("http://127.0.0.1:81/t/1", "http://127.0.0.1:81/.well-known/oauth-authorization-server/t/1"),
+        ] {
+            assert_eq!(oauth_metadata_url(issuer), url);
+        }
     }
 }

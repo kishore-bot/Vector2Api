@@ -4,7 +4,7 @@ use crate::rules::access::{Signer, Subject, new_key};
 use crate::secret::Secret;
 
 fn signer(key: &Secret, previous: Option<&Secret>) -> Signer {
-    Signer::new(key, previous, "shop").expect("signer")
+    Signer::new(key, previous, "shop", None).expect("signer")
 }
 
 fn token(signer: &Signer) -> String {

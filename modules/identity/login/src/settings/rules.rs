@@ -50,9 +50,25 @@ impl Config {
                 return Err(refuse(format!("[login] {key} must start with https:// and have no # or space")));
             }
         }
+        if let Some(issuer) = &self.issuer {
+            issuer_address(issuer, self.flavor == "dev")?;
+        }
         if self.name.len() > 64 || self.name.chars().any(char::is_control) {
             return Err(refuse("[login] name has at most 64 characters"));
         }
         Ok(())
     }
+}
+
+/// The issuer is the address that others fetch `/.well-known/...` from, and the
+/// `iss` of every token, so it is exactly a scheme, a host and maybe a port.
+fn issuer_address(issuer: &str, dev: bool) -> Result<(), Error> {
+    let bare = issuer.split_once("://").is_some_and(|(_, rest)| !rest.contains(['/', '?', '\\']));
+    if !bare || v2_identity::checked_url(issuer, dev).is_err() {
+        return Err(refuse(
+            "[login] issuer is the public address of this server, such as https://login.example.com, with no path, \
+             query or final /. Plain http works only to localhost in dev",
+        ));
+    }
+    Ok(())
 }

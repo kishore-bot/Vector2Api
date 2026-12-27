@@ -6446,6 +6446,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "v2-db-use",
+ "v2-identity",
  "v2-sdk",
  "v2-userdata-contract",
  "zeroize",

@@ -14,6 +14,7 @@ use crate::crypto;
 use crate::fault::Fault;
 use crate::secret::Secret;
 
+/// The `iss` of an app without `[login] issuer`.
 pub(crate) const ISSUER: &str = "vector2-login";
 const MOST_TOKEN: usize = 16 * 1024;
 /// How far the clock of another machine may be ahead.
@@ -62,6 +63,7 @@ pub(crate) struct Signer {
     current: Public,
     previous: Option<Public>,
     audience: String,
+    issuer: String,
 }
 
 fn load(text: &str) -> Option<EcdsaKeyPair> {
@@ -75,6 +77,16 @@ fn public(key: &EcdsaKeyPair) -> Public {
     Public { kid, point }
 }
 
+impl Signer {
+    /// `(kid, point)` of every key that may have signed a token that still counts.
+    pub(crate) fn published(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        // The same key twice would be two keys with one id, which a reader refuses.
+        let old = self.previous.as_ref().filter(|old| old.kid != self.current.kid);
+        let keys = [Some(&self.current), old].into_iter().flatten();
+        keys.map(|key| (key.kid.as_str(), key.point.as_slice()))
+    }
+}
+
 /// A new private key, PKCS#8 as base64.
 pub(crate) fn new_key() -> Result<Secret, Fault> {
     let document = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
@@ -84,19 +96,25 @@ pub(crate) fn new_key() -> Result<Secret, Fault> {
 
 impl Signer {
     /// `Err` names the secret that is wrong, never its value.
-    pub(crate) fn new(key: &Secret, previous: Option<&Secret>, audience: &str) -> Result<Self, &'static str> {
+    pub(crate) fn new(
+        key: &Secret,
+        previous: Option<&Secret>,
+        audience: &str,
+        issuer: Option<&str>,
+    ) -> Result<Self, &'static str> {
         let key = load(key.expose()).ok_or("login.key")?;
         let previous = match previous {
             Some(old) => Some(public(&load(old.expose()).ok_or("login.previous")?)),
             None => None,
         };
-        Ok(Self { current: public(&key), key, previous, audience: audience.to_owned() })
+        let issuer = issuer.unwrap_or(ISSUER).to_owned();
+        Ok(Self { current: public(&key), key, previous, audience: audience.to_owned(), issuer })
     }
 
     pub(crate) fn sign(&self, who: &Subject<'_>, now: i64, seconds: i64) -> Result<Secret, Fault> {
         let header = Header { alg: "ES256".into(), typ: "at+jwt".into(), kid: self.current.kid.clone() };
         let claims = Claims {
-            iss: ISSUER.into(),
+            iss: self.issuer.clone(),
             aud: self.audience.clone(),
             sub: who.user.into(),
             tenant: who.tenant.into(),
@@ -136,7 +154,7 @@ impl Signer {
             .verify(signed.as_bytes(), &crypto::unb64(signature)?)
             .ok()?;
         let claims: Claims = serde_json::from_slice(&crypto::unb64(claims)?).ok()?;
-        let good = claims.iss == ISSUER
+        let good = claims.iss == self.issuer
             && claims.aud == self.audience
             && claims.exp > now
             && claims.iat <= now + SKEW;

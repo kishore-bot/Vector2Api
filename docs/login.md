@@ -161,6 +161,8 @@ deleting it also end its access tokens: every worker refuses them within about
 | --- | --- | --- |
 | `access`, `idle`, `refresh` | `"15m"`, `"7d"`, `"30d"` | life of an access token, of an unused session, of any session |
 | `name` | `"vector2"` | the `aud` of the tokens |
+| `issuer` | | the public address, such as `"https://login.example.com"`: the `iss` of the tokens |
+| `publish` | `true` | serve the public keys, for other servers ([oidc.md](oidc.md)) |
 | `totp`, `api_keys`, `sign_up`, `cookie`, `confirm_mail` | `false` | |
 | `database` | `[db]` | which database entry |
 

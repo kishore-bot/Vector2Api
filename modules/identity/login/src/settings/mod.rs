@@ -40,6 +40,10 @@ pub struct Config {
     pub(crate) confirm_url: Option<String>,
     /// The `aud` of the tokens and the issuer of the authenticator app.
     pub(crate) name: String,
+    /// Serve the public keys and the server metadata under `/.well-known/`.
+    pub(crate) publish: bool,
+    /// The public address of this server, and the `iss` of the tokens.
+    pub(crate) issuer: Option<String>,
     /// The database entry, "" for `[db]`.
     pub(crate) database: String,
     pub(crate) argon_memory_kib: u32,
