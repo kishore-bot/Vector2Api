@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use v2_core::{StartupError, refuse};
 
 use crate::file::{Config, FILE};
+use crate::settings::LimitSettings;
 use crate::vault::{FILE as SECRETS_FILE, Vault};
 
 const KEY_MAX_AGE_DAYS: u64 = 365;
@@ -146,15 +147,44 @@ pub fn check(config: &mut Config) -> Result<Vec<Finding>, StartupError> {
     Ok(findings.found)
 }
 
+/// Reads every engine section as the start does, so a wrong value is found, then
+/// asks the rules.
+pub(crate) fn check_engine(config: &mut Config) -> Result<Vec<Finding>, StartupError> {
+    config.app()?;
+    config.limits(LimitSettings::default())?;
+    config.compression()?;
+    config.security()?;
+    config.pulse()?;
+    config.shape()?;
+    config.services()?;
+    config.module_names()?;
+    // The server, CORS and the vault are read by the rules themselves.
+    check(config)
+}
+
 /// The rules of each flavor that the files name. A flavor that does not load
 /// at all is one error, with the message of the loader.
 pub fn check_all(config: &Config) -> Vec<Finding> {
+    each_flavor(config, |view| {
+        view.refuse_unused()?;
+        check(view)
+    })
+}
+
+/// [`check_all`] for an app that did not load. Its classes are not known, so nobody
+/// can say that a section is used by none of them: only what the engine reads
+/// itself is judged.
+pub fn check_unloaded(config: &Config) -> Vec<Finding> {
+    each_flavor(config, check_engine)
+}
+
+fn each_flavor(
+    config: &Config,
+    rules: impl Fn(&mut Config) -> Result<Vec<Finding>, StartupError>,
+) -> Vec<Finding> {
     let mut found = Vec::new();
     for flavor in config.flavors() {
-        let checked = config.for_flavor(&flavor).and_then(|mut view| {
-            view.refuse_unused()?;
-            check(&mut view)
-        });
+        let checked = config.for_flavor(&flavor).and_then(|mut view| rules(&mut view));
         match checked {
             Ok(findings) => found.extend(findings),
             Err(error) => found.push(Finding {
@@ -269,4 +299,30 @@ pub fn line_of(config: &Config, section: &str, key: &str) -> String {
         }
     }
     format!("{FILE} [{section}]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_all, check_unloaded};
+    use crate::file::Config;
+
+    fn texts(text: &str, unloaded: bool) -> Vec<String> {
+        let config = Config::of_text(text, "dev").expect("valid TOML");
+        let found = if unloaded { check_unloaded(&config) } else { check_all(&config) };
+        found.into_iter().map(|one| one.message).collect()
+    }
+
+    #[test]
+    fn without_the_classes_no_section_is_called_unused() {
+        let text = "[app]\nname = \"t\"\n[shop]\ncurrency = \"EUR\"\n";
+        assert_eq!(texts(text, true), Vec::<String>::new());
+        let known = texts(text, false);
+        assert!(known.iter().any(|one| one.contains("nothing uses it")), "{known:?}");
+    }
+
+    #[test]
+    fn a_wrong_value_is_still_found() {
+        let found = texts("[app]\nname = 5\n", true);
+        assert!(found.len() == 1 && found[0].contains("[app]"), "{found:?}");
+    }
 }

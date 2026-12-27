@@ -11,22 +11,11 @@ use super::collect::{ENGINE, register_secrets};
 use crate::file::{Config, FILE};
 use crate::redact;
 use crate::rules::{self, CONFIG_INVALID, Finding};
-use crate::settings::LimitSettings;
 
-/// Reads every engine section as the start does, then asks the rules.
 fn one(folder: &Path, flavor: &str) -> Result<Vec<Finding>, StartupError> {
     let mut config = Config::open(folder, flavor, true)?;
     register_secrets(&config);
-    config.app()?;
-    config.limits(LimitSettings::default())?;
-    config.compression()?;
-    config.security()?;
-    config.pulse()?;
-    config.shape()?;
-    config.services()?;
-    config.module_names()?;
-    // The server, CORS and the vault are read by the rules themselves.
-    rules::check(&mut config)
+    rules::check_engine(&mut config)
 }
 
 /// The sections that only the app or a module can judge.

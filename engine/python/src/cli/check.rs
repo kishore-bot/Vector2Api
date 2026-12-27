@@ -69,7 +69,7 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
             }
             // The settings can be looked at although the app did not load.
             if let Ok(config) = Config::open(&folder, &check.flavor, true) {
-                let findings = v2_config::rules::check_all(&config);
+                let findings = v2_config::rules::check_unloaded(&config);
                 found.extend(findings.into_iter().map(of_finding));
             }
         }
