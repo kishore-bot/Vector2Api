@@ -173,8 +173,8 @@ The seats of `max_live` count for each listener.
 
 ## Sessions of modules
 
-A module serves sessions with `[[sessions]]` in its `module.toml`: A session keeps the path that it
-is declared with; `path` in the section of the module moves its routes only.
+A session of a module keeps the path that it is declared with; `path` in the
+section of the module moves its routes only. A module serves sessions with `[[sessions]]` in its `module.toml`:
 
 ```toml
 [[sessions]]
