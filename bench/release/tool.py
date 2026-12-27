@@ -1,6 +1,6 @@
 """What release.sh needs to know and check. No third-party package.
 
-modules SRC [NAME...]          the modules to build (default: all that can be packed)
+modules SRC [NAME...]          the modules to build and what they need (default: all)
 app SRC                        the modules that the training app loads
 trained SRC SHOW APP... -- NAME...   which libraries the profile has counts for
 scan WHEEL...                  stop when a wheel holds a path of a computer
@@ -126,8 +126,7 @@ def main(args: list[str]) -> int:
         case ["modules", src, *names]:
             known = catalog(Path(src))
             chosen = names or list(known)
-            closure(known, chosen)  # refuses an unknown name
-            print(" ".join(chosen))
+            print(" ".join(closure(known, chosen)))
         case ["app", src]:
             print(" ".join(app_modules(Path(src))))
         case ["trained", src, show, *rest] if "--" in rest:
