@@ -224,7 +224,7 @@ fn permission_is_required_before_dispatch_in_both_authentication_modes() {
             denied.body,
             r#"{"error":{"code":"E_FORBIDDEN","message":"request the permission required for this operation"}}"#
         );
-        assert_eq!(request("limit=9", &["Bearer orders:read"]).status, 400);
+        assert_eq!(request("limit=9", &["Bearer orders:read"]).status, 422);
         assert_eq!(request("limit=1", &["Bearer orders:read"]).status, 200);
     }
 }
@@ -245,14 +245,15 @@ fn checks_run_in_a_fixed_order() {
     assert_eq!(post.status, 405);
     assert_eq!(header(&post, ALLOW), "GET");
     assert_eq!(get(&app, "limit=9", &[]).status, 401);
-    assert_eq!(get(&app, "limit=9", &auth).status, 400);
+    assert_eq!(get(&app, "limit=9", &auth).status, 422);
 }
 
 #[test]
 fn bad_queries_are_refused() {
     let app = orders();
     let long = format!("limit=2{}", "&".repeat(1018));
-    for query in [
+    // Read, and a value breaks a rule.
+    let broken = [
         "limit=3",
         "limit=0",
         "limit=01",
@@ -260,22 +261,30 @@ fn bad_queries_are_refused() {
         "limit=-0",
         "limit=-1",
         "limit=",
-        "limit",
         "=1",
         "limit=1&limit=2",
-        "limit=1&",
-        "&limit=1",
         "tenant=green",
         "limit=1&tenant=green",
+        "limit=99999999999999999999",
+    ];
+    // Not a query string at all.
+    let unreadable = [
+        "limit",
+        "limit=1&",
+        "&limit=1",
         "limit=%ff",
         "limit=%3",
         "limit=%zz",
-        "limit=99999999999999999999",
         &long,
-    ] {
+    ];
+    let cases = broken
+        .into_iter()
+        .map(|query| (query, 422))
+        .chain(unreadable.into_iter().map(|query| (query, 400)));
+    for (query, status) in cases {
         assert_eq!(
             get(&app, query, &["Bearer demo-blue"]).status,
-            400,
+            status,
             "{query}"
         );
     }
@@ -397,7 +406,7 @@ fn path_values_are_typed() {
     assert_eq!(ok.body, "one:Int(42)");
     for path in ["/orders/x", "/orders/0", "/orders/042", "/orders/100"] {
         let bad = send(&app, Method::GET, path, "", &[]);
-        assert_eq!(bad.status, 400, "{path}");
+        assert_eq!(bad.status, 422, "{path}");
     }
 }
 
@@ -533,6 +542,6 @@ fn a_stream_is_opened_only_as_a_stream_and_under_the_checks_of_a_call() {
     assert!(app.admit_inner_stream(1, who(&["write"]), parts).is_ok());
     assert_eq!(app.admit_inner_stream(1, None, parts).unwrap_err().status, 401);
     assert_eq!(app.admit_inner_stream(1, who(&[]), parts).unwrap_err().status, 403);
-    assert_eq!(app.admit_inner_stream(0, who(&["write"]), parts).unwrap_err().status, 400);
-    assert_eq!(app.admit_inner(1, who(&["write"]), parts).unwrap_err().status, 400);
+    assert_eq!(app.admit_inner_stream(0, who(&["write"]), parts).unwrap_err().status, 422);
+    assert_eq!(app.admit_inner(1, who(&["write"]), parts).unwrap_err().status, 422);
 }

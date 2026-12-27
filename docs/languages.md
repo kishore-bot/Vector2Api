@@ -62,3 +62,6 @@ message, carry `Content-Language`. With several languages they also carry
 `Vary: Accept-Language`. Other answers, such as files, do not. A declared `error.E_CODE` replaces the message
 of that error, including the detail in problem responses. Codes, status and
 validation fields stay intact. Error translations take no placeholders.
+
+A declared `error.rule.NAME` replaces the message of each entry of `fields` with that
+rule. Declare `error.rule.NAME(limit)` to use `{limit}` in it. See [errors.md](errors.md).

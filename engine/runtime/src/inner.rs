@@ -41,7 +41,7 @@ impl App {
     ///
     /// # Errors
     /// The same refusals as a request from outside, with the same codes. A stream
-    /// route, and input that is not one object, give a 400.
+    /// route, and input that is not one object, give a 422.
     pub fn admit_inner(
         &self,
         index: usize,
@@ -130,7 +130,7 @@ impl App {
     }
 }
 
-/// A refusal that the module may show: a 400 with the given words.
+/// A refusal that the module may show: a 422 with the given words.
 fn refuse(message: &str) -> Response {
-    error_response(StatusCode::BAD_REQUEST, "E_VALIDATION", message, &[])
+    error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[])
 }

@@ -17,7 +17,7 @@ from vector2.db.standins import ListStand, RecordStand, Stand, _hints, plain, un
 from vector2.db.values import Arg, ColumnOf, Math
 from vector2.errors import Conflict, Forbidden, Invalid, NotFound, Unavailable, VectorError
 
-# What a module can refuse with. Any other code would reach the client as a 400.
+# What a module can refuse with. Any other code would reach the client as a 422.
 _KNOWN = {(found.status, found.code) for found in (Conflict, Forbidden, Invalid, NotFound, Unavailable)}
 
 

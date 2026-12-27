@@ -324,7 +324,7 @@ pub(crate) fn refusal(error: &CallError) -> Response {
         "E_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "E_RATE_LIMIT"),
         "E_DEADLINE" => (StatusCode::GATEWAY_TIMEOUT, "E_DEADLINE"),
         "E_UNCERTAIN" => (StatusCode::BAD_GATEWAY, "E_UNCERTAIN"),
-        _ => (StatusCode::BAD_REQUEST, "E_VALIDATION"),
+        _ => (StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION"),
     };
     error_response(status, code, &error.message, &[])
 }

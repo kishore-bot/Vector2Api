@@ -128,7 +128,7 @@ impl Engine {
         let target = Target { index, infos, input: ask.input, handle: ask.handle, holder, client: ask.client };
         if target.depth() >= MAX_DEPTH {
             let message = "8 module calls already lead to this one. A route calls itself through a module.";
-            let refused = error_response(StatusCode::BAD_REQUEST, "E_VALIDATION", message, &[]);
+            let refused = error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[]);
             return Err(Stop::App(refused));
         }
         Ok(target)

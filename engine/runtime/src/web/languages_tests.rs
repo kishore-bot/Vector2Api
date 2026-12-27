@@ -6,7 +6,7 @@ use http::header::{VARY, WWW_AUTHENTICATE};
 use http::{Method, StatusCode};
 use v2_core::Error;
 use v2_core::error::{invalid, problem_details};
-use v2_schema::{Place, Problem};
+use v2_schema::{Fault, Place, Problem};
 
 use crate::{App, Service};
 
@@ -28,6 +28,13 @@ impl LanguageCatalog for Catalog {
         match (tag, code) {
             ("de", "E_VALIDATION") => Some("Ungueltige Anfrage".into()),
             ("en", "E_UNAUTHORIZED") => Some("Sign in to continue".into()),
+            _ => None,
+        }
+    }
+
+    fn rule(&self, tag: &str, rule: &str, limit: Option<&str>) -> Option<String> {
+        match (tag, rule, limit) {
+            ("de", "min", Some(limit)) => Some(format!("mindestens {limit}")),
             _ => None,
         }
     }
@@ -90,18 +97,18 @@ fn localizes_vector_and_problem_errors_without_changing_status_or_fields() {
     let mut headers = HeaderMap::new();
     headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("de-AT"));
     for problem in [false, true] {
-        let response = invalid(&[Problem {
-            place: Place::Body,
-            field: "quantity".into(),
-            message: "must be positive".into(),
-        }]);
+        let fault = Fault::with("max", 9, "must be positive");
+        let response = invalid(&[
+            Problem::new(Place::Body, "quantity", fault),
+            Problem::new(Place::Body, "count", Fault::with("min", 1, "must be at least 1")),
+        ]);
         let mut response = if problem { problem_details(response) } else { response };
         response = response.header(ETAG, HeaderValue::from_static("\"original\""))
             .header(CONTENT_LENGTH, HeaderValue::from_static("100"))
             .header(VARY, HeaderValue::from_static("Origin, ACCEPT-LANGUAGE"));
         let asked = app.asked(&Method::GET, &headers).expect("language context");
         assert!(app.finish(asked, &mut response).is_none());
-        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(values(&response, &CONTENT_LANGUAGE), ["de"]);
         assert_eq!(values(&response, &VARY), ["Origin, ACCEPT-LANGUAGE"]);
         assert!(!flag(&response, &ETAG));
@@ -111,6 +118,9 @@ fn localizes_vector_and_problem_errors_without_changing_status_or_fields() {
         assert_eq!(data["code"], "E_VALIDATION");
         assert_eq!(data["fields"][0]["field"], "quantity");
         assert_eq!(data["fields"][0]["message"], "must be positive");
+        assert_eq!(data["fields"][0]["rule"], "max");
+        assert_eq!(data["fields"][0]["limit"], 9);
+        assert_eq!(data["fields"][1]["message"], "mindestens 1");
         assert_eq!(data[if problem { "detail" } else { "message" }], "Ungueltige Anfrage");
     }
 }

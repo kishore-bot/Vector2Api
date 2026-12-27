@@ -10,7 +10,7 @@ use std::fmt::{self, Write};
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::Value;
-use crate::types::{Checked, Data, Field, MAX_PROBLEMS, Place, Problem, Type, length};
+use crate::types::{Checked, Data, Fault, Field, MAX_PROBLEMS, Place, Problem, Type, length};
 
 /// Longest part of an unknown field name that is repeated in a message.
 const MAX_NAME: usize = 64;
@@ -29,15 +29,9 @@ pub fn parse_foreign_json(ty: &Type, body: &[u8]) -> Result<Data, Vec<Problem>> 
 
 fn parse(ty: &Type, body: &[u8], foreign: bool) -> Result<Data, Vec<Problem>> {
     let report = Report { foreign, ..Report::default() };
-    let whole = |message: String| {
-        vec![Problem {
-            place: Place::Body,
-            field: String::new(),
-            message,
-        }]
-    };
+    let whole = |fault: Fault| vec![Problem::new(Place::Body, "", fault)];
     if body.is_empty() {
-        return Err(whole("is required".into()));
+        return Err(whole(Fault::new("required", "is required")));
     }
     let mut json = serde_json::Deserializer::from_slice(body);
     let seed = Seed {
@@ -46,11 +40,10 @@ fn parse(ty: &Type, body: &[u8], foreign: bool) -> Result<Data, Vec<Problem>> {
     };
     let read = seed.deserialize(&mut json);
     match read.and_then(|data| json.end().map(|()| data)) {
-        Err(e) => Err(whole(format!(
-            "is not valid JSON (line {}, column {})",
-            e.line(),
-            e.column()
-        ))),
+        Err(e) => {
+            let message = format!("is not valid JSON (line {}, column {})", e.line(), e.column());
+            Err(whole(Fault::new("json", message)))
+        }
         Ok(data) => {
             let problems = report.problems.into_inner();
             if problems.is_empty() {
@@ -85,7 +78,7 @@ impl<'t> Report<'t> {
     }
 
     /// Adds a problem at the current place, or at a field below it.
-    fn add(&self, field: Option<&str>, message: String) {
+    fn add(&self, field: Option<&str>, fault: Fault) {
         let mut problems = self.problems.borrow_mut();
         if problems.len() == MAX_PROBLEMS {
             return;
@@ -109,11 +102,7 @@ impl<'t> Report<'t> {
             }
             path.push_str(name);
         }
-        problems.push(Problem {
-            place: Place::Body,
-            field: path,
-            message,
-        });
+        problems.push(Problem::new(Place::Body, path, fault));
     }
 }
 
@@ -144,12 +133,12 @@ impl Seed<'_, '_> {
     fn take(&self, checked: Checked) -> Data {
         match checked {
             Ok(value) => Data::Value(value),
-            Err(message) => self.refuse(message),
+            Err(fault) => self.refuse(fault),
         }
     }
 
-    fn refuse(&self, message: String) -> Data {
-        self.report.add(None, message);
+    fn refuse(&self, fault: Fault) -> Data {
+        self.report.add(None, fault);
         NOTHING
     }
 }
@@ -172,7 +161,7 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
     fn visit_unit<E>(self) -> Result<Data, E> {
         Ok(match self.ty {
             Type::Nullable(_) => NOTHING,
-            _ => self.refuse("must not be null".into()),
+            _ => self.refuse(Fault::new("type", "must not be null")),
         })
     }
 
@@ -199,7 +188,9 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
         }
         Ok(match (i64::try_from(number), self.ty.unwrapped()) {
             (Ok(number), _) => self.take(self.ty.check_int(number)),
-            (Err(_), Type::Int { max, .. }) => self.refuse(format!("must be at most {max}")),
+            (Err(_), Type::Int { max, .. }) => {
+                self.refuse(Fault::with("max", max, format!("must be at most {max}")))
+            }
             (Err(_), _) => self.take(self.ty.check_float(number as f64)),
         })
     }
@@ -243,7 +234,7 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
             }
             return Ok(match length(len, types.len(), types.len(), "items") {
                 Ok(()) => Data::List(items),
-                Err(message) => self.refuse(message),
+                Err(fault) => self.refuse(fault),
             });
         }
         let Type::List {
@@ -275,7 +266,7 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
         }
         Ok(match length(len, *min_len, *max_len, "items") {
             Ok(()) => Data::List(items),
-            Err(message) => self.refuse(message),
+            Err(fault) => self.refuse(fault),
         })
     }
 
@@ -293,7 +284,7 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
                 Key::Known(index) if data[index].is_none() => index,
                 Key::Known(index) => {
                     let name = &fields[index].name;
-                    self.report.add(Some(name), "is given twice".into());
+                    self.report.add(Some(name), Fault::new("duplicate", "is given twice"));
                     json.next_value::<IgnoredAny>()?;
                     continue;
                 }
@@ -302,7 +293,7 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
                         json.next_value::<IgnoredAny>()?;
                         continue;
                     }
-                    self.report.add(Some(&name), "is not a known field".into());
+                    self.report.add(Some(&name), Fault::new("unknown", "is not a known field"));
                     json.next_value::<IgnoredAny>()?;
                     continue;
                 }
@@ -319,7 +310,7 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
         }
         for (field, value) in fields.iter().zip(&data) {
             if value.is_none() && field.required {
-                self.report.add(Some(&field.name), "is required".into());
+                self.report.add(Some(&field.name), Fault::new("required", "is required"));
             }
         }
         Ok(Data::Object(data))

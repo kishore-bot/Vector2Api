@@ -11,10 +11,16 @@ use crate::web::request::Request;
 pub(crate) fn read<T: DeserializeOwned>(request: &Request<'_>) -> Result<T, Fault> {
     let kind = request.content_type.unwrap_or("").split(';').next().unwrap_or("").trim();
     if !kind.eq_ignore_ascii_case("application/json") {
-        return Err(Fault::invalid("send content-type: application/json"));
+        return Err(Fault::Unreadable("send content-type: application/json".into()));
     }
-    serde_json::from_slice(request.body)
-        .map_err(|_| Fault::invalid("the body is not the JSON that this route takes"))
+    serde_json::from_slice(request.body).map_err(|error| {
+        // A field that is missing or of another kind was read and breaks a rule.
+        if error.is_data() {
+            return Fault::invalid("the body is not the JSON that this route takes");
+        }
+        let (line, column) = (error.line(), error.column());
+        Fault::Unreadable(format!("the body is not valid JSON (line {line}, column {column})"))
+    })
 }
 
 #[derive(Deserialize)]

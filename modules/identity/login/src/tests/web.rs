@@ -110,8 +110,10 @@ fn a_body_that_is_not_json_or_not_known_is_refused_without_repeating_it() {
         let rig = rig(&[]);
         let mut call = request("POST", "/auth/login", b"{\"username\":\"a\",\"password\":\"hunter2hunter2\",\"x\":1}");
         let answer = send(&rig, &call).await;
-        assert_eq!(answer.status, 400);
+        assert_eq!(answer.status, 422, "read, and it has a field that is not known");
         assert!(!String::from_utf8(answer.body.expect("body")).expect("text").contains("hunter2"));
+        call.body = b"{\"username\":";
+        assert_eq!(send(&rig, &call).await.status, 400, "not JSON");
         call.content_type = Some("application/x-www-form-urlencoded");
         assert_eq!(send(&rig, &call).await.status, 400);
     });

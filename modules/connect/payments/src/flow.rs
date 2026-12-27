@@ -144,7 +144,7 @@ pub(crate) async fn serve<L: Ledger, F: Facilitator, R: Runner>(
                 log(&format!("payments: payment {id} was not released ({})", lost.code()));
             }
             let status = match error.code() {
-                "E_VALIDATION" => 400,
+                "E_VALIDATION" => 422,
                 "E_FORBIDDEN" => 403,
                 "E_NOT_FOUND" => 404,
                 _ => 503,

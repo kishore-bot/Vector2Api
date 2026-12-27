@@ -503,8 +503,10 @@ fn split_contracts(world: &PyWorld<'_, '_>, start: &[Step], part: &mut Part) -> 
             continue;
         }
         let found = start.iter().position(|step| {
+            let source = world.sources.get(step.provider.source as usize);
+            // All of a kind (`list[T]`) has no source, so it gives no contract.
             step.provider.kind != Kind::Contract
-                && world.sources[step.provider.source as usize].object.is(&given.giver.class)
+                && source.is_some_and(|source| source.object.is(&given.giver.class))
         });
         let Some(step) = found else {
             continue;

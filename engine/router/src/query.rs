@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use v2_schema::{MAX_PROBLEMS, Place, Problem, Type, Value, shorten};
+use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem, Type, Value, shorten};
 
 /// Longest query string accepted, in bytes, before decoding. Stated in the error.
 pub const MAX_QUERY: usize = 1024;
@@ -55,11 +55,9 @@ impl Param {
     }
 
     pub fn parse(&self, place: Place, text: &str) -> Result<Value, Problem> {
-        self.ty.parse_text(text).map_err(|message| Problem {
-            place,
-            field: self.name.to_string(),
-            message,
-        })
+        self.ty
+            .parse_text(text)
+            .map_err(|fault| Problem::new(place, self.name.to_string(), fault))
     }
 }
 
@@ -75,14 +73,13 @@ impl QuerySchema {
     }
 
     pub fn parse(&self, raw: &str) -> Result<Vec<Value>, Vec<Problem>> {
-        let problem = |field: &str, message: &str| Problem {
-            place: Place::Query,
-            field: field.into(),
-            message: message.into(),
+        let problem = |field: &str, rule: &'static str, message: &str| {
+            Problem::new(Place::Query, field, Fault::new(rule, message))
         };
         if raw.len() > MAX_QUERY {
             return Err(vec![problem(
                 "",
+                "form",
                 "is too long: a query string may have at most 1024 bytes",
             )]);
         }
@@ -93,14 +90,15 @@ impl QuerySchema {
                 .split_once('=')
                 .and_then(|(name, value)| Some((query_decode(name)?, query_decode(value)?)));
             let Some((name, value)) = decoded else {
-                return Err(vec![problem("", "is not written as name=value&name=value")]);
+                let message = "is not written as name=value&name=value";
+                return Err(vec![problem("", "form", message)]);
             };
             let Some(index) = self.params.iter().position(|p| *p.name == *name) else {
-                problems.push(problem(&shorten(&name), "is not a known parameter"));
+                problems.push(problem(&shorten(&name), "unknown", "is not a known parameter"));
                 continue;
             };
             if args[index].is_some() {
-                problems.push(problem(&name, "is given twice"));
+                problems.push(problem(&name, "duplicate", "is given twice"));
                 continue;
             }
             args[index] = Some(
@@ -117,7 +115,7 @@ impl QuerySchema {
             .zip(&self.params)
             .map(|(arg, param)| {
                 arg.or_else(|| param.default.clone()).unwrap_or_else(|| {
-                    problems.push(problem(&param.name, "is required"));
+                    problems.push(problem(&param.name, "required", "is required"));
                     Value::Null
                 })
             })

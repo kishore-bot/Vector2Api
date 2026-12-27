@@ -22,6 +22,10 @@ pub trait LanguageCatalog: Send + Sync + 'static {
 
     /// The localized message for this error code, when one is declared.
     fn message(&self, tag: &str, code: &str) -> Option<String>;
+
+    /// The localized message of one entry of `fields`, by the name of its rule
+    /// and, where the rule has one, its number.
+    fn rule(&self, tag: &str, rule: &str, limit: Option<&str>) -> Option<String>;
 }
 
 struct Locale {
@@ -151,31 +155,59 @@ impl Languages {
             (value.get_mut("error")?.as_object_mut()?, "message")
         };
         let code = map.get("code")?.as_str()?;
-        let old = map.get(field)?.as_str()?;
         if code.is_empty() || code.len() > MAX_CODE {
             return None;
         }
-        let Some((locale, text)) = self.translation(self.lookup(wanted), code) else {
-            // Framework errors without an override use the app's fallback language.
-            return Some(0);
-        };
-        if old != text {
-            map.insert(field.into(), Value::String(text));
+        let chosen = self.lookup(wanted);
+        let mut changed = false;
+        let mut found = self.translation(chosen, |tag| self.catalog.message(tag, code)).map(
+            |(locale, text)| {
+                changed |= replace(map, field, text);
+                locale
+            },
+        );
+        // The entries of `fields` are translated by their rule, also when the
+        // code has no translation of its own.
+        if let Some(Value::Array(entries)) = map.get_mut("fields") {
+            for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+                let Some(rule) = entry.get("rule").and_then(Value::as_str) else {
+                    continue;
+                };
+                let limit = entry.get("limit").map(Value::to_string);
+                let ask = |tag: &str| self.catalog.rule(tag, rule, limit.as_deref());
+                if let Some((locale, text)) = self.translation(chosen, ask) {
+                    changed |= replace(entry, "message", text);
+                    found.get_or_insert(locale);
+                }
+            }
+        }
+        if changed {
             response.body = serde_json::to_vec(&value).ok()?.into();
             // These describe the original bytes. Compression runs after localization.
             response.headers.retain(|(name, _)| *name != CONTENT_LENGTH && *name != ETAG);
         }
-        Some(locale)
+        // Framework errors without an override use the app's fallback language.
+        Some(found.unwrap_or(0))
     }
 
-    fn translation(&self, chosen: usize, code: &str) -> Option<(usize, String)> {
+    /// The text of the chosen language, or of the fallback.
+    fn translation(&self, chosen: usize, ask: impl Fn(&str) -> Option<String>) -> Option<(usize, String)> {
         let message = |locale: usize| {
-            self.catalog.message(&self.locales[locale].tag, code)
+            ask(&self.locales[locale].tag)
                 .filter(|text| text.len() <= MAX_MESSAGE)
                 .map(|text| (locale, text))
         };
         message(chosen).or_else(|| if chosen == 0 { None } else { message(0) })
     }
+}
+
+/// Whether the text is another one than before.
+fn replace(map: &mut serde_json::Map<String, Value>, field: &str, text: String) -> bool {
+    let differs = map.get(field).and_then(Value::as_str) != Some(&text);
+    if differs {
+        map.insert(field.into(), Value::String(text));
+    }
+    differs
 }
 
 fn failed(response: &Response) -> bool {

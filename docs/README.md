@@ -10,6 +10,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [handlers.md](handlers.md): units, queries, commands, streams, paths, errors.
 - [answers.md](answers.md): what a route answers: success, only the promised fields, errors, a wrapper.
 - [types.md](types.md): typed bodies and answers, field rules, wrong bodies.
+- [errors.md](errors.md): all error codes, 400 against 422, `fields`.
 - [database.md](database.md): models, `@db`, migrations, bytes and encrypted fields.
 - [injection.md](injection.md): providers, scopes, cleanup, start and stop, tests.
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
