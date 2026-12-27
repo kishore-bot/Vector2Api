@@ -21,6 +21,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [together.md](together.md): several reads at the same time.
 - [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
 - [openapi.md](openapi.md): the description of your API.
+- [asyncapi-authzen.md](asyncapi-authzen.md): your events described, and "may this user do this?" for other systems.
 - [languages.md](languages.md): texts and errors in the language of the client.
 
 ## 🗄️ Data
@@ -62,6 +63,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [http.md](http.md): calls to other services, with typed answers.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [notify.md](notify.md): tell a user by site, mail, webhook, SMS or push.
+- [mail-in.md](mail-in.md): receive mail as a typed class.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
 - [brokers.md](brokers.md): messages from and to Kafka, NATS, RabbitMQ and others.
 - [mqtt.md](mqtt.md): `@on_message` for messages of devices, and events out over MQTT 5.
