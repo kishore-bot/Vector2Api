@@ -3,6 +3,7 @@
 
 mod handshake;
 mod open;
+mod token;
 mod wire;
 
 #[cfg(test)]

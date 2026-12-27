@@ -96,10 +96,42 @@ does not notice a client that vanished without closing until a write fails.
 
 ## Who may open
 
-The token comes from `Authorization` or the login cookie (`[auth] cookie`),
-never from the address. A browser names its page in `Origin`, which must be this
-server or one of `[cors] origins`. With a cookie the `Origin` must be there.
-Without one, a client that is no browser may leave it out.
+The same words as on every route. There is no code for the token in the method,
+and no first message with a password:
+
+```python
+@unit(guards=(OpenHours,))
+class Chat:
+    rooms: Rooms                               # injected, as everywhere
+
+    @session(allow=ChatCan.JOIN)
+    async def room(self, session: Session[Line, Echo], room: str, caller: Caller) -> None:
+        await self.rooms.must_be_member(room, caller.user_id)      # raises Forbidden: 4403
+        async for line in session:
+            await session.send(Echo(room, line.text))
+```
+
+Without `public=True` or `allow=`, any signed-in caller may open it. `Caller` is
+the person of the token, checked before the method runs.
+
+The client gives its token in one of three ways. The method does not see which:
+
+| Client | How |
+| --- | --- |
+| A page with the login cookie | nothing to do: the browser sends the cookie |
+| A page that holds a token | `new WebSocket(url, ["vector2", "bearer." + token])` |
+| A server, a phone, a test | the header `Authorization: Bearer ...` |
+
+A browser cannot set a header for a WebSocket, so the second way puts the token
+among the protocols. The engine takes it out before anything else reads the
+request, treats it as the header, and answers with `vector2`. A page of a module
+that speaks a protocol of its own offers that one instead of `vector2`.
+
+The token is never read from the address, which ends up in logs.
+
+A browser names its page in `Origin`, which must be this server or one of
+`[cors] origins`. With a cookie the `Origin` must be there. Without one, a client
+that is no browser may leave it out.
 
 Refusals before the upgrade are ordinary answers: 401, 403, 404, 426, 429, 503.
 Guards and the row rules of a permission run after the upgrade, so their refusal

@@ -42,6 +42,7 @@ class Socket:
             assert byte, head
             head += byte
         self.status = int(head.split()[1])
+        self.head = head.decode()
 
     def _read(self, size):
         data = b""
@@ -140,6 +141,10 @@ class Chat:
         async for _ in session:
             pass
 
+    @session
+    async def me(self, session: Session[Line, Echo], caller: Caller) -> None:
+        await session.send(Echo(caller.tenant, caller.user_id))
+
     @command
     async def publish(self, title: str) -> str:
         await self.news(News(title))
@@ -195,6 +200,19 @@ async def test_who_may_open(serving):
         for headers, status in (({}, 401), ({**bearer(), "Origin": "https://evil.example"}, 403)):
             async with open_socket(client, "/chat/room?room=a", headers) as sock:
                 assert sock.status == status
+
+
+async def test_a_page_gives_its_token_as_a_protocol_and_the_method_gets_the_caller(serving):
+    async with serving(app()) as (client, _):
+        offer = {"Sec-WebSocket-Protocol": "vector2, bearer.ann"}
+        async with open_socket(client, "/chat/me", offer) as sock:
+            assert sock.status == 101
+            assert "sec-websocket-protocol: vector2\r\n" in sock.head.lower()
+            assert "bearer" not in sock.head.lower()
+            assert await asyncio.to_thread(sock.message) == {"room": "shop", "text": "ann"}
+        for offer, status in (("vector2, bearer.nobody", 401), ("vector2", 401), ("bearer.ann", 400)):
+            async with open_socket(client, "/chat/me", {"Sec-WebSocket-Protocol": offer}) as sock:
+                assert sock.status == status, offer
 
 
 async def test_a_client_that_leaves_ends_the_loop(serving):

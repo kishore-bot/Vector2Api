@@ -11,6 +11,7 @@ use v2_core::{Error, Response};
 use v2_runtime::Service;
 
 use super::handshake::handshake;
+use super::token;
 use super::wire::socket;
 use crate::Limits;
 use crate::live::{self, Opening};
@@ -21,7 +22,7 @@ pub(crate) fn open(
     service: &Arc<dyn Service>,
     sessions: &Arc<Sessions>,
     limits: &Limits,
-    head: Parts,
+    mut head: Parts,
     peer: IpAddr,
 ) -> Result<(Vec<(HeaderName, HeaderValue)>, Opening), Response> {
     if !service.has_sessions() {
@@ -41,9 +42,11 @@ pub(crate) fn open(
             refusal
         }
     })?;
+    // First, so that every check sees the token where it always is.
+    let own = token::take(&mut head.headers).map_err(|_| Response::from(Error::BadRequest))?;
     let (protocol, opening) = live::admit(service, sessions, limits, head, peer)?;
-    if let Some(name) = protocol {
-        let name = HeaderValue::from_str(&name).map_err(|_| Response::from(Error::Internal))?;
+    if let Some(name) = protocol.as_deref().or(own) {
+        let name = HeaderValue::from_str(name).map_err(|_| Response::from(Error::Internal))?;
         headers.push((SEC_WEBSOCKET_PROTOCOL, name));
     }
     Ok((headers, opening))
