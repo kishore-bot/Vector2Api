@@ -185,6 +185,19 @@ class Writes:
         return await self.put(title)
 
 
+@unit
+class Direct:
+    @db
+    @command(path="/", public=True)
+    def add(self, title: str) -> DtoTask:
+        return add(DtoTask(title=title, owner_note=SECRET))
+
+    @db
+    @query(public=True)
+    def cut(self) -> list[TaskOut]:
+        return find(DtoTask, into=TaskOut, order=DtoTask.id, limit=10)
+
+
 def _config(folder) -> str:
     return (
         '[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "sqlite"]\n'
@@ -204,6 +217,28 @@ async def test_a_table_row_gives_only_the_promised_fields(tmp_path, serving):
         listed = await client.call("GET", "/tasks")
     assert made.json == {"id": made.json["id"], "title": "a"}
     assert listed.json == [made.json]
+
+
+async def test_a_route_without_python_reads_only_the_promised_columns_with_into(tmp_path, serving):
+    app = await _app(tmp_path, Direct)
+    async with serving(app) as (client, _):
+        await client.call("POST", "/direct?title=a")
+        cut = await client.call("GET", "/direct/cut")
+    assert cut.json == [{"id": 1, "title": "a"}]
+
+
+async def test_a_db_route_that_promises_less_than_its_query_gives_stops_the_start(tmp_path, serving):
+    @unit
+    class Less:
+        @db
+        @query(public=True)
+        def all(self) -> list[TaskOut]:
+            return find(DtoTask, order=DtoTask.id, limit=10)
+
+    app = await _app(tmp_path, Less)
+    with pytest.raises(StartupError, match="its answer is"):
+        async with serving(app):
+            pass
 
 
 async def test_nested_classes_lists_unions_tuples_and_streams(tmp_path, serving):

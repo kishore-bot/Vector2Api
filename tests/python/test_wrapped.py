@@ -17,6 +17,7 @@ from vector2 import (
     App, Caller, Created, Feature, IsSuccess, MaxLen, MessageText, NoContent, Ok, Plain, Wrapped, command, query,
     stream, unit,
 )
+from vector2 import Rate
 from vector2.errors import NotFound, StartupError
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
@@ -234,6 +235,42 @@ async def test_a_module_and_the_test_client(tmp_path, serving):
     assert set(schemas[made.rsplit("/", 1)[1]]["properties"]) == {"success", "message", "data"}
     refusal = document["paths"]["/tasks/{id}"]["delete"]["responses"]["404"]["content"]["application/json"]
     assert refusal["schema"]["$ref"] == "#/components/schemas/Wrapped.Error"
+
+
+@unit
+class Trouble:
+    @query(public=True, rate=Rate(1, per="minute"))
+    async def limited(self) -> int:
+        return 1
+
+    @query(public=True)
+    async def broken(self) -> int:
+        raise ValueError("secret inside")
+
+
+async def test_429_500_422_and_the_routes_of_modules(tmp_path, serving):
+    modules = ("openapi", "graphql", "pulse")
+    app = await _app(tmp_path, Tasks, Trouble, modules=modules, more="[pulse]\nenabled = true\nhealth = true\n", answer=Wrapped)
+    async with serving(app) as (client, _):
+        await client.call("GET", "/trouble/limited")
+        limited = await client.call("GET", "/trouble/limited")
+        broken = await client.call("GET", "/trouble/broken")
+        rule = await client.call("POST", "/tasks", {"title": "x" * 30})
+        health = await client.call("GET", "/healthz")
+        document = await client.call("GET", "/openapi.json")
+        graphql = await client.call("POST", "/graphql", {"query": "{ trouble_broken }"})
+        graphql_get = await client.call("POST", "/graphql", {"query": "{ tasks_plain(id: 1) { title } }"})
+    _refused(limited, 429, "E_RATE_LIMIT")
+    assert "retry-after" in limited.headers
+    _refused(broken, 500, "E_INTERNAL")
+    assert "secret inside" not in broken.text
+    fields = _refused(rule, 422, "E_VALIDATION")["error"]["fields"]
+    assert fields[0]["rule"] == "max_length" and fields[0]["limit"] == 20
+    assert health.text == "ok\n"
+    assert "openapi" in document.json and "success" not in document.json
+    # A module keeps the form that its clients know.
+    assert "success" not in graphql.json and "errors" in graphql.json, graphql.text
+    assert "success" not in graphql_get.text, graphql_get.text
 
 
 @dataclass
