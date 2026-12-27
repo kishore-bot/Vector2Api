@@ -26,11 +26,16 @@ def result(answer: s.Answer, cell: Any, hint: Any) -> Any:
         return value_of(cell, hint)
     if isinstance(answer, s.Rows):
         if answer.single:
-            return _build(answer.model, answer.fields, cell)
-        return _all(answer.model, answer.fields, cell)
+            return _build(answer.into or answer.model, answer.fields, cell)
+        return _all(answer.into or answer.model, answer.fields, cell)
     if isinstance(answer, s.Paged):
-        items = _all(answer.model, answer.fields, cell[0])
-        return Page(items=items, next=cell[1])
+        paged = answer.into
+        items = _all(answer.model if paged is None else paged.view, answer.fields, cell[0])
+        if paged is None:
+            return Page(items=items, next=cell[1])
+        return paged.cls(**{paged.items: items, paged.next: cell[1]})
+    if isinstance(answer, s.Column):
+        return value_of(cell, hint)
     if isinstance(answer, s.Grouped):
         cls = typing.get_args(hint)[0] if typing.get_origin(hint) is list else hint
         return _all(cls, answer.names, cell)

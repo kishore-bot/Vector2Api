@@ -40,6 +40,8 @@ pub struct PgTx {
     lease: Option<Lease>,
     /// The `BEGIN` that has not been sent yet.
     begin: Option<String>,
+    /// No transaction at all: reads in autocommit, so nothing is to be ended.
+    plain: bool,
     state: State,
 }
 
@@ -53,8 +55,16 @@ impl PgTx {
             begin: Some(format!(
                 "BEGIN ISOLATION LEVEL READ COMMITTED {access}; SET LOCAL statement_timeout = {millis}"
             )),
+            plain: false,
             state: State::Open,
         }
+    }
+
+    /// Several reads without a transaction. Each statement has the time limit of
+    /// the entry, which every connection is opened with, and a dropped call still
+    /// closes the connection and cancels what runs (`pool::Lease`).
+    pub(crate) fn reads(lease: Lease) -> Self {
+        Self { lease: Some(lease), begin: None, plain: true, state: State::Open }
     }
 
     fn check_open(&self) -> Result<(), Fault> {
@@ -123,14 +133,18 @@ impl PgTx {
             return Err(Fault::Closed);
         };
         self.state = State::Done;
+        if faulted && self.plain {
+            lease.discard().await;
+            return Err(Fault::Broken("a statement failed".into()));
+        }
         if faulted {
             end(&mut lease, "ROLLBACK").await?;
             return Err(Fault::Broken(
                 "a statement failed before COMMIT; the transaction was rolled back".into(),
             ));
         }
-        if unsent {
-            // Nothing ran, so there is nothing to commit.
+        if unsent || self.plain {
+            // Nothing ran, or nothing was opened: nothing to commit.
             lease.release().await;
             return Ok(());
         }
@@ -140,12 +154,18 @@ impl PgTx {
     /// Ends the transaction without committing.
     pub(crate) async fn rollback(mut self) -> Result<(), Fault> {
         let unsent = self.begin.take().is_some();
+        let faulted = self.state == State::Faulted;
         let Some(mut lease) = self.lease.take() else {
             self.state = State::Done;
             return Err(Fault::Closed);
         };
         self.state = State::Done;
-        if unsent {
+        if self.plain && faulted {
+            // There is no ROLLBACK to show whether the connection still answers.
+            lease.discard().await;
+            return Ok(());
+        }
+        if unsent || self.plain {
             lease.release().await;
             return Ok(());
         }

@@ -157,6 +157,18 @@ pub fn answer(raw: &Val, depth: usize) -> Res<Answer> {
                 Answer::Page { step, fields }
             }
         }
+        "page_as" => {
+            let f = parts(rest, 4, AT)?;
+            Answer::NamedPage {
+                step: StepId(id(&f[0], AT)?),
+                fields: named_fields(&f[1])?,
+                names: [Box::from(text(&f[2], AT)?), Box::from(text(&f[3], AT)?)],
+            }
+        }
+        "column" => {
+            let f = parts(rest, 2, AT)?;
+            Answer::Column { step: StepId(id(&f[0], AT)?), field: FieldId(id(&f[1], AT)?) }
+        }
         "groups" => {
             let f = parts(rest, 2, AT)?;
             let names = list(&f[1], AT)?

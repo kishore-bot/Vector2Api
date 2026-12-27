@@ -246,7 +246,12 @@ def _answer(answer: s.Answer, ids: Ids) -> Any:
     if isinstance(answer, s.Rows):
         return ("rows", answer.step, _fields(answer.model, answer.fields, ids))
     if isinstance(answer, s.Paged):
-        return ("page", answer.step, _fields(answer.model, answer.fields, ids))
+        fields = _fields(answer.model, answer.fields, ids)
+        if answer.into is None:
+            return ("page", answer.step, fields)
+        return ("page_as", answer.step, fields, answer.into.items, answer.into.next)
+    if isinstance(answer, s.Column):
+        return ("column", answer.step, ids.field(answer.model, answer.name))
     if isinstance(answer, s.Grouped):
         return ("groups", answer.step, tuple(answer.names))
     if isinstance(answer, s.Object):

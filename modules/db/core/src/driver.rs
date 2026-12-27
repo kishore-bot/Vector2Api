@@ -125,6 +125,31 @@ pub trait Driver: Send + Sync + 'static {
 
     fn begin(&self, begin: Begin) -> impl Future<Output = Result<Self::Tx, Fault>> + Send;
 
+    /// The statements of `ops`, which only read rows and count and share one
+    /// numbering of their values, as ONE statement. None when this database has
+    /// no such form; then they are sent one by one.
+    fn prepare_together(&self, _catalog: &Catalog, _ops: &[Op]) -> Option<Self::Prepared> {
+        None
+    }
+
+    /// Runs what [`Driver::prepare_together`] made, on its own: the rows of each
+    /// statement, in their order.
+    fn run_together(
+        &self,
+        _begin: Begin,
+        _op: &Self::Prepared,
+        _values: &[Datum],
+    ) -> impl Future<Output = Result<Vec<Self::Rows>, Fault>> + Send {
+        std::future::ready(Err(Fault::Broken("this database runs its statements one by one".into())))
+    }
+
+    /// What several reads of a plan run on, when nothing is written or locked.
+    /// A database whose statements have their time limit without a transaction
+    /// may give a connection that sends no `BEGIN` and no `COMMIT`.
+    fn begin_reads(&self, begin: Begin) -> impl Future<Output = Result<Self::Tx, Fault>> + Send {
+        self.begin(begin)
+    }
+
     fn run(
         &self,
         tx: &mut Self::Tx,

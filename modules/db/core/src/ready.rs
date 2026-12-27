@@ -20,6 +20,8 @@ use crate::plan::Plan;
 use crate::program::Program;
 use crate::restrict::{restrict, Restricted};
 use crate::rules::{Rights, Rules, READS_TENANT};
+use crate::together::Together;
+use crate::variants::{Picked, Recipe, Variants};
 
 /// The most programs of one load: the plans of one owner on one entry.
 pub const MAX_PROGRAMS: usize = 4_096;
@@ -33,6 +35,8 @@ pub struct Variant<D: Driver> {
     pub(crate) statements: Box<[Statement]>,
     /// Filled on the first use. Index = place in `program.ops`.
     pub prepared: Box<[OnceLock<D::Prepared>]>,
+    /// The reads that may go as one statement.
+    pub(crate) together: Option<Together<D>>,
 }
 
 /// The variants of one set of rules.
@@ -50,7 +54,7 @@ pub struct Ready<D: Driver> {
     /// The `optional(...)` conditions: the argument and its path. Bit k of the
     /// variant number is set when the k-th of them is None.
     pub givens: Box<[(u16, Box<[u16]>)]>,
-    pub variants: Box<[Variant<D>]>,
+    pub variants: Variants<D>,
     /// What the plan reads and writes, for the cache.
     pub(crate) tables: PlanTables,
     /// Set by `@cached`.
@@ -64,7 +68,8 @@ impl<D: Driver> Variant<D> {
     pub(crate) fn new(program: Program) -> Self {
         let prepared = (0..program.ops.len()).map(|_| OnceLock::new()).collect();
         let statements = program.ops.iter().map(Statement::new).collect();
-        Self { program, statements, prepared }
+        let together = Together::of(&program);
+        Self { program, statements, prepared, together }
     }
 }
 
@@ -100,28 +105,35 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, r
     let masks = masks(rules, relevant).ok_or_else(|| {
         fail("only", format!("more than {MAX_RULE_BLOCKS} different sets of rules meet it; use fewer permissions with only, or split the function"))
     })?;
-    let mut variants: Vec<Variant<D>> = Vec::new();
+    let mut variants: Variants<D> = Variants::new(given_count);
     let mut givens = Vec::new();
-    let mut block = |mask: u64, nobody: bool, variants: &mut Vec<Variant<D>>| -> Res<usize> {
+    let mut block = |mask: u64, nobody: bool, variants: &mut Variants<D>| -> Res<usize> {
         let Restricted { plan: ruled, links, .. } =
             restrict(cat, plan, rules, mask, nobody).map_err(|why| fail("only", why))?;
         let needed = crate::needed::fields(&ruled);
-        let start = variants.len();
-        let count = 1_usize << given_count;
-        *room = room.checked_sub(count).ok_or_else(|| {
+        let start = variants.next();
+        let all = (1_usize << given_count) - 1;
+        let masks: Vec<usize> = if variants.lazy() { vec![0, all] } else { (0..=all).collect() };
+        *room = room.checked_sub(masks.len()).ok_or_else(|| {
             fail("compile_plan", format!("more than {MAX_PROGRAMS} programs in this database; use fewer rule sets or optional(...)"))
         })?;
-        for optional in 0..count as u64 {
-            let (program, found) = crate::compile::compile_linked(cat, &ruled, &needed, optional, &links)?;
+        let mut made = Vec::with_capacity(masks.len());
+        for optional in masks {
+            let (program, found) = crate::compile::compile_linked(cat, &ruled, &needed, optional as u64, &links)?;
             if optional == 0 {
                 if found.len() != given_count {
                     return Err(fail("compile_plan", "internal: the number of optional(...) conditions does not match the check".into()));
                 }
                 givens = found;
             }
-            variants.push(Variant::new(program));
+            let variant = Variant::new(program);
+            // The first of each block is prepared now, so a driver refuses at startup.
+            if optional == 0 || variants.lazy() {
+                prepare(driver, cat, &variant).map_err(|why| fail("prepare", why))?;
+            }
+            made.push((optional, variant));
         }
-        prepare(driver, cat, &variants[start]).map_err(|why| fail("prepare", why))?;
+        variants.block(made, Recipe { plan: ruled, needed, links });
         Ok(start)
     };
     block(0, false, &mut variants)?;
@@ -135,7 +147,7 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, r
     Ok(Ready {
         name: plan.name.clone(),
         givens: givens.into_boxed_slice(),
-        variants: variants.into_boxed_slice(),
+        variants,
         tables: PlanTables::default(),
         keep: None,
         relevant,
@@ -145,6 +157,9 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, r
 
 /// Prepares every statement of a variant now, so a driver refuses at startup.
 fn prepare<D: Driver>(driver: &D, cat: &Catalog, variant: &Variant<D>) -> Result<(), String> {
+    if let Some(together) = &variant.together {
+        let _ = together.prepared(driver, cat);
+    }
     for (index, statement) in variant.statements.iter().enumerate() {
         let prepared = driver
             .prepare(cat, &statement.op)
@@ -164,7 +179,9 @@ impl<D: Driver> Ready<D> {
         // A fixed statement reads no table of a catalog.
         prepare(driver, &Catalog::default(), &variant)?;
         let tables = PlanTables::default();
-        let variants = Box::new([variant]);
+        let mut variants = Variants::new(0);
+        let plan = Plan { name: name.clone(), steps: Vec::new(), answer: crate::plan::Answer::Nothing };
+        variants.block(vec![(0, variant)], Recipe { plan, needed: Vec::new(), links: Vec::new() });
         Ok(Self { name, givens: Box::default(), variants, tables, keep: None, relevant: 0, blocks: Box::default() })
     }
 
@@ -220,22 +237,19 @@ impl<D: Driver> Ready<D> {
     }
 
     /// The variant with that number, or a broken call.
-    pub fn variant(&self, number: usize) -> Result<&Variant<D>, Fault> {
-        self.variants
-            .get(number)
-            .ok_or_else(|| Fault::Broken(format!("no variant {number} of {}", self.name)))
+    pub fn variant(&self, cat: &Catalog, number: usize) -> Result<Picked<'_, D>, Fault> {
+        self.variants.get(number, cat, &self.name)
     }
 
     /// The prepared statement `op` of a variant. The driver prepares it on the
     /// first use; the answer is kept for every later call.
     pub fn prepared<'s>(
-        &'s self,
+        &self,
         driver: &D,
         cat: &Catalog,
-        variant: usize,
+        found: &'s Variant<D>,
         op: usize,
     ) -> Result<&'s D::Prepared, Fault> {
-        let found = self.variant(variant)?;
         let cell = found
             .prepared
             .get(op)

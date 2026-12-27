@@ -428,6 +428,8 @@ impl<'a> Build<'a> {
                 }
                 let bit = self.mask.checked_shr(index as u32).unwrap_or(0) & 1;
                 if bit == 1 {
+                    // Those inside the part take their numbers, though they are left out.
+                    self.given_seen += givens_in(part);
                     return Ok(None);
                 }
                 match self.filter(part)? {
@@ -518,4 +520,20 @@ const MAX_SECONDS: i64 = 3_200_000_000;
 /// The values that name a plain value or a row: an argument, a constant, a row or an item.
 fn plain(value: &Value) -> bool {
     matches!(value, Value::Arg { .. } | Value::Const(_) | Value::Row { .. } | Value::Item { .. })
+}
+
+/// How many `optional(...)` stand inside a condition, counted as `check_plan` does.
+fn givens_in(cond: &Cond) -> usize {
+    match cond {
+        Cond::Given { part, .. } => 1 + givens_in(part),
+        Cond::All(items) | Cond::Any(items) | Cond::InRows { wheres: items, .. } => {
+            items.iter().map(givens_in).sum()
+        }
+        Cond::Not(inner) => givens_in(inner),
+        Cond::Compare { .. }
+        | Cond::In { .. }
+        | Cond::Contains { .. }
+        | Cond::StartsWith { .. }
+        | Cond::Search { .. } => 0,
+    }
 }

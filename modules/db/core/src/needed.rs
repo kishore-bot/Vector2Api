@@ -91,9 +91,14 @@ fn answer_values<'a>(answer: &'a Answer, need: &mut [Vec<FieldId>], out: &mut Ve
     match answer {
         Answer::Nothing => {}
         Answer::Value(value) => out.push(value),
-        Answer::Rows { step, fields } | Answer::Page { step, fields } => {
+        Answer::Rows { step, fields } | Answer::Page { step, fields } | Answer::NamedPage { step, fields, .. } => {
             if let Some(list) = need.get_mut(usize::from(step.0)) {
                 list.extend(fields.iter().map(|(_, field)| *field));
+            }
+        }
+        Answer::Column { step, field } => {
+            if let Some(list) = need.get_mut(usize::from(step.0)) {
+                list.push(*field);
             }
         }
         Answer::Groups { .. } => {}

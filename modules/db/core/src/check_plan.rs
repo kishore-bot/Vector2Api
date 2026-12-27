@@ -9,8 +9,9 @@ use crate::model::{Catalog, Field, FieldId, Kind, ModelId};
 use crate::plan::{Answer, Cond, Order, Plan, Step, Sum, Test, Value};
 
 pub const MAX_STEPS: usize = 512;
-/// Each `optional(...)` doubles the variants of a plan: 2^6 = 64.
-pub const MAX_GIVEN: usize = 6;
+/// Each `optional(...)` doubles the variants of a plan: 2^12 = 4096, most of them
+/// made at their first use (`variants.rs`).
+pub const MAX_GIVEN: usize = 12;
 /// The most rows one read or group may return. A bigger answer needs a page.
 pub const MAX_ROWS: i64 = 10_000;
 pub const MAX_PAGE: i64 = 1_000;
@@ -438,9 +439,13 @@ fn check_answer(ctx: &Ctx<'_>, answer: &Answer) -> Res<()> {
             let model = rows_model(ctx, *step, &wanted)?;
             fields.iter().try_for_each(|(_, id)| ctx.field(model, *id).map(|_| ()))
         }
-        Answer::Page { step, fields } => {
+        Answer::Page { step, fields } | Answer::NamedPage { step, fields, .. } => {
             let model = rows_model(ctx, *step, &[StepKind::Page])?;
             fields.iter().try_for_each(|(_, id)| ctx.field(model, *id).map(|_| ()))
+        }
+        Answer::Column { step, field } => {
+            let model = rows_model(ctx, *step, &[StepKind::Get, StepKind::Find])?;
+            ctx.field(model, *field).map(|_| ())
         }
         Answer::Groups { step, names } => {
             rows_model(ctx, *step, &[StepKind::Group])?;

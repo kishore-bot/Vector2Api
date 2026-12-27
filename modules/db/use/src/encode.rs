@@ -224,6 +224,8 @@ fn answer(said: &Answer) -> Result<Val, Error> {
         Answer::Value(of) => variant("value", [value(of)]),
         Answer::Rows { step, fields } => variant("rows", [int(step.0), named(fields)]),
         Answer::Page { step, fields } => variant("page", [int(step.0), named(fields)]),
+        Answer::NamedPage { .. } => return Err(refused("a module function", "its page is `items` and `next`")),
+        Answer::Column { .. } => return Err(refused("a module function", "it has no `load`")),
         Answer::Groups { .. } => return Err(refused("a module function", "it has no groups")),
         Answer::Object(items) => {
             let items = items

@@ -43,8 +43,45 @@ class Notes:
 ```
 
 Call them from `async def` code: `await self.titled("a")`. The words are `get`,
-`find`, `page`, `group`, `count`, `add`, `save`, `change`, `remove` and `check`.
+`find`, `page`, `load`, `group`, `count`, `add`, `save`, `change`, `remove` and `check`.
 In a `@command` the calls of one database share one transaction.
+
+## Fewer fields, and a row with its children
+
+`find`, `get` and `page` take `into=`: a dataclass with some of the model's
+fields, with the same types. Only those columns are read. For `page` it is a
+dataclass with one `list[View]` and one `str | None`, under any two names.
+
+```python
+@dataclass
+class TaskFull:
+    id: int                                                  # columns of Task
+    title: str
+    notes: Annotated[list[str], Children(Comment.task_id, only=Comment.text, limit=5)]
+    labels: Annotated[list[LabelView], Through(TaskLabel.task_id, TaskLabel.label_id, by=Label.name)]
+    comments: Annotated[int, Count(Comment.task_id)]
+
+@db
+def full(self, id: int) -> TaskFull:
+    return load(TaskFull, id)
+```
+
+A missing row is `NotFound`. The tenant, deleted rows and `only` rules hold on
+every table. A list is in the order of `by=` and then the key, and has the limit
+of `find` (`limit=` gives the first rows). A list holds no further lists.
+
+It is one `get`, then one read for each list and number. On PostgreSQL a
+function that writes and locks nothing sends them as ONE statement, without a
+transaction; `statement_timeout` then limits the whole load. MySQL, SQLite,
+MongoDB and Neo4j run the reads one after another.
+
+## Optional filters
+
+`optional(cond)` is left out when its argument is `None`. The condition uses one
+argument, also on both sides of `|` or `&` (each side needs it) or inside `in_(find(...))`:
+`optional(Task.title.contains(q) | Task.notes.contains(q))`. A function may have
+12. Above 6, a combination is compiled at its first call, and at most 256 of
+those are kept for each function.
 
 ## Groups
 

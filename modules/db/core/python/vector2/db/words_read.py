@@ -6,6 +6,7 @@ from typing import Any, overload
 
 from vector2.db import lower, steps as s
 from vector2.db.column import Column, Sort
+from vector2.db.into import fields_of, page_into
 from vector2.db.conditions import Both, Condition, Negate, Optional, SubFind
 from vector2.db.model import Model, decl_of
 from vector2.db.recorder import current
@@ -21,13 +22,17 @@ type Order = Sort | Sequence[Sort]
 def find[M: Model](model: type[M], *, where: Where = (), order: Order = (), limit: int | None = None,
                    lock: bool = False) -> list[M]: ...
 @overload
+def find[V](model: type[Model], *, into: type[V], where: Where = (), order: Order = (), limit: int | None = None,
+            lock: bool = False) -> list[V]: ...
+@overload
 def find(column: Column, *, where: Where = ()) -> Any: ...
-def find(model: Any, *, where: Any = (), order: Any = (), limit: Any = None, lock: bool = False) -> Any:
+def find(model: Any, *, where: Any = (), order: Any = (), limit: Any = None, lock: bool = False,
+         into: Any = None) -> Any:
     """The rows of `model` that match `where`, in the order of `order`. Given a column
     (`find(Project.id, where=...)`) it is a list of values for `in_(...)` in the same statement."""
     if isinstance(model, Column):
-        if _given(order) or limit is not None or lock:
-            raise TypeError("find(column, ...) takes only where=[...]: order, limit and lock belong to find(Model, ...)")
+        if _given(order) or limit is not None or lock or into is not None:
+            raise TypeError("find(column, ...) takes only where=[...]: order, limit, lock and into belong to find(Model, ...)")
         items = (where,) if isinstance(where, Condition) else tuple(where)
         return SubFind(model.model, model.name, items)
     recorder = current("find")
@@ -39,14 +44,22 @@ def find(model: Any, *, where: Any = (), order: Any = (), limit: Any = None, loc
         None if limit is None else plain(limit),
         lock,
     )
-    return RowsRef(recorder.add(step), model)
+    if into is not None:
+        fields_of("find", model, into)
+    return RowsRef(recorder.add(step), model, into)
 
 
-def get[M: Model](model: type[M], key: object, *, lock: bool = False) -> M:
+@overload
+def get[M: Model](model: type[M], key: object, *, lock: bool = False) -> M: ...
+@overload
+def get[V](model: type[Model], key: object, *, into: type[V], lock: bool = False) -> V: ...
+def get(model: Any, key: object, *, lock: bool = False, into: Any = None) -> Any:
     """The row with this key. A missing row is NotFound (404)."""
     recorder = current("get")
     decl_of(model)
-    return RowStand(recorder.add(s.Get(model, plain(key), lock)), model)
+    if into is not None:
+        fields_of("get", model, into)
+    return RowStand(recorder.add(s.Get(model, plain(key), lock)), model, into)
 
 
 def count(model: type[Model], *, where: Where = ()) -> int:
@@ -126,8 +139,14 @@ def _column_model(item: Any) -> type | None:
     return column.model if isinstance(column, Column) else None
 
 
+@overload
 def page[M: Model](model: type[M], *, where: Where = (), order: Order = (), size: int,
-                   cursor: str | None = None) -> Page[M]:
+                   cursor: str | None = None) -> Page[M]: ...
+@overload
+def page[P](model: type[Model], *, into: type[P], where: Where = (), order: Order = (), size: int,
+            cursor: str | None = None) -> P: ...
+def page(model: Any, *, where: Any = (), order: Any = (), size: int, cursor: str | None = None,
+         into: Any = None) -> Any:
     """One page of rows after `cursor`, and the cursor of the next one."""
     recorder = current("page")
     decl_of(model)
@@ -138,7 +157,11 @@ def page[M: Model](model: type[M], *, where: Where = (), order: Order = (), size
         plain(size),
         plain(cursor),
     )
-    return PageRef(recorder.add(step), model)
+    paged = None
+    if into is not None:
+        paged = page_into(model, into)
+        fields_of("page", model, paged.view)
+    return PageRef(recorder.add(step), model, paged)
 
 
 def _given(order: Any) -> bool:

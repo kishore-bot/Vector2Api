@@ -29,7 +29,7 @@ mod sqlite;
 mod take;
 mod write;
 
-pub use compile::compile;
+pub use compile::{compile, compile_together};
 pub use compiled::{Column, Compiled};
 pub use create::{Made, create};
 pub use shape::{Link, TableShape, tables};

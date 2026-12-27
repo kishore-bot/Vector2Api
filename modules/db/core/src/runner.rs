@@ -14,7 +14,7 @@ use crate::fill::{self, Ctx};
 use crate::gate;
 use crate::op::Op;
 use crate::program::Program;
-use crate::ready::Ready;
+use crate::ready::{Ready, Variant};
 use crate::reply::{self, Done, Out};
 use crate::retry::{backoff, Pause};
 use crate::rules::Rights;
@@ -61,7 +61,8 @@ impl<D: Driver, P: Pause> Db<D, P> {
             .ok_or_else(|| Failure::Fault(Fault::Broken(format!("there is no plan {plan}"))))?;
         let tenant = tenant.unwrap_or(Datum::Null);
         let number = ready.pick(args, &self.rule_sets, rights, &tenant)?;
-        let program = &ready.variant(number)?.program;
+        let variant = ready.variant(&self.catalog, number)?;
+        let program = &variant.program;
         // A page's cursor text is read back into its values before anything runs.
         let decoded = cursor::apply(&program.cursors, args)?;
         let asked = args;
@@ -83,9 +84,9 @@ impl<D: Driver, P: Pause> Db<D, P> {
             },
         };
         match (tx, ready.keep) {
-            (Some(id), _) => self.in_transaction(ready, number, id, &ctx, json).await,
-            (None, Some(keep)) => self.kept(ready, keep, number, asked, &ctx, json).await,
-            (None, None) => self.alone(ready, number, &ctx, json).await,
+            (Some(id), _) => self.in_transaction(ready, &variant, id, &ctx, json).await,
+            (None, Some(keep)) => self.kept(ready, keep, number, &variant, asked, &ctx, json).await,
+            (None, None) => self.alone(ready, &variant, &ctx, json).await,
         }
     }
 
@@ -93,17 +94,17 @@ impl<D: Driver, P: Pause> Db<D, P> {
     pub(crate) async fn alone(
         &self,
         ready: &Ready<D>,
-        number: usize,
+        variant: &Variant<D>,
         ctx: &Ctx<'_>,
         json: bool,
     ) -> Result<Out, Failure> {
-        let program = &ready.variant(number)?.program;
-        let writes = if program.single {
+        let program = &variant.program;
+        let writes = if program.single || self.joins(variant) {
             false
-        } else if self.takes_alone(ready, number)? {
+        } else if self.takes_alone(ready, variant)? {
             true
         } else {
-            return self.own(ready, number, ctx, json).await;
+            return self.own(ready, variant, ctx, json).await;
         };
         // One statement that commits by itself.
         let mut written = self.cache.writing(&ready.tables.writes);
@@ -114,7 +115,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             writes,
             limit: self.statement,
         };
-        let done = self.exec(ready, number, Link::Once(begin), ctx).await;
+        let done = self.exec(ready, variant, Link::Once(begin), ctx).await;
         written.ran(&done);
         reply::write(&program.reply, &done?, ctx, json).inspect_err(|error| self.log_form(program, error))
     }
@@ -123,11 +124,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
     async fn own(
         &self,
         ready: &Ready<D>,
-        number: usize,
+        variant: &Variant<D>,
         ctx: &Ctx<'_>,
         json: bool,
     ) -> Result<Out, Failure> {
-        let program = &ready.variant(number)?.program;
+        let program = &variant.program;
         let begin = Begin {
             writes: program.writes,
             limit: self.statement,
@@ -136,8 +137,13 @@ impl<D: Driver, P: Pause> Db<D, P> {
         loop {
             // Dropped at the end of each attempt, after its commit or rollback.
             let mut written = self.cache.writing(&ready.tables.writes);
-            let mut tx = self.driver.begin(begin).await.map_err(|fault| self.log_fault(fault))?;
-            let result = self.exec(ready, number, Link::Tx(&mut tx), ctx).await;
+            let opened = if program.writes {
+                self.driver.begin(begin).await
+            } else {
+                self.driver.begin_reads(begin).await
+            };
+            let mut tx = opened.map_err(|fault| self.log_fault(fault))?;
+            let result = self.exec(ready, variant, Link::Tx(&mut tx), ctx).await;
             let outcome = match result {
                 Ok(done) => match reply::write(&program.reply, &done, ctx, json)
                     .inspect_err(|error| self.log_form(program, error))
@@ -172,9 +178,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
         }
     }
 
+    /// Whether the reads of the variant go as one statement on this database.
+    fn joins(&self, variant: &Variant<D>) -> bool {
+        variant.together.as_ref().is_some_and(|found| found.prepared(&self.driver, &self.catalog).is_some())
+    }
+
     /// Whether the plan is one `take` that the driver can run without a transaction.
-    fn takes_alone(&self, ready: &Ready<D>, number: usize) -> Result<bool, Failure> {
-        let program = &ready.variant(number)?.program;
+    fn takes_alone(&self, ready: &Ready<D>, variant: &Variant<D>) -> Result<bool, Failure> {
+        let program = &variant.program;
         // The kind of the statement first: every other call stops here.
         if !matches!(program.ops.as_slice(), [Op::Take { .. }]) {
             return Ok(false);
@@ -185,7 +196,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         if !(trip.gates.is_empty() && trip.expects.is_empty()) {
             return Ok(false);
         }
-        Ok(self.driver.runs_alone(ready.prepared(&self.driver, &self.catalog, number, 0)?))
+        Ok(self.driver.runs_alone(ready.prepared(&self.driver, &self.catalog, variant, 0)?))
     }
 
     /// A stored row or document that does not fit its class is found while the
@@ -201,18 +212,18 @@ impl<D: Driver, P: Pause> Db<D, P> {
     async fn in_transaction(
         &self,
         ready: &Ready<D>,
-        number: usize,
+        variant: &Variant<D>,
         id: u64,
         ctx: &Ctx<'_>,
         json: bool,
     ) -> Result<Out, Failure> {
-        let program = &ready.variant(number)?.program;
+        let program = &variant.program;
         let mut lease = self.sessions.take(id, program.writes)?;
         let result = match lease.tx() {
             Ok(open) => {
                 // Before the statement: a failed or cancelled one may have written.
                 open.writes.add(&ready.tables.writes);
-                self.exec(ready, number, Link::Tx(&mut open.tx), ctx).await
+                self.exec(ready, variant, Link::Tx(&mut open.tx), ctx).await
             }
             Err(fault) => Err(Failure::Fault(fault)),
         };
@@ -234,11 +245,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
     async fn exec(
         &self,
         ready: &Ready<D>,
-        number: usize,
+        variant: &Variant<D>,
         mut link: Link<'_, D::Tx>,
         ctx: &Ctx<'_>,
     ) -> Result<Done<D::Rows>, Failure> {
-        let program = &ready.variant(number)?.program;
+        let program = &variant.program;
         let mut slots = vec![Datum::Null; program.slots];
         let mut results: Vec<Option<D::Rows>> = (0..program.ops.len()).map(|_| None).collect();
         for trip in &program.trips {
@@ -248,14 +259,33 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 0 => {}
                 1 => {
                     let index = trip.ops.start;
-                    let statement = ready.prepared(&self.driver, &self.catalog, number, index)?;
-                    let values = values_of(ready, number, index, &slots)?;
+                    let statement = ready.prepared(&self.driver, &self.catalog, variant, index)?;
+                    let values = values_of(variant, index, &slots)?;
                     let result = match &mut link {
                         Link::Tx(tx) => self.driver.run(tx, statement, &values).await,
                         Link::Once(begin) => self.driver.once(*begin, statement, &values).await,
                     };
                     let rows = result.map_err(|fault| self.named(&program.ops[index], fault))?;
                     results[index] = Some(rows);
+                }
+                _ if let Link::Once(begin) = &link => {
+                    let found = variant.together.as_ref();
+                    let Some((found, statement)) =
+                        found.and_then(|found| found.prepared(&self.driver, &self.catalog).map(|made| (found, made)))
+                    else {
+                        return Err(Failure::Fault(Fault::Broken(
+                            "a read without a transaction has more than one statement".into(),
+                        )));
+                    };
+                    let values = found.statement.values(&slots);
+                    let rows = self
+                        .driver
+                        .run_together(*begin, statement, &values)
+                        .await
+                        .map_err(|fault| self.named(&program.ops[found.ops.start], fault))?;
+                    for (index, each) in found.ops.clone().zip(rows) {
+                        results[index] = Some(each);
+                    }
                 }
                 _ => {
                     let Link::Tx(tx) = &mut link else {
@@ -265,11 +295,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     };
                     let mut values = Vec::with_capacity(trip.ops.len());
                     for index in trip.ops.clone() {
-                        values.push(values_of(ready, number, index, &slots)?);
+                        values.push(values_of(variant, index, &slots)?);
                     }
                     let mut batch = Vec::with_capacity(trip.ops.len());
                     for (index, values) in trip.ops.clone().zip(&values) {
-                        let statement = ready.prepared(&self.driver, &self.catalog, number, index)?;
+                        let statement = ready.prepared(&self.driver, &self.catalog, variant, index)?;
                         batch.push((statement, values.as_ref()));
                     }
                     let rows = self
@@ -306,13 +336,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
 
 /// The values of one statement out of the slots of the run.
 fn values_of<'v, D: Driver>(
-    ready: &Ready<D>,
-    number: usize,
+    variant: &Variant<D>,
     index: usize,
     slots: &'v [Datum],
 ) -> Result<Cow<'v, [Datum]>, Fault> {
-    ready
-        .variant(number)?
+    variant
         .statements
         .get(index)
         .map(|statement| statement.values(slots))

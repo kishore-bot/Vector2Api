@@ -236,15 +236,16 @@ def _named_call(node: ast.Call, func: ast.Name, scope: _Scope) -> None:
                    refusal[2], refusal[1])
     scope.fail(node, f"{func.id}()", f"{func.id} is a plain function. It would run once at startup, not for each request.",
                "make it an @db function, or use a word (find, get, count, add, change, remove, save, check, group, page, "
-               "optional, now)", "plan-call")
+               "optional, now, load)", "plan-call")
 
 
 def _allowed_callable(value: Any) -> bool:
-    from vector2.db import words_read, words_write, markers
+    from vector2.db import view, words_read, words_write, markers
 
     words = {words_read.find, words_read.get, words_read.count, words_read.group, words_read.page,
              words_read.desc, words_read.asc, words_write.add, words_write.change, words_write.remove,
-             words_write.save, words_write.put_new, words_write.check, words_write.optional, markers.now}
+             words_write.save, words_write.put_new, words_write.check, words_write.optional, markers.now,
+             view.load}
     if any(value is word for word in words):
         return True
     if isinstance(value, type):

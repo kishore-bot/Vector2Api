@@ -16,8 +16,9 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from vector2.db import context, load
+from vector2.db import context
 from vector2.db.decorator import db
+from vector2.db.load import databases
 from vector2.db.markers import Index, Person, key, now
 from vector2.db.model import Model
 from vector2.db.words_read import get
@@ -85,7 +86,7 @@ def prepare(commands: Iterable[tuple[int, str, tuple[type, ...]]], hours: int = 
     _entries.clear()
     _hours[0] = hours
     for number, name, classes in commands:
-        entries = load.databases(classes)
+        entries = databases(classes)
         if len(entries) != 1:
             found = ", ".join(f"[db.{entry}]" if entry else "[db]" for entry in entries) or "none"
             raise StartupError(

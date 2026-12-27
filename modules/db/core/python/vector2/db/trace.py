@@ -17,7 +17,9 @@ from vector2.db.messages import traced
 from vector2.db.model import Model
 from vector2.db.recorder import TraceError, recording
 from vector2.db.results import Page
-from vector2.db.standins import GroupRef, PageRef, RowsRef, RowStand, SelfStand, Stand, make_stand, plain
+from vector2.db.standins import (
+    GroupRef, PageRef, RowsRef, RowStand, SelfStand, Stand, ViewStand, make_stand, plain,
+)
 from vector2.db.values import Arg
 from vector2.errors import StartupError
 
@@ -94,11 +96,14 @@ def _answer(value: Any, where: str) -> s.Answer:
         raise StartupError(traced(where, f"the function returns {type(value).__name__}, a condition or a column, not a result.",
                                   "return a row, rows, a page, a group result, a result class, or a number", "plan-answer"))
     if isinstance(value, PageRef):
-        return s.Paged(value._step, value._model, _names(value._model))
-    if isinstance(value, RowStand):
-        return s.Rows(value._step, value._model, _names(value._model), single=True)
-    if isinstance(value, RowsRef):
-        return s.Rows(value._step, value._model, _names(value._model), single=False)
+        paged = value._into
+        names = _names(value._model) if paged is None else _names(paged.view)
+        return s.Paged(value._step, value._model, names, paged)
+    if isinstance(value, RowStand | RowsRef):
+        names = _names(value._into or value._model)
+        return s.Rows(value._step, value._model, names, isinstance(value, RowStand), value._into)
+    if isinstance(value, ViewStand):
+        return s.Object(value._cls, value._parts)
     if isinstance(value, GroupRef):
         return s.Grouped(value._step, value._names)
     if isinstance(value, Stand):
@@ -121,11 +126,15 @@ def _fits(hint: Any, value: Any, where: str) -> None:
     if value is None:
         ok = base is type(None) or nullable
     elif isinstance(value, RowStand):
-        ok = base is value._model
+        ok = base is (value._into or value._model)
+    elif isinstance(value, ViewStand):
+        ok = base is value._cls
+    elif isinstance(value, PageRef) and value._into is not None:
+        ok = base is value._into.cls
     elif isinstance(value, PageRef):
         ok = typing.get_origin(base) is Page and typing.get_args(base)[0] is value._model
     elif isinstance(value, RowsRef):
-        ok = typing.get_origin(base) is list and typing.get_args(base)[0] is value._model
+        ok = typing.get_origin(base) is list and typing.get_args(base)[0] is (value._into or value._model)
     elif isinstance(value, GroupRef):
         ok = typing.get_origin(base) is list and typing.get_args(base)[0] is value._cls
     elif dataclasses.is_dataclass(value) and not isinstance(value, type):

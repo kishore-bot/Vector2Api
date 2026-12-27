@@ -12,7 +12,8 @@ use crate::pool::{Lease, Pool};
 use crate::rows::PgRows;
 use crate::session::PgSession;
 use crate::settings::Settings;
-use crate::statement::{Prepared, fault_for, prepare, settle};
+use crate::statement::{self, Prepared, fault_for, prepare, settle};
+use crate::records;
 use crate::tx::PgTx;
 
 /// A dead network must not hold a pooled connection of `db.alive/1` for ever.
@@ -112,6 +113,25 @@ impl Driver for PgDriver {
     async fn begin(&self, begin: Begin) -> Result<PgTx, Fault> {
         let lease = self.pool.lease().await?;
         Ok(PgTx::new(lease, begin))
+    }
+
+    fn prepare_together(&self, catalog: &Catalog, ops: &[Op]) -> Option<Prepared> {
+        statement::prepare_together(catalog, ops).ok()
+    }
+
+    async fn run_together(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<Vec<PgRows>, Fault> {
+        let mut lease = self.pool.lease().await?;
+        let answer = match lease.conn().run(&op.sql, values).await {
+            Ok(rows) => records::split(&rows, &op.widths),
+            Err(fault) => Err(fault),
+        }
+        .map_err(|fault| fault_for(op, fault));
+        finish(lease, &answer).await;
+        answer
+    }
+
+    async fn begin_reads(&self, _begin: Begin) -> Result<PgTx, Fault> {
+        Ok(PgTx::reads(self.pool.lease().await?))
     }
 
     async fn run(&self, tx: &mut PgTx, op: &Prepared, values: &[Datum]) -> Result<PgRows, Fault> {

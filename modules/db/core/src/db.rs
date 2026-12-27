@@ -228,6 +228,6 @@ fn compiled<D: Driver>(
 
 fn note_tables<D: Driver>(cache: &Cache, catalog: &Catalog, plans: &mut [Ready<D>]) {
     for ready in plans {
-        ready.tables = cache.tables_of(catalog, ready.variants.iter().map(|variant| &variant.program));
+        ready.tables = cache.tables_of(catalog, ready.variants.made().map(|variant| &variant.program));
     }
 }

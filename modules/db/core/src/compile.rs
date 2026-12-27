@@ -325,6 +325,9 @@ impl<'a> Build<'a> {
             )));
         }
         let writes = self.ops.iter().any(is_write);
+        if !writes {
+            self.trips = crate::trips::join(std::mem::take(&mut self.trips));
+        }
         let single = self.ops.len() == 1
             && self.trips.len() == 1
             && !writes

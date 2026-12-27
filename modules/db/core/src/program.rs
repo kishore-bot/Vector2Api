@@ -262,7 +262,12 @@ pub enum Reply {
         size: Slot,
         /// The columns of the order fields, for the cursor.
         cursor: Box<[u16]>,
+        /// The names of the two fields, when they are not `items` and `next`.
+        names: Option<Box<[Name; 2]>>,
     },
+    /// One column of a statement, without a name: the value of its one row, or
+    /// the list of its values.
+    Column { op: usize, col: Box<Col>, one: bool },
     /// The groups of a statement, as an array of objects.
     Groups { op: usize, cols: Box<[Col]> },
     Object(Box<[(Name, Reply)]>),

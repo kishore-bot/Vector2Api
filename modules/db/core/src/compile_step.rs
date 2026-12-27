@@ -138,7 +138,10 @@ fn row_limit(b: &mut Build<'_>, limit: Option<&Value>) -> Res<(Slot, Option<usiz
     match limit {
         Some(value) => {
             let slot = b.slot_of(value)?;
-            b.range_slot(slot, 1, MAX_ROWS, "limit");
+            // A number written in the plan is checked at startup (`check_plan`).
+            if !matches!(value, Value::Const(_)) {
+                b.range_slot(slot, 1, MAX_ROWS, "limit");
+            }
             Ok((slot, None))
         }
         None => Ok((b.constant(Datum::Int(default_limit())), Some(default_cap()))),
@@ -697,6 +700,13 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
                 _ => return Err(b.fail("the rows answer needs a get, find, add, take or put step")),
             }
         }
+        Answer::NamedPage { step, fields, names } => {
+            let mut page = reply(b, &Answer::Page { step: *step, fields: fields.clone() })?;
+            if let Reply::Page { names: given, .. } = &mut page {
+                *given = Some(Box::new([Name::new(&names[0]), Name::new(&names[1])]));
+            }
+            page
+        }
         Answer::Page { step, fields } => {
             let produced = b.produced_of(step.0)?;
             let cols = columns(b, step.0, &produced, fields)?;
@@ -706,9 +716,21 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
                     cols,
                     size,
                     cursor: produced.cursor.into_boxed_slice(),
+                    names: None,
                 },
                 _ => return Err(b.fail("the page answer needs a page step")),
             }
+        }
+        Answer::Column { step, field } => {
+            let produced = b.produced_of(step.0)?;
+            let model = b.plan.steps.get(usize::from(step.0)).and_then(model_of);
+            let model = model.ok_or_else(|| b.fail("internal: the answer reads a step without a model"))?;
+            let name = b.field_name(model, *field)?.into_boxed_str();
+            let cols = columns(b, step.0, &produced, &[(name, *field)])?;
+            let Some(col) = cols.into_vec().pop() else {
+                return Err(b.fail("internal: a column answer has no column"));
+            };
+            Reply::Column { op: produced.op, col: Box::new(col), one: matches!(produced.shape, Shape::One) }
         }
         Answer::Groups { step, names } => {
             let produced = b.produced_of(step.0)?;

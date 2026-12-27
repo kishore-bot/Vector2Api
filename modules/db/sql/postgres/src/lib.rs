@@ -11,6 +11,7 @@ mod driver;
 mod error;
 mod json;
 mod pool;
+mod records;
 mod rows;
 mod session;
 mod settings;

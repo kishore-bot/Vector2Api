@@ -103,3 +103,31 @@ pub fn compile(catalog: &Catalog, op: &Op, dialect: &dyn Dialect) -> Result<Comp
         columns,
     })
 }
+
+/// The reads of `ops` as one statement of PostgreSQL: one row with one
+/// `record[]` for each of them, in order. Their values share one numbering. The
+/// second answer says how many columns each of them has.
+///
+/// # Errors
+/// An op is not a plain read or a count, or it does not fit the catalog.
+pub fn compile_together(catalog: &Catalog, ops: &[Op], dialect: &dyn Dialect) -> Result<(Compiled, Vec<usize>), String> {
+    let mut cx = Cx::new(catalog, dialect);
+    let mut parts = Vec::with_capacity(ops.len());
+    let mut columns = Vec::new();
+    let mut widths = Vec::with_capacity(ops.len());
+    for (place, op) in ops.iter().enumerate() {
+        let (sql, found) = match op {
+            Op::Select { model, fields, filter, order, limit, lock: false } => {
+                read::select(&mut cx, *model, fields, filter, order, *limit, false)?
+            }
+            Op::Counts { model, filter, marks } => read::counts(&mut cx, *model, filter, marks)?,
+            _ => return Err("only reads and counts go into one statement".into()),
+        };
+        parts.push(format!("ARRAY(SELECT ROW(\"j{place}\".*) FROM ({sql}) AS \"j{place}\")"));
+        widths.push(found.len());
+        columns.extend(found);
+    }
+    let binds = cx.finish()?;
+    let sql = format!("SELECT {}", parts.join(", "));
+    Ok((Compiled { sql, binds, columns }, widths))
+}

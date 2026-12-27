@@ -7,7 +7,7 @@ use v2_db::driver::Rows;
 use v2_db::model::{Catalog, FieldId, ModelId};
 use v2_db::names::constraint;
 use v2_db::op::{Op, Owned};
-use v2_sql::{Compiled, Postgres, compile};
+use v2_sql::{compile_together, Compiled, Postgres, compile};
 
 use crate::rows::PgRows;
 
@@ -40,6 +40,24 @@ pub struct Prepared {
     pub(crate) delete: bool,
     /// For a `put`: the unique rule of its `on`, as the migration names it.
     rule: String,
+    /// The columns of each part of a joined read; empty for one statement.
+    pub(crate) widths: Vec<usize>,
+}
+
+/// Compiles the reads of `ops` into one statement.
+///
+/// # Errors
+/// An op is not a plain read, or it does not fit the catalog.
+pub(crate) fn prepare_together(catalog: &Catalog, ops: &[Op]) -> Result<Prepared, String> {
+    let (compiled, widths) = compile_together(catalog, ops, &Postgres)?;
+    Ok(Prepared {
+        sql: compiled.sql,
+        shape: Shape::Plain,
+        owner_field: String::new(),
+        delete: false,
+        rule: String::new(),
+        widths,
+    })
 }
 
 /// Compiles an op for PostgreSQL.
@@ -54,6 +72,7 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
             owner_field: String::new(),
             delete: false,
             rule: String::new(),
+            widths: Vec::new(),
         });
     }
     let compiled: Compiled = compile(catalog, op, &Postgres)?;
@@ -77,6 +96,7 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         owner_field,
         delete: matches!(op, Op::Delete { .. }),
         rule,
+        widths: Vec::new(),
     })
 }
 
@@ -219,6 +239,7 @@ mod tests {
             owner_field: String::new(),
             delete,
             rule: String::new(),
+            widths: Vec::new(),
         }
     }
 

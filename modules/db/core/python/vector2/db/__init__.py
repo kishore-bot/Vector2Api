@@ -14,6 +14,7 @@ from vector2.db.markers import (
 from vector2.db.model import Model
 from vector2.db.results import Avg, CountRows, Max, Min, Page, Sum
 from vector2.db.words_read import asc, count, desc, find, get, group, page
+from vector2.db.view import Children, Count, Through, load  # noqa: E402  `load` replaces the submodule name
 from vector2.db.words_write import add, change, check, optional, remove, save
 
 # The engine calls `prepare(units)` at every start and enters `around` for each handler
@@ -33,7 +34,7 @@ _loop.on_end.append(once.stop_sweeping)
 _loop.around.append(context.around)
 
 __all__ = [
-    "Avg", "CountRows", "Deleted", "Encrypted", "Index", "Max", "Min", "Model", "NotPersonal", "Page", "Person",
-    "Personal", "Ref", "Searchable", "Sum", "Unique", "add", "asc", "cached", "change", "check", "count", "db", "desc", "find", "get", "group", "key",
+    "Avg", "Children", "Count", "CountRows", "Deleted", "Encrypted", "Index", "Max", "Min", "Model", "NotPersonal", "Page", "Person",
+    "Personal", "Ref", "Searchable", "Sum", "Through", "Unique", "add", "asc", "cached", "change", "check", "count", "db", "desc", "find", "get", "group", "key", "load",
     "now", "optional", "page", "prepare", "remove", "save", "version",
 ]

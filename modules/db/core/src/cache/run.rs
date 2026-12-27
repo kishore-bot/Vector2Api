@@ -10,17 +10,19 @@ use crate::db::Db;
 use crate::driver::Driver;
 use crate::failure::Failure;
 use crate::fill::Ctx;
-use crate::ready::Ready;
+use crate::ready::{Ready, Variant};
 use crate::reply::Out;
 use crate::retry::Pause;
 
 impl<D: Driver, P: Pause> Db<D, P> {
     /// `asked` are the arguments as they came, before a cursor was read.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn kept(
         &self,
         ready: &Ready<D>,
         keep: Keep,
         number: usize,
+        variant: &Variant<D>,
         asked: &[crate::datum::Datum],
         ctx: &Ctx<'_>,
         json: bool,
@@ -30,7 +32,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let mut began = Instant::now();
         let stamp = cache.stamp(reads, began);
         let Some(mut stamp) = stamp.filter(|_| cache.budget > 0) else {
-            return self.alone(ready, number, ctx, json).await;
+            return self.alone(ready, variant, ctx, json).await;
         };
         let call = key::Call {
             plan: keep.id,
@@ -43,7 +45,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         };
         let key = key::of(&call);
         if key.len() > MOST_ONE {
-            return self.alone(ready, number, ctx, json).await;
+            return self.alone(ready, variant, ctx, json).await;
         }
         let key: Arc<[u8]> = key.into();
         let lead = match cache.find(&key, stamp, began) {
@@ -58,13 +60,13 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 // and does not queue again behind a database that does not answer.
                 began = Instant::now();
                 let Some(now) = cache.stamp(reads, began) else {
-                    return self.alone(ready, number, ctx, json).await;
+                    return self.alone(ready, variant, ctx, json).await;
                 };
                 stamp = now;
                 Lead::alone(cache, key, stamp)
             }
         };
-        let out = self.alone(ready, number, ctx, json).await?;
+        let out = self.alone(ready, variant, ctx, json).await?;
         // Counted from before the read, so no answer is older than `seconds`.
         let until = began + Duration::from_secs(u64::from(keep.seconds));
         lead.answered(&out, key::share(ctx.tenant), until, cache.stamp(reads, Instant::now()));

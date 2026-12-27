@@ -62,13 +62,39 @@ def _cond(word: str, model: type, item: Any) -> s.Cond:
 
 
 def _arg_of(word: str, part: Any) -> Arg:
-    """The argument of `optional(cond)`: the one value of the condition, which must be an argument."""
-    value = part.value if isinstance(part, c.Compare | c.Text) else part.values if isinstance(part, c.Within) else None
-    if not isinstance(value, Stand) or not isinstance(value._v, Arg):
+    """The one argument of `optional(cond)`. It may stand in several places: both
+    sides of an `|`, or the `where=` of a `find` inside `in_(...)`."""
+    found: dict[tuple[int, tuple[int, ...]], Arg] = {}
+    _args(word, part, found)
+    if len(found) != 1:
         raise TypeError(
             f"optional(...) in {word} needs a condition on one argument, such as optional(Task.status == status)"
         )
-    return value._v
+    return next(iter(found.values()))
+
+
+def _args(word: str, part: Any, found: dict[tuple[int, tuple[int, ...]], Arg]) -> None:
+    if isinstance(part, c.Both):
+        for side in (part.left, part.right):
+            mine: dict[tuple[int, tuple[int, ...]], Arg] = {}
+            _args(word, side, mine)
+            if not mine:
+                raise TypeError(
+                    f"optional(...) in {word} leaves out both sides of | or & together, so each side needs the argument. "
+                    "Write the other condition outside optional(...)"
+                )
+            found.update(mine)
+        return
+    if isinstance(part, c.Negate | c.Optional):
+        _args(word, part.part, found)
+        return
+    if isinstance(part, c.Within) and isinstance(part.values, c.SubFind):
+        for item in part.values.wheres:
+            _args(word, item, found)
+        return
+    value = part.value if isinstance(part, c.Compare | c.Text) else part.values if isinstance(part, c.Within) else None
+    if isinstance(value, Stand) and isinstance(value._v, Arg):
+        found[(value._v.index, tuple(value._v.path))] = value._v
 
 
 def _column(model: type, name: str) -> Column:

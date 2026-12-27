@@ -213,6 +213,8 @@ class Rows:
     model: type
     fields: tuple[str, ...]
     single: bool
+    # `into=View`: the class that is made instead of the model.
+    into: type | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -220,12 +222,24 @@ class Paged:
     step: int
     model: type
     fields: tuple[str, ...]
+    # `page(into=TaskPage)`: an `into.PageInto`.
+    into: object = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Grouped:
     step: int
     names: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Column:
+    """One field of the rows of a step, without a name: a value of the row of a
+    `get`, or the list of the values of a `find`. The parts of `load`."""
+
+    step: int
+    model: type
+    name: str
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -236,7 +250,7 @@ class Object:
     parts: tuple[tuple[str, "Answer"], ...]
 
 
-type Answer = Nothing | Scalar | Rows | Paged | Grouped | Object
+type Answer = Nothing | Scalar | Rows | Paged | Grouped | Column | Object
 
 
 @dataclass(frozen=True, slots=True, eq=False)

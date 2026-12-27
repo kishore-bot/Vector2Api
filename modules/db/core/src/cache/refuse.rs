@@ -25,7 +25,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let Some(seconds) = u32::try_from(seconds).ok().filter(|seconds| (1..=MOST_SECONDS).contains(seconds)) else {
             return refuse("seconds is a whole number from 1 to 86400");
         };
-        for variant in &ready.variants {
+        for variant in ready.variants.made() {
             let program = &variant.program;
             if program.writes || program.ops.iter().any(holds) {
                 return refuse("the function writes or locks rows, so its answer cannot be kept; remove @cached");
@@ -78,6 +78,7 @@ fn reads(reply: &Reply, opened: bool) -> bool {
         Reply::Row { cols, .. } | Reply::Rows { cols, .. } | Reply::Page { cols, .. } | Reply::Groups { cols, .. } => {
             cols.iter().any(|col| col.sealed.is_some())
         }
+        Reply::Column { col, .. } => col.sealed.is_some(),
         Reply::Object(items) => items.iter().any(|(_, inner)| reads(inner, opened)),
     }
 }

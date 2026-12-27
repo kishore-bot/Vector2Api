@@ -33,6 +33,29 @@ impl Statement {
         Self { op: own, slots }
     }
 
+    /// Several statements with one numbering over all of them: the values that
+    /// go with them, and the statements as the driver gets them.
+    pub(crate) fn together(ops: &[Op]) -> (Self, Box<[Op]>) {
+        let mut own: Vec<Op> = ops.to_vec();
+        let mut used = BTreeSet::new();
+        for op in &mut own {
+            each_slot(op, &mut |slot| {
+                used.insert(slot.0);
+            });
+        }
+        let slots: Box<[u16]> = used.into_iter().collect();
+        for op in &mut own {
+            each_slot(op, &mut |slot| {
+                if let Ok(at) = slots.binary_search(&slot.0) {
+                    slot.0 = u16::try_from(at).unwrap_or(slot.0);
+                }
+            });
+        }
+        // The text is never read: only its values are.
+        let first = Op::Fixed { sql: "".into(), params: Vec::new(), columns: 0, writes: false };
+        (Self { op: first, slots }, own.into_boxed_slice())
+    }
+
     /// The values of this statement out of the values of the program.
     pub(crate) fn values<'v>(&self, all: &'v [Datum]) -> Cow<'v, [Datum]> {
         // The numbers are different, rise and are below `all.len()`: as many as

@@ -7,6 +7,7 @@ use v2_db::datum::Datum;
 use v2_db::driver::{Fault, Rows};
 
 use crate::bind::PG_EPOCH_MICROS;
+use crate::records::Records;
 use crate::text;
 
 /// The raw bytes of one cell, borrowed from the row.
@@ -26,6 +27,8 @@ impl<'a> FromSql<'a> for Raw<'a> {
 /// or the changed rows when nothing comes back.
 pub struct PgRows {
     rows: Vec<Row>,
+    /// Set instead of `rows` for one part of a joined read (`records.rs`).
+    records: Option<Records>,
     count: u64,
     /// Columns before this one belong to the driver (owner check, changed mark).
     offset: usize,
@@ -40,9 +43,21 @@ impl PgRows {
         };
         Self {
             rows,
+            records: None,
             count,
             offset: 0,
         }
+    }
+
+    pub(crate) fn of_records(records: Records) -> Self {
+        let count = records.len() as u64;
+        Self { rows: Vec::new(), records: Some(records), count, offset: 0 }
+    }
+
+    /// The bytes of one cell of the first row, to read a joined answer.
+    pub(crate) fn raw(&self, column: usize) -> Result<&[u8], Fault> {
+        let (_, raw) = self.cell(0, column)?;
+        raw.ok_or_else(|| Fault::Broken("a joined read gave no list".into()))
     }
 
     /// Columns in each row, as the driver sees them (before any hidden one).
@@ -70,6 +85,9 @@ impl PgRows {
 
     /// The raw cell, or None for NULL. The bytes point into the row, so no copy.
     fn cell(&self, row: usize, column: usize) -> Result<(&Type, Option<&[u8]>), Fault> {
+        if let Some(records) = &self.records {
+            return records.cell(row, column);
+        }
         let about: &Row = self
             .rows
             .get(row)
@@ -92,7 +110,7 @@ impl Rows for PgRows {
     }
 
     fn len(&self) -> usize {
-        self.rows.len()
+        self.records.as_ref().map_or(self.rows.len(), Records::len)
     }
 
     fn get(&self, row: usize, column: usize) -> Result<Datum, Fault> {

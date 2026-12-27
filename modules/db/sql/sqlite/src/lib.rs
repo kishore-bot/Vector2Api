@@ -22,6 +22,8 @@ mod worker;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_load;
+#[cfg(test)]
 mod tests_modules;
 #[cfg(test)]
 mod tests_ops;

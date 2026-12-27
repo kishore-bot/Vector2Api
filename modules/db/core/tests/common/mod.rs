@@ -53,6 +53,11 @@ pub struct Inner {
     pub hold_commit: AtomicBool,
     /// The next commit fails with this fault, once.
     pub fail_commit: Mutex<Option<Fault>>,
+    /// Set: several reads are taken as one statement, of this many parts.
+    pub join: AtomicBool,
+    pub parts: AtomicUsize,
+    /// How many joined statements ran.
+    pub joined: AtomicUsize,
 }
 
 /// Records every statement it is given; answers each read with the set number of rows.
@@ -193,6 +198,20 @@ impl Driver for Fake {
 
     fn prepare(&self, _catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         Ok(Prepared(op.clone()))
+    }
+
+    fn prepare_together(&self, _catalog: &Catalog, ops: &[Op]) -> Option<Prepared> {
+        if !self.0.join.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.0.parts.store(ops.len(), Ordering::SeqCst);
+        ops.first().map(|op| Prepared(op.clone()))
+    }
+
+    async fn run_together(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<Vec<FakeRows>, Fault> {
+        self.record(values);
+        self.0.joined.fetch_add(1, Ordering::SeqCst);
+        (0..self.0.parts.load(Ordering::SeqCst)).map(|_| self.statement(op)).collect()
     }
 
     async fn once(&self, _begin: Begin, op: &Prepared, values: &[Datum]) -> Result<FakeRows, Fault> {

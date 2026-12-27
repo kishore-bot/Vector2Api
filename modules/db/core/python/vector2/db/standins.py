@@ -167,11 +167,12 @@ class RecordStand(_Guards):
 class RowStand(_Guards):
     """The row that a word gave: its fields are plan values of that row."""
 
-    __slots__ = ("_step", "_model")
+    __slots__ = ("_step", "_model", "_into")
 
-    def __init__(self, step: int, model: type) -> None:
+    def __init__(self, step: int, model: type, into: type | None = None) -> None:
         self._step = step
         self._model = model
+        self._into = into
 
     def __getattr__(self, name: str) -> Stand:
         model = object.__getattribute__(self, "_model")
@@ -183,11 +184,13 @@ class RowStand(_Guards):
 class RowsRef(_Guards):
     """The list that `find` or `page` gave, as the answer of the function."""
 
-    __slots__ = ("_step", "_model")
+    __slots__ = ("_step", "_model", "_into")
 
-    def __init__(self, step: int, model: type) -> None:
+    def __init__(self, step: int, model: type, into: Any = None) -> None:
         self._step = step
         self._model = model
+        # `find(into=View)`: the view; `page(into=TaskPage)`: an `into.PageInto`.
+        self._into = into
 
 
 class PageRef(RowsRef):
@@ -205,6 +208,16 @@ class GroupRef(_Guards):
         self._step = step
         self._cls = cls
         self._names = names
+
+
+class ViewStand(_Guards):
+    """What `load` gave: the answer of the function, made of its parts."""
+
+    __slots__ = ("_cls", "_parts")
+
+    def __init__(self, cls: type, parts: tuple[tuple[str, Any], ...]) -> None:
+        self._cls = cls
+        self._parts = parts
 
 
 class SelfStand(_Guards):

@@ -268,6 +268,18 @@ pub enum Answer {
         step: StepId,
         fields: Vec<(Box<str>, FieldId)>,
     },
+    /// A page under other names than `items` and `next`: `page(into=TaskPage)`.
+    NamedPage {
+        step: StepId,
+        fields: Vec<(Box<str>, FieldId)>,
+        names: [Box<str>; 2],
+    },
+    /// One field of the rows of a step, without a name: the value of the row of a
+    /// `get`, or the list of the values of a `find`. The parts of `load`.
+    Column {
+        step: StepId,
+        field: FieldId,
+    },
     /// Groups, in the names of the result class: first `by`, then `sums`.
     Groups {
         step: StepId,

@@ -101,15 +101,28 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
             }
             out.push(b']');
         }
-        Reply::Page { op, cols, size, cursor } => {
+        Reply::Page { op, cols, size, cursor, names } => {
             let found = rows(done, *op)?;
             let shown = page_size(done, *size)?.min(found.len());
-            out.extend_from_slice(b"{\"items\":[");
+            match names {
+                None => out.extend_from_slice(b"{\"items\":["),
+                Some(names) => {
+                    out.push(b'{');
+                    out.extend_from_slice(&names[0].json);
+                    out.push(b'[');
+                }
+            }
             for row in 0..shown {
                 comma(out, row);
                 json_object(found, row, cols, ctx, out)?;
             }
-            out.extend_from_slice(b"],\"next\":");
+            match names {
+                None => out.extend_from_slice(b"],\"next\":"),
+                Some(names) => {
+                    out.extend_from_slice(b"],");
+                    out.extend_from_slice(&names[1].json);
+                }
+            }
             if found.len() > shown && shown > 0 {
                 // The cursor is an opaque text: the JSON list of the order values, in base64url.
                 let mut values = Vec::with_capacity(FIRST_BYTES);
@@ -129,6 +142,23 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
             }
             out.push(b'}');
         }
+        Reply::Column { op, col, one } => {
+            let found = rows(done, *op)?;
+            if *one {
+                if found.is_empty() {
+                    out.extend_from_slice(b"null");
+                } else {
+                    json_column(found, 0, col, ctx, out)?;
+                }
+            } else {
+                out.push(b'[');
+                for row in 0..found.len() {
+                    comma(out, row);
+                    json_column(found, row, col, ctx, out)?;
+                }
+                out.push(b']');
+            }
+        }
         Reply::Object(items) => {
             out.push(b'{');
             for (index, (name, inner)) in items.iter().enumerate() {
@@ -142,25 +172,31 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
     Ok(())
 }
 
+/// The value of one column of one row.
+fn json_column<R: Rows>(found: &R, row: usize, col: &Col, ctx: &Ctx<'_>, out: &mut Vec<u8>) -> Result<(), Failure> {
+    match &col.shape {
+        _ if col.sealed.is_some() => json::datum(&opened(found, row, col, ctx)?, out).map_err(fault)?,
+        Some(shape) if !found.keeps_documents() => {
+            match found.get(row, usize::from(col.column)).map_err(fault)? {
+                Datum::Null => out.extend_from_slice(b"null"),
+                Datum::Text(text) => shape.rewrite(&text, &col.name.text, out).map_err(fault)?,
+                _ => return Err(not_a_text(&col.name.text)),
+            }
+        }
+        _ => found
+            .write_json(row, usize::from(col.column), out)
+            .map_err(fault)?,
+    }
+    Ok(())
+}
+
 /// One row as an object: each column under its name.
 fn json_object<R: Rows>(found: &R, row: usize, cols: &[Col], ctx: &Ctx<'_>, out: &mut Vec<u8>) -> Result<(), Failure> {
     out.push(b'{');
     for (index, col) in cols.iter().enumerate() {
         comma(out, index);
         out.extend_from_slice(&col.name.json);
-        match &col.shape {
-            _ if col.sealed.is_some() => json::datum(&opened(found, row, col, ctx)?, out).map_err(fault)?,
-            Some(shape) if !found.keeps_documents() => {
-                match found.get(row, usize::from(col.column)).map_err(fault)? {
-                    Datum::Null => out.extend_from_slice(b"null"),
-                    Datum::Text(text) => shape.rewrite(&text, &col.name.text, out).map_err(fault)?,
-                    _ => return Err(not_a_text(&col.name.text)),
-                }
-            }
-            _ => found
-                .write_json(row, usize::from(col.column), out)
-                .map_err(fault)?,
-        }
+        json_column(found, row, col, ctx, out)?;
     }
     out.push(b'}');
     Ok(())
@@ -186,7 +222,7 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>) -> Result<Datum,
             }
             Datum::List(out.into())
         }
-        Reply::Page { op, cols, size, cursor } => {
+        Reply::Page { op, cols, size, cursor, .. } => {
             let found = rows(done, *op)?;
             let shown = page_size(done, *size)?.min(found.len());
             let mut items = Vec::with_capacity(shown);
@@ -207,6 +243,22 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>) -> Result<Datum,
                 Datum::Null
             };
             Datum::List(vec![Datum::List(items.into()), next].into())
+        }
+        Reply::Column { op, col, one } => {
+            let found = rows(done, *op)?;
+            let mut out = Vec::with_capacity(found.len());
+            for row in 0..found.len() {
+                let value = match row_cells(found, row, std::slice::from_ref(&**col), ctx)? {
+                    Datum::List(values) => values.first().cloned().unwrap_or(Datum::Null),
+                    other => other,
+                };
+                out.push(value);
+            }
+            if *one {
+                out.into_iter().next().unwrap_or(Datum::Null)
+            } else {
+                Datum::List(out.into())
+            }
         }
         Reply::Object(items) => {
             let mut out = Vec::with_capacity(items.len());
