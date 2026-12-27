@@ -24,6 +24,8 @@ mod write;
 #[cfg(test)]
 mod container_tests;
 #[cfg(test)]
+mod feature_tests;
+#[cfg(test)]
 mod tests;
 
 pub use app_py::{Spots, wire};
