@@ -19,6 +19,7 @@ mod made_paths;
 mod make;
 mod modules;
 mod net;
+mod personal;
 mod reach;
 mod remote;
 mod read;

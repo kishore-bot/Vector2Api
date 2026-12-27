@@ -20,8 +20,12 @@ features/orders/unit.py:12: error: these need each other in a circle: First -> S
 | `circle.models` | `Ref` fields that may all not be empty | yes (see below) |
 | `circle.cascade` | `Ref(..., on_delete="cascade")` | no |
 | `circle.events` | listeners that may send each other's events | no |
+| `circle.jobs` | jobs, steps and schedules that may add each other, also by way of events | no |
 | `circle.services` | `needs` between services of a split app | no |
 | `circle.imports` | files of features and `core/` that import each other | no, unless Python itself fails |
+
+An import circle that breaks the start is shown by `vector2 check` and `vector2
+dev` with its path and the ways out.
 
 Warnings are said in the flavor `dev` and by `vector2 check`. The exit code of
 a check with warnings only is 0.
@@ -32,6 +36,14 @@ a check with warnings only is 0.
   from its source as `self.m`, `self.x.m` and `parameter.m`, also through
   contracts. A `Send` that only other methods use does not count. A call through
   a local name or a list is not followed.
+- **Jobs.** A `@job`, `@step`, undo or schedule, read the same way: it adds a job
+  with `.later`, `.batch` (also the job of `then=`) or `.start` of a saga, also
+  after `.options(...)`. An added job is not read as part of the one that adds
+  it; a direct call is. A saga counts as one, because its steps run one after the
+  other. A job or saga that adds itself is not told: that is how one asks for the
+  next page. Events and jobs are one graph, so `@listen` of A that adds a job
+  that sends A is a circle, told as `circle.jobs`. A job that is added through a
+  local name is not seen.
 - **Models.** A circle of fields that may not be empty means that no first row
   can be added. A model that points at itself stops too when the database makes
   its key; with a `str` key, which the app gives, it is a warning. A tree that
@@ -39,8 +51,6 @@ a check with warnings only is 0.
 - **Imports.** Only what runs at the import: not inside a function, not under
   `if TYPE_CHECKING:`, not `lazy`. Files of features that are packages and of
   `core/` are read; other files are not.
-- **Jobs, batches and sagas** are not looked at: which job starts another one is
-  written only inside method bodies.
 
 ## Allowing a warning
 

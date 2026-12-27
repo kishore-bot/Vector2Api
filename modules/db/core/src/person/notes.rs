@@ -1,15 +1,10 @@
 //! What a report of the database says besides the rows: fields that look like a
 //! person and have no mark, so nothing is forgotten in silence.
 
+use v2_personal::looks_personal;
+
 use crate::model::{Catalog, FieldId, ModelId};
 use crate::person::marks::{Marks, Mode};
-
-/// Field names that usually hold something of a person.
-const LOOKS: [&str; 24] = [
-    "user", "user_id", "owner", "owner_id", "author", "author_id", "created_by", "updated_by", "customer_id",
-    "member_id", "person_id", "email", "email_address", "phone", "phone_number", "mobile", "first_name",
-    "last_name", "full_name", "address", "birthday", "birth_date", "date_of_birth", "ip_address",
-];
 
 fn ids(catalog: &Catalog) -> impl Iterator<Item = (ModelId, &crate::model::Model)> {
     (0_u16..).map(ModelId).zip(&catalog.models)
@@ -28,7 +23,7 @@ pub(crate) fn warnings(catalog: &Catalog, marks: &Marks) -> Vec<String> {
             let marked = owners.is_some_and(|owners| owners.iter().any(|owner| owner.field == at))
                 || marks.personal.contains(&(id, at))
                 || marks.not_personal.contains(&(id, at));
-            if marked || model.tenant == Some(at) || !LOOKS.contains(&&*field.name) {
+            if marked || model.tenant == Some(at) || !looks_personal(&field.name) {
                 continue;
             }
             let (name, field) = (&model.name, &field.name);

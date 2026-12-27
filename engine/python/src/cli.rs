@@ -14,13 +14,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pyo3::exceptions::{PySyntaxError, PySystemExit};
 use pyo3::prelude::*;
 use pyo3::types::{PyCFunction, PyDict, PyTuple};
-use v2_cli::{Child, Command, Gate, Serve, texts};
+use v2_cli::{Child, Command, Gate, Serve, Target, texts};
 use v2_config::FLAVOR_VARIABLE;
 use v2_server::seats::SEAT;
 
 use self::check::check_app;
 use self::commands::{before_serving, help_text, named_command, run_dev_commands};
 use self::load::load;
+use crate::checking;
+use crate::circles::import_circle;
 use crate::errors::StartupError;
 use crate::host::Server;
 
@@ -280,6 +282,20 @@ fn dev(py: Python<'_>, serve: Serve) -> Outcome {
     Ok(py.detach(move || v2_cli::dev::run(plan)))
 }
 
+/// An import circle that breaks `vector2 dev` is told with its path and the
+/// ways out, as `vector2 check` tells it. The traceback follows.
+fn say_circle(py: Python<'_>, failed: &Failed, target: &Target) {
+    let Failed::Raise(error) = failed else {
+        return;
+    };
+    // The frames of the error have whole paths.
+    let folder = target.folder();
+    let folder = std::path::absolute(&folder).unwrap_or(folder);
+    if let Some(circle) = import_circle(py, error, &folder) {
+        eprintln!("{}", checking::line_of(&circle));
+    }
+}
+
 /// One version of the app, under `vector2 dev`. It says `loaded`, waits for
 /// `go`, serves, and says `ready URL` once its port is open.
 fn child_process(py: Python<'_>, child: Child) -> Outcome {
@@ -297,7 +313,7 @@ fn child_process(py: Python<'_>, child: Child) -> Outcome {
         .map_err(|error| Failed::Say(format!("cannot reach vector2 dev: {error}")))?;
     let writer = Arc::new(Mutex::new(writer));
     set_flavor(py, "dev")?;
-    let app = load(py, &child.target)?;
+    let app = load(py, &child.target).inspect_err(|failed| say_circle(py, failed, &child.target))?;
     // The dev commands run before the switch. A refusal keeps the old version.
     let code = run_dev_commands(py, &app, &child.target.folder())?;
     if code != 0 {

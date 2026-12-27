@@ -9,6 +9,8 @@ publish.workspace = true
 # The SDK for the service table; `async` for the services that wait for a database.
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 v2-schema = { path = "../../../engine/schema" }
+# The field names that look personal, the same as `vector2 check` uses.
+v2-personal = { path = "../../../engine/personal" }
 # Random bytes for a new UUID key.
 getrandom = "0.4"
 # sha256 of the schema steps of `db.fixed/1`.

@@ -16,9 +16,9 @@ use super::{Classes, problem, refuse, silenced};
 use crate::checking;
 use crate::declare::{place_of, type_name};
 
-struct Model<'py> {
-    class: Bound<'py, PyAny>,
-    spec: Bound<'py, PyAny>,
+pub(crate) struct Model<'py> {
+    pub(crate) class: Bound<'py, PyAny>,
+    pub(crate) spec: Bound<'py, PyAny>,
 }
 
 /// Stops on a circle of fields that may not be empty. `tell`: also say the
@@ -123,7 +123,7 @@ fn warning(found: &Found, root: &Path) -> Problem {
 }
 
 /// Every model class that exists, in the order they were made.
-fn read(py: Python<'_>) -> PyResult<Vec<Model<'_>>> {
+pub(crate) fn read(py: Python<'_>) -> PyResult<Vec<Model<'_>>> {
     let modules = py.import("sys")?.getattr("modules")?;
     let modules = modules.cast::<PyDict>()?;
     // An app without models pays nothing.
@@ -162,7 +162,7 @@ fn held(modules: &Bound<'_, PyDict>, class: &Bound<'_, PyAny>) -> PyResult<bool>
 }
 
 /// The line of a field in the class that writes it.
-fn field_line(class: &Bound<'_, PyAny>, field: &str, root: &Path) -> Option<(String, u32)> {
+pub(crate) fn field_line(class: &Bound<'_, PyAny>, field: &str, root: &Path) -> Option<(String, u32)> {
     let (file, start, _) = place_of(class, root)?;
     let text = std::fs::read_to_string(root.join(&file)).ok()?;
     let written = |line: &str| {

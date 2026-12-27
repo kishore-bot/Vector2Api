@@ -17,6 +17,7 @@ use super::make::makers;
 use super::modules;
 use super::reach::{self, Reach};
 use super::remote::{self, Part};
+use super::personal;
 use super::states;
 use super::web::Web;
 use super::work::Runnable;
@@ -79,6 +80,10 @@ pub(super) fn app<'py>(
         circles::services(&features, &config.services().map_err(from_core)?, &folder)?;
     }
     check_borders(py, &features, &folder, &flavor, apart)?;
+    // Before the models can stop the start, so that both are told.
+    if checking::active() && modules.as_ref().is_some_and(|plan| plan.uses("userdata")) {
+        personal::unmarked(py, &folder)?;
+    }
     circles::models(py, &folder, looking)?;
 
     let tools = Tools::new(py)?;

@@ -56,7 +56,8 @@ The start is refused, with what to change, when:
 A field named like a person (`user_id`, `owner_id`, `customer_id`, `email`,
 `phone`, `address` and some more) in a model without a mark, or left by
 `"blank"`, is `NOT COVERED` in every plan and a warning at the start in `dev`.
-`NotPersonal()` on the field ends it. `vector2 check` does not say it yet.
+`NotPersonal()` on the field ends it. `vector2 check` says it too, as the warning
+`personal.unmarked` at the line of the field, with why and what to write.
 
 ## Methods: files and outside systems
 

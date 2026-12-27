@@ -26,6 +26,8 @@ pub enum Kind {
     Modules,
     Needs,
     Events,
+    /// Jobs that may add each other, also by way of events.
+    Jobs,
     Services,
     Imports,
     /// `Ref` fields that may not be empty.
@@ -43,6 +45,7 @@ impl Kind {
             Self::Modules => "circle.modules",
             Self::Needs => "circle.needs",
             Self::Events => "circle.events",
+            Self::Jobs => "circle.jobs",
             Self::Services => "circle.services",
             Self::Imports => "circle.imports",
             Self::Models => "circle.models",
@@ -129,5 +132,15 @@ impl Graph {
     pub fn found(&self, kind: Kind) -> Vec<Found> {
         let circles = self.circles();
         circles.iter().map(|circle| Found::of(self, kind, circle)).collect()
+    }
+
+    /// As `found`, for a graph of several kinds of things: `kind` is asked with
+    /// the nodes of each circle.
+    pub fn found_each(&self, kind: impl Fn(&[usize]) -> Kind) -> Vec<Found> {
+        let told = self.circles().into_iter().map(|circle| {
+            let nodes: Vec<usize> = circle.iter().map(|&edge| self.edges[edge].from).collect();
+            Found::of(self, kind(&nodes), &circle)
+        });
+        told.collect()
     }
 }

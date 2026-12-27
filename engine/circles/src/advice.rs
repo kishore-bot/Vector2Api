@@ -10,6 +10,7 @@ pub(crate) fn title(kind: Kind) -> &'static str {
         Kind::Modules => "the modules need each other in a circle",
         Kind::Needs => "circular needs",
         Kind::Events => "these events may send each other in a circle",
+        Kind::Jobs => "these jobs may start each other in a circle",
         Kind::Services => "these services need each other in a circle",
         Kind::Imports => "these files import each other in a circle",
         Kind::Models => "these models need each other in a circle",
@@ -24,6 +25,7 @@ pub(crate) fn why(kind: Kind, steps: usize) -> &'static str {
         Kind::Modules => "No module of the circle can be opened first.",
         Kind::Needs => "Installing or removing one of them would need the other one first.",
         Kind::Events => "One event can start a chain that never ends; the engine only cuts it after many steps.",
+        Kind::Jobs => "One job can start a chain that never ends, and each turn of it stores a new job.",
         Kind::Services => "A call can go round the services and wait for itself; the engine only cuts it after 8 calls in a row.",
         Kind::Imports => "Which file works depends on which one is imported first.",
         Kind::Models if steps == 1 => "The first row would have to point at itself, so it can hardly ever be added.",
@@ -74,6 +76,14 @@ pub(crate) fn ideas(found: &Found) -> Vec<String> {
             "If the circle ends by itself, write `# vector2: allow circle.events REASON` above the listener."
                 .to_owned(),
         ],
+        Kind::Jobs => vec![
+            format!("Do the work of {a} and {b} in one job, with a loop and a limit."),
+            "Make them the steps of one @saga, which runs each step once, in order, and can undo them.".to_owned(),
+            "Add the jobs as one batch, and do what comes after it in the job of then=, which runs once."
+                .to_owned(),
+            "If the circle ends by itself, write `# vector2: allow circle.jobs REASON` above one of these methods."
+                .to_owned(),
+        ],
         Kind::Services => vec![
             format!("Let {b} send a durable event that {a} reads, and take that feature out of needs= there."),
             format!("Put the features that {a} and {b} need from each other into one service in [services]."),
@@ -116,7 +126,7 @@ mod tests {
     #[test]
     fn every_kind_has_the_path_a_reason_and_ideas_with_the_names() {
         use Kind::*;
-        for kind in [Objects, Features, Modules, Needs, Events, Services, Imports, Models, Cascade] {
+        for kind in [Objects, Features, Modules, Needs, Events, Jobs, Services, Imports, Models, Cascade] {
             let found = two(kind);
             assert_eq!(found.path(), "orders -> payments -> orders");
             assert_eq!(found.lines(), "a (x.py:3); b");

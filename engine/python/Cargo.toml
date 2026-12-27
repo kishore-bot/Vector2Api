@@ -28,6 +28,7 @@ v2-core = { path = "../core" }
 v2-flow = { path = "../flow" }
 v2-abi = { path = "../abi" }
 v2-inject = { path = "../inject" }
+v2-personal = { path = "../personal" }
 v2-loader = { path = "../loader" }
 v2-router = { path = "../router" }
 v2-runtime = { path = "../runtime" }

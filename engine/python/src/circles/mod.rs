@@ -5,6 +5,7 @@ mod events;
 mod imports;
 mod load;
 mod models;
+mod reading;
 mod services;
 
 use std::collections::HashMap;
@@ -22,7 +23,7 @@ use crate::errors::stop;
 pub(crate) use events::events;
 pub(crate) use imports::{Imports, imports, running};
 pub(crate) use load::import_circle;
-pub(crate) use models::models;
+pub(crate) use models::{field_line, models, read as read_models};
 pub(crate) use services::services;
 
 /// What each value of the start takes, for `check --graph`.

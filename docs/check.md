@@ -28,3 +28,7 @@ One line, the last one on standard output, for editors and coding agents:
 
 `at` and `fix` are `null` when there is no line or nothing to add. A problem may
 also have `why` and `ideas`, ways out with the best first ([circles](circles.md)).
+
+For an app that uses `userdata`, the check also names each field that is called
+like a person and has no mark: the warning `personal.unmarked`
+([userdata](userdata.md)).
