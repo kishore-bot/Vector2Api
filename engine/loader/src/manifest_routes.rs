@@ -12,7 +12,7 @@ use crate::manifest_sessions::SessionSpec;
 pub const DEFAULT_MAX_BODY: usize = 1 << 20;
 
 /// Headers that a module never sees: the engine owns the credentials.
-pub(crate) const REFUSED_HEADERS: [&str; 2] = ["authorization", "cookie"];
+pub(crate) const REFUSED_HEADERS: [&str; 3] = ["authorization", "cookie", "dpop"];
 
 /// The most cookies that one route may name.
 const MAX_COOKIES: usize = 4;
@@ -54,14 +54,17 @@ pub struct WebRoute {
     pub sets_cookies: bool,
     /// The service gets the address of the client.
     pub client: bool,
+    /// `dpop = true`: the route gives tokens. The engine checks the DPoP proof of
+    /// a request and the service gets the pair `dpop:jkt`.
+    pub dpop: bool,
     pub rate: Option<RouteLimit>,
     /// Set for a `[[sessions]]` table: a `GET` that only opens a live session.
     pub session: Option<SessionSpec>,
 }
 
-const KEYS: [&str; 13] = [
+const KEYS: [&str; 14] = [
     "method", "path", "service", "headers", "public", "max_body", "cookies", "sets_cookies", "client", "rate",
-    "mount", "body", "trailers",
+    "mount", "body", "trailers", "dpop",
 ];
 
 /// Reads route tables that a module made at the start, by the same rules.
@@ -109,7 +112,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         .ok_or_else(|| fail(format!("routes {number} must be a [[routes]] table")))?;
     if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(fail(format!(
-            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client, rate, mount, body or trailers."
+            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client, rate, mount, body, trailers or dpop."
         )));
     }
     let text = |key: &str| -> Result<String, LoadError> {
@@ -201,6 +204,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         cookies,
         sets_cookies,
         client,
+        dpop: flag("dpop")?,
         rate,
         session: None,
     })

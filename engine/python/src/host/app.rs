@@ -20,6 +20,7 @@ use super::server::Server;
 use super::web::Web;
 use super::work::Runnable;
 use crate::declare::Takes;
+use super::dpop;
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
 use crate::declare::{Hook, Operation};
@@ -64,6 +65,8 @@ pub(crate) struct App {
     pub(super) headers: Vec<(&'static str, String)>,
     /// `[security] fresh`.
     pub(super) fresh: Vec<(String, u32)>,
+    /// Set when a module takes bound tokens (DPoP).
+    pub(super) dpop: Option<dpop::Asked>,
     /// `[cors]`, `[compression]` and the session cookie.
     pub(super) web: Web,
     pub(super) tokens: Vec<(String, Caller)>,
@@ -178,7 +181,7 @@ impl App {
             stop!("say which service to run: vector2 run --service NAME");
         }
         // With several workers this process is either a worker or the supervisor.
-        let shared = run_seat(py, app.server.workers, &server, rates)?;
+        let shared = run_seat(py, app.server.workers, &server, rates, app.dpop.is_some())?;
         let glue = py.import("vector2._loop")?;
         // `ready` is not used here: the fifth argument is the seat.
         glue.call_method1("run", (slf, host, port, None::<()>, shared))

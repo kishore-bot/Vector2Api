@@ -53,7 +53,7 @@ impl App {
     pub(crate) fn rechecked(&self, head: &Head<'_>, known: bool) -> Result<(), Response> {
         let (methods, _) = self.router.find(head.path).ok_or(Error::NotFound)?;
         let index = methods.find(head.method).ok_or(Error::NotFound)?;
-        let grant = self.grant(index, head, None, None)?;
+        let grant = self.grant(index, head, None, None, true)?;
         // A public route takes a token that has ended as no caller. The handler
         // still holds the one who opened the session, so that is an end too.
         if known && grant.identity.is_none() && grant.caller.is_none() {

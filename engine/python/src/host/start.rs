@@ -26,6 +26,7 @@ use super::remote::Carry;
 use super::routes::{routes, tenants};
 use super::states;
 use super::net::Net;
+use super::dpop;
 use super::server::{Handler, Loop, Server, WorkSetup};
 use super::steps::Steps;
 use super::verify::ModuleAuth;
@@ -297,7 +298,12 @@ pub(super) fn server<'py>(
         Some(form) => app.with_unrouted_form(form.clone()),
         None => app,
     };
-    let app = app_of.web.apply(app, languages)?;
+    let mut app = app_of.web.apply(app, languages)?;
+    if let Some(asked) = &app_of.dpop {
+        let shared = taken.as_ref().and_then(|taken| taken.replay.clone());
+        let server = app_of.settings(host.clone(), port);
+        app = app.with_dpop(dpop::build(asked, &server, shared)?);
+    }
     let app = app
         .with_clock(v2_loader::test_now)
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)

@@ -76,6 +76,9 @@ pub(crate) fn routes(
             route = route.caller_rate(rate, rates.get_or_insert_with(local_rates).clone());
         }
         route = shared.door.guard(route);
+        if spec.dpop {
+            route = route.takes_proof();
+        }
         // The module answers a missing or wrong token itself, with its own words.
         if spec.public {
             route = route.optional();
@@ -183,12 +186,17 @@ fn run(
         return Reply::Now(Error::Busy.into());
     };
     let address = call.client.as_ref().map(ToString::to_string);
+    // Made by the engine, like `client:address`: no header can have a colon in its name.
+    let proven = call.proven.take();
     let asks = spec.headers.iter().any(|name| name == LOCAL);
     let local = asks && super::pulse::local(call.address, &raw.headers);
-    let pairs = match pairs(spec, &raw.headers, address.as_deref(), local) {
+    let mut pairs = match pairs(spec, &raw.headers, address.as_deref(), local) {
         Ok(pairs) => pairs,
         Err(error) => return Reply::Now(error.into()),
     };
+    if let Some(jkt) = &proven {
+        pairs.push((Cow::from("dpop:jkt"), jkt));
+    }
     // Every cell borrows something that lives until the call is made.
     // Only for a mounted route or one with a rest: `[entry, rest]` after the body.
     let rest = match spec.path.ends_with(":*}") {
@@ -284,6 +292,7 @@ mod tests {
             cookies: cookies.iter().map(|&name| name.into()).collect(),
             sets_cookies,
             client: true,
+            dpop: false,
             rate: None,
             session: None,
         }

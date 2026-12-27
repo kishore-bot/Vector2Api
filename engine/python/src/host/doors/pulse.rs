@@ -264,6 +264,7 @@ mod tests {
             cookies: Vec::new(),
             sets_cookies: false,
             client: false,
+            dpop: false,
             rate: None,
             session: None,
         };

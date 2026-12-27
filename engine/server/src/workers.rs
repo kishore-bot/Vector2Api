@@ -19,7 +19,7 @@ use tokio::net::unix::pipe::Receiver;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::seats::{self, RATE_FDS, SEAT};
+use crate::seats::{self, RATE_FDS, REPLAY_FDS, SEAT};
 
 /// A worker that lived this long was healthy: it is replaced at once.
 const HEALTHY: Duration = Duration::from_secs(10);
@@ -47,6 +47,8 @@ pub struct Plan {
     pub tcp: bool,
     /// Whether the routes have rate limits. Then the workers share the counters.
     pub rates: bool,
+    /// Whether the app takes DPoP proofs. Then the workers share what was used.
+    pub replay: bool,
     pub program: PathBuf,
     /// The arguments of each worker. The same as this process got.
     pub args: Vec<OsString>,
@@ -62,7 +64,7 @@ pub fn supervise(plan: Plan) -> io::Result<i32> {
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let group = seats::open(plan.address, plan.count, plan.tcp, plan.rates)?;
+        let group = seats::open(plan.address, plan.count, plan.tcp, plan.rates, plan.replay)?;
         let (ready, reports) = unbounded_channel();
         let supervisor = Supervisor::new(plan, group, ready);
         supervisor.run(reports).await
@@ -86,6 +88,7 @@ struct Supervisor {
     /// Closed when the workers are stopped, so new connections are refused.
     tcp: Vec<Option<std::net::TcpListener>>,
     rates: Vec<File>,
+    replay: Vec<File>,
     addr: SocketAddr,
     workers: Vec<Worker>,
     ready: UnboundedSender<(usize, u64)>,
@@ -112,6 +115,7 @@ impl Supervisor {
             udp: group.udp,
             tcp: group.tcp.into_iter().map(Some).collect(),
             rates: group.rates,
+            replay: group.replay,
             addr: group.addr,
             workers,
             ready,
@@ -182,15 +186,19 @@ impl Supervisor {
         let ready = writer.as_raw_fd();
         let seat = seats::seat_value(udp, tcp, self.seat(index), std::process::id(), ready);
         let rate_list: Vec<String> = rates.iter().map(i32::to_string).collect();
+        let replay: Vec<RawFd> = self.replay.iter().map(AsRawFd::as_raw_fd).collect();
+        let replay_list: Vec<String> = replay.iter().map(i32::to_string).collect();
         // Only the descriptors of this seat are passed on. The rest close on exec.
         let mut passed = vec![udp, ready];
         passed.extend(tcp);
         passed.extend(rates);
+        passed.extend(replay);
         let mut command = Command::new(&self.plan.program);
         command
             .args(&self.plan.args)
             .env(SEAT, seat)
-            .env(RATE_FDS, rate_list.join(","));
+            .env(RATE_FDS, rate_list.join(","))
+            .env(REPLAY_FDS, replay_list.join(","));
         // SAFETY: this runs in the child between fork and exec. It only clears
         // the close-on-exec flag of descriptors, which is allowed there.
         unsafe {

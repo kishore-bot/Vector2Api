@@ -15,6 +15,8 @@ pub mod protocol;
 mod session;
 #[cfg(target_os = "linux")]
 pub mod shared_rates;
+#[cfg(target_os = "linux")]
+pub mod shared_replay;
 mod tcp;
 mod tls;
 mod websocket;

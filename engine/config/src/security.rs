@@ -19,6 +19,10 @@ pub struct SecuritySettings {
     pub session_cookie: Option<String>,
     /// Permissions that need a recent login: `(name, seconds)`.
     pub fresh: Vec<(String, u32)>,
+    /// The public addresses of the app for DPoP proofs, as written.
+    pub dpop_origins: Vec<String>,
+    /// Every DPoP proof must hold a nonce of the server.
+    pub dpop_nonce: bool,
 }
 
 /// `"30s"`, `"5m"`, `"12h"` or `"7d"` as seconds, for the age of a login.
@@ -55,6 +59,8 @@ impl Config {
             optional("content_security_policy", TEXT, "null"),
             optional("session_cookie", TEXT, "null"),
             optional("fresh", Type::List { item: Box::new(TEXT), min_len: 0, max_len: 64 }, "[]"),
+            optional("dpop_origins", Type::List { item: Box::new(TEXT), min_len: 0, max_len: 16 }, "[]"),
+            optional("dpop_nonce", Type::Bool, "false"),
         ];
         let mut values = self.fields("security", "SecuritySettings", fields)?;
         let send = values.flag().unwrap_or(true);
@@ -108,11 +114,35 @@ impl Config {
             };
             fresh.push((name.to_owned(), seconds));
         }
+        let dpop_origins = values.texts().unwrap_or_default();
+        let dpop_nonce = values.flag().unwrap_or(false);
         Ok(SecuritySettings {
             headers,
             session_cookie,
             fresh,
+            dpop_origins,
+            dpop_nonce,
         })
+    }
+
+    /// Whether `[login]`, `[oidc]` or one of `[oidc.NAME]` says `dpop = "optional"`
+    /// or `"required"`. The module itself refuses any other word.
+    #[must_use]
+    pub fn dpop_in_use(&self) -> bool {
+        let asks = |table: &toml::Table| {
+            matches!(table.get("dpop").and_then(toml::Value::as_str), Some("optional" | "required"))
+        };
+        let login = self.values("login").is_some_and(|table| asks(&table));
+        login
+            || self.values("oidc").is_some_and(|table| {
+                asks(&table) || table.values().filter_map(toml::Value::as_table).any(asks)
+            })
+    }
+
+    /// `[login] issuer`: the public address of the login, when it is written.
+    #[must_use]
+    pub fn login_issuer(&self) -> Option<String> {
+        self.values("login")?.get("issuer")?.as_str().map(str::to_owned)
     }
 }
 

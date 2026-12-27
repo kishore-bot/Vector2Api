@@ -15,6 +15,7 @@ mod contract;
 mod delivery;
 mod direct;
 mod forward;
+mod dpop;
 mod doors;
 mod encoder;
 mod events_list;

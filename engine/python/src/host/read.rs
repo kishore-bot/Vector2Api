@@ -13,6 +13,7 @@ use v2_inject::{From, Graph, Kind, Provider, Step};
 
 use super::app::{App, SEALED};
 use super::atlas;
+use super::dpop;
 use super::checks::{check_borders, feature_chains, refuse_hooked_contracts};
 use super::doors::check_web;
 use super::events_list;
@@ -425,6 +426,7 @@ pub(super) fn app<'py>(
     let server = config.server().map_err(from_core)?;
     let limits = config.limits(LimitSettings::default()).map_err(from_core)?;
     let security = config.security().map_err(from_core)?;
+    let dpop = dpop::asked(&mut config, &security)?;
     let unrouted = match answer {
         Some(class) => app_wrapper(&tools, class)?,
         None => None,
@@ -507,6 +509,7 @@ pub(super) fn app<'py>(
         limits,
         headers: security.headers,
         fresh: security.fresh,
+        dpop,
         web,
         tokens,
         start,

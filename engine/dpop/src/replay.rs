@@ -12,7 +12,7 @@ pub const SLOT: usize = 24;
 /// Slots that one proof can use.
 pub const BUCKET: usize = 32;
 /// Independently locked parts.
-pub const REPLAY_SHARDS: usize = 64;
+pub const REPLAY_SHARDS: usize = 16;
 
 /// Who sent the proof. Each has its own room, so proofs that anybody can make
 /// (to ask for tokens) never fill the room of signed-in callers.
@@ -29,8 +29,8 @@ impl Class {
     #[must_use]
     pub const fn buckets(self) -> usize {
         match self {
-            Self::Asking => 64,
-            Self::Caller => 960,
+            Self::Asking => 256,
+            Self::Caller => 3840,
         }
     }
 

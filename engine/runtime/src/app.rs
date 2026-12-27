@@ -17,6 +17,8 @@ use v2_schema::{Value, parse_json};
 use v2_security::edge::Extra;
 use v2_security::{Adaptive, Cors, Proxies, WriteRule, valid_permission};
 
+use crate::dpop::Dpop;
+use crate::grant::seconds;
 use crate::media::accept_query;
 use crate::request::{Call, Head};
 use crate::route::Route;
@@ -66,6 +68,8 @@ pub struct App {
     pub(crate) proxies: Option<Proxies>,
     pub(crate) cors: Option<Cors>,
     pub(crate) writes: Option<WriteRule>,
+    /// Set when the app has bound tokens (DPoP).
+    pub(crate) dpop: Option<Arc<Dpop>>,
     pub(crate) compression: Option<Compression>,
     pub(crate) languages: Option<Arc<Languages>>,
     pub(crate) finish_web: bool,
@@ -126,6 +130,7 @@ impl App {
             proxies: None,
             cors: None,
             writes: None,
+            dpop: None,
             compression: None,
             languages: None,
             finish_web,
@@ -163,6 +168,29 @@ impl App {
     pub fn with_headers(mut self, headers: Vec<(HeaderName, HeaderValue)>) -> Self {
         self.headers = headers;
         self
+    }
+
+    /// Takes tokens that are bound to a key of the client (DPoP, RFC 9449). Call
+    /// after [`App::with_cors`]: pages then may send and read its headers.
+    pub fn with_dpop(mut self, dpop: Arc<Dpop>) -> Self {
+        if let Some(cors) = &mut self.cors {
+            cors.for_dpop();
+        }
+        self.dpop = Some(dpop);
+        self
+    }
+
+    /// The proof of a request for tokens, unless its token proved a key already.
+    pub(crate) fn asked_proof(
+        &self,
+        route: &Route,
+        head: &Head<'_>,
+        proven: Option<Box<str>>,
+    ) -> Result<Option<Box<str>>, Response> {
+        match &self.dpop {
+            Some(dpop) if route.takes_proof && proven.is_none() => dpop.asking(head, seconds(self.clock)),
+            _ => Ok(proven),
+        }
     }
 
     /// Believe the forwarding header of these proxies.
