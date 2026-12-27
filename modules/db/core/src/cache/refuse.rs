@@ -64,6 +64,7 @@ fn has_open(source: &Source) -> bool {
         | Source::Arg { .. }
         | Source::Now
         | Source::Tenant
+        | Source::Actor
         | Source::Caller(_)
         | Source::Prior { .. }
         | Source::Changed { .. }

@@ -84,9 +84,9 @@ impl<B: Backend> Glue<B> {
             }
             on_entry().next().map(|load| Arc::clone(&load.db))
         };
-        let mut db = self.open_or_join(name, shared, Catalog::default(), &[], &Rules::default())?;
+        let mut db = self.open_or_join(name, shared, Catalog::default(), &[], &Rules::default(), None)?;
         db.add_fixed(owner, &statements)?;
-        Ok(self.keep(name, owner, db, Some(steps), (Vec::new(), texts), None))
+        Ok(self.keep(name, owner, db, (true, steps), (Vec::new(), texts), None))
     }
 
     /// The schema steps of every module of an entry, in the order of their loads,

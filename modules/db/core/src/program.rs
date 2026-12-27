@@ -123,6 +123,8 @@ pub enum Source {
     Tenant,
     /// A value of the caller, for the rules of `only`.
     Caller(CallerPart),
+    /// The user of the request for the audit log, or None.
+    Actor,
     /// The value of a column in the first row that a statement gave.
     Prior {
         op: usize,

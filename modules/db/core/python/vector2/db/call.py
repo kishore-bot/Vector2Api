@@ -18,7 +18,8 @@ from vector2.errors import Forbidden, VectorError
 
 
 async def run(
-    entry: str, number: int, needs_tenant: bool, answer: Any, hint: Any, values: list[Any], writer: str | None = None
+    entry: str, number: int, needs_tenant: bool, answer: Any, hint: Any, values: list[Any], writer: str | None = None,
+    audited: bool = False,
 ) -> Any:
     """`writer` is the name of the `@db` function when its plan writes, else None."""
     scope = context.current.get()
@@ -36,6 +37,8 @@ async def run(
     held = scope.rights if scope is not None else _rights.held()
     # The rule sets and the caller: the database never runs a ruled plan without them.
     ruled = context.sent(held)
+    if audited and held is not None and held.refuse is None:
+        ruled = ((held.sets, held.user, held.permissions),)
     now = time.time_ns() // 1000
     if scope is None or not scope.writes:
         try:

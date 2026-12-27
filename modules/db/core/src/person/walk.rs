@@ -189,13 +189,15 @@ impl<D: Driver> Person<D> {
         }
     }
 
+    /// The levels of each source; the audit log is one more source after them.
     fn levels(&self) -> Vec<usize> {
-        self.sources.iter().map(|source| source.path.len()).collect()
+        let log = self.log.as_ref().map(|_| 1);
+        self.sources.iter().map(|source| source.path.len()).chain(log).collect()
     }
 
     /// The cursor at the start of the source after `at`.
     fn following(&self, at: usize) -> Option<String> {
-        (at + 1 < self.sources.len()).then(|| format!("{}:", at + 1))
+        (at + 1 < self.sources.len() + usize::from(self.log.is_some())).then(|| format!("{}:", at + 1))
     }
 
     /// One block of an export.
@@ -203,10 +205,13 @@ impl<D: Driver> Person<D> {
     /// # Errors
     /// The cursor is wrong, or the database says no.
     pub async fn export(&self, ask: &Ask) -> Result<Reply, Error> {
-        if self.sources.is_empty() {
+        if self.sources.is_empty() && self.log.is_none() {
             return Ok(export_reply(Vec::new(), None));
         }
         let (at, mut cursors) = place(ask.after.as_deref(), &self.levels())?;
+        if let Some(log) = self.log.as_ref().filter(|_| at == self.sources.len()) {
+            return self.export_log(log, &ask.tenant, &ask.user, at, &cursors[0]).await;
+        }
         let source = &self.sources[at];
         let (rows, next) = match self.find(source, ask, &mut cursors).await? {
             Some(found) => {
@@ -226,10 +231,14 @@ impl<D: Driver> Person<D> {
     /// # Errors
     /// The cursor is wrong, or the database says no.
     pub async fn erase(&self, ask: &Ask) -> Result<Reply, Error> {
-        if self.sources.is_empty() {
+        if self.sources.is_empty() && self.log.is_none() {
             return Ok(erase_reply(Vec::new(), None));
         }
         let (at, mut cursors) = place(ask.after.as_deref(), &self.levels())?;
+        // Last: the rows are gone, and the log still holds what was in them.
+        if let Some(log) = self.log.as_ref().filter(|_| at == self.sources.len()) {
+            return self.erase_log(log, &ask.tenant, &ask.user).await;
+        }
         let source = &self.sources[at];
         let done = |count, next| Ok(erase_reply(vec![Removed { table: source.table.clone(), count }], next));
         let Some(drop) = source.drop else { return done(0, self.following(at)) };

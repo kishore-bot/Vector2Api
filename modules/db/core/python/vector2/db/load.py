@@ -8,6 +8,7 @@ of their bases are loaded. A refusal names the function."""
 from collections.abc import Iterable
 from typing import Any
 
+from vector2 import _rights
 from vector2.db import decorator, encode, rules, trace
 from vector2.db.decorator import DIRECT_ATTR, Declared, hint_of
 from vector2.errors import StartupError
@@ -27,8 +28,11 @@ def prepare(units: Iterable[type] = ()) -> None:
             }
             item.plan = trace.trace(item.function, same)
             item.hint = hint_of(item.function)
+    audited = False
     for entry in dict.fromkeys(item.database or "" for item in group):
-        _load_entry(entry, [item for item in group if (item.database or "") == entry])
+        audited |= _load_entry(entry, [item for item in group if (item.database or "") == entry])
+    # With it the engine says the caller of each request, for the audit log.
+    _rights.audited[0] = audited
 
 
 def databases(units: Iterable[type]) -> tuple[str, ...]:
@@ -48,7 +52,8 @@ def _declared_of(units: Iterable[type]) -> list[Declared]:
     return list(found.values())
 
 
-def _load_entry(entry: str, group: list[Declared]) -> None:
+def _load_entry(entry: str, group: list[Declared]) -> bool:
+    """True when the database has audited models."""
     ids = encode.Ids()
     plans: list[Any] = []
     tenanted: list[bool] = []
@@ -63,7 +68,8 @@ def _load_entry(entry: str, group: list[Declared]) -> None:
         # `[place in plans, seconds]` for each `@cached`; the rules stand before it.
         kept = tuple((place, item.seconds) for place, item in enumerate(group) if item.seconds is not None)
         # The marks of personal data are last: the database erases by them.
-        arguments = (entry, catalog, tuple(plans), "", ruled[0] if ruled else None, kept, ids.marks())
+        audited = ids.audited()
+        arguments = (entry, catalog, tuple(plans), "", ruled[0] if ruled else None, kept, ids.marks(), audited)
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)
@@ -74,4 +80,8 @@ def _load_entry(entry: str, group: list[Declared]) -> None:
         item.number = number
         item.needs_tenant = needs_tenant
         item.writer = item.function.__qualname__ if item.plan.writes else None
-        setattr(item.wrapper, DIRECT_ATTR, (item.wrapper, "db.run/1", entry, number, needs_tenant, item.plan.writes))
+        item.audited = bool(audited) and item.plan.writes
+        direct = (item.wrapper, "db.run/1", entry, number, needs_tenant, item.plan.writes)
+        # A seventh item only for a write that the audit log needs the caller of.
+        setattr(item.wrapper, DIRECT_ATTR, (*direct, True) if item.audited else direct)
+    return bool(audited)

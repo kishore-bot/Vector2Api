@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::audit::Audit;
 use crate::cache::{self, Cache};
 use crate::check_catalog;
 use crate::driver::Driver;
@@ -72,9 +73,22 @@ impl<D: Driver, P: Pause> Db<D, P> {
     /// # Errors
     /// As [`Db::new`], and when a plan cannot carry a rule.
     pub fn new_ruled(driver: D, pause: P, catalog: Catalog, plans: &[Plan], rules: &Rules, limits: Limits) -> Res<Self> {
+        Self::new_audited(driver, pause, catalog, plans, rules, None, limits)
+    }
+
+    /// [`Db::new_ruled`] for the plans of the app when it has audited models.
+    pub(crate) fn new_audited(
+        driver: D,
+        pause: P,
+        catalog: Catalog,
+        plans: &[Plan],
+        rules: &Rules,
+        audit: Option<&Audit>,
+        limits: Limits,
+    ) -> Res<Self> {
         let driver = Arc::new(driver);
         let cache = Cache::new(cache::DEFAULT_BYTES, limits.statement);
-        let compiled = compiled(&*driver, &catalog, plans, rules, &cache)?;
+        let compiled = compiled(&*driver, &catalog, plans, rules, audit, &cache)?;
         Ok(Self {
             cache,
             driver,
@@ -109,7 +123,15 @@ impl<D: Driver, P: Pause> Db<D, P> {
     where
         P: Clone,
     {
-        let compiled = compiled(&*self.driver, &catalog, plans, rules, &self.cache)?;
+        self.join_audited(catalog, plans, rules, None)
+    }
+
+    /// [`Db::join_ruled`] for the plans of the app when it has audited models.
+    pub(crate) fn join_audited(&self, catalog: Catalog, plans: &[Plan], rules: &Rules, audit: Option<&Audit>) -> Res<Self>
+    where
+        P: Clone,
+    {
+        let compiled = compiled(&*self.driver, &catalog, plans, rules, audit, &self.cache)?;
         Ok(Self {
             cache: Arc::clone(&self.cache),
             driver: Arc::clone(&self.driver),
@@ -214,13 +236,14 @@ fn compiled<D: Driver>(
     catalog: &Catalog,
     plans: &[Plan],
     rules: &Rules,
+    audit: Option<&Audit>,
     cache: &Cache,
 ) -> Res<Vec<Ready<D>>> {
     check_catalog::check(catalog)?;
     driver.joined(catalog).map_err(|why| Error::new("database", why))?;
     rules.check(catalog)?;
     let mut room = ready::MAX_PROGRAMS;
-    let built = plans.iter().map(|plan| ready::build(driver, catalog, plan, rules, &mut room));
+    let built = plans.iter().map(|plan| ready::build(driver, catalog, plan, rules, audit, &mut room));
     let mut built = built.collect::<Res<Vec<_>>>()?;
     note_tables(cache, catalog, &mut built);
     Ok(built)

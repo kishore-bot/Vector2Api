@@ -9,6 +9,7 @@
 //! 4. A request only fills in values and runs what was prepared.
 
 mod alive;
+pub mod audit;
 pub mod backend;
 pub mod cache;
 pub mod cells;

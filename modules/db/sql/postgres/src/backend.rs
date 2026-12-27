@@ -56,6 +56,7 @@ impl v2_db::Backend for PostgresBackend {
     const NAME: &'static str = "postgres";
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
     const FIXED_SQL: bool = true;
+    const AUDIT: bool = true;
 
     fn check(settings: &PostgresSettings) -> Result<(), Error> {
         PgSettings::from_entries(&settings.entries).map_err(|text| refused(&text))?;

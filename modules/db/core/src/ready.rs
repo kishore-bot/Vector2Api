@@ -8,6 +8,7 @@
 
 use std::sync::OnceLock;
 
+use crate::audit::Audit;
 use crate::cache::{Keep, PlanTables};
 use crate::datum::Datum;
 use crate::driver::{Driver, Fault};
@@ -97,7 +98,15 @@ fn masks(rules: &Rules, relevant: u64) -> Option<Vec<u64>> {
 
 /// Checks the plan, compiles each variant and prepares the first of each block.
 /// `room` is how many programs the load may still make.
-pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, room: &mut usize) -> Res<Ready<D>> {
+pub fn build<D: Driver>(
+    driver: &D,
+    cat: &Catalog,
+    plan: &Plan,
+    rules: &Rules,
+    audit: Option<&Audit>,
+    room: &mut usize,
+) -> Res<Ready<D>> {
+    let opens = audit.filter(|audit| audit.writes(plan)).map(|audit| std::sync::Arc::clone(&audit.run));
     let fail = |at: &str, message: String| Error::new(format!("{at}: plan \"{}\"", plan.name), message);
     let given_count = crate::check_plan::check(cat, plan)?;
     // With every rule at once: what any set cannot carry is refused here.
@@ -119,7 +128,7 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, r
         })?;
         let mut made = Vec::with_capacity(masks.len());
         for optional in masks {
-            let (program, found) = crate::compile::compile_linked(cat, &ruled, &needed, optional as u64, &links)?;
+            let (program, found) = crate::compile::compile_linked(cat, &ruled, &needed, optional as u64, &links, opens.as_deref())?;
             if optional == 0 {
                 if found.len() != given_count {
                     return Err(fail("compile_plan", "internal: the number of optional(...) conditions does not match the check".into()));
@@ -133,7 +142,7 @@ pub fn build<D: Driver>(driver: &D, cat: &Catalog, plan: &Plan, rules: &Rules, r
             }
             made.push((optional, variant));
         }
-        variants.block(made, Recipe { plan: ruled, needed, links });
+        variants.block(made, Recipe { plan: ruled, needed, links, opens: opens.clone() });
         Ok(start)
     };
     block(0, false, &mut variants)?;
@@ -181,7 +190,7 @@ impl<D: Driver> Ready<D> {
         let tables = PlanTables::default();
         let mut variants = Variants::new(0);
         let plan = Plan { name: name.clone(), steps: Vec::new(), answer: crate::plan::Answer::Nothing };
-        variants.block(vec![(0, variant)], Recipe { plan, needed: Vec::new(), links: Vec::new() });
+        variants.block(vec![(0, variant)], Recipe { plan, needed: Vec::new(), links: Vec::new(), opens: None });
         Ok(Self { name, givens: Box::default(), variants, tables, keep: None, relevant: 0, blocks: Box::default() })
     }
 

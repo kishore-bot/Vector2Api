@@ -34,13 +34,16 @@ pub struct DdlStep {
     pub sql: String,
     /// sha256 of `sql`, in hexadecimal.
     pub digest: String,
+    /// A step that can run again: it is applied while this question answers
+    /// false, and it is not recorded. Only the audit log has one.
+    pub check: Option<String>,
 }
 
 impl DdlStep {
     #[must_use]
     pub fn new(owner: &str, name: &str, sql: &str) -> Self {
         let digest = digest(&SHA256, sql.as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-        Self { owner: owner.into(), name: name.into(), sql: sql.into(), digest }
+        Self { owner: owner.into(), name: name.into(), sql: sql.into(), digest, check: None }
     }
 }
 

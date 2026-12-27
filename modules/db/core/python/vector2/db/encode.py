@@ -10,6 +10,7 @@ in one tuple: ("all", (a, b)). Ids are per database: one catalog, shared by its 
 from typing import Any
 
 from vector2.db import cells, steps as s
+from vector2.db.model import decl_of
 from vector2.db.schema import ModelSpec, spec_of
 from vector2.db.values import Arg, CallerValue, ColumnOf, Const, Counted, Item, Math, Now, Row
 from vector2.db.values import Value as Val
@@ -75,6 +76,10 @@ class Ids:
             for place, found in enumerate(spec.fields)
             for mark in found.marks
         )
+
+    def audited(self) -> tuple[int, ...]:
+        """The models with `audit=True`; call it after `catalog`."""
+        return tuple(model for model, spec in enumerate(self._specs) if decl_of(spec.cls).audit)
 
     def _model(self, spec: ModelSpec) -> tuple[Any, ...]:
         def optional(name: str | None) -> int | None:

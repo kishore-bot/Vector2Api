@@ -59,13 +59,13 @@ fn every_table_of_a_view_has_tenant_deleted_and_only() {
     ];
     // Nothing is written and nothing waits for an earlier row: one trip.
     let whole = Plan { name: "load".into(), steps: steps.clone(), answer: Answer::Nothing };
-    let (program, _) = compile_linked(&catalog, &whole, &fields(&whole), 0, &[]).unwrap();
+    let (program, _) = compile_linked(&catalog, &whole, &fields(&whole), 0, &[], None).unwrap();
     assert_eq!((program.ops.len(), program.trips.len()), (4, 1), "{:?}", program.trips);
     for (place, step) in steps.into_iter().enumerate() {
         // One step each: a statement of a longer plan shares its values with the others.
         let plan = Plan { name: "load".into(), steps: vec![step], answer: Answer::Nothing };
         let ruled = restrict(&catalog, &plan, &rules, 0b1111, false).unwrap();
-        let (program, _) = compile_linked(&catalog, &ruled.plan, &fields(&ruled.plan), 0, &ruled.links).unwrap();
+        let (program, _) = compile_linked(&catalog, &ruled.plan, &fields(&ruled.plan), 0, &ruled.links, None).unwrap();
         let sql = compile(&catalog, &program.ops[0], &Postgres).expect("compiles").sql;
         // The last statement reads the tags and, inside, the links.
         let tables = if place == 3 { 2 } else { 1 };

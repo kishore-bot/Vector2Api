@@ -6,6 +6,7 @@
 //! and the service takes `[number, NULL, tenant or NULL, time, arguments, true]`.
 //! In an app with rules of `only` two more follow: `false`, and `[rule sets, user
 //! or NULL, permissions]` of the verified caller, which is never NULL there.
+//! A write of an app with audited models sends them too, with no rule sets.
 
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -137,6 +138,8 @@ pub(super) fn of(
         };
         inputs = ordered;
     }
+    // A write in a database with audited models sends the caller too.
+    let audited = mark.len() > 6 && mark.get_item(6)?.is_truthy()?;
     let set = modules::current()?;
     Ok(Some(Direct {
         service: modules::target(&set, &service, &entry)?,
@@ -144,7 +147,11 @@ pub(super) fn of(
         number,
         needs_tenant,
         inputs,
-        rules: sets.map(|sets| sets.extract::<Vec<i64>>()).transpose()?.map(Vec::into_boxed_slice),
+        rules: sets
+            .map(|sets| sets.extract::<Vec<i64>>())
+            .transpose()?
+            .or_else(|| audited.then(Vec::new))
+            .map(Vec::into_boxed_slice),
     }))
 }
 

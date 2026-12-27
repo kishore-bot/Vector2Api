@@ -88,9 +88,15 @@ pub(crate) async fn pending<'a, S: Sql>(sql: &mut S, steps: &'a [DdlStep]) -> Re
     if steps.is_empty() {
         return Ok(Vec::new());
     }
-    let done = records(sql).await?;
+    let done = if steps.iter().all(|step| step.check.is_some()) { Vec::new() } else { records(sql).await? };
     let mut out = Vec::new();
     for step in steps {
+        if let Some(check) = &step.check {
+            if !yes(&exec(sql, check, &[]).await?) {
+                out.push(step);
+            }
+            continue;
+        }
         match done.iter().find(|record| record.owner == step.owner && record.name == step.name) {
             None => out.push(step),
             Some(record) if record.digest == step.digest => {}
@@ -164,6 +170,18 @@ pub(crate) async fn apply<S: Sql>(
     step: &DdlStep,
     options: &Options,
 ) -> Result<(), Error> {
+    // The triggers of the audit log: the database itself says whether they are
+    // there, so nothing is recorded, and nothing of the models changes.
+    if step.check.is_some() {
+        return lock::transaction(sql, options, async |sql| {
+            exec(sql, &step.sql, &[]).await?;
+            if let Some(role) = &options.grant_to {
+                exec(sql, &v2_db::audit::grant(&d.quote(role)), &[]).await?;
+            }
+            Ok(())
+        })
+        .await;
+    }
     lock::transaction(sql, options, async |sql| {
         let tables = all_tables(sql).await?;
         let before = introspect::read_all(sql, names).await?;

@@ -37,6 +37,8 @@ class Declared:
     needs_tenant: bool = False
     # The name of the function when its plan writes, else None.
     writer: str | None = None
+    # A write in a database with audited models: the user of the request goes with it.
+    audited: bool = False
     # What `@cached` says, else None.
     seconds: int | None = None
 
@@ -89,7 +91,7 @@ def _declare(function: Callable[..., Any], database: str | None) -> Any:
             values = list(bound.arguments.values())[1:]
         return await call.run(
             database or "", declared.number, declared.needs_tenant, declared.plan.answer, declared.hint, values,
-            declared.writer,
+            declared.writer, declared.audited,
         )
 
     declared.wrapper = method

@@ -5,21 +5,23 @@ use std::sync::{Arc, PoisonError};
 
 use v2_sdk::{Error, Level, Reply, Val};
 
+use crate::audit;
 use crate::backend::Backend;
 use crate::cache::{self, Cache};
-use crate::cells::{fields, int, list, option, parts, text};
+use crate::cells::{fields, ids, int, list, option, parts, text};
 use crate::db::{Db, Limits};
 use crate::driver::Driver;
 use crate::decode;
 use crate::fixed::DdlStep;
 use crate::glue::{Glue, Load, TokioPause};
-use crate::model::Catalog;
+use crate::model::{Catalog, ModelId};
 use crate::owners;
-use crate::person::Person;
+use crate::person::{self, Person};
 use crate::plan::Plan;
 use crate::rules::{self, named_table, shows_deleted, Rules};
 use crate::seal::Keys;
 use crate::sweep_once::ONCE_TABLE;
+use std::collections::BTreeSet;
 
 const AT: &str = "db.glue";
 
@@ -34,7 +36,7 @@ impl<B: Backend> Glue<B> {
     /// # Errors
     /// The owner is loaded already, a table name is not allowed, or a plan is wrong.
     pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, items.len().clamp(4, 7), AT)?;
+        let f = parts(items, items.len().clamp(4, 8), AT)?;
         let name = text(&f[0], AT)?;
         let owner = text(&f[3], AT)?;
         if !owner.is_empty() {
@@ -78,7 +80,26 @@ impl<B: Backend> Glue<B> {
             );
             return Err(Error::refused("E_VALIDATION", text));
         }
-        let mut db = self.open_or_join(name, shared, catalog, &plans, &rules)?;
+        let mut marked = BTreeSet::new();
+        if let Some(raw) = f.get(7).filter(|_| owner.is_empty()) {
+            marked.extend(ids(raw, AT)?.into_iter().map(ModelId));
+        }
+        if !marked.is_empty() && !B::AUDIT {
+            let text = format!("audit=True does not work on {}: keep audited models in PostgreSQL, or remove audit=True", B::NAME);
+            return Err(Error::refused("E_VALIDATION", text));
+        }
+        let (mut audit, mut steps) = (None, Vec::new());
+        // Also with nothing marked: triggers of an earlier version are taken away.
+        if owner.is_empty() && B::AUDIT && !catalog.models.is_empty() {
+            let people = match f.get(6) {
+                Some(raw) if !marked.is_empty() => person::removed_fields(&catalog, raw)?,
+                _ => Vec::new(),
+            };
+            let (found, step) = audit::build(&catalog, &marked, &people).map_err(|why| Error::refused("E_VALIDATION", why))?;
+            audit = found;
+            steps.push(step);
+        }
+        let mut db = self.open_or_join(name, shared, catalog, &plans, &rules, audit.as_ref())?;
         if let Some(kept) = f.get(5) {
             for pair in list(kept, AT)? {
                 let pair = fields(pair, 2, AT)?;
@@ -88,10 +109,10 @@ impl<B: Backend> Glue<B> {
             }
         }
         let person = match f.get(6) {
-            Some(raw) if owner.is_empty() => Some(Arc::new(Person::build(&db, name, raw)?)),
+            Some(raw) if owner.is_empty() => Some(Arc::new(Person::build_audited(&db, name, raw, audit.as_ref())?)),
             _ => None,
         };
-        Ok(self.keep(name, owner, db, None, (ruled, Vec::new()), person))
+        Ok(self.keep(name, owner, db, (false, steps), (ruled, Vec::new()), person))
     }
 
     /// The database of the plans of one owner: the driver of the entry when it is
@@ -103,9 +124,10 @@ impl<B: Backend> Glue<B> {
         catalog: Catalog,
         plans: &[Plan],
         rules: &Rules,
+        audit: Option<&audit::Audit>,
     ) -> Result<Db<B::Driver, TokioPause>, Error> {
         if let Some(other) = shared {
-            let joined = other.join_ruled(catalog, plans, rules)?;
+            let joined = other.join_audited(catalog, plans, rules, audit)?;
             joined.has_keys().map_err(|text| Error::refused("bad_settings", text))?;
             return Ok(joined);
         }
@@ -113,7 +135,7 @@ impl<B: Backend> Glue<B> {
         let bytes = cache::budget(B::cache_bytes(&self.inner.settings, name).as_deref())
             .map_err(|text| Error::refused("bad_settings", format!("the database entry {name:?}: {text}")))?;
         let limits = Limits { statement: driver.statement(), ..Limits::default() };
-        let mut db = Db::new_ruled(driver, TokioPause, catalog, plans, rules, limits)?;
+        let mut db = Db::new_audited(driver, TokioPause, catalog, plans, rules, audit, limits)?;
         db.set_cache_bytes(bytes);
         let host = self.inner.host;
         db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
@@ -132,7 +154,7 @@ impl<B: Backend> Glue<B> {
         name: &str,
         owner: &str,
         db: Db<B::Driver, TokioPause>,
-        ddl: Option<Vec<DdlStep>>,
+        (fixed, ddl): (bool, Vec<DdlStep>),
         (ruled, texts): (Vec<Arc<str>>, Vec<String>),
         person: Option<Arc<Person<B::Driver>>>,
     ) -> Reply {
@@ -146,8 +168,8 @@ impl<B: Backend> Glue<B> {
             first,
             count,
             db: Arc::new(db),
-            fixed: ddl.is_some(),
-            ddl: ddl.unwrap_or_default(),
+            fixed,
+            ddl,
             ruled,
             texts,
             person,

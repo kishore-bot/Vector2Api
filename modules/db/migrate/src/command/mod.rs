@@ -2,6 +2,7 @@
 //! (`migrate` for `vector2 migrate`, `start` before `vector2 run`), on the revision
 //! files and the models. Port of 1.0.0 `data/migrate/__init__.py` `_execute`.
 
+mod audit;
 mod change;
 mod look;
 mod start;
@@ -88,6 +89,9 @@ pub async fn run<S: Sql, D: Database>(
         return Ok(answer);
     }
     let action = words.action;
+    if action == Action::Audit {
+        return audit::run(sql, &words).await;
+    }
     let nothing = catalog.models.is_empty() && options.module_steps.is_empty();
     if action == Action::Dev && nothing && !call.migrations().exists() {
         return Ok((DONE, String::new()));
@@ -99,6 +103,8 @@ pub async fn run<S: Sql, D: Database>(
         Action::Start => start::run(sql, &job).await,
         Action::Status | Action::Inspect => look::run(sql, &job).await,
         Action::Migrate if words.plan => look::preview(sql, &job).await,
+        // Answered above.
+        Action::Audit => Err(Error::Usage("audit takes no models".into())),
         Action::Generate | Action::Apply | Action::Migrate | Action::Rollback | Action::Dev => {
             // Taken before anything is read, so the commit of another machine is
             // never seen as drift.

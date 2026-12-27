@@ -216,6 +216,10 @@ async def _entered(objects, access, ruled, events, contract, method, tag, tenant
         if ruled:
             box[0] = _rights_of(access, tag, user, permissions, f"{contract}.{method}")
             _rights.current.set(box)
+        elif _rights.audited[0]:
+            # No rules here, but the audit log of this service needs the caller.
+            box[0] = _rights.Rights((), user or None, permissions)
+            _rights.current.set(box)
         target = objects[contract]
         try:
             values = target._incoming(method, body)

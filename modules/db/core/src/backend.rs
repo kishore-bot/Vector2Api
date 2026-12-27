@@ -76,6 +76,8 @@ pub trait Backend: Send + Sync + 'static {
     /// Whether `db.fixed/1` works: PostgreSQL only. A module that says so also
     /// overrides `command_with_ddl`.
     const FIXED_SQL: bool = false;
+    /// Whether `Model(audit=True)` can be kept: by triggers of PostgreSQL.
+    const AUDIT: bool = false;
 
     /// The same for an entry whose modules bring schema steps with their fixed
     /// SQL (`db.fixed/1`). A module that applies them overrides this; without it

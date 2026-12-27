@@ -24,6 +24,8 @@ class ModelDecl:
     tenant: str | None
     unique: tuple[tuple[str, ...], ...]
     index: tuple[tuple[str, ...], ...]
+    # `audit=True`: every change of a row goes to the audit log.
+    audit: bool = False
 
 
 @dataclass_transform(kw_only_default=True, field_specifiers=(key, now, version))
@@ -38,6 +40,7 @@ class Model:
         tenant: bool | str = False,
         unique: Any = (),
         index: Any = (),
+        audit: bool = False,
     ) -> None:
         super().__init_subclass__()
         if cls.__mro__[1] is not Model:
@@ -61,6 +64,7 @@ class Model:
             tenant=tenant_name,
             unique=_groups(unique, cls, "unique"),
             index=_groups(index, cls, "index"),
+            audit=_audit(cls, audit, tenant_name),
         )
         for found in dataclasses.fields(cls):
             setattr(cls, found.name, Column(cls, found.name))
@@ -90,6 +94,16 @@ def _tenant_name(cls: type, tenant: object) -> str | None:
     if name in vars(cls):
         raise StartupError(f"{cls.__name__}.{name}: the server supplies the tenant, so it cannot have a default")
     return name
+
+
+def _audit(cls: type, audit: object, tenant: str | None) -> bool:
+    if type(audit) is not bool:
+        raise StartupError(f"{cls.__name__}: write audit=True or leave audit out")
+    if audit and tenant is None:
+        raise StartupError(
+            f"{cls.__name__}: audit=True needs tenant=True, because each tenant has its own chain of entries"
+        )
+    return audit
 
 
 def _checked_name(name: str, what: str) -> str:

@@ -45,6 +45,7 @@ fn reads(source: &Source, start: usize) -> bool {
         | Source::Arg { .. }
         | Source::Now
         | Source::Tenant
+        | Source::Actor
         | Source::Caller(_)
         | Source::NewKey { .. } => false,
     }

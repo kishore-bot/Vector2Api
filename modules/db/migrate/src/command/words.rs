@@ -16,6 +16,8 @@ vector2 db WORD [options]   the details, for one database
   migrate           dev: generate and apply; uat and release: apply the files
   rollback          undo the last migration, if no stored data is lost
   turn-key          seal the Encrypted() fields again with the current encryption_key
+  audit verify      check the hash chains of the audit log
+  audit list        the newest entries; --tenant, --model, --key, --since, --until, --limit
 
   --approve DIGEST  accept exactly the plan that was shown
   --rename OLD=NEW  a column (table.old=new) or a table (old=new) got a new name; repeat as needed
@@ -33,6 +35,8 @@ pub enum Action {
     Dev,
     /// Before `vector2 run`: looks, and with `--migrate` applies the safe steps.
     Start,
+    /// The audit log: `name` is `list` or `verify`.
+    Audit,
 }
 
 /// The words, read. `name` is the revision name of `generate`.
@@ -46,6 +50,8 @@ pub struct Words {
     pub plan: bool,
     /// `start --migrate`.
     pub apply: bool,
+    /// What `audit list` and `audit verify` ask for.
+    pub filters: BTreeMap<String, String>,
 }
 
 /// Reads the words of the command. Each option is allowed only where it has a use:
@@ -66,6 +72,7 @@ pub fn parse(words: &[String]) -> Result<Words, Error> {
         "rollback" => Action::Rollback,
         "dev" => Action::Dev,
         "start" => Action::Start,
+        "audit" => return audit(rest),
         _ => return Err(Error::Usage(UNKNOWN.into())),
     };
     let mut out = Words {
@@ -75,6 +82,7 @@ pub fn parse(words: &[String]) -> Result<Words, Error> {
         renames: BTreeMap::new(),
         plan: false,
         apply: false,
+        filters: BTreeMap::new(),
     };
     let mut name = None;
     let mut items = rest.iter();
@@ -127,6 +135,42 @@ pub fn parse(words: &[String]) -> Result<Words, Error> {
     }
     out.name = name.unwrap_or_default();
     Ok(out)
+}
+
+/// `audit list|verify` with its filters; `verify` takes the tenant only.
+fn audit(words: &[String]) -> Result<Words, Error> {
+    let bad = || Error::Usage("use vector2 db audit verify or audit list, see vector2 db --help".into());
+    let (word, rest) = words.split_first().ok_or_else(bad)?;
+    let allowed: &[&str] = match word.as_str() {
+        "list" => &["tenant", "model", "key", "since", "until", "limit"],
+        "verify" => &["tenant"],
+        _ => return Err(bad()),
+    };
+    let mut filters = BTreeMap::new();
+    let mut items = rest.iter();
+    while let Some(flag) = items.next() {
+        let flag = flag.strip_prefix("--").ok_or_else(bad)?;
+        let (key, value) = match flag.split_once('=') {
+            Some((key, value)) => (key, value.to_owned()),
+            None => (flag, items.next().cloned().ok_or_else(|| Error::Usage(format!("--{flag} needs a value")))?),
+        };
+        if !allowed.contains(&key) || value.is_empty() {
+            return Err(Error::Usage(format!("audit {word} does not take --{key}")));
+        }
+        if key == "limit" && !matches!(value.parse::<u32>(), Ok(1..=10_000)) {
+            return Err(Error::Usage("--limit is from 1 to 10000".into()));
+        }
+        filters.insert(key.to_owned(), value);
+    }
+    Ok(Words {
+        action: Action::Audit,
+        name: word.clone(),
+        approve: None,
+        renames: BTreeMap::new(),
+        plan: false,
+        apply: false,
+        filters,
+    })
 }
 
 /// `table.old=new` for a column, `old=new` for a table. The new name is a plain name.

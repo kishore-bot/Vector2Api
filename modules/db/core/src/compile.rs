@@ -206,7 +206,7 @@ impl<'a> Build<'a> {
             | Source::NoNulls { of } => self.reads_open(of),
             Source::Seal { of, key, .. } | Source::Open { of, key, .. } => self.reads_open(of) || self.reads_open(key),
             // `NewKey` reads only slots that are filled before it is.
-            Source::Const(_) | Source::Slot(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::Caller(_) | Source::NewKey { .. } => false,
+            Source::Const(_) | Source::Slot(_) | Source::Arg { .. } | Source::Now | Source::Tenant | Source::Actor | Source::Caller(_) | Source::NewKey { .. } => false,
         }
     }
 
@@ -382,7 +382,7 @@ pub fn slots_of(puts: &[(FieldId, Put)]) -> Vec<(FieldId, Slot)> {
 
 /// Compiles one variant of the plan: the `mask` says which `optional(...)` are left out.
 pub fn compile(cat: &Catalog, plan: &Plan, needed: &[Vec<FieldId>], mask: u64) -> Res<Compiled> {
-    compile_linked(cat, plan, needed, mask, &[])
+    compile_linked(cat, plan, needed, mask, &[], None)
 }
 
 /// [`compile`] with the conditions of `only` on the targets of written links.
@@ -392,12 +392,19 @@ pub fn compile_linked(
     needed: &[Vec<FieldId>],
     mask: u64,
     links: &[(ModelId, Cond)],
+    opens: Option<&str>,
 ) -> Res<Compiled> {
     let mut needed = needed.to_vec();
     crate::needed::with_keys(cat, plan, &mut needed);
     let needed = needed.as_slice();
     let mut build = Build::new(cat, plan, needed, mask);
     build.links = links;
+    if let Some(sql) = opens {
+        // In the first trip, so it costs a statement and no trip.
+        let actor = build.slot(Source::Actor);
+        let op = Op::Fixed { sql: sql.into(), params: vec![actor], columns: 1, writes: true };
+        build.push_op(op, None);
+    }
     for (index, step) in plan.steps.iter().enumerate() {
         crate::compile_step::step(&mut build, index, step)?;
     }

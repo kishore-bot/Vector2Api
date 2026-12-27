@@ -18,6 +18,10 @@ class Rights:
     refuse: str | None = None
 
 
+# True when a database has audited models: the engine then says the caller of each
+# request also in an app without rules. Read once, when the server is made.
+audited = [False]
+
 # The app's own work: start and stop hooks, and the providers of the app.
 OWN = Rights((), None, ())
 

@@ -116,6 +116,7 @@ pub fn eval<R: Rows>(
         }
         Source::Now => Ok(Datum::Time(ctx.now)),
         Source::Tenant => Ok(ctx.tenant.clone()),
+        Source::Actor => Ok(ctx.caller.map_or(Datum::Null, |caller| caller.user.clone())),
         Source::Caller(part) => {
             // A program that reads the caller is only picked for a call that gave it.
             let caller = ctx.caller.ok_or_else(|| Fault::Broken("a rule reads a caller that the call did not give".into()))?;

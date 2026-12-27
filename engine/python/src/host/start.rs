@@ -102,6 +102,11 @@ fn row_sets(py: Python<'_>, app_of: &App, permission: Option<&str>) -> PyResult<
     Ok(Some(sets.cast_into::<PyTuple>()?.unbind()))
 }
 
+/// `vector2._rights.audited`, which the `db` module sets when a model has `audit=True`.
+fn audited(py: Python<'_>) -> PyResult<bool> {
+    py.import("vector2._rights")?.getattr("audited")?.get_item(0)?.extract()
+}
+
 #[allow(clippy::too_many_arguments)] // What `vector2._loop` passes, and the app.
 pub(super) fn server<'py>(
     app_of: &App,
@@ -140,6 +145,13 @@ pub(super) fn server<'py>(
     // The rule sets of `only` of a permission, looked up once, here. None in an
     // app without such rules, which then pays nothing.
     let sets_of = |permission: Option<&str>| row_sets(py, app_of, permission);
+    // With audited models the `@db` calls need the caller, also in an app without
+    // rules: an empty tuple of rule sets has the engine say it.
+    let audited = app_of.modules.is_some() && audited(py)?;
+    let with_caller = |sets: Option<Py<PyTuple>>| match sets {
+        None if audited => Some(PyTuple::empty(py).unbind()),
+        other => other,
+    };
     // What a call to another service says about whose rules count. Only in a
     // service of a split app.
     let carry = |tag: String| {
@@ -182,7 +194,7 @@ pub(super) fn server<'py>(
             asks: asks && (waits || hooked) || operation.rules.as_ref().is_some_and(|rules| rules.fresh),
             early: scope && reads && operation.needs.waits,
             hooks,
-            sets,
+            sets: with_caller(sets),
             once: operation.once.then_some((app_of.limits.once_hours, app_of.limits.once_answer_bytes)),
             carry: carry(format!("route:{}", operation.allow.as_deref().unwrap_or_default())),
             call: call.unbind(),
@@ -250,7 +262,7 @@ pub(super) fn server<'py>(
                 method: one.method.clone(),
                 makers: one.makers.clone(),
                 calls: one.calls,
-                sets: sets_of(allow)?,
+                sets: with_caller(sets_of(allow)?),
                 carry: carry(allow.map_or_else(|| "own".into(), |one| format!("route:{one}"))),
             })
         })
