@@ -30,12 +30,13 @@ from uuid import UUID
 from vector2 import _loop
 from vector2._engine import module_ask
 from vector2.db import context
+from vector2.webhooks._mail import InboundMail, MailAttachment, MailGateway
 from vector2.webhooks._mark import webhook
 from vector2.webhooks._senders import Delivery, GitHub, Hmac, Sender, Standard, Stored, Stripe
 
 __all__ = [
     "AddedEndpoint", "DeadDelivery", "Delivery", "Endpoint", "GitHub", "Hmac", "Sender", "Standard", "Stored",
-    "StoredSender", "Stripe", "Webhooks", "webhook",
+    "InboundMail", "MailAttachment", "MailGateway", "StoredSender", "Stripe", "Webhooks", "webhook",
 ]
 
 

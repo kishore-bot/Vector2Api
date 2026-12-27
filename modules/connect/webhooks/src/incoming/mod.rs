@@ -3,6 +3,7 @@
 //! signature or a secret.
 
 pub(crate) mod declare;
+mod mail;
 pub(crate) mod plan;
 pub(crate) mod receive;
 pub(crate) mod run;

@@ -7,9 +7,10 @@ from dataclasses import dataclass
 
 from vector2 import Caller, Rate, StartupError
 
+from vector2.webhooks._mail import MailGateway
 from vector2.webhooks._senders import HMAC_FIELDS, Delivery, GitHub, Hmac, Sender, Standard, Stored, Stripe
 
-_BUILT_IN = (Sender, Stripe, GitHub, Standard, Stored, Hmac)
+_BUILT_IN = (Sender, Stripe, GitHub, Standard, Stored, Hmac, MailGateway)
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +18,7 @@ class WebhookOptions:
     path: str
     sender: str
     scheme: str
+    mail: bool
     signature_header: str
     timestamp_header: str
     prefix: str
@@ -84,6 +86,7 @@ def webhook[F: Callable](
             path=path,
             sender=sender.__name__.lower(),
             scheme=sender.scheme,
+            mail=issubclass(sender, MailGateway),
             kinds=tuple(kinds),
             delivery=delivery[0] if delivery else "",
             rate=f"{rate.requests}/{rate.per}",

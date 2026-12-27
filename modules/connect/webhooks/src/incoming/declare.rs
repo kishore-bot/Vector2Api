@@ -29,6 +29,7 @@ pub(crate) struct Declared {
     /// The entry `[webhooks.NAME]`.
     pub(crate) sender: String,
     pub(crate) scheme: Scheme,
+    pub(crate) mail: bool,
     /// Empty: every kind.
     pub(crate) kinds: Vec<String>,
     /// The parameter that gets the event, and its JSON Schema.
@@ -126,6 +127,14 @@ fn one(number: i64, name: String, options: Vec<Val>, schema: &str, needs_caller:
         }
         _ => return Err(wrong("sender= takes Stripe, GitHub, Standard, Stored or a subclass of Hmac")),
     };
+    let mail = match given.get("mail") {
+        None | Some(Val::Bool(false)) => false,
+        Some(Val::Bool(true)) => true,
+        _ => return Err(wrong("mail must be a boolean")),
+    };
+    if mail && !matches!(&scheme, Scheme::Hmac(own) if !own.timestamp_header.is_empty()) {
+        return Err(wrong("a mail gateway needs HMAC with a timestamp header"));
+    }
     let kinds = match given.get("kinds") {
         Some(Val::List(items)) => items
             .iter()
@@ -156,6 +165,7 @@ fn one(number: i64, name: String, options: Vec<Val>, schema: &str, needs_caller:
         path,
         sender,
         scheme,
+        mail,
         kinds,
         event: event.clone(),
         schema: of.clone(),

@@ -23,6 +23,7 @@ pub(crate) type Failed = (i64, String, Option<i64>, bool);
 pub(crate) struct Call {
     pub(crate) tenant: String,
     keys: Vec<String>,
+    pub(crate) body: String,
 }
 
 /// The delivery and the endpoint belong to the tenant "acme".
@@ -91,7 +92,7 @@ impl Repo for Fake {
         if call.keys.iter().any(|key| taken.iter().any(|have| have.keys.contains(key))) {
             return Ok(false);
         }
-        taken.push(Call { tenant: call.tenant.to_owned(), keys: call.keys.to_vec() });
+        taken.push(Call { tenant: call.tenant.to_owned(), keys: call.keys.to_vec(), body: call.body.to_owned() });
         Ok(true)
     }
 

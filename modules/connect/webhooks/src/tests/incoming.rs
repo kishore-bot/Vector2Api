@@ -62,6 +62,7 @@ fn hook(scheme: Scheme, secrets: &[&str]) -> Hook {
         path: "/stripe".into(),
         sender: "stripe".into(),
         scheme,
+        mail: false,
         kinds: Vec::new(),
         event: "event".into(),
         schema: event_type(),
@@ -242,4 +243,43 @@ fn a_union_that_may_be_null_takes_its_members() {
     let object = json!({"anyOf": [event_type(), {"type": "null"}]});
     let pruned = shape::fit(&object, json!({"data": {"amount": 1, "extra": 2}, "more": 3}), "");
     assert_eq!(pruned, Ok(json!({"data": {"amount": 1}})));
+}
+
+#[tokio::test]
+async fn only_fresh_signed_mime_is_queued_once() {
+    let fake = Fake::default();
+    let mut hook = hook(Scheme::Hmac(Own {
+        signature_header: "x-signature".into(),
+        timestamp_header: "x-timestamp".into(),
+        prefix: "sha256=".into(),
+        encoding: Encoding::Hex,
+        id_field: "id".into(),
+        kind_field: "type".into(),
+    }), &[SECRET]);
+    hook.declared.mail = true;
+    hook.declared.schema = json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}, "automatic": {"type": "boolean"}},
+        "required": ["text", "automatic"],
+    });
+    let body = |id: &str, raw: &str| json!({"id": id, "type": "mail", "raw": raw}).to_string();
+    let now = seconds(NOW);
+    let mail_headers = |body: &str, at: i64| {
+        let signed = hex(&mac(SECRET.as_bytes(), &[format!("{at}.").as_bytes(), body.as_bytes()].concat()));
+        headers(&[("x-signature", &format!("sha256={signed}")), ("x-timestamp", &at.to_string())])
+    };
+    let bad = body("malformed", "%%%");
+    assert_eq!(ask(&fake, &hook, &headers(&[]), bad.as_bytes()).await, Answer::Refused);
+    assert_eq!(ask(&fake, &hook, &mail_headers(&bad, now - 301), bad.as_bytes()).await, Answer::Refused);
+    assert!(matches!(ask(&fake, &hook, &mail_headers(&bad, now), bad.as_bytes()).await, Answer::Wrong(_)));
+    assert!(fake.taken.borrow().is_empty());
+    let raw = STANDARD.encode("Subject: test\r\nAuto-Submitted: auto-replied\r\n\r\ncontent");
+    for id in ["id-one", "id-one", "id-two"] {
+        let payload = body(id, &raw);
+        assert_eq!(ask(&fake, &hook, &mail_headers(&payload, now), payload.as_bytes()).await, Answer::Taken);
+    }
+    let held = fake.taken.borrow();
+    assert_eq!(held.len(), 1);
+    let stored: Value = serde_json::from_str(&held[0].body).unwrap();
+    assert_eq!(stored, json!({"text": "content", "automatic": true}));
 }

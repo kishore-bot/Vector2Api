@@ -7,6 +7,7 @@ use serde_json::Value;
 use v2_db_use::Time;
 use v2_sdk::Error;
 
+use crate::incoming::mail;
 use crate::incoming::plan::{Hook, Source};
 use crate::incoming::scheme::{Headers, Key, Keys};
 use crate::incoming::shape;
@@ -98,10 +99,33 @@ pub(crate) async fn receive(
     if !declared.kinds.is_empty() && !declared.kinds.contains(&kind) {
         return Ok(Answer::Taken);
     }
-    if let Err(why) = shape::fit(&declared.schema, Value::Object(data), "") {
-        return Ok(Answer::Wrong(why));
-    }
     let mut keys = vec![once(&scope, "id", id.as_bytes())];
+    let (data, text) = if declared.mail {
+        let message = match mail::read(&data) {
+            Ok(message) => message,
+            Err(why) => return Ok(Answer::Wrong(why.to_owned())),
+        };
+        let Some(raw) = data.get("raw").and_then(Value::as_str) else { return Ok(Answer::NotAnEvent) };
+        keys.push(once(&scope, "mime", raw.as_bytes()));
+        (message, None)
+    } else {
+        (data, Some(text))
+    };
+    let normalized;
+    let fitted = match shape::fit(&declared.schema, Value::Object(data), "") {
+        Ok(value) => value,
+        Err(why) => return Ok(Answer::Wrong(why)),
+    };
+    let text = match text {
+        Some(raw) => raw,
+        None => {
+            normalized = fitted.to_string();
+            if normalized.len() > hook.max_body {
+                return Ok(Answer::TooLarge);
+            }
+            &normalized
+        }
+    };
     if !declared.scheme.signs_id() {
         keys.push(once(&scope, "body", body));
     }
