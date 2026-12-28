@@ -107,10 +107,10 @@ list marks a tool of `tools` with `readOnlyHint`.
 | 400, `-32022` | a protocol version that is not served |
 | 200, `-32602` | an unknown tool, also one the caller may not use |
 | 200, `"isError":true` | the route answered an error; a 4xx body is given to the model |
-| 500 | a name in `tools` or `writes` cannot be a tool |
 
-The last one does not stop the start. It comes at the first request: an unknown
-name, a stream, a public route or a route in the wrong list. The log says which.
+A name in `tools` or `writes` that cannot be a tool stops the start: an unknown
+name, a stream, a public route or a route in the wrong list. `vector2 check` says
+the same with the line of `vector.toml`, as `mcp.route`.
 A route with a form or a file answers `"isError":true`.
 
 ## Versions

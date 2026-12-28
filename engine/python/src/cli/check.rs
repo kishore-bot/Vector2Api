@@ -49,6 +49,7 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
             let unlisted = app.get().unlisted(py)?.into_iter();
             found.extend(unlisted.map(|text| plain(warning("hook.unlisted", text))));
             found.extend(versions(&app, &folder)?.into_iter().map(plain));
+            found.extend(open_costs(&app, &folder)?.into_iter().map(plain));
             if let Err(error) = py.import("vector2._loop").and_then(|run| run.call_method1("check_locks", (&app,))) {
                 found.push(plain(problem("lock.database", redacted(&error.value(py).to_string()))));
             }
@@ -134,13 +135,27 @@ fn versions(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
     let classes: Vec<&Py<PyAny>> = locked.iter().flat_map(|(_, _, classes)| classes).collect();
     let found: Vec<(PathBuf, u32, String)> =
         module.call_method1("check", (app.call_method0("_units")?, classes))?.extract()?;
-    Ok(found
-        .into_iter()
-        .map(|(file, line, text)| {
-            let file = file.strip_prefix(folder).unwrap_or(&file).display().to_string();
-            at(warning("db.version", text), file, line, 1)
-        })
-        .collect())
+    Ok(at_lines("db.version", found, folder))
+}
+
+/// The open routes without `rate=` that send mail or ask AI.
+fn open_costs(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
+    let routes = app.get().open_without_rate();
+    if routes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let module = app.py().import("vector2._costs")?;
+    let found = module.call_method1("check", (app.call_method0("_units")?, routes))?.extract()?;
+    Ok(at_lines("cost.public", found, folder))
+}
+
+/// Warnings of `(file, line, text)`.
+fn at_lines(code: &str, found: Vec<(PathBuf, u32, String)>, folder: &Path) -> Vec<Problem> {
+    let one = |(file, line, text): (PathBuf, u32, String)| {
+        let file = file.strip_prefix(folder).unwrap_or(&file).display().to_string();
+        at(warning(code, text), file, line, 1)
+    };
+    found.into_iter().map(one).collect()
 }
 
 /// The error that only says that the problems are listed.

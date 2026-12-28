@@ -10,6 +10,7 @@ use crate::checking;
 use crate::circles;
 use crate::declare::{Chain, Contracts, Feature, Features, Tools, borders};
 use crate::errors::stop;
+use super::app::App;
 
 /// The borders as text. It reads every file of the features, so only `dev` and
 /// `vector2 check` look. The check collects what it finds and goes on.
@@ -78,4 +79,14 @@ pub(super) fn refuse_hooked_contracts(
         }
     }
     Ok(())
+}
+
+impl App {
+    /// `(number of the unit, method, name)` of each route that is open to
+    /// everybody and has no `rate=`, for `vector2 check`.
+    pub(crate) fn open_without_rate(&self) -> Vec<(usize, &str, &str)> {
+        let routes = self.operations.iter().map(|(one, _)| &**one);
+        let open = routes.filter(|one| one.public && one.rate.is_none());
+        open.map(|one| (one.unit, one.function.as_str(), one.name.as_str())).collect()
+    }
 }

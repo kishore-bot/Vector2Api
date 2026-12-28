@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+use super::one_id;
 use super::packages::Package;
 
 const BATCH: usize = 500;
@@ -92,10 +93,7 @@ async fn all(server: &Server, packages: &BTreeSet<Package>) -> Result<Faults, St
                 return Err("the server has more pages than the limit".into());
             }
             let body = queries(&pending);
-            let answer = match tokio::time::timeout(server.time, post(server, body)).await {
-                Ok(answer) => answer?,
-                Err(_) => return Err(format!("{} did not answer in time", server.host)),
-            };
+            let answer = timed(server, "/v1/querybatch", body).await?;
             let results = read(&answer, pending.len())?;
             let mut more = Vec::new();
             for ((package, _), (ids, token)) in pending.into_iter().zip(results) {
@@ -107,7 +105,19 @@ async fn all(server: &Server, packages: &BTreeSet<Package>) -> Result<Faults, St
             pending = more;
         }
     }
+    // Only a package with two ids can hold one fault twice.
+    for (package, ids) in found.iter_mut().filter(|(_, ids)| ids.len() > 1) {
+        let answer = timed(server, "/v1/query", one_id::question(package)).await?;
+        one_id::merge(ids, &answer)?;
+    }
     Ok(found)
+}
+
+async fn timed(server: &Server, path: &str, body: Vec<u8>) -> Result<Vec<u8>, String> {
+    match tokio::time::timeout(server.time, post(server, path, body)).await {
+        Ok(answer) => answer,
+        Err(_) => Err(format!("{} did not answer in time", server.host)),
+    }
 }
 
 fn queries(pending: &[(&Package, Option<String>)]) -> Vec<u8> {
@@ -124,7 +134,7 @@ fn queries(pending: &[(&Package, Option<String>)]) -> Vec<u8> {
     json!({ "queries": queries }).to_string().into_bytes()
 }
 
-async fn post(server: &Server, body: Vec<u8>) -> Result<Vec<u8>, String> {
+async fn post(server: &Server, path: &str, body: Vec<u8>) -> Result<Vec<u8>, String> {
     let host = &server.host;
     let failed = |what: &str, error: &dyn std::fmt::Display| format!("{what} {host}: {error}");
     let tcp = TcpStream::connect((host.as_str(), server.port))
@@ -139,7 +149,7 @@ async fn post(server: &Server, body: Vec<u8>) -> Result<Vec<u8>, String> {
         .await
         .map_err(|error| failed("cannot talk to", &error))?;
     let driver = tokio::spawn(connection);
-    let request = hyper::Request::post("/v1/querybatch")
+    let request = hyper::Request::post(path)
         .header(HOST, host.as_str())
         .header(USER_AGENT, "vector2-audit")
         .header(CONTENT_TYPE, "application/json")

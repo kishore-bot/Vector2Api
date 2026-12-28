@@ -198,4 +198,4 @@ def test_the_settings_of_the_page_are_those_of_the_module():
     known = set(re.findall(r'"(\w+)"', code.split("const KNOWN")[1].split("];")[0]))
     table = PAGE.split("| `[mail]` |")[1].split("\n\n")[0]
     first = [row.split("|")[1] for row in table.splitlines() if row.startswith("| `")]
-    assert {name for cell in first for name in re.findall(r"`(\w+)`", cell)} == known - {"secrets"}  # accepted and read by nothing
+    assert {name for cell in first for name in re.findall(r"`(\w+)`", cell)} == known
