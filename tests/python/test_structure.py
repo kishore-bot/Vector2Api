@@ -21,7 +21,7 @@ SUFFIXES = (".rs", ".py", ".c", ".h", ".cpp", ".ts", ".js")
 
 # A crate of the engine uses only crates of the layers above its own line.
 LAYERS = [
-    {"v2-abi", "v2-circles", "v2-dpop", "v2-flow", "v2-personal", "v2-schema", "v2-valkey"},
+    {"v2-abi", "v2-beneath", "v2-circles", "v2-dpop", "v2-flow", "v2-personal", "v2-schema", "v2-valkey"},
     {"v2-core", "v2-sdk"},
     {"v2-config", "v2-inject", "v2-router", "v2-security"},
     {"v2-loader", "v2-runtime"},

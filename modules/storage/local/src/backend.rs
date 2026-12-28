@@ -8,7 +8,7 @@ use v2_sdk::Error;
 use v2_storage::error::{failed, invalid, no_file, settings as settings_error};
 use v2_storage::{Backend, Budget, Fut, Jobs, Key, Kind, Range, Reader, Settings, Stat, Upload, range};
 
-use crate::dirs::{self, Dir, disk};
+use crate::dirs::{self, Dir};
 use crate::list;
 use crate::reader::LocalReader;
 use crate::upload::LocalUpload;
@@ -121,8 +121,7 @@ fn start(root: &std::path::Path, folders: &[String], name: &str, jobs: Jobs) -> 
 fn open_read(root: &std::path::Path, folders: &[String], name: &str, range: Range, jobs: Jobs) -> Result<LocalReader, Error> {
     let dir = dirs::folder(root, &refs(folders), false)?.ok_or_else(no_file)?;
     let file = dirs::open_file(&dir, name)?.ok_or_else(no_file)?;
-    let stat = rustix::fs::fstat(&file).map_err(disk)?;
-    let size = u64::try_from(stat.st_size).unwrap_or(0);
+    let size = dirs::open_size(&file)?;
     let (offset, left) = range::slice(range, size)?;
     Ok(LocalReader { file: Arc::new(file), size, offset, left, jobs })
 }

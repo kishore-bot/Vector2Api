@@ -2,10 +2,9 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-
-use rustix::fs::{FlockOperation, flock};
 
 /// Reports and samples of earlier runs that stay.
 const KEPT: usize = 20;
@@ -13,8 +12,7 @@ const KEPT: usize = 20;
 /// A real folder of this user that nobody else can write to.
 pub(crate) fn owned(path: &Path) -> Result<(), String> {
     let found = fs::symlink_metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mine = rustix::process::geteuid().as_raw();
-    if !found.is_dir() || found.uid() != mine || found.mode() & 0o022 != 0 {
+    if !found.is_dir() || !of_this_user(&found) {
         return Err(format!(
             "{} must be a folder of the user who runs this, not writable by others",
             path.display()
@@ -23,17 +21,38 @@ pub(crate) fn owned(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn of_this_user(found: &fs::Metadata) -> bool {
+    found.uid() == rustix::process::geteuid().as_raw() && found.mode() & 0o022 == 0
+}
+
+/// Windows gives a new folder the rights of the folder above it, the app folder.
+#[cfg(not(unix))]
+fn of_this_user(_: &fs::Metadata) -> bool {
+    true
+}
+
+/// To write, and on Unix for this user only.
+fn writing() -> OpenOptions {
+    let mut how = OpenOptions::new();
+    #[cfg(unix)]
+    how.mode(0o600);
+    how.write(true);
+    how
+}
+
 fn new_file(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+    writing().create_new(true).open(path)
 }
 
 /// Makes the folder and gives its path.
 pub(crate) fn folder(app: &Path) -> Result<PathBuf, String> {
     let vector = app.join(".vector");
     let folder = vector.join("profile");
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
+    let mut make = DirBuilder::new();
+    #[cfg(unix)]
+    make.mode(0o700);
+    make.recursive(true)
         .create(&folder)
         .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
     owned(&vector)?;
@@ -49,14 +68,12 @@ pub(crate) fn folder(app: &Path) -> Result<PathBuf, String> {
 
 /// Held as long as the file is open: one run at a time in this app folder.
 pub(crate) fn lock(folder: &Path) -> Result<File, String> {
-    let file = OpenOptions::new()
-        .write(true)
+    let file = writing()
         .create(true)
         .truncate(false)
-        .mode(0o600)
         .open(folder.join("lock"))
         .map_err(|error| format!("cannot open the lock file: {error}"))?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive)
+    file.try_lock()
         .map_err(|_| "another profiler runs in this folder. Wait for it to end.".to_owned())?;
     Ok(file)
 }

@@ -7,7 +7,9 @@ use std::path::{Component, Path, PathBuf};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use v2_cli::Target;
-use v2_cli::report::{Loaded, Record, file_line};
+use v2_cli::report::{Loaded, Record};
+#[cfg(target_os = "linux")]
+use v2_cli::report::file_line;
 
 use crate::circles::running;
 use crate::declare::base_of;
@@ -218,6 +220,7 @@ fn hands_over(file: &Path) -> bool {
 }
 
 /// The lines of the files of the app for the answer of a template.
+#[cfg(target_os = "linux")]
 pub(super) fn file_lines(files: &[Loaded]) -> impl Iterator<Item = String> {
     files.iter().map(|one| file_line(&one.module, &one.path))
 }

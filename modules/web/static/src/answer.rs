@@ -1,7 +1,6 @@
 //! What is answered for a file: which file is sent (a packed one or the file
 //! itself), its mark, its headers, and whether its bytes go from memory or as a flow.
 
-use std::os::unix::fs::FileExt;
 use std::sync::Arc;
 
 use crate::cache::Cache;
@@ -123,7 +122,7 @@ fn whole(cache: &Cache, path: std::path::PathBuf, found: &Opened) -> Option<Arc<
     }
     let mut bytes = vec![0; usize::try_from(found.stamp.size).ok()?];
     // A file that got shorter since it was opened is not served half.
-    found.file.read_exact_at(&mut bytes, 0).ok()?;
+    open::read_at(&found.file, &mut bytes, 0).ok()?;
     let bytes: Arc<[u8]> = bytes.into();
     cache.put(path, found.stamp, bytes.clone());
     Some(bytes)

@@ -12,7 +12,13 @@ crate-type = ["cdylib", "rlib"]
 v2-sdk = { path = "../../../engine/sdk" }
 v2-storage = { path = "../core" }
 # Safe calls on file descriptors: openat, mkdirat, renameat, reads and writes.
-# Unix only, so this module does not build on Windows yet.
-rustix = { version = "1", default-features = false, features = ["fs", "alloc"] }
 getrandom = "0.4"
 bytes = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "alloc"] }
+
+[target.'cfg(windows)'.dependencies]
+# The same steps on Windows: each folder is opened inside the one before it.
+cap-fs-ext = "3.4"
+cap-std = "3.4"

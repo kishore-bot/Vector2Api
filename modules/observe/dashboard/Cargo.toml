@@ -12,7 +12,8 @@ name = "v2-dashboard"
 path = "src/main.rs"
 
 [dependencies]
-rustix = { version = "1", features = ["termios"] }
+# The size of the terminal, on Unix and Windows.
+terminal_size = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }

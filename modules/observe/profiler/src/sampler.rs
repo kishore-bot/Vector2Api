@@ -12,8 +12,8 @@ const GRACE: Duration = Duration::from_secs(30);
 fn python() -> PathBuf {
     let beside = std::env::current_exe()
         .ok()
-        .and_then(|own| own.parent().map(|bin| bin.join("python")));
-    beside.filter(|file| file.exists()).unwrap_or_else(|| "python3".into())
+        .and_then(|own| own.parent().map(|bin| bin.join(if cfg!(windows) { "python.exe" } else { "python" })));
+    beside.filter(|file| file.exists()).unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into())
 }
 
 /// The words of the sampler. CPU time of all threads; the answer as JSON lines,

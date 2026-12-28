@@ -5,16 +5,14 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use rustix::fd::OwnedFd;
-use rustix::io::Errno;
 use v2_sdk::Error;
 use v2_storage::limits::CHUNK;
 use v2_storage::{Fut, Jobs, Reader};
 
-use crate::dirs::disk;
+use crate::dirs::{self, Handle};
 
 pub struct LocalReader {
-    pub file: Arc<OwnedFd>,
+    pub file: Arc<Handle>,
     /// The size of the whole file.
     pub size: u64,
     /// Where the next read starts.
@@ -25,19 +23,11 @@ pub struct LocalReader {
 }
 
 /// One piece of at most `want` bytes at `offset`. `None` at the end of the file.
-fn piece(fd: &OwnedFd, offset: u64, want: usize) -> Result<Option<Vec<u8>>, Error> {
+fn piece(file: &Handle, offset: u64, want: usize) -> Result<Option<Vec<u8>>, Error> {
     let mut buf = vec![0u8; want];
-    loop {
-        match rustix::io::pread(fd, &mut buf[..], offset) {
-            Ok(0) => return Ok(None),
-            Ok(read) => {
-                buf.truncate(read);
-                return Ok(Some(buf));
-            }
-            Err(Errno::INTR) => {}
-            Err(error) => return Err(disk(error)),
-        }
-    }
+    let read = dirs::read_at(file, &mut buf, offset)?;
+    buf.truncate(read);
+    Ok((read > 0).then_some(buf))
 }
 
 impl Reader for LocalReader {

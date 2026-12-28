@@ -7,21 +7,17 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use rustix::fd::OwnedFd;
-use rustix::fs::renameat;
-use rustix::io::Errno;
-use v2_sdk::Error;
 use v2_storage::error::failed;
 use v2_storage::{Fut, Jobs, Upload};
 
-use crate::dirs::{self, Dir, disk};
+use crate::dirs::{self, Dir, Handle};
 
 pub struct LocalUpload {
     pub dir: Dir,
     pub name: String,
     /// The hidden temporary file. Empty once it is renamed or removed.
     pub temp: String,
-    pub file: Option<Arc<OwnedFd>>,
+    pub file: Option<Arc<Handle>>,
     pub jobs: Jobs,
 }
 
@@ -41,27 +37,13 @@ impl Drop for Temp {
     }
 }
 
-/// Writes all of `data`, retrying when a write is interrupted.
-fn write_all(fd: &OwnedFd, data: &[u8]) -> Result<(), Error> {
-    let mut rest = data;
-    while !rest.is_empty() {
-        match rustix::io::write(fd, rest) {
-            Ok(0) => return Err(failed("the disk took no bytes")),
-            Ok(written) => rest = &rest[written..],
-            Err(Errno::INTR) => {}
-            Err(error) => return Err(disk(error)),
-        }
-    }
-    Ok(())
-}
-
 impl Upload for LocalUpload {
     fn write(&mut self, data: Bytes) -> Fut<'_, ()> {
         let file = self.file.clone();
         let jobs = self.jobs.clone();
         Box::pin(async move {
             let fd = file.ok_or_else(|| failed("the upload was already finished"))?;
-            jobs.run(move || write_all(&fd, &data)).await
+            jobs.run(move || dirs::write_all(&fd, &data)).await
         })
     }
 
@@ -73,7 +55,7 @@ impl Upload for LocalUpload {
         Box::pin(async move {
             jobs.run(move || {
                 let mut guard = guard;
-                renameat(&*guard.dir, guard.temp.as_str(), &*guard.dir, guard.name.as_str()).map_err(disk)?;
+                dirs::rename(&guard.dir, &guard.temp, &guard.name)?;
                 guard.temp.clear();
                 Ok(())
             })

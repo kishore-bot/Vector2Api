@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The file name cargo gives a cdylib on each OS. The wheel always stores it as `module.so`.
+use crate::target::Target;
+
+/// The file name cargo gives a cdylib on each OS.
 pub fn library_file_name(os: &str, lib_name: &str) -> Result<String, String> {
     match os {
         "linux" => Ok(format!("lib{lib_name}.so")),
@@ -56,8 +58,8 @@ pub fn build_program(repo_root: &Path, package: &str, program: &str) -> Result<V
     if !status.success() {
         return Err(format!("cargo build of the program {program} of {package} failed (see the output above)"));
     }
-    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
-    let path = target_dir(repo_root).join("dist").join(file);
+    let target = Target::read()?;
+    let path = target.dist(&target_dir(repo_root)).join(format!("{program}{}", target.exe()));
     fs::read(&path).map_err(|e| format!("cannot read the built program {}: {e}", path.display()))
 }
 
@@ -79,8 +81,8 @@ pub fn target_dir(repo_root: &Path) -> PathBuf {
 
 /// The bytes of the library that `build_library` just wrote.
 pub fn read_library(repo_root: &Path, lib_name: &str) -> Result<Vec<u8>, String> {
-    let file = library_file_name(std::env::consts::OS, lib_name)?;
-    let path = target_dir(repo_root).join("dist").join(file);
+    let target = Target::read()?;
+    let path = target.dist(&target_dir(repo_root)).join(library_file_name(&target.os, lib_name)?);
     fs::read(&path).map_err(|e| {
         format!(
             "cannot read the built library {}: {e}. Check that the package has [lib] crate-type = [\"cdylib\"]",

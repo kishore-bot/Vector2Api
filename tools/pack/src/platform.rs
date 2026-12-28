@@ -5,6 +5,8 @@
 
 use std::process::Command;
 
+use crate::target::Target;
+
 /// `py3-none-any` for a pure module, else `py3-none-<platform>` for this host.
 /// The library has no Python ABI, so the Python part is always `py3`, never `cp315`.
 pub fn compatibility_tag(has_library: bool) -> Result<String, String> {
@@ -15,10 +17,15 @@ pub fn compatibility_tag(has_library: bool) -> Result<String, String> {
     }
 }
 
-/// The platform tag of the build host.
+/// The platform tag of the system that is built for.
 pub fn host_platform() -> Result<String, String> {
-    let arch = std::env::consts::ARCH;
-    match std::env::consts::OS {
+    let target = Target::read()?;
+    // The tag names the C library or system version, which only the system itself tells.
+    if target.os != "windows" && !target.is_host() {
+        return Err(format!("build for {} on that system: its version goes into the tag", target.os));
+    }
+    let arch = target.arch.as_str();
+    match target.os.as_str() {
         "linux" => linux_platform(arch, &capture("getconf", &["GNU_LIBC_VERSION"])?),
         "macos" => macos_platform(arch, &capture("sw_vers", &["-productVersion"])?),
         "windows" => windows_platform(arch),

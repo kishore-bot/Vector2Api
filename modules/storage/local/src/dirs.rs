@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, mkdirat, openat, statat, unlinkat};
+use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat};
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use v2_sdk::Error;
@@ -14,6 +14,16 @@ use v2_storage::Stat;
 
 /// A folder that is open. Shared, so a job on the blocking pool can keep it.
 pub type Dir = Arc<OwnedFd>;
+/// A file that is open.
+pub type Handle = OwnedFd;
+
+/// What a name in a folder is. A link is `Other`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    Folder,
+    File,
+    Other,
+}
 
 fn dir_flags() -> OFlags {
     OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
@@ -24,7 +34,7 @@ fn file_flags() -> OFlags {
 }
 
 /// A system error, as a message that names no path.
-pub fn disk(error: Errno) -> Error {
+fn disk(error: Errno) -> Error {
     failed(format!("the disk refused a step: {error}"))
 }
 
@@ -86,7 +96,7 @@ fn refused_step(error: Errno) -> Error {
 
 /// A regular file, opened for reading. `None` when there is no such file, or when
 /// the name is a folder or a special file (a FIFO would block a thread).
-pub fn open_file(dir: &Dir, name: &str) -> Result<Option<OwnedFd>, Error> {
+pub fn open_file(dir: &Dir, name: &str) -> Result<Option<Handle>, Error> {
     let fd = match openat(&**dir, name, file_flags(), Mode::empty()) {
         Ok(fd) => fd,
         Err(Errno::NOENT | Errno::NOTDIR) => return Ok(None),
@@ -137,7 +147,65 @@ pub fn prune(root_path: &Path, names: &[&str]) {
 }
 
 /// Opens a new file for writing. `O_EXCL` makes an existing name an error.
-pub fn create_new(dir: &Dir, name: &str) -> Result<OwnedFd, Error> {
+pub fn create_new(dir: &Dir, name: &str) -> Result<Handle, Error> {
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     openat(&**dir, name, flags, Mode::from_raw_mode(0o600)).map_err(disk)
+}
+
+/// Gives the file `from` the name `to`, in place of a file that has it.
+pub fn rename(dir: &Dir, from: &str, to: &str) -> Result<(), Error> {
+    renameat(&**dir, from, &**dir, to).map_err(disk)
+}
+
+/// The names in a folder with their kind, read as the caller goes on. `None` for a
+/// name that is hidden or no text.
+pub fn entries(dir: &Dir) -> Result<impl Iterator<Item = Result<Option<(String, Entry)>, Error>>, Error> {
+    let dir = Arc::clone(dir);
+    let all = rustix::fs::Dir::read_from(&*dir).map_err(disk)?;
+    Ok(all.map(move |entry| {
+        let entry = entry.map_err(disk)?;
+        let Some(name) = entry.file_name().to_str().ok().filter(|name| !name.starts_with('.')) else {
+            return Ok(None);
+        };
+        let kind = match entry.file_type() {
+            FileType::Unknown => statat(&*dir, name, AtFlags::SYMLINK_NOFOLLOW)
+                .map(|stat| FileType::from_raw_mode(stat.st_mode))
+                .map_err(disk)?,
+            known => known,
+        };
+        let kind = match kind {
+            FileType::Directory => Entry::Folder,
+            FileType::RegularFile => Entry::File,
+            _ => Entry::Other,
+        };
+        Ok(Some((name.to_owned(), kind)))
+    }))
+}
+
+/// The size of an open file.
+pub fn open_size(file: &Handle) -> Result<u64, Error> {
+    Ok(u64::try_from(rustix::fs::fstat(file).map_err(disk)?.st_size).unwrap_or(0))
+}
+
+/// Reads at `offset`, as much as one call gives. 0 at the end of the file.
+pub fn read_at(file: &Handle, into: &mut [u8], offset: u64) -> Result<usize, Error> {
+    loop {
+        match rustix::io::pread(file, &mut *into, offset) {
+            Err(Errno::INTR) => {}
+            done => return done.map_err(disk),
+        }
+    }
+}
+
+/// Writes all of `data`, again when a write is interrupted.
+pub fn write_all(file: &Handle, mut data: &[u8]) -> Result<(), Error> {
+    while !data.is_empty() {
+        match rustix::io::write(file, data) {
+            Ok(0) => return Err(failed("the disk took no bytes")),
+            Ok(written) => data = &data[written..],
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(disk(error)),
+        }
+    }
+    Ok(())
 }
