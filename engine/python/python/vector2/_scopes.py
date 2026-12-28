@@ -41,19 +41,42 @@ async def allowed(guards, call, scopes, tenant, rights):
     raise Forbidden("you may not do this")
 
 
-@contextlib.asynccontextmanager
-async def surrounded(method, call):
+class surrounded:
     """One `@around`. An error of the handler stays an error, also when the
-    around catches it, so the transaction is never committed after one."""
-    failed = None
-    async with contextlib.asynccontextmanager(method)(call):
+    around catches it, so the transaction is never committed after one. A class:
+    two generators of `contextlib` for each request cost more."""
+
+    __slots__ = ("_steps",)
+
+    def __init__(self, method, call):
+        self._steps = method(call)
+
+    async def __aenter__(self):
         try:
-            yield
-        except BaseException as error:
-            failed = error
+            await anext(self._steps)
+        except StopAsyncIteration:
+            raise RuntimeError("an @around ended before its `yield`") from None
+
+    async def __aexit__(self, kind, error, trace):
+        steps = self._steps
+        try:
+            if error is None:
+                await anext(steps)
+            else:
+                await steps.athrow(error)
+        except StopAsyncIteration:
+            # The end. An error that the around kept to itself goes on.
+            return False
+        except BaseException as raised:
+            # Python turns a StopIteration that leaves a generator into a RuntimeError.
+            if raised is error or (isinstance(error, StopIteration | StopAsyncIteration) and raised.__cause__ is error):
+                error.__traceback__ = trace
+                return False
             raise
-    if failed is not None:
-        raise failed
+        try:
+            raise RuntimeError("an @around has more than one `yield`")
+        finally:
+            await steps.aclose()
 
 
 @overload

@@ -59,6 +59,31 @@ host = "/run/postgresql"
 
 In containers, share that folder with the app as a volume.
 
+## Settings of PostgreSQL: what we measured
+
+Tried one at a time with a small app (PostgreSQL 18, all rows in memory, one laptop,
+short runs), against the defaults of PostgreSQL. Below 3 % is noise.
+
+| Setting | Reads | Writes |
+| --- | --- | --- |
+| Unix socket instead of TCP, 4 workers | 1 to 12 % faster | 10 % faster |
+| `shared_buffers = 1GB` | no difference | no difference |
+| `max_wal_size = 8GB`, `checkpoint_timeout = 15min` | no difference | no difference |
+| `wal_compression = lz4` | no difference | no difference |
+| `commit_delay = 200` | no difference | no difference |
+| `wal_sync_method = open_datasync` | no difference | no difference |
+| `io_method = sync` | no difference | no difference |
+| `jit = off` | no difference | no difference |
+| `plan_cache_mode = force_generic_plan` | no difference | no difference |
+| `synchronous_commit = off` | no difference | 15 % faster with 1 worker, 38 % with 4 |
+
+- **Leave `synchronous_commit` on.** Without it a power cut can take the last
+  writes, also those that a client was told are stored.
+- `shared_buffers` and the size of the log matter when the data is larger than
+  the memory, or when many writes run for a long time. This test shows neither.
+- A write waits for the disk. A slow or shared disk costs more than any setting
+  here gives: look at the time of a commit first.
+
 ## Fewer fields, and a row with its children
 
 `find`, `get` and `page` take `into=`: a dataclass with some of the model's
