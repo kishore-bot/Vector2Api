@@ -1,5 +1,6 @@
 //! Claiming a delivery and storing how a try ended. A keyed one frees its key
-//! when it is done or dead: then the next one of that key may run.
+//! when it is done or dead: then the next one of that key may run. Those ends
+//! go through `combine`, many in one transaction.
 
 use v2_db_use::{Param, Row, Transaction};
 use v2_sdk::Error;
@@ -56,6 +57,35 @@ pub(crate) async fn release(
     Ok(())
 }
 
+/// An end of a keyed delivery that waits for the counter row.
+pub(crate) struct Keyed {
+    fun: v2_db_use::Fun,
+    args: Vec<Param>,
+    listener: String,
+    tenant: String,
+    key: String,
+}
+
+/// Ends these in one transaction. Under the lock of the counter, so no delivery
+/// of a key is added between.
+async fn together(core: &Core, items: &[Keyed]) -> Result<Vec<bool>, Error> {
+    let done = core.store.transaction(async |transaction| {
+        lock(transaction).await?;
+        let mut all = Vec::with_capacity(items.len());
+        for item in items {
+            let ended = transaction.run(item.fun, None, &item.args).await?.count()? == 1;
+            if ended {
+                release(transaction, &item.listener, &item.tenant, &item.key).await?;
+            }
+            all.push(ended);
+        }
+        Ok(all)
+    });
+    let all = done.await?;
+    core.ready.notify_one();
+    Ok(all)
+}
+
 /// Ends a try, only with its token. False: the lease is lost. `keyed` is the
 /// listener, tenant and key of a delivery with a key.
 pub(crate) async fn finish(
@@ -70,15 +100,7 @@ pub(crate) async fn finish(
     let Some((listener, tenant, key)) = keyed.filter(|_| frees) else {
         return Ok(core.run(fun, &args).await?.count()? == 1);
     };
-    // Under the lock of the counter, so no delivery of the key is added between.
-    let transaction = core.begin().await?;
-    lock(&transaction).await?;
-    let ended = transaction.run(fun, None, &args).await?.count()? == 1;
-    if ended {
-        release(&transaction, listener, tenant, key).await?;
-    }
-    transaction.commit().await?;
-    core.ready.notify_one();
-    Ok(ended)
+    let [listener, tenant, key] = [listener, tenant, key].map(str::to_owned);
+    let item = Keyed { fun, args, listener, tenant, key };
+    core.ends.end(item, async |items: &[Keyed]| together(core, items).await).await
 }
-
