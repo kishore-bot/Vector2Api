@@ -11,6 +11,7 @@ use v2_db::model::Catalog;
 use v2_db::op::Op;
 use v2_sdk::Host;
 
+use crate::early::EarlyLock;
 use crate::error::lost;
 use crate::pool::{Lease, Pool};
 use crate::replica::Replicas;
@@ -31,6 +32,7 @@ pub struct PgDriver {
     row_security: bool,
     security_checked: Option<Arc<AtomicBool>>,
     statement: Duration,
+    early_lock: EarlyLock,
 }
 
 impl PgDriver {
@@ -45,6 +47,7 @@ impl PgDriver {
         let replicas = Replicas::new(Arc::clone(&pool), settings, host)?;
         Ok(Self {
             pool, replicas, row_security: settings.row_security, security_checked: None, statement: settings.statement,
+            early_lock: EarlyLock::new(settings.lock_early),
         })
     }
 
@@ -186,9 +189,23 @@ impl Driver for PgDriver {
     }
 
     async fn begin_locked(&self, begin: Begin, key: i64) -> Result<PgTx, Fault> {
+        // Before BEGIN is sent: see `early.rs`.
+        let early = self.early_lock.number(&self.pool).await?;
         let mut tx = self.begin(begin).await?;
-        tx.lock(key);
+        tx.lock(key, early);
         Ok(tx)
+    }
+
+    fn early(&self, tx: &PgTx) -> Option<u64> {
+        tx.early()
+    }
+
+    async fn flush(&self) -> Result<u64, Fault> {
+        self.early_lock.flush().await
+    }
+
+    fn note(&self) -> Option<String> {
+        self.early_lock.note()
     }
 
     fn prepare_together(&self, catalog: &Catalog, ops: &[Op]) -> Option<Prepared> {

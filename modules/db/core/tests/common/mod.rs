@@ -60,6 +60,17 @@ pub struct Inner {
     pub joined: AtomicUsize,
     /// Set: the fake locks and reads in one statement, as PostgreSQL does.
     pub one_lock: AtomicBool,
+    /// Set: `lock=` frees its lock early, so its ends wait for a flush.
+    pub early: AtomicBool,
+    pub flushes: AtomicUsize,
+    /// How often the server started again.
+    pub lives: AtomicUsize,
+    /// Set: the server starts again at each end, before the flush.
+    pub crashes: AtomicBool,
+    /// The next flush fails with this fault, once.
+    pub fail_flush: Mutex<Option<Fault>>,
+    /// Each flush waits once before it answers.
+    pub hold_flush: AtomicBool,
     /// How many statements went in each trip, in order.
     pub sent: Mutex<Vec<usize>>,
 }
@@ -71,6 +82,12 @@ pub struct Fake(pub Arc<Inner>);
 impl Fake {
     pub fn locks_while_reading(&self) {
         self.0.one_lock.store(true, Ordering::SeqCst);
+    }
+
+    fn crash(&self) {
+        if self.0.crashes.load(Ordering::SeqCst) {
+            self.0.lives.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     fn trip(&self, statements: usize) {
@@ -282,8 +299,28 @@ impl Driver for Fake {
         Ok(out)
     }
 
+    async fn begin_locked(&self, begin: Begin, _key: i64) -> Result<(), Fault> {
+        self.begin(begin).await
+    }
+
+    fn early(&self, _tx: &()) -> Option<u64> {
+        self.0.early.load(Ordering::SeqCst).then(|| self.0.lives.load(Ordering::SeqCst) as u64)
+    }
+
+    async fn flush(&self) -> Result<u64, Fault> {
+        self.0.flushes.fetch_add(1, Ordering::SeqCst);
+        if self.0.hold_flush.load(Ordering::SeqCst) {
+            YieldOnce(false).await;
+        }
+        match self.0.fail_flush.lock().ok().and_then(|mut fail| fail.take()) {
+            Some(fault) => Err(fault),
+            None => Ok(self.0.lives.load(Ordering::SeqCst) as u64),
+        }
+    }
+
     async fn commit(&self, _tx: ()) -> Result<(), Fault> {
         self.0.commits.fetch_add(1, Ordering::SeqCst);
+        self.crash();
         if self.0.hold_commit.load(Ordering::SeqCst) {
             YieldOnce(false).await;
         }
@@ -295,6 +332,7 @@ impl Driver for Fake {
 
     async fn rollback(&self, _tx: ()) -> Result<(), Fault> {
         self.0.rollbacks.fetch_add(1, Ordering::SeqCst);
+        self.crash();
         Ok(())
     }
 }

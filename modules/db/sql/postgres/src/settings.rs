@@ -68,6 +68,8 @@ pub struct Settings {
     pub(crate) replicas: Vec<Endpoint>,
     pub(crate) replica_max_lag: Duration,
     pub(crate) row_security: bool,
+    /// `lock_commit = "early"`, the default: see `early.rs`.
+    pub(crate) lock_early: bool,
 }
 
 /// Keys that 1.0.0 had and this module does not take yet, with the reason.
@@ -96,7 +98,7 @@ impl Settings {
                 key.as_str(),
                 "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca" | "encryption_key" | "old_encryption_keys" | "cache_bytes"
                     | "pool" | "wait" | "statement_timeout" | "transaction_timeout"
-                    | "long_transaction" | "replicas" | "replica_max_lag" | "row_security"
+                    | "long_transaction" | "replicas" | "replica_max_lag" | "row_security" | "lock_commit"
             );
             // The keys about migrations are read by the command.
             if !known && !crate::command::KEYS.contains(&key.as_str()) {
@@ -148,6 +150,11 @@ impl Settings {
         if row_security && !replicas.is_empty() {
             return Err(format!("{here}: remove replicas when row_security is enabled"));
         }
+        let lock_early = match get("lock_commit") {
+            None | Some("early") => true,
+            Some("disk") => false,
+            Some(other) => return Err(format!("{here}: lock_commit = \"{other}\" is not early or disk")),
+        };
         let settings = Self {
             entry: entry.to_owned(),
             host,
@@ -164,6 +171,7 @@ impl Settings {
             replicas,
             replica_max_lag,
             row_security,
+            lock_early,
         };
         if settings.tls == Tls::Off && !settings.is_local() {
             // 1.0.0 only warned in dev; a server elsewhere is never sent in clear text here.
@@ -216,4 +224,20 @@ fn seconds(text: &str, low: f64, high: f64, here: &str, key: &str) -> Result<Dur
         return Err(format!("{here}: {key} must be from {low} to {high} seconds, got {text}"));
     }
     Ok(Duration::from_secs_f64(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_commit_is_early_unless_it_says_disk() {
+        let parse = |word: Option<&str>| {
+            let mut pairs = vec![("name".to_owned(), "app".to_owned()), ("user".to_owned(), "app".to_owned())];
+            pairs.extend(word.map(|word| ("lock_commit".to_owned(), word.to_owned())));
+            Settings::parse("", &pairs).map(|settings| settings.lock_early)
+        };
+        assert_eq!((parse(None), parse(Some("early")), parse(Some("disk"))), (Ok(true), Ok(true), Ok(false)));
+        assert_eq!(parse(Some("fast")), Err("[db]: lock_commit = \"fast\" is not early or disk".to_owned()));
+    }
 }

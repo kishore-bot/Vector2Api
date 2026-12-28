@@ -58,8 +58,11 @@ impl<D: Driver, P: Pause> Db<D, P> {
         self.run_routed(plan, tx, tenant, now, args, json, rights, false, None).await
     }
 
+    /// [`Db::run_ruled`], also on a replica or under the lock `lock`. Public for
+    /// the tests of `lock=`; the engine comes through the services.
+    #[doc(hidden)]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn run_routed(
+    pub async fn run_routed(
         &self,
         plan: usize,
         tx: Option<u64>,
@@ -179,7 +182,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
     ) -> Result<Out, Failure> {
         let program = &variant.program;
         // Held over every attempt and given back after the last commit or rollback.
-        let _turn = match lock {
+        let mut turn = match lock {
             Some(key) => self.turn(key).await?,
             None => None,
         };
@@ -215,7 +218,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             let mut written = self.cache.writing(&ready.tables.writes);
             let scoped = self.binds(ready, ctx);
             let opened = if let Some(key) = lock {
-                self.driver.begin_locked(begin, key).await
+                self.begin_noted(begin, key).await
             } else if program.writes || scoped {
                 self.driver.begin(begin).await
             } else {
@@ -227,6 +230,9 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 Ok(()) => self.exec(ready, variant, Link::Tx(&mut tx), ctx).await,
                 Err(error) => Err(self.log_fault(error)),
             };
+            // As in `Db::end`: nothing of an early lock is told before the disk.
+            let early = lock.and_then(|_| self.driver.early(&tx));
+            let mut waited = false;
             let outcome = match result {
                 Ok(done) => match reply::write(&program.reply, &done, ctx, json)
                     .inspect_err(|error| self.log_form(program, error))
@@ -236,9 +242,15 @@ impl<D: Driver, P: Pause> Db<D, P> {
                             self.cache.mark(&mut written).await;
                             written.committing();
                         }
-                        let done = self.driver.commit(tx).await;
-                        written.ended(&done);
-                        done.map(|()| out).map_err(|fault| self.log_fault(fault))
+                        let mut done = self.driver.commit(tx).await.map_err(|fault| self.log_fault(fault));
+                        if let Some(number) = early && done.is_ok() {
+                            // The lock is free, so the line moves while the disk works.
+                            drop(turn.take());
+                            waited = true;
+                            done = self.flushed(number).await;
+                        }
+                        written.ran(&done);
+                        done.map(|()| out)
                     }
                     Err(error) => {
                         let _ = self.driver.rollback(tx).await;
@@ -257,7 +269,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     self.pause.pause(backoff(attempt)).await;
                     attempt += 1;
                 }
-                Err(error) => return Err(error),
+                // A refusal may rest on a row that is not on the disk yet.
+                Err(error) => {
+                    if let Some(number) = early && !waited {
+                        drop(turn.take());
+                        self.flushed(number).await?;
+                    }
+                    return Err(error);
+                }
             }
         }
     }

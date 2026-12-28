@@ -4,11 +4,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::failure::Failure;
+use crate::flush::Flusher;
 use crate::lock::Turns;
 use crate::audit::Audit;
 use crate::cache::{self, Cache};
 use crate::check_catalog;
-use crate::driver::Driver;
+use crate::driver::{Driver, Fault};
 use crate::error::{Error, Res};
 use crate::model::Catalog;
 use crate::plan::Plan;
@@ -56,6 +58,8 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) sessions: Arc<Sessions<Open<D::Tx>>>,
     /// The lines of `lock=`, shared by all owners of the database.
     pub(crate) turns: Arc<Turns>,
+    /// The flushes of the log that `lock=` with an early lock waits for.
+    pub(crate) flusher: Arc<Flusher>,
     /// The answers of `@cached` and the numbers of the tables.
     pub(crate) cache: Arc<Cache>,
     /// The mask of each rule set of `only`; its number is its place.
@@ -106,6 +110,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             plans: compiled,
             sessions: Arc::new(Sessions::new(limits.max_open, limits.idle)),
             turns: Arc::default(),
+            flusher: Arc::default(),
             rule_sets: rules.sets.clone(),
             statement: limits.statement,
             keys: None,
@@ -152,6 +157,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             plans: compiled,
             sessions: Arc::clone(&self.sessions),
             turns: Arc::clone(&self.turns),
+            flusher: Arc::clone(&self.flusher),
             rule_sets: rules.sets.clone(),
             statement: self.statement,
             keys: self.keys.clone(),
@@ -179,6 +185,26 @@ impl<D: Driver, P: Pause> Db<D, P> {
     #[must_use]
     pub fn same_database(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.driver, &other.driver)
+    }
+
+    /// Flushes that `lock=` has started, one for all who waited.
+    #[must_use]
+    pub fn flushes(&self) -> u64 {
+        self.flusher.count()
+    }
+
+    /// Waits until what this process committed before now is on the disk. `number`
+    /// is what [`Driver::early`] said: each caller compares it for itself.
+    pub(crate) async fn flushed(&self, number: u64) -> Result<(), Failure> {
+        let done = self.flusher.covered(async || self.driver.flush().await).await;
+        let done = done.and_then(|flushed| {
+            if flushed == number {
+                Ok(())
+            } else {
+                Err(Fault::Unavailable("the commit is not confirmed on disk: the server may have started again".into()))
+            }
+        });
+        done.map_err(|fault| self.log_fault(fault))
     }
 
     /// Whether only one transaction at a time can write.

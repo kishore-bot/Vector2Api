@@ -186,19 +186,31 @@ class Scope:
             scope = scope.parent
         return None
 
-    async def finish(self, commit: bool) -> None:
-        """Ends every transaction of the handler. A commit after a failed call is a fault."""
+    async def finish(self, commit: bool, answers: bool = False) -> None:
+        """Ends every transaction of the handler. A commit after a failed call is a fault.
+        `answers`: the handler raised, and the client hears its error."""
         self.open = False
         # A query or a stream never began a transaction: there is nothing to end or to wait for.
         if not self.writes:
             return
         if not commit:
-            self._rollback_all()
+            if answers and self.lock_name is not None:
+                try:
+                    async with self.lock:
+                        await self._rollback_heard()
+                except BaseException:
+                    # Cancelled while it waited: the rollback is sent all the same.
+                    self._rollback_all()
+                    raise
+            else:
+                self._rollback_all()
             return
         try:
             # A task of the handler may still run a call; its statement ends before the commit.
             async with self.lock:
                 if self.failed:
+                    if self.lock_name is not None:
+                        await self._rollback_heard()
                     raise VectorError("a @db call of this request failed, so its writes cannot be committed")
                 for entry in list(self.transactions):
                     await ask("db.end/1", (self.transactions.pop(entry), True), entry)
@@ -211,6 +223,13 @@ class Scope:
         Only for the claim of `once`, when nothing else is in it."""
         self._rollback_all()
         self.failed = False
+
+    async def _rollback_heard(self) -> None:
+        """For a command with `lock=` that answers an error: the error may rest on a row
+        that is not on the disk yet, so the database module answers after the disk."""
+        for entry, transaction in list(self.transactions.items()):
+            self.transactions.pop(entry)
+            await ask("db.end/1", (transaction, False), entry)
 
     def _rollback_all(self) -> None:
         for entry, transaction in list(self.transactions.items()):
@@ -273,7 +292,8 @@ class around:
 
     async def __aexit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: object) -> None:
         try:
-            await self._scope.finish(commit=kind is None)
+            # A client that left hears nothing: CancelledError is no Exception.
+            await self._scope.finish(commit=kind is None, answers=kind is not None and issubclass(kind, Exception))
         finally:
             current.reset(self._scope_token)
             tenant.reset(self._tenant_token)

@@ -75,6 +75,10 @@ fn plans() -> Vec<Plan> {
 }
 
 fn driver(pool: usize) -> Option<PgDriver> {
+    driver_with(pool, &[])
+}
+
+fn driver_with(pool: usize, more: &[(&str, &str)]) -> Option<PgDriver> {
     let text = std::env::var("VECTOR_TEST_PG").ok()?;
     let mut pairs: Vec<(String, String)> = text
         .split_whitespace()
@@ -83,6 +87,7 @@ fn driver(pool: usize) -> Option<PgDriver> {
         .collect();
     pairs.push(("tls".into(), "off".into()));
     pairs.push(("pool".into(), pool.to_string()));
+    pairs.extend(more.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())));
     Some(PgDriver::open("", &pairs).expect("settings"))
 }
 
@@ -151,7 +156,7 @@ const LONG: Duration = Duration::from_secs(20);
 async fn commands_of_two_processes_lose_no_count() {
     let Some([one, two]) = setup("count", [LONG, LONG]).await else { return };
     let key = lock_key("count", Some("a"));
-    let all: Vec<_> = (0..40)
+    let all: Vec<_> = (0..200)
         .map(|number| {
             let db = Arc::clone(if number % 2 == 0 { &one } else { &two });
             tokio::spawn(async move { command(&db, key).await })
@@ -160,7 +165,32 @@ async fn commands_of_two_processes_lose_no_count() {
     for each in all {
         each.await.expect("joins").expect("the command");
     }
-    assert_eq!(value(&one).await, r#"{"n":40}"#);
+    assert_eq!(value(&one).await, r#"{"n":200}"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs VECTOR_TEST_PG"]
+async fn one_flush_serves_many_and_the_disk_way_flushes_nothing() {
+    let Some([early]) = setup("flush", [LONG]).await else { return };
+    let disk = driver_with(5, &[("lock_commit", "disk")]).expect("set");
+    let disk = Arc::new(Db::new(disk, NoPause, catalog("flush"), &plans(), Limits::default()).expect("opens"));
+    let key = lock_key("flush", Some("a"));
+    for db in [&early, &disk] {
+        let all: Vec<_> = (0..32)
+            .map(|_| {
+                let db = Arc::clone(db);
+                tokio::spawn(async move { command(&db, key).await })
+            })
+            .collect();
+        for each in all {
+            each.await.expect("joins").expect("the command");
+        }
+    }
+    assert_eq!(value(&early).await, r#"{"n":64}"#);
+    let flushes = early.flushes();
+    println!("{flushes} flushes for 32 commands");
+    assert!(flushes > 0 && flushes < 32, "{flushes}");
+    assert_eq!(disk.flushes(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

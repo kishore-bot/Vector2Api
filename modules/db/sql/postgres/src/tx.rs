@@ -45,6 +45,9 @@ pub struct PgTx {
     /// No transaction at all: reads in autocommit, so nothing is to be ended.
     plain: bool,
     state: State,
+    /// Set: COMMIT does not wait for the disk, and the caller flushes before it
+    /// answers. The number of the flush connection of that time.
+    early: Option<u64>,
     pub(crate) replica: Option<usize>,
     tenant: Option<String>,
 }
@@ -57,6 +60,7 @@ impl PgTx {
             begin: Some(opening(begin, standing)),
             plain: false,
             state: State::Open,
+            early: None,
             replica: None,
             tenant: None,
         }
@@ -66,17 +70,23 @@ impl PgTx {
     /// the entry, which every connection is opened with, and a dropped call still
     /// closes the connection and cancels what runs (`pool::Lease`).
     pub(crate) fn reads(lease: Lease) -> Self {
-        Self { lease: Some(lease), begin: None, plain: true, state: State::Open, replica: None, tenant: None }
+        Self { lease: Some(lease), begin: None, plain: true, state: State::Open, early: None, replica: None, tenant: None }
     }
 
     /// The lock of `lock=` goes with `BEGIN`. The server ends that text, and so
     /// its wait, before it starts the statement behind it: at READ COMMITTED that
     /// statement reads what the holder before has committed. A wait that fails
     /// leaves the transaction aborted, so nothing behind it runs.
-    pub(crate) fn lock(&mut self, key: i64) {
+    pub(crate) fn lock(&mut self, key: i64, early: Option<u64>) {
         if let Some(begin) = &mut self.begin {
-            take_lock(begin, key);
+            self.early = early;
+            take_lock(begin, key, early.is_some());
         }
+    }
+
+    /// Whether how this ends must wait for a flush: an early lock that was sent.
+    pub(crate) fn early(&self) -> Option<u64> {
+        self.early.filter(|_| self.begin.is_none())
     }
 
     /// Binds the verified tenant locally, once. A transaction cannot change tenant.
@@ -238,7 +248,10 @@ fn opening(begin: Begin, standing: Duration) -> String {
 
 /// The number is made by Rust; no text of a caller is in it. Quoted, because the
 /// smallest `bigint` is no literal of its type.
-fn take_lock(begin: &mut String, key: i64) {
+fn take_lock(begin: &mut String, key: i64, early: bool) {
+    if early {
+        begin.push_str("; SET LOCAL synchronous_commit = off");
+    }
     begin.push_str(&format!("; SELECT pg_advisory_xact_lock('{key}'::bigint)"));
 }
 
@@ -328,12 +341,15 @@ mod tests {
     fn the_lock_follows_the_limit_in_the_text_of_begin() {
         let five = Duration::from_secs(5);
         let mut text = opening(Begin { writes: true, limit: five }, five);
-        take_lock(&mut text, i64::MIN);
+        take_lock(&mut text, i64::MIN, false);
         assert_eq!(
             text,
             "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE; \
              SELECT pg_advisory_xact_lock('-9223372036854775808'::bigint)"
         );
+        let mut early = String::from("BEGIN");
+        take_lock(&mut early, 7, true);
+        assert_eq!(early, "BEGIN; SET LOCAL synchronous_commit = off; SELECT pg_advisory_xact_lock('7'::bigint)");
     }
 
     #[test]

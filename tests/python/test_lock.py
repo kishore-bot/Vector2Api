@@ -160,8 +160,7 @@ async def test_two_processes_lose_no_count_and_another_tenant_does_not_wait(tmp_
             _run, tmp_path, "-m", "vector2", "call", "POST", "/tasks", "--app", "app.py:app", token="one"
         )
         assert called.returncode == 0, called.stdout + called.stderr
-        assert held.done(), "vector2 call answered while the lock was held"
-        assert (await held).status == 200
+        assert (await asyncio.wait_for(held, 0.5)).status == 200, "vector2 call answered while the lock was held"
 
         held = asyncio.create_task(_write(one, wait=2.0))
         await asyncio.sleep(0.5)
@@ -173,7 +172,8 @@ async def test_two_processes_lose_no_count_and_another_tenant_does_not_wait(tmp_
         assert time.monotonic() - start < 1.0
         assert not behind.done()
         assert (await behind).status == 200
-        assert held.done() and held.result().status == 200
+        # The lock is free before the disk has written, so the one behind may hear first.
+        assert (await held).status == 200
 
         # Clients that leave while they wait do not keep the lock.
         held = asyncio.create_task(_write(one, wait=1.0))

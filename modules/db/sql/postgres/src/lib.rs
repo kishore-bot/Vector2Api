@@ -8,6 +8,7 @@ mod bind;
 mod conn;
 mod connector;
 mod driver;
+mod early;
 mod error;
 mod json;
 mod pool;

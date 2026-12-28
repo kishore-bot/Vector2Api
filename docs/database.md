@@ -219,8 +219,8 @@ POST /tickets -> 200 {"id": 2, "number": 2}
 - `@unit(lock="tickets")` is for every command of the unit; `lock=None` on a
   command takes it off. Queries, streams and sessions never take it.
 - A command with `lock=` uses exactly one database, `[db]` or one `[db.NAME]`.
-- PostgreSQL takes an advisory lock that goes in the same trip as `BEGIN`.
-  SQLite runs one writing transaction at a time anyway. The other databases have
+- PostgreSQL takes an advisory lock that goes in the same trip as `BEGIN`, and
+  frees it before the disk has written the commit (see below). SQLite runs one writing transaction at a time anyway. The other databases have
   no such lock: the start and `vector2 check` refuse `lock=`.
 - One process uses at most two connections for a lock, so a busy tenant does not
   use up the pool. The others wait without a connection, first come, first
@@ -232,6 +232,41 @@ POST /tickets -> 200 {"id": 2, "number": 2}
   it off.
 - A client that leaves while its command waits keeps its place in the line until
   its turn; then it ends without a statement.
+
+### When the lock is free: `lock_commit`
+
+A commit waits until the disk has written it, about a millisecond. On PostgreSQL
+a command with `lock=` does not hold its lock during that wait
+(`lock_commit = "early"`, the default): it commits, the next command gets the
+lock, and then it waits for the disk before it answers. One write to the disk
+serves all commands of a process that wait, so many more run each second.
+
+- **"Done" is told only when it is on the disk** (and on the synchronous replicas,
+  if `synchronous_commit` asks for them). The answer, `@on_success`, the cache and
+  an error or refusal of the command all wait for that.
+- **The one difference:** another reader, a query or a command without this lock,
+  may see a new row about a millisecond before it is on the disk. If the server
+  loses power in that moment, the row is gone, although nobody was told "done".
+  For payments and the like set `lock_commit = "disk"`.
+- When the disk write cannot be confirmed (the connection is lost), the outcome is
+  unknown, as with a lost `COMMIT`: the client gets an error, and nothing is run a
+  second time.
+
+```toml
+[db]
+lock_commit = "disk"   # the lock is held until the commit is on the disk
+```
+
+The setting is for each database entry. It does not change commands without
+`lock=`, and SQLite has no such setting. Each process has one more connection
+than `pool`, which only writes to the disk. Behind a pooler that shares one
+server connection by transaction (PgBouncer), or an address that can move to
+another server while the old one still answers, set `lock_commit = "disk"`: there
+a connection does not show that the server is still the same one. The disk way is also taken, with a line
+in the log at the first command with `lock=`, when the connections have
+`synchronous_commit = off` by your own setting (then nothing waits for the disk)
+or when the database role may not call `pg_logical_emit_message`, which writes
+the disk here.
 
 Use `get(..., lock=True)` when only the callers of one row must wait, and a
 `version()` field when two writes of one row are rare: then nobody waits.
