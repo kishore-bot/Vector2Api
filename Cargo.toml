@@ -112,6 +112,7 @@ members = [
     "tests/modules/body",
     "tests/modules/echo",
     "bench/release/load",
+    "bench/heavy/load",
     "tools/pack",
     "tools/studio/format",
     "tools/studio/server",
