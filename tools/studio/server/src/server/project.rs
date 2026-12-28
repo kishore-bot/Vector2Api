@@ -37,6 +37,7 @@ impl Server {
     /// Settings changed, or the developer asked: forget what is known.
     pub(super) fn reload(&mut self) {
         self.missing.clear();
+        self.inspect.jobs.forget();
         self.explain = None;
         self.problems.clear();
         self.checked = Checked::default();

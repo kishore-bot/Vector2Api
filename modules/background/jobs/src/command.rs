@@ -23,14 +23,15 @@ use crate::store::tables::{ATTEMPT, ERROR, ID, LEFT, MESSAGE, NAME, RUN_AT, STAT
 const OWN_PLACES: usize = 8;
 const SHOWN: i64 = 100;
 const BLOCK: i64 = 500;
-const USAGE: &str = "vector2 jobs run [--workers N] | list | dead | retry ID | retry-all NAME | drop ID | sagas | sagas retry ID\n\
+const USAGE: &str = "vector2 jobs run [--workers N] | list [--json] | dead [--json] | retry ID | retry-all NAME | drop ID | sagas | sagas retry ID\n\
     Outside dev, retry, retry-all, drop and sagas retry need --confirm with the same ID or NAME.\n";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Order {
     Run(Option<usize>),
-    List,
-    Dead,
+    /// `true`: as JSON.
+    List(bool),
+    Dead(bool),
     Retry(String),
     RetryAll(String),
     Drop(String),
@@ -56,8 +57,10 @@ pub(crate) fn parse(words: &[String], flavor: &str) -> Result<Order, String> {
             Ok(count @ 1..=256) => Ok(Order::Run(Some(count))),
             _ => Err("--workers takes a number from 1 to 256\n".into()),
         },
-        ["list"] => Ok(Order::List),
-        ["dead"] => Ok(Order::Dead),
+        ["list"] => Ok(Order::List(false)),
+        ["list", "--json"] => Ok(Order::List(true)),
+        ["dead"] => Ok(Order::Dead(false)),
+        ["dead", "--json"] => Ok(Order::Dead(true)),
         ["sagas"] => Ok(Order::Sagas),
         ["sagas", "retry", id] => confirmed(id, Order::SagaRetry((*id).to_owned())),
         ["retry", id] => confirmed(id, Order::Retry((*id).to_owned())),
@@ -67,15 +70,46 @@ pub(crate) fn parse(words: &[String], flavor: &str) -> Result<Order, String> {
     }
 }
 
-async fn list(core: &Core, states: &[i32]) -> Result<String, Error> {
+/// One job of `--json`. Never its input, and of its error only the class: the
+/// text of an error may hold personal data.
+#[derive(serde::Serialize)]
+struct Listed {
+    id: String,
+    name: String,
+    state: &'static str,
+    tries: i64,
+    left: i64,
+    /// When it is due. A dead job is never due.
+    next: Option<String>,
+    error: Option<String>,
+}
+
+fn json(jobs: &[Listed]) -> String {
+    serde_json::json!({ "jobs": jobs }).to_string() + "\n"
+}
+
+async fn list(core: &Core, states: &[i32], as_json: bool) -> Result<String, Error> {
     let states: Vec<i64> = states.iter().map(|state| i64::from(*state)).collect();
     let dead = states == [i64::from(DEAD)];
     let rows = core.run(LIST, &[states.into(), SHOWN.into()]).await?.rows()?;
     let mut text = String::new();
+    let mut listed = Vec::new();
     for row in &rows {
         let error: Option<String> = row.get(ERROR)?;
         let due: Time = row.get(RUN_AT)?;
         let due = chrono::DateTime::from_timestamp_micros(due.0).map(|at| at.format("%Y-%m-%dT%H:%M:%SZ"));
+        if as_json {
+            listed.push(Listed {
+                id: row.get(ID)?,
+                name: row.get(NAME)?,
+                state: word(row.get(STATE)?),
+                tries: row.get(ATTEMPT)?,
+                left: row.get(LEFT)?,
+                next: due.filter(|_| !dead).map(|due| due.to_string()),
+                error,
+            });
+            continue;
+        }
         // Writing into a String cannot fail.
         let _ = write!(
             text,
@@ -94,6 +128,9 @@ async fn list(core: &Core, states: &[i32]) -> Result<String, Error> {
             let _ = write!(text, ": {}", message.replace('\n', " "));
         }
         text.push('\n');
+    }
+    if as_json {
+        return Ok(json(&listed));
     }
     if rows.is_empty() {
         text.push_str("no jobs\n");
@@ -160,8 +197,8 @@ async fn drop_job(core: &Core, id: &str) -> Result<i64, Error> {
 async fn carry_out(core: Arc<Core>, host: AsyncHost, order: Order) -> Result<(i64, String), Error> {
     Ok(match order {
         Order::Run(places) => runs(core, host, places).await?,
-        Order::List => (0, list(&core, &[WAITING, READY, RUNNING]).await?),
-        Order::Dead => (0, list(&core, &[DEAD]).await?),
+        Order::List(as_json) => (0, list(&core, &[WAITING, READY, RUNNING], as_json).await?),
+        Order::Dead(as_json) => (0, list(&core, &[DEAD], as_json).await?),
         Order::Retry(id) => {
             if let Some(saga) = of_saga(&core, &id).await? {
                 return Ok((1, format!("this job belongs to saga {saga}. Use `vector2 jobs sagas retry {saga}`\n")));

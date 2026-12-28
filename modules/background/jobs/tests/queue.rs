@@ -219,6 +219,9 @@ fn the_last_failed_try_makes_the_job_dead_and_retry_brings_it_back() {
     assert!(app.finish(&taken[0], "retry"));
     let (_, shown) = app.command("dead");
     assert!(shown.contains(&id) && shown.contains("Broken"));
+    let (_, json) = app.command("dead --json");
+    assert!(json.contains(&id) && json.contains(r#""error":"Broken""#) && !json.contains("it broke"), "{json}");
+    assert_eq!(app.command("list --json").1.trim(), r#"{"jobs":[]}"#);
     assert_eq!(app.command(&format!("retry {id}")).0, 0);
     assert_eq!(app.take(1, 60).len(), 1);
     assert_eq!(app.command(&format!("drop {id}")).0, 1, "a running job stays");

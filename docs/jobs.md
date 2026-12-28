@@ -92,6 +92,10 @@ vector2 jobs retry-all Orders.send_receipt
 vector2 jobs drop ID
 ```
 
+`list --json` and `dead --json` give one line of JSON for tools: `id`, `name`,
+`state`, `tries`, `left`, `next` and the class of the last error, never its text
+or the input. Vector Studio shows it in the tab Inspect, part Jobs.
+
 Outside dev the last three need `--confirm` with the same id or name. No list shows
 the arguments of a job, because they may be personal.
 

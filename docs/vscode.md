@@ -74,6 +74,13 @@ see its route, status, outcome, time by part and log lines. A part within anothe
 is counted there too. Database time and the names of queries are not recorded,
 and no header and no body is kept.
 
+**Jobs** shows the background jobs of the module `jobs`: name, state, tries,
+next time, the class of the last error and the id. Never the input of a job. The
+list is read when the part is opened, on **Refresh** and every 5 seconds while it
+is open (not while **Pause** is pressed); each read loads the app. **Run again**
+and **Remove** stand on failed jobs only, and **Remove** asks first. Scheduled
+runs are not listed apart.
+
 ## Format
 
 The button **Format** runs `vector2 format` on the project. **Format Document**

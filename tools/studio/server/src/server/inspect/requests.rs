@@ -11,7 +11,7 @@ pub(in crate::server) struct State {
     range: Range,
     /// A copy, so it stays when newer requests push it out.
     chosen: Option<(u64, RequestLine)>,
-    paused: bool,
+    pub(super) paused: bool,
 }
 
 impl Server {

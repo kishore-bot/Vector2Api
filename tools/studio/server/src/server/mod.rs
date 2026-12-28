@@ -56,6 +56,8 @@ pub enum Event {
     /// The number tells a stopped question from the current one.
     Chat(u64, Told),
     Called(Done, Option<Token>),
+    /// A round of `vector2 jobs`, and of which project.
+    Jobs(u64, inspect::jobs::Ran),
     /// The number tells an old program from the current one.
     App(u64, Told),
     Pulse(u64, Told),
@@ -230,6 +232,7 @@ impl Server {
             Event::Advised(done) => self.advise_done(&done),
             Event::Chat(number, told) => self.chat_told(number, told),
             Event::Called(done, token) => self.called(&done, token.as_ref()),
+            Event::Jobs(project, ran) => self.jobs_ran(project, ran),
             Event::App(number, told) => self.app_told(number, told),
             Event::Pulse(number, told) => self.pulse_told(number, told),
             Event::Tick => self.tick(),
