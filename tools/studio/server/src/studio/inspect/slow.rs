@@ -41,7 +41,7 @@ pub fn view(running: bool, last: Option<&Result<Profile, String>>, openable: imp
         html.raw("<p class=\"notice\" aria-live=\"polite\">Watching the app for 10 seconds. Send it requests now.</p>");
         return html;
     }
-    html.raw("<div class=\"row\"><button type=\"button\" class=\"quiet\" data-act=\"inspect_slow\" ");
+    html.raw("<div class=\"row\"><button type=\"button\" data-act=\"inspect_slow\" ");
     html.raw("data-key=\"slow-look\">Look for 10 seconds</button></div>");
     let profile = match last {
         None => return html,
