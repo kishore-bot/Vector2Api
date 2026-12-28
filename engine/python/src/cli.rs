@@ -5,7 +5,7 @@
 mod call;
 mod check;
 mod child;
-mod commands;
+pub(crate) mod commands;
 mod explain;
 mod jobs;
 mod load;

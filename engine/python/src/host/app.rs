@@ -23,7 +23,7 @@ use super::work::Runnable;
 use crate::declare::Takes;
 use super::dpop;
 use super::workers::{Shared, run_seat};
-use super::{read, start, starts};
+use super::{at_start, read, start, starts};
 use crate::declare::{Hook, Operation, unrun};
 use crate::errors::{from_core, stop};
 use crate::flows::Events;
@@ -361,17 +361,19 @@ impl App {
         &self,
         py: Python<'py>,
         steps: &Bound<'py, Steps>,
-    ) -> PyResult<Vec<(usize, &str, bool, f64, Bound<'py, PyAny>)>> {
+    ) -> PyResult<Vec<(usize, String, bool, f64, Bound<'py, PyAny>)>> {
         if let Some(first) = self.unrun(py)?.into_iter().next() {
             stop!("{first}");
         }
-        let hooks = self.hooks.iter();
-        let hooks = hooks.map(|hook| {
+        let (folder, flavor, _) = &self.unrun_in;
+        // First, so that the hooks of the app find the tables.
+        let mut all = at_start::hooks(py, &mut self.config.lock().unwrap_or_else(PoisonError::into_inner), folder, flavor)?;
+        for hook in &self.hooks {
             let made = steps.get().made()[hook.step].clone_ref(py);
             let call = made.bind(py).getattr(&*hook.method)?;
-            Ok((hook.step, &*hook.name, hook.starts, hook.timeout, call))
-        });
-        hooks.collect()
+            all.push((hook.step, hook.name.to_string(), hook.starts, hook.timeout, call));
+        }
+        Ok(all)
     }
 
     /// `[shape] kind`: "monolith", "modular" or "services".

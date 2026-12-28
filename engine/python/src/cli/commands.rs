@@ -123,14 +123,36 @@ pub(super) fn before_serving(py: Python<'_>, app: &Bound<'_, App>, serve: &Serve
     Ok(code)
 }
 
+/// `(service, entry, words)` of each database with `migrate = "start"`: what a
+/// start of the server runs for it, also without `vector2 run`.
+pub(crate) fn at_start_runs(py: Python<'_>, config: &mut Config) -> PyResult<Vec<(String, String, Vec<String>)>> {
+    let mut entries = config.entry_kinds();
+    entries.retain(|entry| entry.table.get("migrate").and_then(|value| value.as_str()) == Some("start"));
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = config.module_names().map_err(from_core)?;
+    let mut batch = own_jobs(&commands_of(py, &names)?, &entries, Own::Start);
+    let mut runs = Vec::new();
+    while let Some(run) = batch.next_run() {
+        runs.push(run);
+        batch.done(0, "");
+    }
+    Ok(runs)
+}
+
 /// The commands of the modules in use by the app in `folder`. Empty without a
 /// vector.toml. Two modules that give one word differently are refused.
 pub(super) fn commands_in_use(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec<Found>> {
     let mut config = Config::open(folder, flavor, true).map_err(from_core)?;
     let names = config.module_names().map_err(from_core)?;
+    commands_of(py, &names)
+}
+
+fn commands_of(py: Python<'_>, names: &[String]) -> PyResult<Vec<Found>> {
     let root = installed_root(py)?;
     let mut found = Vec::new();
-    for name in &names {
+    for name in names {
         let manifest = v2_loader::read_manifest(&root.join(name))
             .map_err(|error| StartupError::new_err(error.to_string()))?;
         for spec in manifest.commands {
