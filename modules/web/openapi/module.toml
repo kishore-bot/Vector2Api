@@ -7,7 +7,7 @@ state = "trial"
 needs = []
 gives = ["openapi.json/1", "openapi.docs/1", "openapi.command/1"]
 private = ["openapi.json/1", "openapi.docs/1"]
-uses = ["engine.routes/1", "engine.events/1"]
+uses = ["engine.routes/1", "engine.events/1", "engine.auth/1"]
 
 [[routes]]
 method = "GET"

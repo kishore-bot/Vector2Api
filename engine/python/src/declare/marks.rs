@@ -26,6 +26,10 @@ pub(crate) struct UnitMark<'py> {
     pub answer: Option<Bound<'py, PyAny>>,
     pub json_names: Option<String>,
     pub lock: Option<Bound<'py, PyAny>>,
+    /// The group of the routes on the API page.
+    pub tag: Option<String>,
+    /// The line about that group.
+    pub about: Option<String>,
 }
 
 #[derive(FromPyObject)]

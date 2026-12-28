@@ -16,6 +16,10 @@ pub struct AuthSpec {
     /// The service that says what an account may do today, such as
     /// `auth.rights/1`. Work that runs later keeps no more than that.
     pub rights: Option<String>,
+    /// The keys of the module's section that are no secret and say how one
+    /// signs in. `engine.auth/1` gives their values to a module that describes
+    /// the app.
+    pub tells: Vec<String>,
 }
 
 pub(crate) fn auth(root: &Table, place: &str, gives: &[String]) -> Result<Option<AuthSpec>, LoadError> {
@@ -29,9 +33,9 @@ pub(crate) fn auth(root: &Table, place: &str, gives: &[String]) -> Result<Option
     let table = value
         .as_table()
         .ok_or_else(|| fail("auth must be an [auth] table".into()))?;
-    let known = |key: &str| matches!(key, "verify" | "cookie" | "rights");
+    let known = |key: &str| matches!(key, "verify" | "cookie" | "rights" | "tells");
     if let Some(key) = table.keys().find(|key| !known(key)) {
-        let message = format!("[auth] has {key}, which is not a setting of it. Use verify, cookie and rights.");
+        let message = format!("[auth] has {key}, which is not a setting of it. Use verify, cookie, rights and tells.");
         return Err(fail(message));
     }
     let verify = table
@@ -61,7 +65,15 @@ pub(crate) fn auth(root: &Table, place: &str, gives: &[String]) -> Result<Option
             Some(name.to_owned())
         }
     };
+    let tells = match table.get("tells") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .and_then(|keys| keys.iter().map(|key| key.as_str().map(str::to_owned)).collect())
+            .ok_or_else(|| fail("[auth] tells must be a list of setting names".into()))?,
+    };
     Ok(Some(AuthSpec {
+        tells,
         rights,
         verify: verify.to_owned(),
         cookie,

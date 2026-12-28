@@ -4,6 +4,7 @@ once, when it is made, and serves it from Rust. Python only declares."""
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
+from datetime import timedelta
 
 from vector2.answer import Header
 

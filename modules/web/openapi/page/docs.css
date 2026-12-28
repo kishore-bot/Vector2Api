@@ -1,0 +1,21 @@
+
+:root { color-scheme: light dark; }
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
+h2 { margin: 1.5rem 0 .2rem; }
+details { border: 1px solid #8886; border-radius: 6px; margin: .5rem 0; padding: .4rem .8rem; }
+summary { cursor: pointer; }
+code, pre, textarea { font-family: ui-monospace, monospace; font-size: 13px; }
+pre { overflow: auto; background: #8881; padding: .6rem; border-radius: 6px; max-height: 30rem; }
+.method { font-weight: 700; display: inline-block; min-width: 4.5rem; }
+.note { opacity: .7; }
+.lock { vertical-align: -2px; margin-right: .3rem; }
+input, textarea { display: block; width: 100%; box-sizing: border-box; padding: .4rem; font-size: 14px; }
+textarea { min-height: 8rem; }
+label { display: block; margin-top: .5rem; }
+button { margin: .5rem .5rem .5rem 0; padding: .35rem .9rem; font: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+dialog { width: min(28rem, 90vw); border: 1px solid #8886; border-radius: 8px; }
+dialog::backdrop { background: #0008; }
+dialog form { border-bottom: 1px solid #8886; }
+#said { color: #c33; }

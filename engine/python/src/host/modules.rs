@@ -22,7 +22,7 @@ const CALLS: usize = 4096;
 
 /// What the app opens. Loaded and checked when the app is made; opened later.
 pub(crate) struct Plan {
-    loaded: Vec<Loaded>,
+    pub(super) loaded: Vec<Loaded>,
     sections: Vec<(String, Section)>,
     kinds: Kinds,
     /// A module in use says `caller = true`, so requests keep an asker.

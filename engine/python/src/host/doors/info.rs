@@ -47,6 +47,8 @@ pub(crate) struct Info {
     form: Option<serde_json::Value>,
     /// `success=`, the wrapper and `errors=`, as JSON.
     answers: Option<String>,
+    /// What the API page shows of the route, see [`page`].
+    page: String,
     /// The JSON Schemas of the input and the answer, made at the first ask.
     schemas: OnceLock<(String, Option<String>)>,
 }
@@ -72,6 +74,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             cookie: operation.cookies().next().is_some(),
             takes_raw: operation.out.as_ref().is_some_and(|out| out.raw),
             answers: operation.answers.as_ref().map(|answers| answers.told()),
+            page: page(operation),
             form: operation.sources.iter().find_map(|source| match source {
                 Source::Form(form) => Some(form.schema()["schema"].clone()),
                 _ => None,
@@ -81,14 +84,25 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
         .collect()
 }
 
+/// `{"tag", "about", "webhooks", "fresh"}` of one route: its unit, what it sends
+/// to other servers and `fresh=` in seconds.
+fn page(operation: &Operation) -> String {
+    let mut page = operation.page.clone();
+    if let Some(seconds) = operation.fresh {
+        page.insert("fresh".into(), seconds.into());
+    }
+    Json::Object(page).to_string()
+}
+
 /// The list that `engine.routes/1` answers: one `[number, name, method, path, read,
 /// stream, public, allow, about, input, output]` per route. `input` is JSON Schema
 /// text; for a stream `output` is that of one item. NULL: no schema. With `body`
 /// there is a twelfth value: the name of the parameter that is the body, or NULL.
 /// With `once` a value says whether the route takes an `Idempotency-Key`, and
 /// with `answers` one says what the route answers besides a 200. With `places`
-/// the last one says where the values outside the path and the body are read.
-pub(super) fn list(infos: &[Info], [body, once, answers, placed]: [bool; 4]) -> Vec<Owned> {
+/// the next one says where the values outside the path and the body are read.
+/// With `page` the last one is what the API page shows of the route.
+pub(super) fn list(infos: &[Info], [body, once, answers, placed, paged]: [bool; 5]) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
@@ -124,6 +138,9 @@ pub(super) fn list(infos: &[Info], [body, once, answers, placed]: [bool; 4]) -> 
             }
             if placed {
                 row.push(Owned::Text(places(&info.params, &info.names, info.takes_raw, info.form.as_ref())));
+            }
+            if paged {
+                row.push(Owned::Text(info.page.clone()));
             }
             Owned::List(row)
         })

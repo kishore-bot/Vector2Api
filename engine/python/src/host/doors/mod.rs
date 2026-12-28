@@ -64,6 +64,8 @@ pub(crate) struct Engine {
     about: RwLock<Option<About>>,
     /// The rows of `engine.events/1`, bound with the routes.
     events: RwLock<Vec<Owned>>,
+    /// The JSON of `engine.auth/1`, bound with the routes.
+    auth: RwLock<String>,
     access: RwLock<Option<AccessDoor>>,
 }
 
@@ -84,6 +86,7 @@ impl Engine {
             listed: RwLock::new(None),
             about: RwLock::new(None),
             events: RwLock::new(Vec::new()),
+            auth: RwLock::new(String::new()),
             access: RwLock::new(None),
         }
     }
@@ -110,6 +113,11 @@ impl Engine {
     /// Binds what `engine.events/1` lists, with the routes.
     pub(crate) fn bind_events(&self, events: Vec<Owned>) {
         *self.events.write().unwrap_or_else(PoisonError::into_inner) = events;
+    }
+
+    /// Binds what `engine.auth/1` answers, with the routes.
+    pub(crate) fn bind_auth(&self, facts: String) {
+        *self.auth.write().unwrap_or_else(PoisonError::into_inner) = facts;
     }
 
     /// Binds what modules may know of the app. Called when its server is made.
@@ -165,10 +173,14 @@ impl Doors for Engine {
             done.answer(cell_answer(OK, Owned::List(read(&self.events).clone())));
             return;
         }
+        if service == "engine.auth/1" {
+            done.answer(cell_answer(OK, Owned::Text(read(&self.auth).clone())));
+            return;
+        }
         if service == "engine.routes/1" {
             // With "body" in the arguments, each row also names the parameter
             // that is the body. Older readers ask without it and see no change.
-            let asked = ["body", "once", "answers", "places"].map(|word| info::asks(args, word));
+            let asked = ["body", "once", "answers", "places", "page"].map(|word| info::asks(args, word));
             let list = info::list(&read(&self.infos), asked);
             done.answer(cell_answer(OK, Owned::List(list)));
             return;

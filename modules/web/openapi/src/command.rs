@@ -78,6 +78,7 @@ async fn export(state: &State, app: &str, words: &[String]) -> Result<String, St
     } else {
         Val::Null
     };
+    let auth = state.auth().await.map_err(|error| error.message().to_owned())?;
     let mut said = String::new();
     for (kind, name) in wanted {
         let path = PathBuf::from(app).join(&name);
@@ -89,7 +90,7 @@ async fn export(state: &State, app: &str, words: &[String]) -> Result<String, St
                 said.push_str(&format!("wrote {name} ({count} events)\n"));
                 continue;
             }
-            Kind::OpenApi => write(&path, &format!("{:#}\n", document::make(&state.config, &routes)))?,
+            Kind::OpenApi => write(&path, &format!("{:#}\n", document::make(&state.config, &routes, &auth)))?,
             Kind::Postman => write(&path, &format!("{:#}\n", postman::make(&state.config, &routes)))?,
             Kind::Bruno => folder(&path, &bruno::make(&state.config, &routes))?,
         }

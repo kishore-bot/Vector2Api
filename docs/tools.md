@@ -194,6 +194,10 @@ ends. A `GET` or `HEAD` does not read standard input.
 - `serve = "routes"` in a `[[commands]]` table: every word of the command needs
   only the routes of the app. Only that module is opened, so it may use only
   `engine.*` services. `vector2 api export` is one.
+- `engine.auth/1` says how one signs in, as JSON: the cookie of `[auth]`, and for each auth module the values of
+  the settings that its `[auth] tells` names, for its section and each entry. Never a secret in `tells`.
+- `engine.routes/1` asked with `["page"]` adds JSON with the `tag` and `about` of the unit, `fresh` and the
+  `webhooks` that the method sends.
 - `engine.events/1` lists the events: `[name, durable, shared, sent, read,
   schema]`, where `schema` is the JSON Schema of one event or NULL.
 - `engine.routes/1` asked with `["body"]` adds a twelfth value to each row: the

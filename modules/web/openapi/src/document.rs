@@ -3,7 +3,9 @@
 use serde_json::{Map, Value, json};
 
 use crate::answers;
+use crate::groups;
 use crate::route::Route;
+use crate::security::Auth;
 use crate::settings::Config;
 
 /// The newest patch of OpenAPI when this was written.
@@ -54,7 +56,7 @@ fn content(media: &str, schema: Option<Value>, example: Option<&Value>) -> Value
     json!({ media: item })
 }
 
-fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Value {
+fn operation(route: &Route, auth: &Auth, media: &str, schemas: &mut Map<String, Value>) -> Value {
     let mut named = |suffix: &str, schema: &Value| {
         let name = format!("{}.{suffix}", route.id);
         schemas.insert(name.clone(), schema.clone());
@@ -98,7 +100,7 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
     }
     let security = match route.public {
         true => json!([]),
-        false => json!([{"bearer": route.allow.iter().collect::<Vec<_>>()}]),
+        false => auth.needs(route.allow.as_deref()),
     };
     let mut made = json!({
         "operationId": route.id,
@@ -114,6 +116,9 @@ fn operation(route: &Route, media: &str, schemas: &mut Map<String, Value>) -> Va
     }
     if let Some(permission) = &route.allow {
         made["x-permission"] = permission.clone().into();
+    }
+    if let Some(seconds) = route.fresh {
+        made["x-fresh"] = seconds.into();
     }
     if !parameters.is_empty() {
         made["parameters"] = parameters.into();
@@ -167,12 +172,12 @@ fn error_schema(problem: bool) -> Value {
         "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "fields": fields}}}})
 }
 
-pub(crate) fn make(config: &Config, routes: &[Route]) -> Value {
+pub(crate) fn make(config: &Config, routes: &[Route], auth: &Auth) -> Value {
     let mut schemas = Map::new();
     let mut paths = Map::new();
     let media = if config.problem { "application/problem+json" } else { "application/json" };
     for route in routes {
-        let made = operation(route, media, &mut schemas);
+        let made = operation(route, auth, media, &mut schemas);
         let item = paths.entry(route.path.clone()).or_insert_with(|| json!({}));
         let method = route.method.to_ascii_lowercase();
         if METHODS.contains(&method.as_str()) {
@@ -190,6 +195,7 @@ pub(crate) fn make(config: &Config, routes: &[Route]) -> Value {
             ((*name).to_owned(), made)
         })
         .collect();
+    let webhooks = groups::webhooks(routes, &mut schemas);
     let mut info = json!({"title": config.title, "version": config.version});
     if !config.description.is_empty() {
         info["description"] = config.description.clone().into();
@@ -197,13 +203,20 @@ pub(crate) fn make(config: &Config, routes: &[Route]) -> Value {
     let mut document = json!({
         "openapi": VERSION,
         "info": info,
+        "tags": groups::tags(routes),
         "paths": paths,
         "components": {
             "schemas": schemas,
             "responses": responses,
-            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
+            "securitySchemes": auth.schemes(),
         },
     });
+    if !webhooks.is_empty() {
+        document["webhooks"] = webhooks.into();
+    }
+    if auth.login.as_object().is_some_and(|ways| !ways.is_empty()) {
+        document["x-login"] = auth.login.clone();
+    }
     if !config.server.is_empty() {
         document["servers"] = json!([{"url": config.server}]);
     }
