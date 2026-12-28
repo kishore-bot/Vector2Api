@@ -26,6 +26,8 @@ pub(crate) struct Agent {
     pub(crate) max_output: i64,
     /// How many of the newest notes of the user a run is given; 0 is no memory.
     pub(crate) memory: i64,
+    /// The notes closest to the question, not only the newest.
+    pub(crate) by_meaning: bool,
 }
 
 /// What a declaration says, before its tools are looked up.
@@ -44,6 +46,8 @@ pub(crate) struct Declared {
     pub(crate) max_tokens: i64,
     pub(crate) max_output: i64,
     pub(crate) memory: i64,
+    /// "newest" or "meaning"; "" is "newest".
+    pub(crate) memory_by: String,
 }
 
 /// One route as `engine.routes/1` gives it.
@@ -123,6 +127,7 @@ pub(crate) fn declared(answer: &Val) -> Option<Vec<Declared>> {
                 "max_tokens" => made.max_tokens = number(value)?,
                 "max_output" => made.max_output = number(value)?,
                 "memory" => made.memory = number(value)?,
+                "memory_by" => made.memory_by = text(value)?,
                 _ => return None,
             }
         }
@@ -176,6 +181,9 @@ pub(crate) fn agents(all: Vec<Declared>, has: &Has<'_>) -> Result<Vec<Agent>, St
         if !(0..=memory::MOST_RECALL).contains(&one.memory) {
             wrong.push(format!("{name}: Memory(recall=) must be from 1 to {}.", memory::MOST_RECALL));
         }
+        if !["", "newest", "meaning"].contains(&one.memory_by.as_str()) {
+            wrong.push(format!("{name}: Memory(by=) is \"newest\" or \"meaning\"."));
+        }
         if one.memory > 0 && !has.database {
             wrong.push(format!("{name} has memory, which needs a database. Add [db] and the database module."));
         }
@@ -227,6 +235,7 @@ pub(crate) fn agents(all: Vec<Declared>, has: &Has<'_>) -> Result<Vec<Agent>, St
             max_tokens: one.max_tokens,
             max_output: one.max_output,
             memory: one.memory,
+            by_meaning: one.memory > 0 && one.memory_by == "meaning",
         });
     }
     if wrong.is_empty() { Ok(made) } else { Err(wrong.join(" ")) }

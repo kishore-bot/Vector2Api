@@ -14,13 +14,15 @@ pub struct Col {
     pub(crate) kind: Kind,
     pub(crate) nullable: bool,
     pub(crate) searchable: bool,
+    /// The most bytes of a column of bytes.
+    pub(crate) max_bytes: u32,
 }
 
 macro_rules! kinds {
     ($($(#[$doc:meta])* $make:ident => $kind:ident),* $(,)?) => {
         impl Col {
             $($(#[$doc])* #[must_use] pub const fn $make(name: &'static str) -> Self {
-                Self { name, kind: Kind::$kind, nullable: false, searchable: false }
+                Self { name, kind: Kind::$kind, nullable: false, searchable: false, max_bytes: 0 }
             })*
         }
     };
@@ -42,6 +44,12 @@ kinds! {
 }
 
 impl Col {
+    /// Raw bytes, such as a vector, at most `most` of them.
+    #[must_use]
+    pub const fn bytes(name: &'static str, most: u32) -> Self {
+        Self { name, kind: Kind::Bytes, nullable: false, searchable: false, max_bytes: most }
+    }
+
     /// The column may be empty.
     #[must_use]
     pub const fn nullable(mut self) -> Self {

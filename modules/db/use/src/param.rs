@@ -49,6 +49,12 @@ impl From<&str> for Param {
     }
 }
 
+impl From<&[u8]> for Param {
+    fn from(value: &[u8]) -> Self {
+        Self(Datum::Bytes(value.into()))
+    }
+}
+
 impl From<String> for Param {
     fn from(value: String) -> Self {
         Self(Datum::Text(value.into()))
@@ -111,6 +117,16 @@ impl FromCell for String {
     fn from_cell(cell: &Val) -> Option<Self> {
         match cell {
             Val::Text(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// A column of bytes.
+impl FromCell for Vec<u8> {
+    fn from_cell(cell: &Val) -> Option<Self> {
+        match cell {
+            Val::Bytes(value) => Some(value.to_vec()),
             _ => None,
         }
     }

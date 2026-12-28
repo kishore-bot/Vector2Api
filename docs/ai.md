@@ -111,7 +111,8 @@ max_output`, so with the defaults three calls at once fit, not four.
 | `user_calls`, `max_result` | 500, 8192 | model calls in a day (a tenant: ten times); 256 to 32768 bytes of a tool result |
 
 Without a database a command must be in `auto` and `seconds` at most 60. See
-[memory](agent-memory.md), [sandbox](sandbox.md), [evals](evals.md),
+[memory](agent-memory.md) (by meaning it needs `embedding_model`),
+[sandbox](sandbox.md), [evals](evals.md),
 [tools of other servers](mcp_client.md), [A2A](a2a.md) and [mcp.md](mcp.md),
 which offers your routes to other agents.
 

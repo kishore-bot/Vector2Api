@@ -4,6 +4,7 @@
 
 pub(crate) mod book;
 pub(crate) mod held;
+pub(crate) mod meaning;
 pub(crate) mod secrets;
 pub(crate) mod service;
 pub(crate) mod tables;
@@ -13,6 +14,7 @@ use std::fmt::Write as _;
 use v2_sdk::Error;
 
 use crate::quote::json_text;
+use crate::run::Doors;
 use crate::tool::{Target, Tool, model_name};
 use crate::who::Who;
 use book::Notes;
@@ -77,8 +79,9 @@ fn checked(text: &str, days: i64) -> Result<(), Refused> {
 }
 
 /// Stores one note of the user of `who`. `days` 0 is `[agents] memory_days`.
-pub(crate) async fn remember<N: Notes>(
+pub(crate) async fn remember<N: Notes, D: Doors>(
     book: &N,
+    doors: &D,
     who: &Who,
     limits: Limits,
     text: &str,
@@ -89,12 +92,16 @@ pub(crate) async fn remember<N: Notes>(
         return Ok(Err(refused));
     }
     let added = book.add_note(&who.tenant, &who.user, text, days * 86_400, limits.notes).await?;
-    Ok(added.ok_or(Refused::Full))
+    let Some(note) = added else { return Ok(Err(Refused::Full)) };
+    // Stored first: a provider that is down loses no note. It is embedded later.
+    meaning::keep(book, doors, who, &note).await;
+    Ok(Ok(note))
 }
 
 /// The call `memory:remember` of the model, as `(status, data)`.
-pub(crate) async fn call<N: Notes>(
+pub(crate) async fn call<N: Notes, D: Doors>(
     book: &N,
+    doors: &D,
     who: &Who,
     limits: Limits,
     arguments: &str,
@@ -103,14 +110,14 @@ pub(crate) async fn call<N: Notes>(
     let Some(text) = given.get("text").and_then(serde_json::Value::as_str) else {
         return Ok((422, "Give a text `text`.".to_owned()));
     };
-    Ok(match remember(book, who, limits, text, 0).await? {
+    Ok(match remember(book, doors, who, limits, text, 0).await? {
         Ok(_) => (200, "Remembered.".to_owned()),
         Err(Refused::Full) => (409, Refused::Full.why().to_owned()),
         Err(refused) => (422, refused.why().to_owned()),
     })
 }
 
-/// The newest notes as one message of at most about `most` bytes, or `None` when
+/// The notes as one message of at most about `most` bytes, or `None` when
 /// there is none. A note that does not fit is left out whole.
 pub(crate) fn prompt(notes: &[Note], most: usize) -> Option<String> {
     let mut out = String::from(HEADING);

@@ -17,6 +17,13 @@ pub(crate) const LIST: Fun = Fun("list");
 pub(crate) const WHOLE: Fun = Fun("whole");
 /// The type of the column of the vectors, which holds its size.
 pub(crate) const COLUMN: Fun = Fun("column");
+/// Chunks by meaning and by words, joined by rank (`find.rs`).
+pub(crate) const BOTH: Fun = Fun("both");
+pub(crate) const WORDS: Fun = Fun("words");
+/// Whether the database knows the text search configuration.
+pub(crate) const LANGUAGE: Fun = Fun("language");
+/// Whether the column of the words of this language is there.
+pub(crate) const WORDS_COLUMN: Fun = Fun("words_column");
 
 const STORED_SQL: &str = "SELECT source, version, digest, removed FROM v2_rag_documents \
     WHERE tenant = :tenant AND document = $1";
@@ -72,7 +79,7 @@ const WHOLE_SQL: &str = "SELECT d.document, d.version, d.dated, c.position, c.co
 const COLUMN_SQL: &str = "SELECT format_type(atttypid, atttypmod) FROM pg_attribute \
     WHERE attrelid = 'v2_rag_chunks'::regclass AND attname = 'embedding' AND :tenant::text IS NOT NULL";
 
-pub(crate) const STATEMENTS: [Fixed; 11] = [
+const BASE: [Fixed; 11] = [
     Fixed::new(STORED, STORED_SQL, &[Kind::Text, Kind::Int, Kind::Text, Kind::Bool]),
     Fixed::new(UPSERT, UPSERT_SQL, &[Kind::Int]),
     Fixed::new(TOUCH, TOUCH_SQL, &[Kind::Int]),
@@ -85,6 +92,23 @@ pub(crate) const STATEMENTS: [Fixed; 11] = [
     Fixed::new(WHOLE, WHOLE_SQL, &[Kind::Text, Kind::Int, Kind::Date, Kind::Int, Kind::Text]),
     Fixed::new(COLUMN, COLUMN_SQL, &[Kind::Text]),
 ];
+
+const LANGUAGE_SQL: &str = "SELECT cfgname::text FROM pg_ts_config WHERE cfgname = $1::text \
+    AND pg_ts_config_is_visible(oid) AND :tenant::text IS NOT NULL";
+
+const WORDS_COLUMN_SQL: &str = "SELECT attname::text FROM pg_attribute WHERE attrelid = 'v2_rag_chunks'::regclass \
+    AND attname = $1::text AND NOT attisdropped AND :tenant::text IS NOT NULL";
+
+/// Every statement of the module; `language` names the column of the words.
+pub(crate) fn statements(language: &str) -> Vec<Fixed> {
+    let mut all = BASE.to_vec();
+    all.extend([
+        Fixed::new(LANGUAGE, LANGUAGE_SQL, &[Kind::Text]),
+        Fixed::new(WORDS_COLUMN, WORDS_COLUMN_SQL, &[Kind::Text]),
+    ]);
+    all.extend(crate::store::find::statements(language));
+    all
+}
 
 #[cfg(test)]
 pub(crate) const TEXTS: [&str; 11] = [
@@ -107,7 +131,7 @@ mod tests {
 
     #[test]
     fn every_text_is_accepted_and_names_the_tenant() {
-        for sql in TEXTS {
+        for sql in TEXTS.into_iter().chain([LANGUAGE_SQL, WORDS_COLUMN_SQL]) {
             let read = v2_db::fixed_text::read(sql, true);
             assert!(read.is_ok(), "{sql}: {read:?}");
         }

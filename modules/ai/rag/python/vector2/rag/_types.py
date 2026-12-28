@@ -22,11 +22,13 @@ class Source:
 
 @dataclass(frozen=True, slots=True)
 class Passage:
-    """A chunk that a search found. `score` is the cosine similarity, 1 is closest."""
+    """A chunk that a search found. `score` is the cosine similarity, 1 is closest; a search
+    by words alone asks no model and has none."""
 
     text: str
-    score: float
+    score: float | None
     source: Source
+    found_by: Literal["meaning", "words", "both"]
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,6 +12,7 @@ use crate::book::{Allowance, Book};
 use crate::declare::Agent;
 use crate::memo::{Answered, Run, State, Step, Turn};
 use crate::memory;
+use crate::memory::meaning::{self, Embedder};
 use crate::model::{Request, Said, request};
 use crate::quote;
 use crate::settings::AgentsSettings;
@@ -31,6 +32,17 @@ pub(crate) trait Doors {
     }
     /// The status and the text of one tool call.
     async fn tool(&self, who: &Who, tool: &Tool, arguments: &str) -> Result<(i64, String), Error>;
+    /// The embedding model of the notes; None when no agent recalls by meaning.
+    fn embedder(&self) -> Option<&Embedder> {
+        None
+    }
+    /// One vector for each text, as little-endian f32 bytes. The user of `who`
+    /// is charged.
+    async fn embed(&self, _who: &Who, _texts: &[&str]) -> Result<Vec<Vec<u8>>, Error> {
+        Err(crate::errors::odd("ai.embed/1"))
+    }
+    /// Never given any text of a note or a question.
+    fn warn(&self, _message: &str) {}
 }
 
 /// What was said about the call that waits.
@@ -80,7 +92,12 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         let notes = match agent.memory {
             0 => None,
             most => {
-                let found = self.book.notes(&who.tenant, &who.user, most).await?;
+                let found = if agent.by_meaning {
+                    let left = ends.saturating_duration_since(Instant::now());
+                    meaning::recall(self.book, self.doors, who, &run.body.question, most, left).await?
+                } else {
+                    self.book.notes(&who.tenant, &who.user, most).await?
+                };
                 memory::prompt(&found, self.settings.max_result)
             }
         };
@@ -284,7 +301,9 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
             let _held = self.busy.enter(who);
             timeout(left, async {
                 match tool.target {
-                    Target::Remember => memory::call(self.book, who, self.settings.memory(), &call.arguments).await,
+                    Target::Remember => {
+                        memory::call(self.book, self.doors, who, self.settings.memory(), &call.arguments).await
+                    }
                     _ => self.doors.tool(who, tool, &call.arguments).await,
                 }
             })

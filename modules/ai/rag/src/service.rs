@@ -9,7 +9,7 @@ use crate::core::{Asker, Shared};
 use crate::errors::{forbidden, invalid, public};
 use crate::limits;
 use crate::put::{self, Doc, Done};
-use crate::search::{self, Query};
+use crate::search::{self, By, Query};
 use crate::whole;
 
 /// `[handle, tenant, user, permissions, ...]`, or NULL outside a caller.
@@ -109,14 +109,23 @@ pub(crate) fn remove(call: Call<Shared>) -> Work {
     )
 }
 
-/// `[asker, question, top_k, sources, since, until]` -> for each hit
-/// `[text, score, [document, index, source, version, dated]]`.
+/// `[asker, question, top_k, sources, since, until, by?]` -> for each hit
+/// `[text, score, [document, index, source, version, dated], found by]`.
+/// `by` is "both" (also without it), "meaning" or "words"; the score of a search
+/// by words is NULL.
 pub(crate) fn search(call: Call<Shared>) -> Work {
     serve(
         call,
         |args| {
-            takes(args, 6)?;
+            if args.len() != 6 {
+                takes(args, 7)?;
+            }
+            let by = match args.len() {
+                7 if !args.is_null(6) => By::of(args.text(6)?)?,
+                _ => By::Both,
+            };
             let query = Query {
+                by,
                 question: args.text(1)?.to_owned(),
                 top_k: args.int(2)?,
                 sources: texts(args, 3)?,
@@ -128,7 +137,8 @@ pub(crate) fn search(call: Call<Shared>) -> Work {
         async |core, asker, query| {
             let hits = search::search(&core, &asker, &query).await?;
             Ok(Val::list(hits.into_iter().map(|hit| {
-                Val::list([Val::Text(hit.text), Val::Float(hit.score), hit.citation.cell()])
+                let score = hit.score.map_or(Val::Null, Val::Float);
+                Val::list([Val::Text(hit.text), score, hit.citation.cell(), Val::Text(hit.found_by)])
             })))
         },
     )
@@ -143,6 +153,7 @@ pub(crate) fn context(call: Call<Shared>) -> Work {
             takes(args, 8)?;
             let budget = if args.is_null(2) { None } else { Some(args.int(2)?) };
             let query = Query {
+                by: By::Both,
                 question: args.text(1)?.to_owned(),
                 top_k: args.int(4)?,
                 sources: texts(args, 5)?,

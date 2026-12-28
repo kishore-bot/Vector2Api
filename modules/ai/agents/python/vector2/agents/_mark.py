@@ -26,6 +26,7 @@ class AgentOptions:
     max_tokens: int
     max_output: int
     memory: int
+    memory_by: str
 
 
 def answer_of(cell: list) -> Agent:
@@ -109,10 +110,12 @@ def agent[F: Callable](
         where = fn.__qualname__
         if memory is not None and (not isinstance(memory, Memory) or not 1 <= memory.recall <= 50):
             raise StartupError(f"{where}: write memory=Memory(), with recall from 1 to 50")
+        if memory is not None and memory.by not in ("newest", "meaning"):
+            raise StartupError(f'{where}: Memory(by=) is "newest" or "meaning"')
         options = AgentOptions(
             where, instruct, profile, _names(tools, "tools", where), _names(ask, "ask", where),
             _names(auto, "auto", where), max_rounds, seconds, max_tokens, max_output,
-            0 if memory is None else memory.recall,
+            0 if memory is None else memory.recall, "newest" if memory is None else memory.by,
         )
         name = where
 

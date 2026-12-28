@@ -23,7 +23,7 @@ fn remembering() -> Agent {
 }
 
 fn keep(world: &World, who: &Who, text: &str) {
-    let made = block_on(memory::remember(&world.book, who, LIMITS, text, 0)).expect("stored");
+    let made = block_on(memory::remember(&world.book, &world.fake, who, LIMITS, text, 0)).expect("stored");
     made.expect("accepted");
 }
 
@@ -92,7 +92,7 @@ fn the_newest_notes_are_given_and_a_large_one_is_left_out_whole() {
 fn a_note_is_checked_and_counted_and_erased() {
     let world = World::new([]);
     let refused = |text: &str, days| {
-        let made = block_on(memory::remember(&world.book, &ann(), LIMITS, text, days)).expect("no fault");
+        let made = block_on(memory::remember(&world.book, &world.fake, &ann(), LIMITS, text, days)).expect("no fault");
         made.expect_err("refused")
     };
     for (text, days) in [(" ", 0), ("a\0b", 0), (&"x".repeat(2049), 0), ("ok", 366), ("ok", -1)] {

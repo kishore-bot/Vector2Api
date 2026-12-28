@@ -164,6 +164,6 @@ def test_the_settings_of_the_page_are_those_of_the_code():
     table = PAGE.split("| `[agents]` |")[1].split("\n\n")[0]
     first = [row.split("|")[1] for row in table.splitlines() if row.startswith("| `")]
     named = {name for cell in first for name in re.findall(r"`(\w+)`", cell)}
-    # The two keys of memory are on docs/agent-memory.md.
-    assert named | {"memory_notes", "memory_days"} == known
+    # The keys of memory are on docs/agent-memory.md.
+    assert named | {"memory_notes", "memory_days", "memory_profile"} == known
     assert tomllib.loads(blocks("toml")[0])["modules"]["use"] == ["db", "sqlite", "ai", "agents"]

@@ -15,6 +15,7 @@ use crate::book::{Allowance, Book, Claim, tables};
 use crate::declare::Agent;
 use crate::errors::{invalid, odd};
 use crate::memo::Run;
+use crate::memory::meaning::Embedder;
 use crate::model::{Request, Said, said};
 use crate::run::Doors;
 use crate::who::{Busy, Who};
@@ -35,6 +36,8 @@ const MCP_DESCRIBE: usize = 12;
 const MCP_CALL: usize = 13;
 const SANDBOX_RUN: usize = 14;
 const SANDBOX_PERMISSION: usize = 15;
+const EMBED: usize = 16;
+const EMBEDDING: usize = 17;
 
 /// The database when the app has one, else the memory of this worker.
 pub(crate) enum Books {
@@ -126,6 +129,10 @@ pub struct Core {
     mcp_call: Option<Ask>,
     sandbox: Option<Ask>,
     pub(crate) sandbox_permission: Option<Ask>,
+    pub(crate) embed: Option<Ask>,
+    pub(crate) embedding: Option<Ask>,
+    /// Set at the start when an agent recalls by meaning; else no note is embedded.
+    pub(crate) embedder: OnceCell<Embedder>,
     /// The clean-up was started.
     pub(crate) cleaning: OnceCell<()>,
     host: Host,
@@ -161,6 +168,9 @@ impl Core {
             mcp_call: uses.maybe_ask(MCP_CALL)?,
             sandbox: uses.maybe_ask(SANDBOX_RUN)?,
             sandbox_permission: uses.maybe_ask(SANDBOX_PERMISSION)?,
+            embed: uses.maybe_ask(EMBED)?,
+            embedding: uses.maybe_ask(EMBEDDING)?,
+            embedder: OnceCell::new(),
             cleaning: OnceCell::new(),
             host: *host,
             next: AtomicU64::new(0),
@@ -211,6 +221,30 @@ fn described(tools: &[(&Tool, &str)], answer: &Val) -> Vec<Tool> {
 }
 
 impl Doors for Core {
+    fn embedder(&self) -> Option<&Embedder> {
+        self.embedder.get()
+    }
+
+    async fn embed(&self, who: &Who, texts: &[&str]) -> Result<Vec<Vec<u8>>, Error> {
+        let (Some(ask), Some(embedder)) = (self.embed, self.embedder.get()) else {
+            return Err(odd("ai.embed/1"));
+        };
+        let texts = Val::list(texts.iter().map(|text| Val::from(*text)));
+        let answer = value(ask, Val::list([who.cell.clone(), Val::from(embedder.profile.as_str()), texts])).await?;
+        let Val::List(items) = answer else { return Err(odd("ai.embed/1")) };
+        items
+            .into_iter()
+            .map(|item| match item {
+                Val::Bytes(bytes) => Ok(bytes.to_vec()),
+                _ => Err(odd("ai.embed/1")),
+            })
+            .collect()
+    }
+
+    fn warn(&self, message: &str) {
+        Core::warn(self, message);
+    }
+
     async fn chat(&self, who: &Who, request: Request) -> Result<Said, Error> {
         let args = Val::list([who.cell.clone(), Val::from(request.profile), request.messages, request.options]);
         let answer = value(self.chat, args).await.inspect_err(|error| {

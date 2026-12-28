@@ -12,6 +12,15 @@ use crate::book::tables::{ID, MADE};
 use crate::core::Books;
 use crate::run::today;
 
+/// A note with its vector, as a recall by meaning reads it.
+#[derive(Clone, Debug)]
+pub(crate) struct Vectored {
+    pub(crate) note: Note,
+    pub(crate) vector: Vec<u8>,
+    /// "" when there is no vector.
+    pub(crate) model: String,
+}
+
 pub(crate) trait Notes {
     /// Stores one note, or `None` when the user has `most` that did not expire.
     async fn add_note(&self, tenant: &str, user: &str, text: &str, seconds: i64, most: i64)
@@ -20,6 +29,10 @@ pub(crate) trait Notes {
     async fn notes(&self, tenant: &str, user: &str, most: i64) -> Result<Vec<Note>, Error>;
     async fn forget_note(&self, tenant: &str, user: &str, id: &str) -> Result<bool, Error>;
     async fn forget_notes(&self, tenant: &str, user: &str) -> Result<i64, Error>;
+    /// As `notes`, each with its vector.
+    async fn vectored(&self, tenant: &str, user: &str, most: i64) -> Result<Vec<Vectored>, Error>;
+    /// Nothing happens when the note is gone.
+    async fn set_vector(&self, tenant: &str, user: &str, id: &str, model: &str, vector: &[u8]) -> Result<(), Error>;
 }
 
 fn note_of(row: &Row) -> Result<Note, Error> {
@@ -70,6 +83,25 @@ impl Notes for DbBook {
     async fn forget_notes(&self, tenant: &str, user: &str) -> Result<i64, Error> {
         self.store.run(FORGET_NOTES, None, None, &[tenant.into(), user.into()]).await?.count()
     }
+
+    async fn vectored(&self, tenant: &str, user: &str, most: i64) -> Result<Vec<Vectored>, Error> {
+        let args = [tenant.into(), user.into(), most.into()];
+        let rows = self.store.run(NOTE_VECTORS, None, None, &args).await?.rows()?;
+        rows.iter()
+            .map(|row| {
+                Ok(Vectored {
+                    note: note_of(row)?,
+                    vector: row.get::<Option<Vec<u8>>>(VECTOR)?.unwrap_or_default(),
+                    model: row.get::<Option<String>>(VECTOR_MODEL)?.unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    async fn set_vector(&self, tenant: &str, user: &str, id: &str, model: &str, vector: &[u8]) -> Result<(), Error> {
+        let args = [tenant.into(), user.into(), id.into(), vector.into(), model.into()];
+        self.store.run(SET_VECTOR, None, None, &args).await?.count().map(drop)
+    }
 }
 
 impl Notes for MemBook {
@@ -88,6 +120,15 @@ impl Notes for MemBook {
 
     async fn forget_notes(&self, tenant: &str, user: &str) -> Result<i64, Error> {
         Ok(self.held.drop_of(tenant, user, None))
+    }
+
+    async fn vectored(&self, tenant: &str, user: &str, most: i64) -> Result<Vec<Vectored>, Error> {
+        Ok(self.held.vectored(tenant, user, most))
+    }
+
+    async fn set_vector(&self, tenant: &str, user: &str, id: &str, model: &str, vector: &[u8]) -> Result<(), Error> {
+        self.held.set_vector(tenant, user, id, model, vector);
+        Ok(())
     }
 }
 
@@ -116,5 +157,13 @@ impl Notes for Books {
 
     async fn forget_notes(&self, tenant: &str, user: &str) -> Result<i64, Error> {
         each!(self, book => book.forget_notes(tenant, user).await)
+    }
+
+    async fn vectored(&self, tenant: &str, user: &str, most: i64) -> Result<Vec<Vectored>, Error> {
+        each!(self, book => book.vectored(tenant, user, most).await)
+    }
+
+    async fn set_vector(&self, tenant: &str, user: &str, id: &str, model: &str, vector: &[u8]) -> Result<(), Error> {
+        each!(self, book => book.set_vector(tenant, user, id, model, vector).await)
     }
 }

@@ -31,6 +31,7 @@ mod start;
 mod store;
 mod vector;
 mod whole;
+mod words;
 
 use std::sync::Arc;
 

@@ -50,10 +50,12 @@ class Agent:
 
 @dataclass(frozen=True, slots=True)
 class Memory:
-    """`@agent(..., memory=Memory())`: a run is given the newest `recall` notes (1 to 50)
-    of its user, as data."""
+    """`@agent(..., memory=Memory())`: a run is given `recall` notes (1 to 50) of its
+    user, as data: the newest, or with `by="meaning"` those closest to the question and
+    a few of the newest. That needs `embedding_model` in the `[ai]` profile."""
 
     recall: int = 20
+    by: Literal["newest", "meaning"] = "newest"
 
 
 @dataclass(frozen=True, slots=True)

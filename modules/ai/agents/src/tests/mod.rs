@@ -5,6 +5,7 @@ mod declarations;
 mod memory;
 mod old;
 mod limits;
+mod meaning;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -14,6 +15,7 @@ use v2_sdk::{Error, Val};
 use crate::book::mem::MemBook;
 use crate::declare::Agent;
 use crate::memo::Proposed;
+use crate::memory::meaning::Embedder;
 use crate::model::{Request, Said};
 use crate::run::{Doors, Loop};
 use crate::who::{Busy, Who};
@@ -33,9 +35,33 @@ pub(super) struct Fake {
     pub(super) data: RefCell<String>,
     /// The model never answers.
     pub(super) hangs: Cell<bool>,
+    /// Set: notes are recalled by meaning.
+    pub(super) embedder: Option<Embedder>,
+    /// The texts of each embedding call.
+    pub(super) embedded: RefCell<Vec<Vec<String>>>,
+    /// The embedding model is down.
+    pub(super) down: Cell<bool>,
+}
+
+/// One number for each word that the tests look for.
+fn vector(text: &str) -> Vec<u8> {
+    let found = |word: &str| if text.contains(word) { 1.0_f32 } else { 0.0 };
+    [found("tea"), found("coffee"), found("bike"), 0.1].iter().flat_map(|value| value.to_le_bytes()).collect()
 }
 
 impl Doors for Fake {
+    fn embedder(&self) -> Option<&Embedder> {
+        self.embedder.as_ref()
+    }
+
+    async fn embed(&self, _who: &Who, texts: &[&str]) -> Result<Vec<Vec<u8>>, Error> {
+        if self.down.get() {
+            return Err(Error::failed("fake", "the embedder is down"));
+        }
+        self.embedded.borrow_mut().push(texts.iter().map(|text| (*text).to_owned()).collect());
+        Ok(texts.iter().map(|text| vector(text)).collect())
+    }
+
     async fn chat(&self, _who: &Who, request: Request) -> Result<Said, Error> {
         self.asked.borrow_mut().push(request.messages);
         self.offered.borrow_mut().push(request.options);
@@ -89,6 +115,7 @@ pub(super) fn agent() -> Agent {
         max_tokens: 100_000,
         max_output: 100,
         memory: 0,
+        by_meaning: false,
     }
 }
 
