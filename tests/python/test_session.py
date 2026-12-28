@@ -240,6 +240,8 @@ async def test_a_stop_closes_with_1001(serving):
         async with open_socket(client, "/chat/room?room=stop") as sock:
             server.stop()
             assert (await asyncio.to_thread(sock.closed))[0] == 1001
+            # As `run` does: the end of the block stops again, which cuts off what still runs.
+            await server.finished()
     assert left == ["stop"]
 
 

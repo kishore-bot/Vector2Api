@@ -6,6 +6,7 @@ mod ai;
 mod chat;
 #[cfg(test)]
 mod chat_tests;
+mod agents;
 mod client;
 mod commands;
 mod format;
@@ -51,6 +52,7 @@ pub enum Event {
     /// The number tells an old program from the current one.
     App(u64, Told),
     Pulse(u64, Told),
+    AgentsTick,
     FormatProbe(Done),
     FormattedAll(Done),
     /// The id of the question, the address, the text that was sent.
@@ -98,6 +100,7 @@ pub struct Server {
     /// Words this `vector2` does not have, with the text for the developer.
     missing: HashMap<&'static str, String>,
     serving: Serving,
+    agents: agents::AgentsTab,
     pending: HashMap<u64, Pending>,
     next_id: u64,
     selected: Option<String>,
@@ -169,6 +172,7 @@ impl Server {
             marked: HashSet::new(),
             missing: HashMap::new(),
             serving: Serving::default(),
+            agents: Default::default(),
             pending: HashMap::new(),
             next_id: 0,
             selected: None,
@@ -212,6 +216,7 @@ impl Server {
             Event::Called(done, token) => self.called(&done, token.as_ref()),
             Event::App(number, told) => self.app_told(number, told),
             Event::Pulse(number, told) => self.pulse_told(number, told),
+            Event::AgentsTick => self.show_agents(),
             Event::FormatProbe(done) => self.format_probed(&done),
             Event::FormattedAll(done) => self.formatted_all(&done),
             Event::Formatted(id, address, input, done) => {

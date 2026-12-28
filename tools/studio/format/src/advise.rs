@@ -30,7 +30,7 @@ pub struct Advise {
     /// Ideas for the app as a whole.
     #[serde(default)]
     pub ideas: Vec<String>,
-    /// Changes that passed `vector2 check` in a copy.
+    /// Proposed changes. None was applied.
     #[serde(default)]
     pub changes: Vec<Change>,
     #[serde(default)]
@@ -70,4 +70,8 @@ pub struct Change {
     #[serde(default)]
     pub at: Option<Place>,
     pub edits: Vec<Edit>,
+    /// Whether `vector2 check` passed with it in a copy. That runs its code, so
+    /// it happens only when the developer asks.
+    #[serde(default)]
+    pub checked: bool,
 }

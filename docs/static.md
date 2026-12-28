@@ -23,7 +23,8 @@ A folder is public because you name it here. No token is asked.
 
 - Only files inside the folder. No `..`, no name that starts with a dot, and no
   link that leads out. A link inside the folder that leads to a hidden file is
-  not served. Linux 5.6 or newer checks this while it opens the file.
+  not served. Linux 5.6 or newer checks this while it opens the file; on Windows
+  no link is followed (`windows.md`).
 - `ETag`, `If-None-Match`, one `Range`, `If-Range` and `HEAD`.
 - A name with a hash, such as `app.3f9a2b1c.js`, is cached for a year. Every
   other file is checked again with its ETag.

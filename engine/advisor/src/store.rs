@@ -81,6 +81,16 @@ impl Store {
         self.0.join(format!("answer-{hash}.txt"))
     }
 
+    /// The changes of the last answer, for `advise --check N`.
+    pub fn keep_changes(&self, text: &str) {
+        // Without it `--check` says that there is none.
+        let _ = replace(&self.0.join("last.json"), text, 0o600);
+    }
+
+    pub fn changes(&self) -> Option<String> {
+        fs::read_to_string(self.0.join("last.json")).ok()
+    }
+
     /// The answer that the same question had.
     pub fn known(&self, url: &str, body: &[u8]) -> Option<String> {
         fs::read_to_string(self.answer(url, body)).ok()

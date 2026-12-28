@@ -6,7 +6,7 @@ use v2_studio_format::{Advise, AiStatus};
 use super::html::Html;
 use crate::features::change::{Blocked, FileChange};
 
-/// A change that passed the check, and whether it may be made now.
+/// A proposed change, and whether it may be made now.
 pub struct Offer<'a> {
     pub title: &'a str,
     pub files: Result<Vec<FileChange>, Blocked>,
@@ -94,10 +94,14 @@ pub fn part(view: &View<'_>) -> Html {
                     }
                     html.raw("</pre>");
                 }
-                html.raw("<p class=\"hint\">It passed the check in a copy. Undo of the editor takes it back.</p>");
+                html.raw("<p class=\"notice\">Not checked yet. Read it first. ");
+                html.raw("The check runs this code on your computer. Undo of the editor takes it back.</p>");
                 html.raw("<button type=\"button\" data-act=\"ai_apply\"");
                 html.attr("data-id", &number.to_string()).attr("data-key", &format!("ai_apply:{number}"));
-                html.raw(">Apply</button>");
+                if view.busy {
+                    html.raw(" disabled");
+                }
+                html.raw(">Check and apply</button>");
             }
             Err(blocked) => {
                 html.raw("<p class=\"hint\">").raw(blocked.text()).raw("</p>");
@@ -115,6 +119,15 @@ mod tests {
     use v2_studio_format::{Advise, AiStatus};
 
     use super::{View, part};
+
+    #[test]
+    fn a_change_says_that_it_was_not_checked() {
+        let offers = vec![super::Offer { title: "<t>", files: Ok(Vec::new()) }];
+        let answer = Advise::default();
+        let text = part(&View { answer: Some(&answer), offers, ..View::default() }).finish();
+        assert!(text.contains("Not checked yet. Read it first.") && text.contains(">Check and apply<"), "{text}");
+        assert!(!text.contains("<t>"));
+    }
 
     #[test]
     fn the_model_is_text_and_buttons_wait_for_a_setup() {

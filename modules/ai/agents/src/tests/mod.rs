@@ -6,6 +6,7 @@ mod memory;
 mod old;
 mod limits;
 mod meaning;
+mod shown;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -41,6 +42,8 @@ pub(super) struct Fake {
     pub(super) embedded: RefCell<Vec<Vec<String>>>,
     /// The embedding model is down.
     pub(super) down: Cell<bool>,
+    /// Set: what runs do is recorded.
+    pub(super) journal: Option<v2_agent_journal::Journal>,
 }
 
 /// One number for each word that the tests look for.
@@ -50,6 +53,10 @@ fn vector(text: &str) -> Vec<u8> {
 }
 
 impl Doors for Fake {
+    fn journal(&self) -> Option<&v2_agent_journal::Journal> {
+        self.journal.as_ref()
+    }
+
     fn embedder(&self) -> Option<&Embedder> {
         self.embedder.as_ref()
     }

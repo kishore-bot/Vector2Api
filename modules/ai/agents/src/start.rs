@@ -14,6 +14,7 @@ use crate::memory::book::Notes;
 use crate::memory::meaning::Embedder;
 use crate::python::Sandbox;
 use crate::tool::Target;
+use crate::trace;
 
 /// `prepare`: the tables reach the database module. `vector2 migrate` needs them.
 pub(crate) fn load(call: Call<Arc<Core>>) -> Work {
@@ -138,6 +139,7 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let routes = declare::routes(&routes).ok_or_else(|| odd("engine.routes/1"))?;
     let about = value(core.about, Val::list([]), "engine.about/1").await?;
     let deadline_ms = request_deadline_ms(&about)?;
+    let (record, texts) = recorded(&about);
     let remote = allowed(core, &declared).await?;
     let database = core.durable();
     let code = match core.sandbox_permission {
@@ -161,9 +163,20 @@ async fn checked(core: &Core) -> Result<(), Error> {
         })?;
     }
     let agents: HashMap<_, _> = agents.into_iter().map(|agent| (agent.name.clone(), Arc::new(agent))).collect();
+    if record && !core.settings.folder.is_empty() {
+        // A second `ready` keeps the first one.
+        let _ = core.journal.set(v2_agent_journal::Journal::new(&core.settings.folder, texts));
+    }
     // A second `ready` keeps the first list.
     let _ = core.agents.set(agents);
     Ok(())
+}
+
+/// `[pulse]` of the app, at the end of `engine.about/1`: recorded, with texts.
+pub(crate) fn recorded(about: &Val) -> (bool, bool) {
+    let Val::List(items) = about else { return (false, false) };
+    let on = |at: usize| matches!(items.get(at), Some(Val::Bool(true)));
+    (on(5), on(6))
 }
 
 /// `ready`: before the port is open.
@@ -171,6 +184,9 @@ pub(crate) fn ready(call: Call<Arc<Core>>) -> Work {
     let core = call.instance().clone();
     Box::pin(async move {
         checked(&core).await?;
+        if core.journal.get().is_some() {
+            call.background(trace::serve(core.clone()))?;
+        }
         // Only stored runs grow old; a run in memory goes when it ends.
         if core.durable() && core.cleaning.set(()).is_ok() {
             call.background(clean::serve(core.clone()))?;

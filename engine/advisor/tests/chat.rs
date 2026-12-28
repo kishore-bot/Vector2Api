@@ -94,14 +94,14 @@ fn show_and_no_ai_send_nothing() {
 }
 
 #[test]
-fn a_change_in_a_talk_is_hidden_until_it_passed() {
+fn a_change_in_a_talk_is_not_in_the_text_and_not_tried() {
     let block = json!({"title": "t", "edits": [{"file": "app.py", "find": "x = 1", "replace": "x = 'FIXED'"}]});
     let (url, _) = serve(vec![streamed(&["Do this:\n``", "`change\n", &block.to_string(), "\n```\nDone."])]);
     let app = App::events(&url, "files = [\"*.py\"]\n");
     let (answer, parts) = ask(&app, &question("fix it"));
     assert_eq!((answer.error, answer.changes.len()), (None, 1), "{:?}", answer.notes);
     assert_eq!(answer.answer, "Do this:\nDone.");
-    assert!(!parts.concat().contains("FIXED"));
+    assert!(!parts.concat().contains("FIXED") && !answer.changes[0].checked);
     assert_eq!(std::fs::read_to_string(app.path().join("app.py")).unwrap(), "x = 1\n");
 }
 

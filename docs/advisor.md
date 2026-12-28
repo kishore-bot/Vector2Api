@@ -77,15 +77,22 @@ stays counted).
 
 ## Proposed changes
 
-Only with `files`, and only for those files. A change is shown when
-`vector2 check` passed on a copy of the project: the problem is gone and nothing
-new is wrong. You apply it; the advisor never writes your files.
+Only with `files`, and only for those files. A change that fits (a sent file,
+one clear place, no import of other modules and no words such as `open`, `exec`
+or `os`) is shown as a diff: **not checked yet, read it first**. Nothing of it
+runs and nothing is written.
 
-The check imports the app, so **it runs the changed code** on your computer
-before you have seen it. A change that imports other modules than your own,
-`vector2` and a few of the standard library, or names words such as `open`,
-`exec` or `os`, is not tried, and the check gets no variables that hold keys.
-This is a filter, not a sandbox. Leave `files` empty to never run such code.
+The check imports the app, so **checking a change runs its code**. That happens
+only when you ask, after you have read it:
+
+```bash
+vector2 advise --check 1    # change 1 of the last answer, in a copy; applies nothing
+```
+
+In Studio the button **Check and apply** does the same in a copy, and applies the
+change only when the problem is gone and nothing new is wrong. The copy gets no
+variables that hold keys, but it is not a sandbox. In `--json` a change has
+`checked: false` until then.
 
 ## Before you use a hosted trial
 
@@ -98,8 +105,8 @@ products. Send only what may be seen.
 
 The tab **Advisor** of Vector Studio has **Connect an AI** (the key goes into
 the secret storage of VS Code and to the program on its standard input),
-**Show what is sent**, **Explain with AI**, the tokens of today, **Apply** for a
-change that passed, and the assistant with **Ask**, **Stop** and **New talk**. See [vscode.md](vscode.md).
+**Show what is sent**, **Explain with AI**, the tokens of today, **Check and apply** for a
+proposed change, and the assistant with **Ask**, **Stop** and **New talk**. See [vscode.md](vscode.md).
 
 For coding agents the tool `problems` of the [context server](mcp.md) gives
 `why` and `ideas` of the last check.

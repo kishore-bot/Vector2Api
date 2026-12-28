@@ -1,6 +1,6 @@
 //! The answer of the model, taken only when it has exactly the asked form.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const MOST_ANSWER: usize = 64 * 1024;
 
@@ -21,7 +21,7 @@ pub(crate) struct Said {
     pub ideas: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Proposed {
     #[serde(default)]
@@ -30,7 +30,7 @@ pub(crate) struct Proposed {
     pub edits: Vec<Replace>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Replace {
     pub file: String,

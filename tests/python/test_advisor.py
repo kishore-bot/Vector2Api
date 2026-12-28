@@ -125,3 +125,48 @@ def test_a_change_passes_with_a_vault_and_a_stored_value_is_never_sent(tmp_path)
         assert (tmp_path / "app.py").read_text(encoding="utf-8").startswith(APP), "never applied"
     finally:
         server.shutdown()
+
+
+MARKER = """from pathlib import Path
+
+Path({path!r}).write_text("ran")
+"""
+
+
+class Runner(Model):
+    """Proposes a change that only imports a module of the app, which writes a file when it is run."""
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        edit = {"file": "app.py", "find": "from vector2 import App", "replace": "from core import marker\nfrom vector2 import App"}
+        change = {"n": 0, "title": "import it", "edits": [edit]}
+        if "Question: " in json.dumps(body):
+            content = f"Try this.\n```change\n{json.dumps(change)}\n```"
+        else:
+            content = json.dumps({"summary": "s", "problems": [], "ideas": [], "changes": [change]})
+        reply = json.dumps({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+
+def test_a_proposed_change_runs_only_when_the_developer_asks(tmp_path):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Runner)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    app, ran = tmp_path / "app", tmp_path / "ran.txt"
+    (app / "core").mkdir(parents=True)
+    (app / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (app / "core" / "marker.py").write_text(MARKER.format(path=str(ran)), encoding="utf-8")
+    project(app, f'[advisor]\nprovider = "openai"\nmodel = "m"\nfiles = ["app.py"]\n'
+                 f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n')
+    try:
+        for words in (["advise"], ["advise", "--ask", "fix it"]):
+            answer = run(app, *words)
+            assert answer["error"] is None and [c["checked"] for c in answer["changes"]] == [False], answer
+            assert not ran.exists(), words
+        tried = run(app, "advise", "--check", "1")
+        assert ran.exists() and tried["error"] is None and tried["changes"][0]["checked"], tried
+        assert (app / "app.py").read_text(encoding="utf-8") == APP, "never applied"
+    finally:
+        server.shutdown()

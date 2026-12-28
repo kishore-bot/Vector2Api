@@ -35,13 +35,20 @@ pub(crate) fn told(answer: &Advise) -> String {
         for idea in &answer.ideas {
             out.push(format!("AI idea for the app: {}", plain(idea)));
         }
-        for change in &answer.changes {
-            out.push(format!("\nA change that passed `vector2 check`: {}", plain(&change.title)));
+        for (number, change) in answer.changes.iter().enumerate() {
+            let title = plain(&change.title);
+            match change.checked {
+                true => out.push(format!("\nIt passed `vector2 check` in a copy: {title}. Nothing was changed.")),
+                false => out.push(format!("\nChange {}: {title} (not checked)", number + 1)),
+            }
             for edit in &change.edits {
                 out.push(format!("  {}:{} becomes:\n{}", edit.file, edit.line, plain(&edit.new_text)));
             }
         }
-        if answer.problems.is_empty() && answer.summary.is_empty() && answer.error.is_none() && answer.answer.is_empty() {
+        if answer.changes.iter().any(|change| !change.checked) {
+            out.push("Read it first. `vector2 advise --check N` runs it in a copy and checks it.".into());
+        }
+        if answer.problems.is_empty() && answer.changes.is_empty() && answer.summary.is_empty() && answer.error.is_none() && answer.answer.is_empty() {
             out.push("No problem found.".into());
         }
     }

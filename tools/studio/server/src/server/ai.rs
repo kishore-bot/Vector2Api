@@ -3,7 +3,7 @@
 //! The key goes on standard input, never on the command line.
 
 use serde_json::json;
-use v2_studio_format::{Advise, AiStatus, Fix, Level, Problem};
+use v2_studio_format::{Advise, AiStatus, Change, Fix, Level, Problem};
 
 use super::{Pending, Server};
 use crate::features::change::{Checked, plan};
@@ -22,6 +22,8 @@ pub(super) struct Ai {
     /// The files of the changes, as they were when the question was asked.
     checked: Checked,
     busy: bool,
+    /// The change that is being checked after a click.
+    checking: Option<Change>,
     note: Option<String>,
     /// The region that the page holds.
     pub(super) shown: String,
@@ -53,6 +55,9 @@ impl Server {
 
     pub(super) fn advise_done(&mut self, done: &Done) {
         self.ai.busy = false;
+        if let Some(change) = self.ai.checking.take() {
+            return self.change_checked(&change, done);
+        }
         match read::answer::<Advise>(&done.out) {
             Ok(answer) => {
                 self.ai.status = Some(answer.status.clone());
@@ -133,15 +138,56 @@ impl Server {
         }
     }
 
+    /// The click on "Check and apply": only now is the code of the change run.
     pub(super) fn apply_ai(&mut self, number: usize) {
-        let files = self.offers().into_iter().nth(number).map(|offer| offer.files);
+        if self.ai.busy {
+            return;
+        }
+        let shown = self.ai.answer.as_ref().and_then(|answer| answer.changes.get(number)).cloned();
+        let may = self.offers().into_iter().nth(number).map(|offer| offer.files);
+        let (change, blocked) = match (shown, may) {
+            (Some(change), Some(Ok(_))) => (change, None),
+            (Some(change), Some(Err(blocked))) => (change, Some(blocked.text())),
+            _ => return self.show("This change is not there any more."),
+        };
+        if let Some(text) = blocked {
+            return self.show(text);
+        }
+        let flavor = argv::flavor(&self.settings.flavor);
+        let args = argv::check_change(&self.settings.target, flavor, number + 1);
+        let Ok(Some(spec)) = args.map(|args| self.spec(args)) else {
+            return;
+        };
+        self.ai.busy = true;
+        self.ai.note = None;
+        self.ai.checking = Some(change);
+        self.advisor_program.give(spec);
+        self.refresh_ai();
+    }
+
+    /// Applies it when the check passed for exactly the change that was shown,
+    /// on the text that was looked at. Else nothing changes and the reason shows.
+    fn change_checked(&mut self, shown: &Change, done: &Done) {
+        let same = |a: &Change, b: &Change| serde_json::to_value(&a.edits).ok() == serde_json::to_value(&b.edits).ok();
+        let why = match read::answer::<Advise>(&done.out) {
+            Ok(answer) => match answer.changes.first() {
+                Some(found) if found.checked && same(found, shown) => None,
+                _ => Some(answer.error.unwrap_or_else(|| "it is not the change that was shown. Ask again".into())),
+            },
+            Err(refused) => Some(self.refused("advise", &refused, done)),
+        };
+        let files = match (why, &self.project) {
+            (None, Some(project)) => plan(&project.root, &self.documents, &self.ai.checked, &shown.edits)
+                .map_err(|blocked| blocked.text().to_owned()),
+            (why, _) => Err(why.unwrap_or_else(|| "there is no project".into())),
+        };
         match files {
-            Some(Ok(files)) => {
+            Ok(files) => {
                 let asked = self.ask("v2/apply", json!({"label": "Vector2API AI change", "files": files}));
                 self.pending.insert(asked, Pending::Applied);
             }
-            Some(Err(blocked)) => self.show(blocked.text()),
-            None => self.show("This change is not there any more."),
+            Err(why) => self.ai.note = Some(format!("Nothing was applied: {why}")),
         }
+        self.refresh_ai();
     }
 }

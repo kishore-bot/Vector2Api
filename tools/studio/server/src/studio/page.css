@@ -70,3 +70,5 @@ button.item[aria-current="true"] { background: var(--vscode-list-inactiveSelecti
 .circle .cut path { stroke: var(--vscode-editorError-foreground); stroke-width: 3; stroke-dasharray: 6 3; }
 .circle .cut polygon, .circle .cut .word { fill: var(--vscode-editorError-foreground); }
 .circle [data-act] { cursor: pointer; }
+.agents { grid-template-columns: minmax(0, 1fr); }
+.steps { margin: 0.2rem 0 0.8rem; padding-left: 2rem; }

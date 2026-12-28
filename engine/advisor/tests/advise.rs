@@ -133,13 +133,17 @@ fn release_never_asks() {
 }
 
 #[test]
-fn a_change_is_offered_only_when_the_check_passes_in_a_copy() {
+fn a_change_is_offered_unchecked_and_tried_only_when_asked() {
     let change = |replace: &str| json!([{"n": 1, "title": "t", "edits": [{"file": "app.py", "find": "x = 1", "replace": replace}]}]);
-    for (replace, offered) in [("x = 'FIXED'", 1), ("x = 2", 0), ("import os  # FIXED", 0)] {
+    for (replace, offered, passes) in [("x = 'FIXED'", 1, true), ("x = 2", 1, false), ("import os  # FIXED", 0, false)] {
         let (url, _) = serve(vec![said("openai", &good(change(replace)))]);
         let app = App::new("openai", &url, "files = [\"*.py\"]\n");
         let answer = app.ask();
         assert_eq!((answer.error.clone(), answer.changes.len()), (None, offered), "{replace}: {:?}", answer.notes);
+        assert!(answer.changes.iter().all(|change| !change.checked));
+        let tried = advise(&Args { check: Some(1), ..app.args() }, None);
+        assert_eq!(tried.error.is_none(), passes, "{replace}: {:?}", tried.error);
+        assert_eq!(tried.changes.iter().any(|change| change.checked), passes);
         assert_eq!(std::fs::read_to_string(app.path().join("app.py")).unwrap(), "x = 1\n", "never applied");
     }
 }

@@ -7,6 +7,8 @@ use crate::memory::{Limits, MOST_DAYS};
 
 #[derive(Debug)]
 pub struct AgentsSettings {
+    /// The folder of the app, which the engine sets.
+    pub(crate) folder: String,
     /// The database entry of the stored runs (`""` is `[db]`).
     pub(crate) database: String,
     /// Who else than the user of a run may approve it. Empty: nobody.
@@ -71,6 +73,7 @@ fn text(key: &str, value: Val) -> Result<String, Error> {
 impl Default for AgentsSettings {
     fn default() -> Self {
         Self {
+            folder: String::new(),
             database: String::new(),
             approve: String::new(),
             approval_minutes: 10,
@@ -99,7 +102,13 @@ impl AgentsSettings {
             }
             match key.as_str() {
                 // The engine sets these two for every module.
-                "folder" | "flavor" => {}
+                "folder" | "flavor" => {
+                    if key == "folder"
+                        && let Val::Text(folder) = value
+                    {
+                        made.folder = folder;
+                    }
+                }
                 "keep" => made.keep = keep(&value)?,
                 "memory_notes" => made.memory_notes = number("memory_notes", &value, 1, 1000)?,
                 "memory_days" => made.memory_days = number("memory_days", &value, 1, MOST_DAYS)?,

@@ -10,6 +10,7 @@
 //! | `vector2 explain --app TARGET --flavor F --json` | [`Explain`] |
 //! | `vector2 call METHOD PATH --url URL --app TARGET --flavor F --json` | [`Call`] |
 //! | `vector2 advise TARGET --flavor F --json` | [`Advise`] |
+//! | `vector2 pulse --agents --json` | [`AgentsView`] |
 //! | `vector2 pulse --follow --app TARGET --flavor F --json` | [`Pulse`], one a line |
 //!
 //! Rules of every answer:
@@ -23,6 +24,7 @@
 //!   start at 1. A column counts characters.
 
 mod advise;
+mod agents;
 mod call;
 mod check;
 mod explain;
@@ -30,6 +32,7 @@ mod pulse;
 mod schema;
 
 pub use advise::{Advise, Advised, AiStatus, Change};
+pub use agents::{AgentRun, AgentStep, AgentsView, ToolAsk};
 pub use call::{Call, Header};
 pub use check::{Check, Edit, Fix, Level, Problem};
 pub use explain::{

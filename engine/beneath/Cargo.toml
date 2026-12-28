@@ -1,0 +1,11 @@
+[package]
+name = "v2-beneath"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Opens each folder inside the one before it.
+cap-fs-ext = "3.4"
+cap-std = "3.4"

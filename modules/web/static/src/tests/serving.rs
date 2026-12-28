@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
@@ -33,6 +34,7 @@ impl Drop for Site {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn nothing_outside_the_folder_or_hidden_is_opened() {
     let site = Site::new("out");

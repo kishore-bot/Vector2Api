@@ -44,5 +44,8 @@ v2-studio-format = { path = "../../tools/studio/format" }
 v2-valkey = { path = "../valkey" }
 v2-transport = { path = "../transport" }
 
+[target.'cfg(windows)'.dependencies]
+v2-beneath = { path = "../beneath" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "process"] }

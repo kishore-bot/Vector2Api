@@ -57,6 +57,13 @@ pub fn advise(target: &str, flavor: &str, what: Option<&str>, key: bool) -> Resu
     Ok(args)
 }
 
+/// Try change `number` of the last answer in a copy. This runs its code.
+pub fn check_change(target: &str, flavor: &str, number: usize) -> Result<Vec<String>, String> {
+    let mut args = advise(target, flavor, None, false)?;
+    args.extend(["--check".into(), number.to_string()]);
+    Ok(args)
+}
+
 /// A question to the assistant; the talk is on standard input.
 pub fn talk(target: &str, flavor: &str, what: Option<&str>) -> Result<Vec<String>, String> {
     let mut args = advise(target, flavor, what, false)?;

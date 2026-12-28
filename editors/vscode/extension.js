@@ -160,7 +160,10 @@ function activate(context) {
       retainContextWhenHidden: true,
       localResourceRoots: [],
     });
-    panel.onDidDispose(() => (panel = undefined));
+    panel.onDidDispose(() => {
+      panel = undefined;
+      server?.notify("v2/studio/event", { type: "tab", name: "" });
+    });
     panel.webview.onDidReceiveMessage(async (message) => {
       // Neither a token nor a key is ever taken from the page.
       const { token: _, key: __, identity, ...event } = message;

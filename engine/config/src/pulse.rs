@@ -22,6 +22,8 @@ pub struct PulseSettings {
     pub metrics: bool,
     /// Serve `/healthz` and `/readyz` (module pulse).
     pub health: bool,
+    /// Also keep the texts of agent runs, redacted and cut. Only in `dev`.
+    pub agent_texts: bool,
 }
 
 impl Config {
@@ -44,6 +46,7 @@ impl Config {
             optional("trust", trust, "[]"),
             optional("metrics", Type::Bool, "false"),
             optional("health", Type::Bool, "false"),
+            optional("agent_texts", Type::Bool, "false"),
             optional("permission", TEXT, "\"pulse.read\""),
             // The module `pulse` reads this one too.
             optional("ready_timeout", number(1, 60), "2"),
@@ -57,7 +60,17 @@ impl Config {
             trust: values.texts().unwrap_or_default(),
             metrics: values.flag().unwrap_or(false),
             health: values.flag().unwrap_or(false),
+            agent_texts: values.flag().unwrap_or(false),
         };
+        if settings.agent_texts && self.flavor != "dev" {
+            refuse!(
+                "vector.toml [pulse] agent_texts = true writes questions, answers and tool arguments to disk, \
+                 which only the flavor dev may do. Remove it, or set it under [flavors.dev.pulse] only."
+            );
+        }
+        if settings.agent_texts && !settings.enabled {
+            refuse!("vector.toml [pulse] agent_texts needs enabled = true. Set it, or remove agent_texts.");
+        }
         if !settings.enabled && (settings.metrics || settings.health) {
             refuse!("vector.toml [pulse]: metrics and health need enabled = true. Set it, or remove them.");
         }
@@ -71,6 +84,18 @@ mod tests {
 
     fn read(text: &str) -> Result<super::PulseSettings, v2_core::StartupError> {
         Config::of_text(text, "dev")?.pulse()
+    }
+
+    #[test]
+    fn texts_of_agents_are_off_and_only_dev_may_turn_them_on() {
+        let text = "[pulse]\nenabled = true\nagent_texts = true\n";
+        assert!(!read("[pulse]\nenabled = true\n").expect("usual").agent_texts);
+        assert!(read(text).expect("dev").agent_texts);
+        assert!(read("[pulse]\nagent_texts = true\n").is_err());
+        for flavor in ["uat", "release"] {
+            let refused = Config::of_text(text, flavor).and_then(|mut config| config.pulse());
+            assert!(refused.is_err(), "{flavor}");
+        }
     }
 
     #[test]

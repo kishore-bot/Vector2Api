@@ -72,6 +72,12 @@ enum PageEvent {
     },
     ChatStop,
     ChatNew,
+    Tab {
+        name: String,
+    },
+    AgentOpen {
+        run: String,
+    },
     Send {
         route: String,
         #[serde(default)]
@@ -126,6 +132,8 @@ impl Server {
     }
 
     pub(super) fn studio_open(&mut self, nonce: &str) -> Value {
+        // A new page starts on its first tab.
+        self.chose_tab("routes");
         let form = self.form();
         self.shown_form = form.clone().finish();
         let (list, detail) = self.advisor();
@@ -189,6 +197,8 @@ impl Server {
                     self.apply_ai(number);
                 }
             }
+            PageEvent::Tab { name } => self.chose_tab(&name),
+            PageEvent::AgentOpen { run } => self.open_run(run),
             PageEvent::Send {
                 route,
                 fields,

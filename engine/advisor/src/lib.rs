@@ -45,6 +45,8 @@ pub struct Args {
     pub ask: Option<String>,
     /// A talk as JSON comes on standard input, for an editor.
     pub talk_stdin: bool,
+    /// Try change N of the last answer in a copy. This runs its code.
+    pub check: Option<usize>,
 }
 
 fn input(most: u64) -> Option<String> {

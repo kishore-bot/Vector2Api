@@ -1,10 +1,11 @@
 //! `vector2 advise`: the problems of `check`, and what a model says about them.
 
+use serde::{Deserialize, Serialize};
 use v2_config::{AdvisorSettings, Config, Vault, redact};
 use v2_llm::plan::Role;
-use v2_studio_format::{Advise, Advised, AiStatus, Change, Explain, FORMAT, Place, Problem};
+use v2_studio_format::{Advise, Advised, AiStatus, Change, Edit, Explain, FORMAT, Place, Problem};
 
-use crate::answer::{self, Answer};
+use crate::answer::{self, Answer, Proposed};
 use crate::ask::{Request, build, send};
 use crate::project::Engine;
 use crate::store::Store;
@@ -122,28 +123,58 @@ fn hide_vault(args: &Args) {
     }
 }
 
-/// Only the changes that `check` accepts in a copy.
-pub(crate) fn changes(context: &Context<'_>, answer: &Answer, notes: &mut Vec<String>) -> Vec<Change> {
+/// A change as it is kept for `--check`: what it changes and what it is for.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    change: Proposed,
+    target: Option<Problem>,
+}
+
+fn told(change: &Proposed, edits: Vec<Edit>, checked: bool) -> Change {
+    let at = edits.first().map(|edit| Place {
+        file: edit.file.clone(),
+        line: edit.line,
+        column: edit.column,
+    });
+    Change { title: change.title.clone(), at, edits, checked }
+}
+
+/// The changes that fit the files. None is tried here: a check would run code
+/// that a model wrote and nobody has read.
+pub(crate) fn changes(context: &Context<'_>, answer: Answer, notes: &mut Vec<String>) -> Vec<Change> {
+    let mut offered = Vec::new();
     let mut kept = Vec::new();
-    for proposed in &answer.changes {
-        let target = proposed.n.checked_sub(1).and_then(|at| context.problems.get(at));
-        let tried = change::plan(proposed, &context.sent).map_err(str::to_owned).and_then(|(edits, texts)| {
-            change::passes(&context.args.folder, &context.engine, &texts, &context.problems, target)?;
-            Ok(edits)
-        });
-        match tried {
-            Ok(edits) => {
-                let at = edits.first().map(|edit| Place {
-                    file: edit.file.clone(),
-                    line: edit.line,
-                    column: edit.column,
-                });
-                kept.push(Change { title: proposed.title.clone(), at, edits });
+    for mut proposed in answer.changes {
+        match change::plan(&proposed, &context.sent) {
+            Ok((edits, _)) => {
+                offered.push(told(&proposed, edits, false));
+                let target = proposed.n.checked_sub(1).and_then(|at| context.problems.get(at)).cloned();
+                proposed.n = 0;
+                kept.push(Kept { change: proposed, target });
             }
             Err(why) => notes.push(format!("A change is not offered: {} ({why}).", proposed.title)),
         }
     }
-    kept
+    context.store.keep_changes(&serde_json::to_string(&kept).unwrap_or_default());
+    offered
+}
+
+/// `--check N`: the developer has read change N and asks. Only this runs its code.
+fn check(args: &Args, number: usize, out: &mut Advise) -> Result<(), String> {
+    let context = Context::open(args, out)?;
+    let kept: Vec<Kept> = context
+        .store
+        .changes()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let Some(one) = number.checked_sub(1).and_then(|at| kept.get(at)) else {
+        return Err(format!("there is no change {number} in the last answer. Ask again"));
+    };
+    let (edits, texts) = change::plan(&one.change, &context.sent).map_err(str::to_owned)?;
+    let target = one.target.as_ref();
+    change::passes(&args.folder, &context.engine, &texts, &context.problems, target)?;
+    out.changes = vec![told(&one.change, edits, true)];
+    Ok(())
 }
 
 /// `given`: a key that was handed over on standard input.
@@ -158,6 +189,9 @@ pub fn advise(args: &Args, given: Option<String>) -> Advise {
 fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), String> {
     if args.status {
         return Context::settings(args, out).map(|_| ());
+    }
+    if let Some(number) = args.check {
+        return check(args, number, out);
     }
     let context = Context::open(args, out)?;
     let problems = &context.problems;
@@ -198,8 +232,8 @@ fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), Stri
             one.ideas.clone_from(&said.ideas);
         }
     }
-    out.changes = changes(&context, &answer, &mut out.notes);
-    out.summary = answer.summary;
-    out.ideas = answer.ideas;
+    out.summary.clone_from(&answer.summary);
+    out.ideas.clone_from(&answer.ideas);
+    out.changes = changes(&context, answer, &mut out.notes);
     Ok(())
 }

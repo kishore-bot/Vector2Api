@@ -104,5 +104,6 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [decision.md](decision.md): why the code is as it is, and a warning when that code changed.
 - [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.
 - [container.md](container.md): the container file, for Podman and Docker.
+- [windows.md](windows.md): what is different on Windows.
 - [dashboard.md](dashboard.md): Pulse in the terminal.
 - [profiler.md](profiler.md): where the CPU time of a worker goes.

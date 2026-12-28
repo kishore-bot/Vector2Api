@@ -57,11 +57,17 @@ mod watch;
 mod web;
 mod who;
 mod work;
+#[cfg(unix)]
+mod workers;
+#[cfg(not(unix))]
+#[path = "workers_none.rs"]
 mod workers;
 
 pub(crate) use log_line::json_line;
 pub(crate) use tag::Tag;
-pub(crate) use app::{App, made, seal};
+pub(crate) use app::{App, seal};
+#[cfg(target_os = "linux")]
+pub(crate) use app::made;
 pub(crate) use atlas::want as want_atlas;
 pub(crate) use asker::{Asker, with_asker_args};
 pub(crate) use contract::Contract;

@@ -1,5 +1,6 @@
 # The MCP server over stdio for coding agents. It runs no code of the app and
-# writes nothing but docs/decisions/ (the tool `decide`).
+# writes only docs/decisions/ (the tool `decide`) and, in .vector/pulse/agents/
+# of the app, which tool was asked (for Vector Studio).
 [module]
 name = "context"
 about = "Tells coding agents what exists in your app"

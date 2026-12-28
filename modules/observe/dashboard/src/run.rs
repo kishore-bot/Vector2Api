@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval};
@@ -25,12 +24,12 @@ const PLAIN_ROOM: usize = 256;
 const DRAW_EVERY: Duration = Duration::from_millis(500);
 
 fn size(color: bool) -> Size {
-    let found = rustix::termios::tcgetwinsize(io::stdout()).ok();
+    let found = terminal_size::terminal_size_of(io::stdout());
     let part = |value: u16, usual: usize| if value == 0 { usual } else { usize::from(value) };
     Size {
         // One less: after a full line many terminals erase its last sign.
-        width: found.map_or(80, |size| part(size.ws_col, 80)).clamp(21, 241) - 1,
-        height: found.map_or(24, |size| part(size.ws_row, 24)).clamp(5, 120),
+        width: found.map_or(80, |(width, _)| part(width.0, 80)).clamp(21, 241) - 1,
+        height: found.map_or(24, |(_, height)| part(height.0, 24)).clamp(5, 120),
         color,
     }
 }
@@ -92,8 +91,53 @@ impl View {
     }
 }
 
-fn wait_for(kind: SignalKind) -> Result<Signal, String> {
-    signal(kind).map_err(|error| format!("cannot wait for signals: {error}"))
+/// The ways in which the system asks a program to end.
+struct Ends {
+    #[cfg(unix)]
+    all: [tokio::signal::unix::Signal; 4],
+    #[cfg(windows)]
+    all: (tokio::signal::windows::CtrlC, tokio::signal::windows::CtrlBreak, tokio::signal::windows::CtrlClose),
+}
+
+impl Ends {
+    #[cfg(unix)]
+    fn new() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        let all = [
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::hangup())?,
+            signal(SignalKind::quit())?,
+        ];
+        Ok(Self { all })
+    }
+
+    #[cfg(windows)]
+    fn new() -> io::Result<Self> {
+        use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
+        Ok(Self { all: (ctrl_c()?, ctrl_break()?, ctrl_close()?) })
+    }
+
+    /// Returns when one of them came.
+    async fn come(&mut self) {
+        #[cfg(unix)]
+        let [one, two, three, four] = &mut self.all;
+        #[cfg(unix)]
+        tokio::select! {
+            _ = one.recv() => {}
+            _ = two.recv() => {}
+            _ = three.recv() => {}
+            _ = four.recv() => {}
+        }
+        #[cfg(windows)]
+        let (one, two, three) = &mut self.all;
+        #[cfg(windows)]
+        tokio::select! {
+            _ = one.recv() => {}
+            _ = two.recv() => {}
+            _ = three.recv() => {}
+        }
+    }
 }
 
 fn read_routes(args: &Args) -> JoinHandle<Result<Report, String>> {
@@ -102,10 +146,7 @@ fn read_routes(args: &Args) -> JoinHandle<Result<Report, String>> {
 
 pub(crate) async fn run(args: Args) -> Result<ExitCode, String> {
     // Before the screen changes, so no signal can leave it changed.
-    let mut interrupt = wait_for(SignalKind::interrupt())?;
-    let mut end = wait_for(SignalKind::terminate())?;
-    let mut hangup = wait_for(SignalKind::hangup())?;
-    let mut quit = wait_for(SignalKind::quit())?;
+    let mut ends = Ends::new().map_err(|error| format!("cannot wait for signals: {error}"))?;
     let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
     let full = io::stdout().is_terminal() && !dumb;
     let color = full && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
@@ -133,10 +174,7 @@ pub(crate) async fn run(args: Args) -> Result<ExitCode, String> {
     // `true` when `vector2 pulse` itself ended.
     let ended = loop {
         let alive = tokio::select! {
-            _ = interrupt.recv() => break false,
-            _ = end.recv() => break false,
-            _ = hangup.recv() => break false,
-            _ = quit.recv() => break false,
+            () = ends.come() => break false,
             found = lines.recv() => match found {
                 Some(text) => {
                     let line = read::line(&text);

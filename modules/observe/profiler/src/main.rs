@@ -29,6 +29,7 @@ fn profile(args: &Args) -> Result<(), String> {
     let app = std::env::current_dir().map_err(|error| format!("no current folder: {error}"))?;
     let pid = target::find(&app, args.pid)?;
     // Whatever the sampler makes is for this user only.
+    #[cfg(unix)]
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let folder = private::folder(&app)?;
     let _one_at_a_time = private::lock(&folder)?;

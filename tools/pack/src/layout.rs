@@ -64,11 +64,20 @@ pub fn python_files(module: &Module, name: &str) -> Result<Files, String> {
     Ok(files)
 }
 
+/// The name of the library in the wheel, the one that the loader of the engine opens.
+pub fn stored_library(os: &str) -> &'static str {
+    match os {
+        "windows" => "module.dll",
+        "macos" => "module.dylib",
+        _ => "module.so",
+    }
+}
+
 /// Adds the compiled library as `vector2/NAME/module.so`, with mode 0755.
-pub fn add_library(files: &mut Files, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+pub fn add_library(files: &mut Files, name: &str, os: &str, bytes: Vec<u8>) -> Result<(), String> {
     insert(
         files,
-        format!("vector2/{name}/module.so"),
+        format!("vector2/{name}/{}", stored_library(os)),
         File { bytes, executable: true },
     )
 }
