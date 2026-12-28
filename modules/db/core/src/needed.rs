@@ -113,6 +113,11 @@ fn answer_values<'a>(answer: &'a Answer, need: &mut [Vec<FieldId>], out: &mut Ve
                 answer_values(inner, need, out);
             }
         }
+        Answer::List(items) => {
+            for inner in items {
+                answer_values(inner, need, out);
+            }
+        }
     }
 }
 

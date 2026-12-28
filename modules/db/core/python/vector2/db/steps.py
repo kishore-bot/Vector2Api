@@ -260,7 +260,14 @@ class Object:
     parts: tuple[tuple[str, "Answer"], ...]
 
 
-type Answer = Nothing | Scalar | Rows | Paged | Grouped | Column | Object
+@dataclass(frozen=True, slots=True, eq=False)
+class ListOf:
+    """Made objects written out one by one: a list of a fixed length."""
+
+    items: tuple["Answer", ...]
+
+
+type Answer = Nothing | Scalar | Rows | Paged | Grouped | Column | Object | ListOf
 
 
 @dataclass(frozen=True, slots=True, eq=False)

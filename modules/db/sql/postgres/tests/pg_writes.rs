@@ -29,6 +29,7 @@ const COUNT_UP: usize = 3;
 const REWRITE: usize = 4;
 const ORPHAN: usize = 5;
 const BOTH: usize = 6;
+const NESTED: usize = 7;
 
 type Base = Db<PgDriver, NoPause>;
 
@@ -146,6 +147,17 @@ fn plans() -> Vec<Plan> {
                 })
                 .to_vec(),
             Answer::Nothing,
+        ),
+        // The task of arg 0, then made objects in a list: the tasks with its id, and all.
+        plan(
+            "nested",
+            vec![get(false), Step::Count { model: TASK, wheres: by_id(0) }, Step::Count { model: TASK, wheres: Vec::new() }],
+            Answer::Object(vec![
+                ("task".into(), row_of(0)),
+                ("counts".into(), Answer::List([1, 2].map(|step| {
+                    Answer::Object(vec![("n".into(), Answer::Value(Value::Counted(StepId(step))))])
+                }).to_vec())),
+            ]),
         ),
     ]
 }
@@ -274,6 +286,16 @@ async fn a_waiting_lock_does_not_find_a_row_of_another_tenant() {
 async fn a_waiting_lock_does_not_find_a_row_marked_deleted() {
     let Some(answer) = behind("marked", "UPDATE TASK SET gone = now() WHERE id = 1").await else { return };
     assert!(not_found(&answer), "{answer:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs VECTOR_TEST_PG"]
+async fn a_list_of_made_objects_is_written_behind_its_get() {
+    let Some((db, _, _)) = setup("nested").await else { return };
+    let answer = run(&db, NESTED, None, &[Datum::Int(1)]).await.expect("runs");
+    assert_eq!(answer, r#"{"task":{"title":"old","n":0},"counts":[{"n":1},{"n":2}]}"#);
+    let missing = run(&db, NESTED, None, &[Datum::Int(9)]).await;
+    assert!(not_found(&missing), "{missing:?}");
 }
 
 /// Two calls in open transactions of the engine: the second sees the first one.

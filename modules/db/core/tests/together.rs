@@ -37,3 +37,23 @@ fn reads_are_joined_only_where_the_database_can() {
         assert_eq!(fake.statements().len(), 2);
     }
 }
+
+/// Counts inside a written-out list of made objects are marks of one statement.
+#[test]
+fn counts_in_a_list_of_objects_are_one_statement() {
+    let model = ModelId(2);
+    let count = || Step::Count { model, wheres: Vec::new() };
+    let number = |at| Answer::Value(Value::Counted(StepId(at)));
+    let inner = |at| Answer::Object(vec![("open".into(), number(at))]);
+    let answer = Answer::Object(vec![
+        ("total".into(), number(0)),
+        ("by".into(), Answer::List(vec![inner(1), inner(2)])),
+    ]);
+    let plan = Plan { name: "nested".into(), steps: vec![count(), count(), count()], answer };
+    let fake = Fake::default();
+    fake.reads(1);
+    fake.cells(Datum::Int(3));
+    let db = Db::new(fake.clone(), NoPause, catalog(), &[plan], Limits::default()).unwrap();
+    block_on(db.run(0, None, None, 1_000, &[], true)).unwrap();
+    assert_eq!(fake.statements().len(), 1);
+}

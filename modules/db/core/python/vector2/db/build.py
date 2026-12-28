@@ -43,6 +43,9 @@ def result(answer: s.Answer, cell: Any, hint: Any) -> Any:
         hints = _hints(answer.cls)
         values = {name: result(part, item, hints[name]) for (name, part), item in zip(answer.parts, cell)}
         return answer.cls(**values)
+    if isinstance(answer, s.ListOf):
+        element = typing.get_args(unwrap_hint(hint)[0])[0]
+        return [result(part, item, element) for part, item in zip(answer.items, cell, strict=True)]
     raise TypeError(f"{type(answer).__name__} is not an answer")
 
 

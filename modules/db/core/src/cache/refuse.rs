@@ -81,5 +81,6 @@ fn reads(reply: &Reply, opened: bool) -> bool {
         }
         Reply::Column { col, .. } => col.sealed.is_some(),
         Reply::Object(items) => items.iter().any(|(_, inner)| reads(inner, opened)),
+        Reply::List(items) => items.iter().any(|inner| reads(inner, opened)),
     }
 }

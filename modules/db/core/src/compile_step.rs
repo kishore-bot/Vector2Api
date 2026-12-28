@@ -765,6 +765,7 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
             }
             Reply::Object(out.into_boxed_slice())
         }
+        Answer::List(items) => Reply::List(items.iter().map(|inner| reply(b, inner)).collect::<Res<_>>()?),
     })
 }
 

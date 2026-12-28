@@ -168,6 +168,14 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
             }
             out.push(b'}');
         }
+        Reply::List(items) => {
+            out.push(b'[');
+            for (index, inner) in items.iter().enumerate() {
+                comma(out, index);
+                write_json(inner, done, ctx, out)?;
+            }
+            out.push(b']');
+        }
     }
     Ok(())
 }
@@ -263,6 +271,13 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>) -> Result<Datum,
         Reply::Object(items) => {
             let mut out = Vec::with_capacity(items.len());
             for (_, inner) in items.iter() {
+                out.push(cells(inner, done, ctx)?);
+            }
+            Datum::List(out.into())
+        }
+        Reply::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for inner in items.iter() {
                 out.push(cells(inner, done, ctx)?);
             }
             Datum::List(out.into())

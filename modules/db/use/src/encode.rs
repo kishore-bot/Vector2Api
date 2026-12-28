@@ -234,6 +234,10 @@ fn answer(said: &Answer) -> Result<Val, Error> {
                 .collect::<Result<Vec<_>, Error>>()?;
             variant("object", [Val::List(items)])
         }
+        Answer::List(items) => {
+            let items = items.iter().map(answer).collect::<Result<Vec<_>, Error>>()?;
+            variant("list", [Val::List(items)])
+        }
     })
 }
 

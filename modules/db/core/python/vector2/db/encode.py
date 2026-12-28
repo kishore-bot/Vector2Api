@@ -264,6 +264,8 @@ def _answer(answer: s.Answer, ids: Ids) -> Any:
         return ("groups", answer.step, tuple(answer.names))
     if isinstance(answer, s.Object):
         return ("object", tuple((name, _answer(part, ids)) for name, part in answer.parts))
+    if isinstance(answer, s.ListOf):
+        return ("list", tuple(_answer(item, ids) for item in answer.items))
     raise TypeError(f"{type(answer).__name__} is not an answer")
 
 

@@ -297,4 +297,6 @@ pub enum Answer {
     },
     /// A result class made of values.
     Object(Vec<(Box<str>, Self)>),
+    /// Result classes written out one by one: a list of a fixed length.
+    List(Vec<Self>),
 }
