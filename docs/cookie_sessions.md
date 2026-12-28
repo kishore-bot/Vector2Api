@@ -72,7 +72,8 @@ see [login](sessions.md).
 - A `@query` can only read: a GET must not change anything. Save in a
   `@command`, or in a `@raw` route with a writing method.
 - A write that carries the cookie needs an `Origin` of this server or of
-  `[cors] origins`, else 403. Behind HTTP/2 and HTTP/3 a browser says that the
+  `[cors] origins`, else 403. An `Origin` of another website is refused also
+  without the cookie: its form could replace the user's. Behind HTTP/2 and HTTP/3 a browser says that the
   page is of this server with `Sec-Fetch-Site`.
 - Answers of these routes are `Cache-Control: private, no-store`, unless a
   `Reply` sets another.

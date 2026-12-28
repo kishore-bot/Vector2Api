@@ -6,29 +6,37 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use http::header::{CACHE_CONTROL, SET_COOKIE};
+use http::header::{CACHE_CONTROL, ORIGIN, SET_COOKIE};
 use http::{HeaderMap, HeaderValue, Method};
 use v2_core::Response;
-use v2_security::{Origins, WriteRule, cookie_value};
+use v2_core::cookies::has_cookie;
+use v2_security::{Origins, cookie_value};
 
 /// What a route knows of its session cookies.
 pub(crate) struct CookieNames {
     names: Box<[Box<str>]>,
-    /// A write that carries one comes from a website that may make it.
-    rules: Box<[WriteRule]>,
+    /// The websites that may write: this server and `[cors] origins`.
+    origins: Arc<Origins>,
 }
 
 impl CookieNames {
     pub(crate) fn new(names: &[String], origins: Arc<Origins>) -> Self {
         Self {
             names: names.iter().map(|name| name.as_str().into()).collect(),
-            rules: names.iter().map(|name| WriteRule::of(name, origins.clone())).collect(),
+            origins,
         }
     }
 
-    /// True when the request must be answered with 403.
+    /// True when the request must be answered with 403: a write that carries a
+    /// cookie, or that names a website, comes from one that may make it. A browser
+    /// leaves a `SameSite` cookie out of the form of another website, but it would
+    /// keep the new cookie of the answer in place of the user's.
     pub(crate) fn refuses(&self, method: &Method, headers: &HeaderMap) -> bool {
-        self.rules.iter().any(|rule| rule.refuses(method, headers))
+        if *method == Method::GET || *method == Method::HEAD {
+            return false;
+        }
+        let asked = headers.contains_key(ORIGIN) || self.names.iter().any(|name| has_cookie(headers, name));
+        asked && !self.origins.allows(headers)
     }
 
     /// The jar of one request. A cookie that was sent twice counts as none.
@@ -168,5 +176,10 @@ mod tests {
         assert!(names().refuses(&Method::POST, &found));
         assert!(!names().refuses(&Method::GET, &found));
         assert!(!names().refuses(&Method::POST, &headers("other=1")));
+        // The form of another website comes without the cookie, and would replace it.
+        let mut foreign = headers("other=1");
+        foreign.insert("origin", HeaderValue::from_static("https://evil.example"));
+        assert!(names().refuses(&Method::POST, &foreign));
+        assert!(!names().refuses(&Method::GET, &foreign));
     }
 }

@@ -343,7 +343,11 @@ async def test_a_write_with_the_cookie_needs_a_website_that_may(serving):
         for origin in ["https://app.example", browser.origin]:
             assert (await client.call("POST", "/s/add/2", headers={**sent, "origin": origin})).status == 200
         # Without the cookie nothing is asked.
-        assert (await client.call("POST", "/s/add/2", headers={"origin": "https://evil.example"})).status == 200
+        # A browser sends no SameSite cookie with the form of another website. Its answer would replace the cookie.
+        for origin in ["https://evil.example", "null"]:
+            reply = await client.call("POST", "/s/add/2", headers={"origin": origin})
+            assert reply.status == 403 and "set-cookie" not in str(reply.headers).lower(), origin
+        assert (await client.call("POST", "/s/add/2")).status == 200  # a script: no website, no cookie
 
 
 async def test_logging_in_loses_nothing(serving):

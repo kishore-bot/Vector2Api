@@ -18,12 +18,10 @@ pub struct WriteRule {
 
 impl WriteRule {
     pub fn new(cookie: &str, listed: &[String]) -> Self {
-        Self::of(cookie, Arc::new(Origins::new(listed)))
-    }
-
-    /// The same with websites that are shared with other rules.
-    pub fn of(cookie: &str, origins: Arc<Origins>) -> Self {
-        Self { cookie: cookie.into(), origins }
+        Self {
+            cookie: cookie.into(),
+            origins: Arc::new(Origins::new(listed)),
+        }
     }
 
     /// True when the request must be answered with 403.
