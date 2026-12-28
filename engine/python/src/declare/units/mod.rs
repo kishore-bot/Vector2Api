@@ -135,6 +135,10 @@ impl<'py> Handler<'_, 'py> {
                 body,
                 sources,
                 params,
+                page: match self.describe {
+                    true => describe::page(tools, unit, class, function, place)?,
+                    false => Default::default(),
+                },
                 about: match self.describe {
                     true => describe::about(tools.py, function)?,
                     false => String::new(),

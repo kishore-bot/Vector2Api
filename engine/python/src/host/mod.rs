@@ -3,6 +3,7 @@
 
 mod after;
 mod app;
+mod auth_facts;
 mod asker;
 mod atlas;
 mod asking;

@@ -9,8 +9,16 @@ use crate::schema;
 pub(crate) struct Route {
     /// `Unit.method`, made unique: two classes may share a name.
     pub(crate) id: String,
-    /// The unit: the part of the name before the dot.
+    /// Its place among the operations: the order in which the app declares them.
+    pub(crate) number: i64,
+    /// `tag=` of the unit, or the name of its class.
     pub(crate) tag: String,
+    /// The line about the tag.
+    pub(crate) about: String,
+    /// `fresh=`: the most seconds since the login.
+    pub(crate) fresh: Option<u64>,
+    /// The events that it sends to other servers.
+    pub(crate) webhooks: Vec<Event>,
     /// Upper case.
     pub(crate) method: String,
     pub(crate) path: String,
@@ -28,6 +36,13 @@ pub(crate) struct Route {
     pub(crate) answer: Option<Value>,
     /// `success=`, the wrapper and `errors=`; None for a route without them.
     pub(crate) told: Option<Value>,
+}
+
+/// One `@outgoing` class of `@sends`.
+pub(crate) struct Event {
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) schema: Value,
 }
 
 /// One value outside the path and the body.
@@ -66,10 +81,10 @@ fn flag(value: &Val) -> Option<bool> {
 }
 
 /// `[number, name, method, path, read, stream, public, allow, about, input, output]`,
-/// then `once`, `answers` and `places`, which the module asks for.
+/// then `once`, `answers`, `places` and `page`, which the module asks for.
 fn route(row: &Val) -> Option<Route> {
     let Val::List(fields) = row else { return None };
-    let [_, name, method, path, _, stream, public, allow, about, input, output, more @ ..] = fields.as_slice() else {
+    let [number, name, method, path, _, stream, public, allow, about, input, output, more @ ..] = fields.as_slice() else {
         return None;
     };
     let (name, path) = (text(name)?, text(path)?);
@@ -108,9 +123,23 @@ fn route(row: &Val) -> Option<Route> {
         });
     }
     sent.sort_by(|a, b| (&a.place, &a.name).cmp(&(&b.place, &b.name)));
+    let page: Value = more.get(3).and_then(text).and_then(|page| serde_json::from_str(page).ok()).unwrap_or_default();
+    let words = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let webhooks = page["webhooks"].as_array().into_iter().flatten().map(|one| Event {
+        name: words(&one["name"]),
+        about: words(&one["about"]),
+        schema: schema::clean(one["schema"].clone()),
+    });
     Some(Route {
         id: name.to_owned(),
-        tag: name.split('.').next().unwrap_or(name).to_owned(),
+        number: match number {
+            Val::Int(number) => *number,
+            _ => 0,
+        },
+        tag: page["tag"].as_str().unwrap_or_else(|| name.split('.').next().unwrap_or(name)).to_owned(),
+        about: words(&page["about"]),
+        fresh: page["fresh"].as_u64(),
+        webhooks: webhooks.collect(),
         method: text(method)?.to_owned(),
         path: path.to_owned(),
         stream: flag(stream)?,

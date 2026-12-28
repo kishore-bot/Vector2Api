@@ -3,6 +3,7 @@ use v2_sdk::{Reply, Val};
 
 use crate::command::{Kind, wanted};
 use crate::route::{self, Route};
+use crate::security::Auth;
 use crate::settings::Config;
 use crate::{bruno, docstring, document, page, postman, schema, service};
 
@@ -24,6 +25,10 @@ fn row(name: &str, method: &str, path: &str, allow: Option<&str>, about: &str, i
         Val::from(input.to_string()),
         Val::from(json!({"type": "object", "properties": {}, "default": "hunter2"}).to_string()),
     ])
+}
+
+fn no_auth() -> Auth {
+    Auth::read(&Value::Null)
 }
 
 /// The input has defaults that are secrets, which the engine does not send today.
@@ -61,7 +66,7 @@ fn parameters_go_to_path_query_and_body() {
 
 #[test]
 fn the_document_names_permission_errors_and_examples() {
-    let made = document::make(&config(&[]).expect("config"), &routes());
+    let made = document::make(&config(&[]).expect("config"), &routes(), &no_auth());
     assert_eq!(made["openapi"], "3.2.1");
     let operation = &made["paths"]["/orders/{id}"]["post"];
     assert_eq!(operation["operationId"], "Orders.change");
@@ -77,7 +82,7 @@ fn a_route_with_once_shows_the_key_and_its_refusal() {
     let Val::List(mut fields) = row("A.b", "POST", "/b", Some("b:write"), "", &empty) else { panic!("a row") };
     fields.push(Val::Bool(true));
     let routes = route::read(&Val::list([Val::list(fields)])).expect("rows");
-    let made = document::make(&config(&[]).expect("config"), &routes);
+    let made = document::make(&config(&[]).expect("config"), &routes, &no_auth());
     let operation = &made["paths"]["/b"]["post"];
     assert_eq!(operation["parameters"][0]["name"], "Idempotency-Key");
     assert_eq!(operation["parameters"][0]["in"], "header");
@@ -87,10 +92,10 @@ fn a_route_with_once_shows_the_key_and_its_refusal() {
 #[test]
 fn a_secret_value_reaches_no_file() {
     let (config, routes) = (config(&[]).expect("config"), routes());
-    let mut all = document::make(&config, &routes).to_string();
+    let mut all = document::make(&config, &routes, &no_auth()).to_string();
     all.push_str(&postman::make(&config, &routes).to_string());
     all.extend(bruno::make(&config, &routes).into_iter().map(|(_, text)| text));
-    all.push_str(page::HTML);
+    all.push_str(page::html());
     assert!(!all.contains("hunter2"), "{all}");
     assert!(all.contains("<secret>"));
 }
@@ -118,7 +123,16 @@ fn the_page_runs_only_its_own_script_and_loads_nothing_else() {
     let policy = page::policy();
     assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"));
     assert!(!policy.contains("unsafe"));
-    assert!(!page::HTML.contains("innerHTML") && !page::HTML.contains("src="));
+    let html = page::html();
+    assert!(!html.contains("innerHTML") && !html.contains("src=") && !html.contains(" style="));
+    // One script and one style, the ones of the hashes, and nothing is kept.
+    assert_eq!((html.matches("<script").count(), html.matches("<style").count()), (1, 1));
+    for never in ["localStorage", "sessionStorage", "indexedDB", "document.cookie", "console."] {
+        assert!(!html.contains(never), "{never}");
+    }
+    for part in ["const load = async", "const tryIt", "const signIn", "<dialog"] {
+        assert!(html.contains(part), "{part}");
+    }
     let Reply::Value(Val::List(off)) = service::page_reply(false) else { panic!("a list") };
     assert_eq!(off[0], Val::Int(404));
 }
@@ -131,4 +145,50 @@ fn the_words_of_the_command() {
     for wrong in ["export", "export --postman", "export --postman --bruno", "show", "export --x y"] {
         assert!(wanted(&words(wrong)).is_err(), "{wrong}");
     }
+}
+
+fn facts(login: &Value) -> Auth {
+    Auth::read(&json!({"cookie": "__Host-access", "modules": [{"name": "login", "sections": [login]}]}))
+}
+
+#[test]
+fn each_way_to_sign_in_is_a_scheme_of_its_own() {
+    let names = |auth: &Auth| auth.schemes().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(names(&no_auth()), ["bearer"]);
+    assert_eq!(names(&facts(&json!({}))), ["bearer"]);
+    let all = facts(&json!({"cookie": true, "api_keys": true, "dpop": "optional"}));
+    assert_eq!(names(&all), ["apiKey", "bearer", "cookie", "dpop"]);
+    assert_eq!(all.schemes()["cookie"]["name"], "__Host-access");
+    assert_eq!(all.needs(Some("orders:write"))[3], json!({"cookie": ["orders:write"]}));
+    assert_eq!(all.login["password"]["cookie"], true);
+    // With DPoP required a plain bearer token of the login is refused.
+    assert_eq!(names(&facts(&json!({"dpop": "required"}))), ["dpop"]);
+    let oidc = Auth::read(&json!({"modules": [{"name": "oidc", "sections": [{"issuer": "https://id.example.com/"}]}]}));
+    assert_eq!(oidc.schemes()["oidc"]["openIdConnectUrl"], "https://id.example.com/.well-known/openid-configuration");
+}
+
+#[test]
+fn units_give_the_tags_and_outgoing_classes_the_webhooks() {
+    let empty = json!({"type": "object", "properties": {}, "required": []});
+    let routed = |number: i64, name: &str, page: Value| {
+        let Val::List(mut fields) = row(name, "POST", "/a", Some("a:write"), "", &empty) else { panic!("a row") };
+        fields[0] = Val::Int(number);
+        fields[3] = Val::from(format!("/{name}"));
+        fields.extend([Val::Bool(false), Val::Null, Val::from("{}"), Val::from(page.to_string())]);
+        Val::list(fields)
+    };
+    let paid = json!({"name": "order.paid", "about": "An order is paid.",
+        "schema": {"type": "object", "properties": {"order": {"type": "integer"}}}});
+    let rows = Val::list([
+        routed(1, "A.b", json!({"tag": "Later", "about": "Second."})),
+        routed(0, "Z.b", json!({"tag": "First", "about": "", "fresh": 300, "webhooks": [paid]})),
+    ]);
+    let routes = route::read(&rows).expect("rows");
+    let made = document::make(&config(&[]).expect("config"), &routes, &no_auth());
+    assert_eq!(made["tags"], json!([{"name": "First"}, {"name": "Later", "description": "Second."}]));
+    assert_eq!(made["paths"]["/Z.b"]["post"]["x-fresh"], 300);
+    let call = &made["webhooks"]["order.paid"]["post"];
+    assert_eq!(call["summary"], "An order is paid.");
+    assert_eq!(call["requestBody"]["content"]["application/json"]["schema"]["properties"]["type"]["const"], "order.paid");
+    assert!(made["components"]["schemas"]["Event.order.paid"]["properties"]["order"].is_object());
 }

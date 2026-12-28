@@ -37,6 +37,8 @@ cookie = "__Host-access"
 # Work that runs later than its request keeps a direct permission only while the
 # account still has it, and nothing for an account that is gone.
 rights = "auth.rights/1"
+# No secrets: the API description says how one signs in.
+tells = ["cookie", "api_keys", "dpop", "totp"]
 
 [[provides]]
 type = "vector2.login:Accounts"

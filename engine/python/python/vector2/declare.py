@@ -35,6 +35,8 @@ class UnitMark:
     answer: type | None = None
     json_names: str | None = None
     lock: str | None = None
+    tag: str | None = None
+    about: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,9 +114,10 @@ def unit[T](cls: type[T], /) -> type[T]: ...
 def unit[T](
     *, path: str | None = None, max_inflight: int | None = None, guards: tuple[type, ...] = (),
     around: tuple[type, ...] = (), answer: type | None = None, json_names: Literal["camel", "python"] | None = None, lock: str | None = None,
+    tag: str | None = None, about: str | None = None,
 ) -> Callable[[type[T]], type[T]]: ...
 def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), answer=None, json_names=None,
-         lock=None):
+         lock=None, tag=None, about=None):
     """Marks a class as a unit. Its path comes from its name: `Orders` is
     `/orders`. Annotated attributes are filled in by type.
 
@@ -130,8 +133,12 @@ def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), ans
     query. It wins over the one of the feature and of the app.
 
     `lock="tasks"`: `lock=` of every command of the unit, see `command`.
+
+    `tag` and `about`: the name and the line of the group of its routes on the
+    API page. Without them: the name of the class and the first line of its
+    docstring.
     """
-    mark = UnitMark(path, max_inflight, guards, around, answer, json_names, lock)
+    mark = UnitMark(path, max_inflight, guards, around, answer, json_names, lock, tag, about)
     return _marking("__vector_unit__", mark, cls)
 
 

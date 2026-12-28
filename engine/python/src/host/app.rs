@@ -430,6 +430,10 @@ impl App {
         engine.bind_infos(infos_of(self.operations.iter().map(|(operation, _)| &**operation)));
         engine.bind_works(self.works.iter().map(|one| one.method.info.clone()).collect());
         engine.bind_events(super::events_list::rows(&self.event_list));
+        if let Some(plan) = &self.modules {
+            let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+            engine.bind_auth(super::auth_facts::of(&plan.loaded, &mut config));
+        }
     }
 
     /// The `[server]` settings, with the host and port of the call on top.

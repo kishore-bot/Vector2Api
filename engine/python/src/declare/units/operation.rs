@@ -83,6 +83,8 @@ pub(crate) struct Operation {
     pub answer_names: Renames,
     /// The docstring and the type of the answer. Empty without modules in use.
     pub about: String,
+    /// The group on the API page and what is sent to other servers.
+    pub page: serde_json::Map<String, serde_json::Value>,
     pub output: Option<Type>,
     /// What is made for each request.
     pub needs: Request,

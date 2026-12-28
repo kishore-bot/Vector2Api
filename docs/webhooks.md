@@ -137,3 +137,33 @@ added = await hooks.add_sender("main shop", tenant="acme")
 The tenant of the call is the one of that sender. `secret=` takes a secret that
 the other system made (`whsec_...`). `[webhooks.stored]` with `kind = "webhooks"`
 takes `tolerance` and `max_bytes`, and no secret or tenant.
+
+## Say what you send
+
+Declare the event as a dataclass and the API description shows it under `webhooks` ([openapi.md](openapi.md)), with the
+body and the headers that an endpoint gets. `@sends` goes on a `@query` or `@command`.
+
+```python
+from dataclasses import dataclass
+
+from vector2 import command, unit
+from vector2.webhooks import Webhooks, outgoing, sends
+
+
+@outgoing("order.paid")
+@dataclass
+class OrderPaid:
+    order: int
+
+
+@unit
+class Orders:
+    hooks: Webhooks
+
+    @command(allow="orders:write")
+    @sends(OrderPaid)
+    async def pay(self, id: int) -> None:
+        await self.hooks.send(OrderPaid(id))
+```
+
+`hooks.send("order.paid", {"order": id})` sends the same.

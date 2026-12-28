@@ -32,11 +32,13 @@ from vector2._engine import module_ask
 from vector2.db import context
 from vector2.webhooks._mail import InboundMail, MailAttachment, MailGateway
 from vector2.webhooks._mark import webhook
+from vector2.webhooks._outgoing import event_name, outgoing, sends
 from vector2.webhooks._senders import Delivery, GitHub, Hmac, Sender, Standard, Stored, Stripe
 
 __all__ = [
     "AddedEndpoint", "DeadDelivery", "Delivery", "Endpoint", "GitHub", "Hmac", "Sender", "Standard", "Stored",
-    "InboundMail", "MailAttachment", "MailGateway", "StoredSender", "Stripe", "Webhooks", "webhook",
+    "InboundMail", "MailAttachment", "MailGateway", "StoredSender", "Stripe", "Webhooks", "outgoing", "sends",
+    "webhook",
 ]
 
 
@@ -98,9 +100,15 @@ class Webhooks:
     async def _ask(self, service: str, tenant: str | None, *values):
         return await module_ask(f"webhooks.{service}/1", (_loop.asker.get(), tenant, *values), None, "")
 
-    async def send(self, event: str, data: object, *, tenant: str | None = None) -> str:
+    async def send(self, event: object, data: object = None, *, tenant: str | None = None) -> str:
         """Stores the event for every endpoint of the tenant that listens, and
-        gives the event id. `data` is a dict, a list or a dataclass."""
+        gives the event id. `event` is its name, with `data` as a dict, a list
+        or a dataclass; or `event` is one object of an `@outgoing` class."""
+        if not isinstance(event, str):
+            name = event_name(event)
+            if name is None or isinstance(event, type) or data is not None:
+                raise TypeError("webhooks.send takes a name and data, or one object of a class marked @outgoing")
+            event, data = name, event
         scope = context.current.get()
         if scope is not None and scope.writes is False:
             raise RuntimeError("webhooks.send is not allowed in a @query, which only reads. Use a @command.")

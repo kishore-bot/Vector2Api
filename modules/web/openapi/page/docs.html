@@ -4,90 +4,48 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>API</title>
-<style>
-:root { color-scheme: light dark; }
-body { font: 15px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
-details { border: 1px solid #8886; border-radius: 6px; margin: .5rem 0; padding: .4rem .8rem; }
-summary { cursor: pointer; }
-code, pre { font-family: ui-monospace, monospace; font-size: 13px; }
-pre { overflow: auto; background: #8881; padding: .6rem; border-radius: 6px; }
-.method { font-weight: 700; display: inline-block; min-width: 4.5rem; }
-.note { opacity: .7; }
-input { width: 100%; box-sizing: border-box; padding: .4rem; }
-</style>
+<style>/*css*/</style>
 </head>
 <body>
+<header>
 <h1 id="title">API</h1>
+<div id="caller">
+<span id="who" role="status"></span>
+<button type="button" id="authorize" aria-haspopup="dialog">Authorize</button>
+<button type="button" id="signout" hidden>Sign out</button>
+</div>
+</header>
 <p id="about"></p>
 <p class="note">For Postman or Bruno: import <a href="openapi.json">openapi.json</a>, or run
 <code>vector2 api export --postman api.json</code> or <code>vector2 api export --bruno api-bruno</code>.</p>
 <input id="find" type="search" placeholder="Find a path or a name" aria-label="Find">
-<div id="list">Reading the description.</div>
-<script>
-"use strict";
-// Texts of the description are data: they are only ever set as text.
-const add = (parent, tag, text, kind) => {
-  const made = document.createElement(tag);
-  if (text !== undefined) made.textContent = text;
-  if (kind) made.className = kind;
-  return parent.appendChild(made);
-};
-const METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace", "query"];
-let spec;
-const resolve = (schema) => schema && schema.$ref
-  ? spec.components.schemas[schema.$ref.split("/").pop()] : schema;
-const shape = (parent, name, schema, example) => {
-  if (!schema && example === undefined) return;
-  add(parent, "h4", name);
-  if (schema) add(parent, "pre", JSON.stringify(resolve(schema), null, 2));
-  if (example !== undefined) {
-    add(parent, "div", "Example", "note");
-    add(parent, "pre", JSON.stringify(example, null, 2));
-  }
-};
-const show = (list, path, method, op) => {
-  const box = add(list, "details");
-  box.dataset.find = (method + " " + path + " " + op.operationId + " " + (op.summary || "")).toLowerCase();
-  const head = add(box, "summary");
-  add(head, "span", method.toUpperCase(), "method");
-  add(head, "code", path);
-  add(head, "span", "  " + (op.summary || op.operationId), "note");
-  if (op.description) add(box, "p", op.description);
-  const needs = op.security.length === 0 ? "Public"
-    : op["x-permission"] ? "Needs the permission " + op["x-permission"] : "Needs a signed-in caller";
-  add(box, "p", op.operationId + ". " + needs + ".", "note");
-  for (const one of op.parameters || []) {
-    add(box, "div", one.in + " " + one.name + (one.required ? " (required) " : " ") + JSON.stringify(one.schema));
-  }
-  const sent = op.requestBody && op.requestBody.content["application/json"];
-  if (sent) shape(box, "Body", sent.schema, sent.example);
-  const got = op.responses["200"].content;
-  const answer = got["application/json"];
-  if (answer) shape(box, "Answer", answer.schema, answer.example);
-  else add(box, "p", "The answer is a stream of events.");
-  add(box, "p", "Errors: " + Object.keys(op.responses).filter((code) => code !== "200").join(", "), "note");
-};
-const load = async () => {
-  const list = document.getElementById("list");
-  const answer = await fetch("openapi.json", { credentials: "same-origin" });
-  if (!answer.ok) throw new Error("status " + answer.status);
-  spec = await answer.json();
-  document.title = spec.info.title;
-  document.getElementById("title").textContent = spec.info.title + " " + spec.info.version;
-  document.getElementById("about").textContent = spec.info.description || "";
-  list.textContent = "";
-  for (const [path, item] of Object.entries(spec.paths)) {
-    for (const method of METHODS) if (item[method]) show(list, path, method, item[method]);
-    for (const [method, op] of Object.entries(item.additionalOperations || {})) show(list, path, method, op);
-  }
-  document.getElementById("find").addEventListener("input", (event) => {
-    const wanted = event.target.value.toLowerCase();
-    for (const box of list.children) box.hidden = !box.dataset.find.includes(wanted);
-  });
-};
-load().catch((error) => {
-  document.getElementById("list").textContent = "The description cannot be read: " + error.message;
-});
-</script>
+<main id="list">Reading the description.</main>
+<dialog id="signin" aria-labelledby="signin-title">
+<h2 id="signin-title">Authorize</h2>
+<p class="note">What you give here stays in the memory of this page. A reload forgets it.</p>
+<p id="said" role="alert"></p>
+<form id="by-token">
+<label for="token">Token or API key</label>
+<input id="token" type="password" autocomplete="off" spellcheck="false">
+<button type="submit">Use token</button>
+</form>
+<form id="by-password" hidden>
+<label for="username">Name</label>
+<input id="username" autocomplete="username" required>
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="current-password" required>
+<div id="code-row" hidden>
+<label for="code">Code of the second step, if the account has one</label>
+<input id="code" inputmode="numeric" autocomplete="one-time-code">
+</div>
+<button type="submit">Sign in</button>
+</form>
+<p id="by-oidc" hidden><a href="auth/oidc/login">Sign in with the provider</a>.
+<button type="button" id="oidc-out">Sign out there</button></p>
+<p id="by-dpop" class="note" hidden>A token bound with DPoP needs a signed proof for every request. This page makes
+none: use a tool that does.</p>
+<button type="button" id="close">Close</button>
+</dialog>
+<script>//js</script>
 </body>
 </html>

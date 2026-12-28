@@ -11,10 +11,12 @@ mod collection;
 mod command;
 mod document;
 mod docstring;
+mod groups;
 mod page;
 mod postman;
 mod route;
 mod schema;
+mod security;
 mod service;
 mod settings;
 #[cfg(test)]
