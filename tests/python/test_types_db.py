@@ -13,8 +13,8 @@ from typing import Annotated
 
 import pytest
 
-from conftest import TCP, make_tables
-from vector2 import App, command, query, unit
+from conftest import TCP
+from vector2 import App, _loop, command, query, unit
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
@@ -178,6 +178,26 @@ class Slots:
         return await self.pages(cursor)
 
 
+class _Job:
+    """One command of `vector2 db`, as the engine gives it to `_command`."""
+
+    def __init__(self, *words):
+        self.left = [("db.command/1", "", list(words))]
+        self.code, self.text = None, ""
+
+    def next(self):
+        return self.left.pop(0) if self.left else None
+
+    def done(self, code, text):
+        self.code, self.text = code, text
+
+
+async def command_of(backend, folder, *words):
+    job = _Job(*words)
+    await _loop._command(App(Slots, config=config(backend, folder)), job, str(folder), "dev")
+    return job
+
+
 def psql(statement):
     subprocess.run(["psql", ADDRESS, "-v", "ON_ERROR_STOP=1", "-qc", statement], check=True, capture_output=True)
 
@@ -206,9 +226,11 @@ TWO = {"day": "mon", "at": "17:30:00.5", "spent": "P1D", "tags": [], "waits": []
 
 async def test_types_in_the_database(serving, tmp_path, backend):
     made = App(Slots, config=config(backend, tmp_path))
-    await make_tables(made, tmp_path)
+    first = await command_of(backend, tmp_path, "migrate")
+    assert first.code == 0, first.text
     # A second time: the tables are as the models want them.
-    await make_tables(App(Slots, config=config(backend, tmp_path)), tmp_path)
+    again = await command_of(backend, tmp_path, "migrate", "--plan")
+    assert again.code == 0 and "types_slot" not in again.text, again.text
     async with serving(made) as (client, _):
 
         async def ok(method, path, body=None):
