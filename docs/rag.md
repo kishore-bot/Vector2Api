@@ -116,20 +116,17 @@ how it was found (`found_by`); its `score` is the cosine similarity, `None` with
 
 ### A large table
 
-`vector2 migrate` adds a stored column and a GIN index to `v2_rag_chunks`.
-Adding the column rewrites the table and its indexes, the vector index too, and
-locks it: reads and puts wait until it ends. Do it in a quiet hour. A migration
-step runs in a transaction, so it cannot build the index `CONCURRENTLY`; to build
-the index without blocking puts, run these by hand first (the migration then
-finds both there):
+`vector2 migrate` adds a stored column and a GIN index to `v2_rag_chunks`, for
+documents that are there too; nothing is embedded again. Do it in a quiet hour:
 
-```sql
-ALTER TABLE v2_rag_chunks ADD COLUMN words_simple tsvector
-  GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, content)) STORED;
-CREATE INDEX CONCURRENTLY v2_rag_chunks_words_simple ON v2_rag_chunks USING gin (words_simple);
-```
+- Adding the column rewrites the table and all its indexes, the vector index
+  too, under an exclusive lock: searches and puts wait until it ends, and the
+  disk needs room for a second copy.
+- Then the GIN index is built: puts wait, searches go on.
 
-The first statement still rewrites the table.
+A migration step runs in a transaction, so the index is not built
+`CONCURRENTLY`. Do not make the column or the index by hand: `vector2 migrate`
+refuses a column that no step of its own added.
 
 ## Settings of `[rag]`
 

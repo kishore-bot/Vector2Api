@@ -163,3 +163,29 @@ async def test_the_language_is_checked_and_another_one_is_migrated(tmp_path, mon
             # "english" reads a word in every form.
             found = await client.call("POST", "/manuals/search", {"question": "clean a kettle", "by": "words"}, ann)
             assert [one["source"]["document"] for one in found.json] == ["kettle"], found.text
+
+
+def psql(address: str, sql: str) -> None:
+    done = subprocess.run(["psql", address, "-v", "ON_ERROR_STOP=1", "-qc", sql], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+async def test_an_old_table_gets_the_words_of_its_rows(tmp_path, monkeypatch, serving):
+    address, lines = own_database("rag_old")
+    with _provider.provider() as (seen, base):
+        settings(tmp_path, base, lines)
+        assert migrate(tmp_path).returncode == 0
+        async with serving(load(tmp_path, monkeypatch, "rag_old_app")) as (client, _):
+            body = {"name": "code", "text": DOCS["code"]}
+            assert (await client.call("POST", "/manuals/upload", body, client.bearer("ann"))).json == "stored"
+        # The table as a version without the words left it, with its row.
+        psql(address, "ALTER TABLE v2_rag_chunks DROP COLUMN words_simple")
+        psql(address, "DELETE FROM vector2_module_steps WHERE name LIKE 'words%'")
+        asked = len(seen.embedded)
+        done = migrate(tmp_path)
+        assert done.returncode == 0, (done.stdout, done.stderr)
+        async with serving(load(tmp_path, monkeypatch, "rag_old_app")) as (client, _):
+            found = await client.call("POST", "/manuals/search", {"question": "XR-200", "by": "words"},
+                                      client.bearer("ann"))
+            assert [one["source"]["document"] for one in found.json] == ["code"], found.text
+            assert len(seen.embedded) == asked

@@ -1,5 +1,5 @@
-"""Agent memory by meaning (docs/agent-memory.md): the example of the page on SQLite with
-`Memory(recall=1, by="meaning")`, and a model on this computer."""
+"""Agent memory by meaning (docs/agent-memory.md): the example of the page on SQLite and on
+PostgreSQL with `Memory(recall=1, by="meaning")`, and a model on this computer."""
 
 import contextlib
 import importlib.util
@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from conftest import own_database
 
 pytest.importorskip("vector2.ai")
 pytest.importorskip("vector2.agents")
@@ -21,7 +22,7 @@ pytest.importorskip("vector2.agents")
 PAGE = (Path(__file__).resolve().parents[2] / "docs" / "agent-memory.md").read_text(encoding="utf-8")
 CODE = re.findall(r"^```python\n(.*?)^```", PAGE, re.M | re.S)[0]
 APP = '\n\nfrom vector2 import App, Caller\n\napp = App(Help, tokens={"ann": Caller("shop", "ann", ()), ' \
-      '"bob": Caller("shop", "bob", ())})\n'
+      '"bob": Caller("shop", "bob", ()), "other": Caller("globex", "ann", ())})\n'
 WORDS = ("tea", "bike", "coffee")
 
 
@@ -70,12 +71,24 @@ def model():
         server.server_close()
 
 
-def app_of_the_page(folder: Path, monkeypatch, base: str, name: str, embedding: str = 'embedding_model = "e"\n'):
+def database_of(kind: str) -> tuple[str, str]:
+    """The module of the database and the lines of `[db]`."""
+    if kind == "sqlite":
+        return "sqlite", 'kind = "sqlite"\nname = "notes.db"'
+    lines = own_database("memory_meaning")[1]
+    if lines is None:
+        pytest.skip("VECTOR2_TEST_DB is not set")
+    return "postgres", lines
+
+
+def app_of_the_page(folder: Path, monkeypatch, base: str, name: str, embedding: str = 'embedding_model = "e"\n',
+                    kind: str = "sqlite"):
+    module_name, lines = database_of(kind)
     monkeypatch.setenv("VECTOR_FLAVOR", "dev")
     monkeypatch.chdir(folder)
     (folder / "vector.toml").write_text(
-        '[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "sqlite", "ai", "agents"]\n'
-        '[db]\nkind = "sqlite"\nname = "notes.db"\n'
+        f'[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "{module_name}", "ai", "agents"]\n'
+        f'[db]\n{lines}\n'
         f'[ai]\nprovider = "openai"\nmodel = "m"\nbase_url = "{base}"\nembedding_base_url = "{base}"\n'
         f"tokens = 1000000\nretries = 0\n{embedding}", encoding="utf-8")
     assert "Memory(recall=20)" in CODE
@@ -91,9 +104,10 @@ def app_of_the_page(folder: Path, monkeypatch, base: str, name: str, embedding: 
     return module.app
 
 
-async def test_the_closest_note_is_recalled_and_none_is_lost(tmp_path, monkeypatch, serving):
+@pytest.mark.parametrize("kind", ["sqlite", "postgres"])
+async def test_the_closest_note_is_recalled_and_none_is_lost(tmp_path, monkeypatch, serving, kind):
     with model() as (seen, base):
-        async with serving(app_of_the_page(tmp_path, monkeypatch, base, "memory_meaning")) as (client, _):
+        async with serving(app_of_the_page(tmp_path, monkeypatch, base, f"memory_{kind}", kind=kind)) as (client, _):
             ann = client.bearer("ann")
 
             async def note(text, who=ann):
@@ -118,6 +132,9 @@ async def test_the_closest_note_is_recalled_and_none_is_lost(tmp_path, monkeypat
             assert seen.embedded[-1] == ["Which tea?", "has a red bike"]
             await note("bob likes tea", client.bearer("bob"))
             assert "bob" not in await asked("Which tea?")
+            # The same user id in another tenant.
+            await note("globex drinks tea", client.bearer("other"))
+            assert "globex" not in await asked("Which tea?")
 
             calls = len(seen.embedded)
             refused = await client.call("POST", "/help/note?text=password:+hunter2", headers=ann)
