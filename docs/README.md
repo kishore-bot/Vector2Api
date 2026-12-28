@@ -77,6 +77,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [http.md](http.md): calls to other services, with typed answers.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [notify.md](notify.md): tell a user by site, mail, webhook, SMS or push.
+- [mail.md](mail.md): send mail over SMTP.
 - [mail-in.md](mail-in.md): receive mail as a typed class.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
 - [brokers.md](brokers.md): messages from and to Kafka, NATS, RabbitMQ and others.
