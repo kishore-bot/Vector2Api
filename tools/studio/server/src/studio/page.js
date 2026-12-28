@@ -45,7 +45,7 @@ function select(name) {
     byId("apppause").click();
   }
   // Only the chosen tab is kept fresh.
-  api.postMessage({ type: "tab", name });
+  api.postMessage({ type: "tab", name, zone: -new Date().getTimezoneOffset() });
 }
 
 // A button, or a part of a drawing: all its data goes along.

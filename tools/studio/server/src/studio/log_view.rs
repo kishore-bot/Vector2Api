@@ -52,9 +52,15 @@ fn row(html: &mut Html, one: &Entry) {
         html.raw("<span class=\"level\">").text(level).raw("</span> <span class=\"logger\">");
         html.text(&one.logger).raw("</span> ");
     }
-    html.raw("<span class=\"message\">").text(&one.message).raw("</span>");
-    if let Some(id) = &one.request_id {
-        html.raw(" <span class=\"id\">").text(id).raw("</span>");
+    // The engine ends the line of a 500 with the id, which stands behind it anyway.
+    let id = one.request_id.as_deref();
+    let message = id.and_then(|id| one.message.strip_suffix(id)?.strip_suffix(", request "));
+    html.raw("<span class=\"message\">").text(message.unwrap_or(&one.message)).raw("</span>");
+    if let Some(id) = id {
+        // The start is enough to see which lines belong together; a press shows only them.
+        html.raw(" <button type=\"button\" class=\"quiet id\" data-act=\"app_request\"").attr("data-id", id);
+        html.attr("title", &format!("Only the lines of request {id}")).raw(">");
+        html.text(&id.chars().take(8).collect::<String>()).raw("</button>");
     }
     if one.failed() {
         html.raw(" <button type=\"button\" class=\"quiet\" data-act=\"log_ask\"");

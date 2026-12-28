@@ -4,6 +4,7 @@
 use v2_studio_format::{AgentRun, AgentStep, AgentsView};
 
 use super::html::Html;
+use super::log_data::clock;
 
 /// The tab and its panel. Empty until the tab is chosen.
 pub fn panel(html: &mut Html) {
@@ -32,12 +33,6 @@ fn color(word: &str) -> &'static str {
         "waiting" | "uncertain" | "asked" => "warn",
         _ => "hint",
     }
-}
-
-/// The time of day in UTC.
-fn clock(ms: u64) -> String {
-    let second = ms / 1000 % 86_400;
-    format!("{:02}:{:02}:{:02} UTC", second / 3600, second / 60 % 60, second % 60)
 }
 
 fn took(ms: Option<u64>) -> String {

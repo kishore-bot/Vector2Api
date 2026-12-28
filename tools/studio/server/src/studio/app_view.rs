@@ -46,7 +46,7 @@ pub fn panel(html: &mut Html) {
 }
 
 fn fact(html: &mut Html, name: &'static str, value: &str) {
-    html.raw("<dt>").raw(name).raw("</dt><dd>").text(value).raw("</dd>");
+    html.raw("<div><dt>").raw(name).raw("</dt><dd>").text(value).raw("</dd></div>");
 }
 
 fn span(seconds: u64) -> String {
@@ -71,7 +71,7 @@ pub fn details(all: &Details) -> Html {
     fact(&mut html, "Routes", &count(all.routes));
     fact(&mut html, "Features", &count(all.features));
     fact(&mut html, "Modules", &if all.modules.is_empty() { "-".into() } else { all.modules.join(", ") });
-    let reload = all.reload.as_ref().map(|(line, at)| format!("{} UTC, {line}", clock(*at)));
+    let reload = all.reload.as_ref().map(|(line, at)| format!("{}, {line}", clock(*at)));
     fact(&mut html, "Last reload", reload.as_deref().unwrap_or("-"));
     html.raw("</dl>");
     html
@@ -165,7 +165,7 @@ pub fn requests(data: &AppData) -> Html {
                 html.attr("class", class).raw(">").text(&text).raw("</span></button>");
             }
             None => {
-                html.raw("<span").attr("class", class).raw(">").text(&text).raw("</span>");
+                html.raw("<span").attr("class", &format!("row-button {class}")).raw(">").text(&text).raw("</span>");
             }
         }
         html.raw("</li>");

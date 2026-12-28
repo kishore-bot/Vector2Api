@@ -3,6 +3,7 @@
 //! guessed. Secrets were taken out by the engine before the line came here.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -65,9 +66,22 @@ pub struct Entry {
     pub mark: bool,
 }
 
-/// The time of day in UTC.
+/// Minutes from UTC to the clock of the person at the page. One Studio serves one window.
+static ZONE: AtomicI32 = AtomicI32::new(0);
+
+/// The page says it with each tab, as the app may run on another computer.
+pub fn set_zone(minutes: i32) {
+    ZONE.store(minutes.clamp(-1440, 1440), Relaxed);
+}
+
+/// The time of day at the page.
 pub fn clock(ms: u64) -> String {
-    let second = ms / 1000 % 86_400;
+    clock_at(ms, ZONE.load(Relaxed))
+}
+
+fn clock_at(ms: u64, zone: i32) -> String {
+    let second = (ms / 1000 % 86_400).cast_signed() + i64::from(zone) * 60;
+    let second = second.rem_euclid(86_400);
     format!("{:02}:{:02}:{:02}", second / 3600, second / 60 % 60, second % 60)
 }
 
@@ -229,6 +243,12 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::{Level, Log, MOST_LINES, read};
+
+    #[test]
+    fn the_clock_is_that_of_the_page() {
+        assert_eq!(super::clock_at(20 * 3_600_000, 330), "01:30:00");
+        assert_eq!(super::clock_at(3_600_000, -300), "20:00:00");
+    }
 
     #[test]
     fn a_line_of_the_engine_has_a_level_and_every_other_line_has_none() {

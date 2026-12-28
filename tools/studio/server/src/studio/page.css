@@ -88,7 +88,8 @@ figure .axis { stroke: var(--vscode-descriptionForeground); vector-effect: non-s
 .series-0 { stroke: var(--vscode-charts-blue); }
 .series-1 { stroke: var(--vscode-charts-orange); stroke-dasharray: 6 2; }
 .series-2 { stroke: var(--vscode-charts-green); stroke-dasharray: 2 2; }
-.row-button { width: 100%; text-align: left; font-family: var(--vscode-editor-font-family); }
+.row-button { display: block; width: 100%; box-sizing: border-box; padding: 0.1rem 0.5rem; text-align: left; font-family: var(--vscode-editor-font-family); border: 0; }
+button.row-button:hover { background: var(--vscode-list-hoverBackground); }
 #loglines { margin: 0; padding: 0; overflow: auto; list-style: none; font-family: var(--vscode-editor-font-family); }
 #loglines li { white-space: pre; padding: 0 4px; }
 #loglines.wrap li { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -103,3 +104,5 @@ figure .axis { stroke: var(--vscode-descriptionForeground); vector-effect: non-s
   .panel { display: block; }
   [role="tablist"] { flex-direction: row; overflow-x: auto; }
 }
+#loglines button.id { border: 0; }
+#details dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.5rem 1rem; margin: 0.5rem 0; }

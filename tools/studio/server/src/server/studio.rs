@@ -14,6 +14,7 @@ use crate::safety::ask::{Action, question};
 use crate::safety::token::Token;
 use crate::studio::answer::{answer, notice};
 use crate::studio::html::Html;
+use crate::studio::log_data::set_zone;
 use crate::studio::{form, page, request};
 
 /// No `Debug`: it holds the token.
@@ -74,6 +75,9 @@ enum PageEvent {
     ChatNew,
     Tab {
         name: String,
+        /// Minutes from UTC to the clock of the page.
+        #[serde(default)]
+        zone: i32,
     },
     AgentOpen {
         run: String,
@@ -201,7 +205,10 @@ impl Server {
                     self.apply_ai(number);
                 }
             }
-            PageEvent::Tab { name } => self.chose_tab(&name),
+            PageEvent::Tab { name, zone } => {
+                set_zone(zone);
+                self.chose_tab(&name);
+            }
             PageEvent::AgentOpen { run } => self.open_run(run),
             PageEvent::Send {
                 route,
