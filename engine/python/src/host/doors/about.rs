@@ -7,6 +7,8 @@ use std::time::Duration;
 use v2_abi::{Answer, FAILED, OK};
 use v2_loader::{Owned, cell_answer, failure};
 
+use crate::host::app::App;
+
 /// The settings of the app that a module checks its own against.
 pub(crate) struct About {
     pub flavor: String,
@@ -16,6 +18,19 @@ pub(crate) struct About {
     pub drain: Duration,
     /// `[pulse]`: agent runs are recorded, and with their texts.
     pub agents: (bool, bool),
+}
+
+impl About {
+    pub(crate) fn of(app: &App) -> Self {
+        Self {
+            flavor: app.flavor.clone(),
+            workers: app.server.workers,
+            request_deadline: app.limits.request_deadline,
+            max_body: app.limits.max_body_bytes,
+            drain: app.limits.drain,
+            agents: app.web.agents_recorded(),
+        }
+    }
 }
 
 fn millis(time: Duration) -> Owned {

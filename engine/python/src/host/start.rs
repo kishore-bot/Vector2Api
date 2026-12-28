@@ -358,14 +358,7 @@ pub(super) fn server<'py>(
             engine.bind_access(AccessDoor { table: table.clone(), code: code.clone() });
         }
         let infos = infos_of(app_of.operations.iter().map(|(operation, _)| &**operation));
-        engine.bind_about(About {
-            flavor: app_of.flavor.clone(),
-            workers: app_of.server.workers,
-            request_deadline: app_of.limits.request_deadline,
-            max_body: app_of.limits.max_body_bytes,
-            drain: app_of.limits.drain,
-            agents: app_of.web.agents_recorded(),
-        });
+        engine.bind_about(About::of(app_of));
         engine.bind(
             Arc::downgrade(&app),
             infos,
