@@ -68,11 +68,16 @@ fn has(fields: &[Field], base: Base) -> bool {
 /// The imports of the types that the fields use. `always`: `created` needs it.
 fn type_imports(fields: &[Field], input: bool) -> String {
     let mut out = String::new();
-    let times = match has(fields, Base::Date) {
-        true => "date, datetime",
-        false => "datetime",
-    };
-    out.push_str(&format!("from datetime import {times}\n"));
+    let mut times = vec!["datetime"];
+    if has(fields, Base::Date) {
+        times.insert(0, "date");
+    }
+    for (base, word) in [(Base::Time, "time"), (Base::Timedelta, "timedelta")] {
+        if has(fields, base) {
+            times.push(word);
+        }
+    }
+    out.push_str(&format!("from datetime import {}\n", times.join(", ")));
     if has(fields, Base::Decimal) {
         out.push_str("from decimal import Decimal\n");
     }
@@ -127,6 +132,12 @@ fn test_imports(fields: &[Field]) -> String {
     }
     if has(fields, Base::Datetime) {
         times.push("datetime");
+    }
+    if has(fields, Base::Time) {
+        times.push("time");
+    }
+    if has(fields, Base::Timedelta) {
+        times.push("timedelta");
     }
     if !times.is_empty() {
         out.push_str(&format!("from datetime import {}\n", times.join(", ")));

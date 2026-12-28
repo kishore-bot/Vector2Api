@@ -65,7 +65,7 @@ class Times:
         return new
 
     @query(public=True, path="/given/{start}/{length}")
-    async def given(self, start: time, length: timedelta, ids: set[int],
+    async def given(self, start: time, length: timedelta, ids: Annotated[set[int], Query()],
                     agent: Annotated[time | None, Header("X-At")] = None,
                     wait: Annotated[timedelta | None, Cookie("wait")] = None) -> Seen:
         return Seen(kinds(start, length, ids, agent, wait), start, length, ids)
@@ -75,7 +75,8 @@ class Times:
         return by
 
     @query(public=True, path="/sets")
-    async def sets(self, ids: set[uuid.UUID], words: frozenset[str] = frozenset()) -> set[str]:
+    async def sets(self, ids: Annotated[set[uuid.UUID], Query()],
+                   words: Annotated[frozenset[str], Query()] = frozenset()) -> set[str]:
         return {str(one) for one in ids} | words
 
     @query(public=True, path="/made")

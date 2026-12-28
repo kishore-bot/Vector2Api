@@ -22,8 +22,9 @@ class Note(Model, tenant=True):
 ```
 
 - The table of `Note` is `notes`, or what `class Note(Model, table="...")` says.
-- A field is `int`, `float`, `str`, `bool`, `bytes`, `date`, `datetime`, `UUID`,
-  `Decimal` or a `list[...]` (stored as JSON).
+- A field is `int`, `float`, `str`, `bool`, `bytes`, `date`, `datetime`, `time`,
+  `timedelta`, `UUID`, `Decimal`, or a `list[...]` or `set[...]` (stored as JSON).
+  See [times, durations and sets](#times-durations-and-sets).
 - `key()`, `now()` and `version()` are filled by the database.
 - With `tenant=True` the engine adds the tenant of the request to every
   statement. A request without a tenant is refused.
@@ -477,6 +478,23 @@ removes them.
 - Only `==` and `!=` compare bytes. No sort, `in_`, group, unique rule or index.
 - No default value, and no `bytes` inside a `list[...]` field.
 - In a request body or parameter the same rule holds: `Annotated[bytes, MaxLen(n)]`.
+
+## Times, durations and sets
+
+| Python | PostgreSQL | MySQL | SQLite | MongoDB, Neo4j |
+| --- | --- | --- | --- | --- |
+| `time` | `time` | `TIME(6)` | text `14:30:00[.ffffff]`, which sorts right | the same text |
+| `timedelta` | `bigint` | `BIGINT` | `INTEGER` | 64-bit number |
+| `set[T]` | as `list[T]` | | | |
+
+- A `timedelta` is its microseconds, so `<`, `in_`, sorting, `Min`, `Max` and
+  `Sum` work, and `Task.spent + delta` adds. `Avg` of a `timedelta` and `Sum` or
+  `Avg` of a `time` are refused at start. A plain number cannot be added to a
+  duration.
+- A `time` has no time zone. One with `tzinfo` is refused.
+- A `set[T]` is stored as its values in order. As every JSON column, it is not
+  compared or sorted.
+- A new column of these types is an ordinary step of a migration.
 
 ## Personal data
 

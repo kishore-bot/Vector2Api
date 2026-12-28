@@ -11,12 +11,14 @@ pub(super) enum Base {
     Bytes,
     Date,
     Datetime,
+    Time,
+    Timedelta,
     Uuid,
     Decimal,
 }
 
 impl Base {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Int,
         Self::Float,
         Self::Str,
@@ -24,6 +26,8 @@ impl Base {
         Self::Bytes,
         Self::Date,
         Self::Datetime,
+        Self::Time,
+        Self::Timedelta,
         Self::Uuid,
         Self::Decimal,
     ];
@@ -37,6 +41,8 @@ impl Base {
             Self::Bytes => "bytes",
             Self::Date => "date",
             Self::Datetime => "datetime",
+            Self::Time => "time",
+            Self::Timedelta => "timedelta",
             Self::Uuid => "UUID",
             Self::Decimal => "Decimal",
         }
@@ -55,6 +61,8 @@ impl Base {
                 "datetime(2030, 1, 2, 3, 4, tzinfo=UTC)",
                 "datetime(2030, 1, 3, 3, 4, tzinfo=UTC)",
             ],
+            Self::Time => ["time(9, 30)", "time(17, 45)"],
+            Self::Timedelta => ["timedelta(minutes=30)", "timedelta(days=1)"],
             Self::Uuid => [
                 "UUID(\"6f1c1f34-7a61-4c11-9a4e-2d5f9b0a8c11\")",
                 "UUID(\"6f1c1f34-7a61-4c11-9a4e-2d5f9b0a8c12\")",
@@ -69,6 +77,8 @@ pub(super) struct Field {
     pub name: String,
     pub base: Base,
     pub list: bool,
+    /// `set[TYPE]`
+    pub set: bool,
     pub optional: bool,
     /// The default `title`, which may not be empty.
     pub filled: bool,
@@ -76,7 +86,7 @@ pub(super) struct Field {
 
 impl Field {
     pub fn title() -> Self {
-        Self { name: "title".into(), base: Base::Str, list: false, optional: false, filled: true }
+        Self { name: "title".into(), base: Base::Str, list: false, set: false, optional: false, filled: true }
     }
 
     /// The type as a model and an answer write it.
@@ -86,7 +96,11 @@ impl Field {
             Base::Bytes => "Annotated[bytes, MaxLen(65536)]".to_owned(),
             base => base.word().to_owned(),
         };
-        let one = if self.list { format!("list[{base}]") } else { base };
+        let one = match (self.list, self.set) {
+            (true, _) => format!("list[{base}]"),
+            (_, true) => format!("set[{base}]"),
+            _ => base,
+        };
         if self.optional { format!("{one} | None") } else { one }
     }
 
@@ -100,7 +114,11 @@ impl Field {
 
     pub fn sample(&self, second: bool) -> String {
         let value = self.base.samples()[usize::from(second)];
-        if self.list { format!("[{value}]") } else { value.to_owned() }
+        match (self.list, self.set) {
+            (true, _) => format!("[{value}]"),
+            (_, true) => format!("{{{value}}}"),
+            _ => value.to_owned(),
+        }
     }
 }
 
@@ -112,16 +130,16 @@ pub(super) fn ordered(fields: &[Field]) -> Vec<&Field> {
 
 /// Names that the table has already, that the model file calls, the names of the
 /// types, which a field would hide in its class, and what `save` takes itself.
-const TAKEN: [&str; 16] = [
+const TAKEN: [&str; 19] = [
     "id", "tenant_id", "created", "key", "now", "int", "float", "str", "bool", "bytes", "date",
-    "datetime", "list", "self", "model", "version",
+    "datetime", "time", "timedelta", "list", "set", "self", "model", "version",
 ];
 
 /// Python takes these as names, although they are in `keyword.softkwlist`.
 const SOFT: [&str; 5] = ["case", "lazy", "match", "type", "_"];
 
-const TYPES: &str = "int, float, str, bool, bytes, date, datetime, UUID, Decimal, list[TYPE] \
-                     (not of bytes), and each with |None for a field that may be left out";
+const TYPES: &str = "int, float, str, bool, bytes, date, datetime, time, timedelta, UUID, Decimal, \
+                     list[TYPE] or set[TYPE] (not of bytes), and each with |None for a field that may be left out";
 
 /// `price:Decimal`, `tags:list[str]`, `note:str|None`.
 ///
@@ -161,10 +179,12 @@ fn one(word: &str, keywords: &[String]) -> Result<Field, String> {
     rest = optional.unwrap_or(rest);
     let inner = rest.strip_prefix("list[").and_then(|rest| rest.strip_suffix(']'));
     let list = inner.is_some();
-    let word = inner.unwrap_or(&rest);
+    let unique = rest.strip_prefix("set[").and_then(|rest| rest.strip_suffix(']'));
+    let set = unique.is_some();
+    let word = inner.or(unique).unwrap_or(&rest);
     let base = Base::ALL.into_iter().find(|base| base.word() == word).ok_or_else(wrong)?;
-    if list && base == Base::Bytes {
+    if (list || set) && base == Base::Bytes {
         return Err(wrong());
     }
-    Ok(Field { name: name.to_owned(), base, list, optional: is_optional, filled: false })
+    Ok(Field { name: name.to_owned(), base, list, set, optional: is_optional, filled: false })
 }
