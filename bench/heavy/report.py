@@ -145,7 +145,8 @@ def latency(page: Page, ticks: list[dict], times: dict[str, float]) -> None:
     before = percentile(before_hist, 0.99)
     limit = None if before is None else before * WORSE + SLACK_MS
     normal = None if limit is None else until_normal(ticks, ready, limit, NORMAL_RUN)
-    after_from = ready + (normal if normal is not None else NORMAL_SECONDS)
+    # Half a second past: ticks are a second apart, and the bad one before must stay out.
+    after_from = ready + (normal + 0.5 if normal is not None else NORMAL_SECONDS)
     spans = [("all tenants alike", warm, calm), ("loud, before the outage", calm + settle, stop),
              ("during the outage", stop, ready), ("until normal", ready, after_from),
              ("after", after_from, end)]
@@ -247,7 +248,9 @@ def build(folder: Path) -> tuple[str, bool]:
                    app["ready_s"] <= READY_SECONDS)
     if app and first and ticks and {"db_stop", "db_ready"} <= set(events):
         times = {"start": first["t"], "calm": first["t"] + first["calm"], "stop": events["db_stop"]["t"],
-                 "ready": events["db_ready"]["t"], "end": ticks[-1]["t"]}
+                 "ready": events["db_ready"]["t"],
+                 # Later seconds only drain the slow clients.
+                 "end": min(ticks[-1]["t"], first["t"] + first["seconds"] + 0.5)}
         memory(page, samples, times["start"], times["end"], app["workers"])
         latency(page, ticks, times)
         errors(page, ticks, times, [line for line in load if line["type"] == "fault"])

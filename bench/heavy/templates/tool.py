@@ -73,7 +73,7 @@ class ${Name}Service:
         return StoredFile(label, len(data), sum(data))
 
     def report(self, caller: Caller, number: int) -> bytes:
-        return f"{caller.tenant},{number}\\\\n".encode() * 200
+        return f"{caller.tenant},{number}\\n".encode() * 200
 
     def echo(self, caller: Caller, trace: str) -> Echo:
         return Echo(trace, caller.tenant)

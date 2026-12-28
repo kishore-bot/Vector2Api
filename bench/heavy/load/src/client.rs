@@ -159,7 +159,8 @@ impl Client {
             }),
             Ok(Err(error)) => {
                 self.connection = None;
-                Err(format!("{error}"))
+                // With the cause: "http2 error" alone does not say who ended it.
+                Err(format!("{error:?}"))
             }
             Err(_) => {
                 self.connection = None;
