@@ -59,9 +59,14 @@ def hide():
         sys.excepthook = print_exception
 
 
-def use(form):
-    """`[server] log`: how a line is written while the app configures no logging."""
-    logging.lastResort = _LastResort(logging.WARNING)
+def use(form, from_info=False):
+    """`[server] log`: how a line is written while the app configures no logging.
+    `from_info`: Vector Studio reads the lines, so INFO is written too."""
+    level = logging.INFO if from_info else logging.WARNING
+    # `info()` is dropped at the root logger before any handler sees it.
+    if from_info and not logging.root.handlers and logging.root.level == logging.WARNING:
+        logging.root.setLevel(logging.INFO)
+    logging.lastResort = _LastResort(level)
     logging.lastResort.setFormatter(_Json() if form == "json" else _Text())
 
 

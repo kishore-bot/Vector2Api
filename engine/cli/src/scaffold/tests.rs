@@ -102,10 +102,20 @@ fn the_texts_with_a_test_parse_too() {
     let (path, text) = templates::test_file("order_items");
     parses(&path, &text);
     parses("conftest.py", templates::CONFTEST);
-    let config = templates::config("shop", Shape::Services, true, true);
+    let config = templates::config("shop", Shape::Services, true, true, false);
     assert!(config.contains("[flavors.dev.modules]\nuse = [\"remote\", \"testing\"]"));
     config.parse::<toml::Table>().expect("TOML");
     let project = templates::pyproject("shop", &words(&["vector2api==1"]), &words(&["pytest==9"]));
+    project.parse::<toml::Table>().expect("TOML");
+    // With the module pulse a new app records in dev only, also without testing.
+    let config = templates::config("shop", Shape::Modular, false, false, true);
+    assert!(config.contains("use = [\"pulse\"]") && config.contains("[flavors.dev.pulse]\nenabled = true"));
+    let mut dev = v2_config::Config::of_text(&config, "dev").expect("dev");
+    assert!(dev.pulse().expect("pulse").enabled);
+    let mut release = v2_config::Config::of_text(&config, "release").expect("release");
+    assert!(!release.pulse().expect("pulse").enabled);
+    let project = templates::pyproject("shop", &words(&["vector2api==1"]), &words(&["vector2api-pulse==1"]));
+    assert!(!project.contains("pytest"), "{project}");
     project.parse::<toml::Table>().expect("TOML");
 }
 

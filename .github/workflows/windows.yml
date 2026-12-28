@@ -36,7 +36,7 @@ jobs:
       - name: Engine
         run: maturin build --profile dist -i python --out wheels
       - name: Tests of the files code
-        run: cargo test --profile dist -p v2-beneath -p v2-storage-local -p v2-static -p v2-pulse
+        run: cargo test --profile dist -p v2-beneath -p v2-storage-local -p v2-static -p v2-pulse -p v2-observe-wire
       - name: Modules
         shell: bash
         run: |

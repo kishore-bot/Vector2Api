@@ -77,7 +77,7 @@ fn list(items: &[&str]) -> String {
 
 /// `vector.toml`. It names no flavor but `dev`: `check` looks at every flavor
 /// that the file names, and `uat` and `release` need certificates first.
-pub(super) fn config(name: &str, shape: Shape, testing: bool, remote: bool) -> String {
+pub(super) fn config(name: &str, shape: Shape, testing: bool, remote: bool, pulse: bool) -> String {
     let mut text = format!(
         "[app]\nname = \"{name}\"\n\n\
          [server]\n# Also answer over TCP, for curl and browsers. The default is HTTP/3 only.\n\
@@ -97,14 +97,25 @@ pub(super) fn config(name: &str, shape: Shape, testing: bool, remote: bool) -> S
     if !modules.is_empty() {
         text.push_str(&format!("\n[modules]\nuse = {}\n", list(modules)));
     }
-    if testing {
+    if testing || pulse {
         let mut in_dev = modules.to_vec();
-        in_dev.push("testing");
+        if testing {
+            in_dev.push("testing");
+        }
+        if pulse {
+            in_dev.push("pulse");
+        }
         text.push_str(&format!(
-            "\n# testing never opens in release. In dev this list stands in for [modules] use.\n\
+            "\n# Only in dev. There this list stands in for [modules] use.\n\
              [flavors.dev.modules]\nuse = {}\n",
             list(&in_dev)
         ));
+    }
+    if pulse {
+        text.push_str(
+            "\n# The tab App of Vector Studio and `vector2 pulse`. 1 keeps every request.\n\
+             [flavors.dev.pulse]\nenabled = true\nsample_every = 1\n",
+        );
     }
     text
 }
@@ -120,11 +131,10 @@ pub(super) fn pyproject(name: &str, wheels: &[String], dev: &[String]) -> String
         lines(wheels)
     );
     if !dev.is_empty() {
-        text.push_str(&format!(
-            "\n[dependency-groups]\ndev = [\n{}]\n\n\
-             [tool.pytest.ini_options]\nvector2_app = \"app:app\"\n",
-            lines(dev)
-        ));
+        text.push_str(&format!("\n[dependency-groups]\ndev = [\n{}]\n", lines(dev)));
+    }
+    if dev.iter().any(|one| one.starts_with("pytest")) {
+        text.push_str("\n[tool.pytest.ini_options]\nvector2_app = \"app:app\"\n");
     }
     text
 }

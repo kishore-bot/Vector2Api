@@ -101,7 +101,7 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     if alone {
         config.refuse_unused().map_err(from_core)?;
     }
-    clean_logs(py, server.log)?;
+    clean_logs(py, server.log, &config.flavor)?;
     Ok(Settings {
         name: app.name,
         server,
@@ -120,7 +120,7 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
 
 /// From now on a line of the log has the id of its request, is written as
 /// `[server] log` says, and passes through `redact` when the app has secrets.
-fn clean_logs(py: Python<'_>, form: LogForm) -> PyResult<()> {
+fn clean_logs(py: Python<'_>, form: LogForm, flavor: &str) -> PyResult<()> {
     static DONE: AtomicBool = AtomicBool::new(false);
     static HIDING: AtomicBool = AtomicBool::new(false);
     let logs = py.import("vector2._logs")?;
@@ -130,7 +130,7 @@ fn clean_logs(py: Python<'_>, form: LogForm) -> PyResult<()> {
     if v2_config::redact::active() && !HIDING.swap(true, Relaxed) {
         logs.call_method0("hide")?;
     }
-    log_line::use_form(py, form == LogForm::Json)
+    log_line::use_form(py, form == LogForm::Json, flavor)
 }
 
 /// A handler that read the cookie of the login could give it away, or believe it

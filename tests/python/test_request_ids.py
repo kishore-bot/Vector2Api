@@ -161,6 +161,7 @@ class Api:
     @query(path="/go/{item}", public=True)
     async def go(self, item: str) -> int:
         log.warning("went %s", item)
+        INFO
         raise KeyError("lost")
 
 def ask(url):
@@ -183,9 +184,13 @@ asyncio.run(main())
 '''
 
 
+# What a test adds to the handler of `APP`.
+APP_LINES = {"info": "pass"}
+
+
 def ran(tmp_path, form, own=""):
     (tmp_path / "vector.toml").write_text(CONFIG + f'log = "{form}"\n', encoding="utf-8")
-    (tmp_path / "main.py").write_text(APP, encoding="utf-8")
+    (tmp_path / "main.py").write_text(APP.replace("INFO\n", APP_LINES["info"] + "\n"), encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "main.py", str(tmp_path / "vector.toml"), own], cwd=tmp_path, capture_output=True, text=True,
         timeout=60, env=os.environ,
@@ -211,6 +216,15 @@ def test_the_json_form_is_one_object_for_each_line(tmp_path):
     failed = next(one for one in records if "failed" in one["message"])
     assert failed["request_id"] == identity and failed["exception"].startswith("Traceback")
     assert "request_id" not in next(one for one in records if one["message"] == "stopped")
+
+
+def test_vector_studio_gets_info_lines_with_a_level_in_dev(tmp_path, monkeypatch):
+    monkeypatch.setitem(APP_LINES, "info", 'log.info("came %s", item)')
+    monkeypatch.setenv("VECTOR2_DEV_LOG", "json-info")
+    monkeypatch.delenv("VECTOR2_FLAVOR", raising=False)
+    _, said = ran(tmp_path, "text")
+    records = [json.loads(line) for line in said.splitlines() if line.startswith("{")]
+    assert next(one for one in records if one["message"] == "came secret-path")["level"] == "INFO"
 
 
 def test_an_app_that_configures_logging_keeps_its_format(tmp_path):

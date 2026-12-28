@@ -68,6 +68,8 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
     write::check_empty(&root)?;
 
     let testing = module_version(env, asked, "testing");
+    // With it, the tab App of Vector Studio works in a new app.
+    let pulse = module_version(env, asked, "pulse");
     let services = asked.shape == Shape::Services;
     let remote = services.then(|| module_version(env, asked, "remote")).flatten();
     let engine = match &asked.from {
@@ -78,13 +80,16 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
     if let Some(version) = &remote {
         wheels.push(spec("vector2api-remote", version.as_deref()));
     }
-    let dev: Vec<String> = match &testing {
+    let mut dev: Vec<String> = match &testing {
         Some(version) => vec![spec("vector2api-testing", version.as_deref()), "pytest==9.0.3".into()],
         None => Vec::new(),
     };
+    if let Some(version) = &pulse {
+        dev.push(spec("vector2api-pulse", version.as_deref()));
+    }
 
     let mut files = vec![
-        ("vector.toml".to_owned(), templates::config(&asked.name, asked.shape, testing.is_some(), remote.is_some())),
+        ("vector.toml".to_owned(), templates::config(&asked.name, asked.shape, testing.is_some(), remote.is_some(), pulse.is_some())),
         ("pyproject.toml".to_owned(), templates::pyproject(&asked.name, &wheels, &dev)),
         ("app.py".to_owned(), templates::app_py()),
         (".gitignore".to_owned(), templates::GITIGNORE.to_owned()),
@@ -109,7 +114,7 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
         container,
         ..Made::default()
     };
-    environment(env, asked, &root, testing.is_some(), remote.is_some(), &mut made);
+    environment(env, asked, &root, [testing.is_some(), remote.is_some(), pulse.is_some()], &mut made);
     if made.container.is_some() {
         made.left.push(container::NO_CERTIFICATE.into());
     }
@@ -126,7 +131,7 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
 }
 
 /// `.venv` and the wheels. A failure is told as something left to do.
-fn environment(env: &Env, asked: &NewApp, root: &Path, testing: bool, remote: bool, made: &mut Made) {
+fn environment(env: &Env, asked: &NewApp, root: &Path, [testing, remote, pulse]: [bool; 3], made: &mut Made) {
     let services = asked.shape == Shape::Services;
     let mut names = vec![ENGINE.to_owned()];
     if services && remote {
@@ -134,6 +139,9 @@ fn environment(env: &Env, asked: &NewApp, root: &Path, testing: bool, remote: bo
     }
     if testing {
         names.push("vector2api-testing".into());
+    }
+    if pulse {
+        names.push("vector2api-pulse".into());
     }
     let command = format!(
         "uv pip install --python .venv --no-index --find-links FOLDER {}",
