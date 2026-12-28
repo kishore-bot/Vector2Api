@@ -394,8 +394,10 @@ _made: "weakref.WeakSet" = weakref.WeakSet()
 
 def _hook(mark: HookMark, fn):
     def leave(target):
-        _hooked.add(getattr(target, "__func__", target))
-        target.__vector_hook__ = mark
+        # The function of a `staticmethod` carries the mark too.
+        function = getattr(target, "__func__", target)
+        _hooked.add(function)
+        function.__vector_hook__ = mark
         return target
 
     return leave if fn is None else leave(fn)
