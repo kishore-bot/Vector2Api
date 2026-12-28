@@ -75,8 +75,8 @@ pub(crate) struct Signer {
 }
 
 fn load(text: &str) -> Option<Key> {
-    let pkcs8 = Zeroizing::new(STANDARD.decode(text.trim()).ok()?);
-    Key::from_pkcs8(&pkcs8)
+    let der = Zeroizing::new(STANDARD.decode(text.trim()).ok()?);
+    Key::from_der(&der)
 }
 
 /// The bytes of a secret that holds a key.

@@ -69,7 +69,7 @@ fn signer(config: &Config) -> Result<(Signer, Option<&'static str>), String> {
         }
     };
     let signer = Signer::new(key, config.keys.previous.as_ref(), config.access, &config.name, config.issuer.as_deref())
-        .map_err(|name| format!("the secret {name} is not a P-256 private key in PKCS#8, base64"))?;
+        .map_err(|name| format!("the secret {name} is not a P-256 private key in DER (PKCS#8 or SEC 1), base64"))?;
     Ok((signer, warning))
 }
 

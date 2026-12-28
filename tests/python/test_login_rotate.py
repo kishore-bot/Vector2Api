@@ -28,7 +28,10 @@ class Workers(Pair):
 
     def __enter__(self):
         data = base64.b64encode(os.urandom(32)).decode()
-        key = subprocess.run("openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER | base64 -w0",
+        # SEC 1, as `openssl genpkey -outform DER` of OpenSSL 3 (Debian, Ubuntu) writes it. The
+        # keys that `rotate-key` makes are PKCS#8, so both forms run here.
+        key = subprocess.run("openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | "
+                             "openssl ec -outform DER 2>/dev/null | base64 -w0",
                              shell=True, capture_output=True, text=True, check=True).stdout
         cli(self.login, "secrets", "init")
         cli(self.login, "secrets", "set", "login.key", stdin=key)

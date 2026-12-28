@@ -33,7 +33,7 @@ async fn changes(state: &State) -> Result<Vec<Change>, String> {
     let open = |row: &SigningKey| {
         let sealer = state.sealer.as_ref().ok_or(NO_DATA)?;
         let belongs = bound(row.generation, row.starts, row.alone);
-        let key = sealer.open(&row.sealed, &belongs).and_then(|pkcs8| Key::from_pkcs8(&pkcs8));
+        let key = sealer.open(&row.sealed, &belongs).and_then(|der| Key::from_der(&der));
         let key = key.ok_or("a signing key in the database cannot be opened. Is login.data the right one?")?;
         Ok(Change { generation: row.generation, starts: row.starts, alone: row.alone, key: Arc::new(key) })
     };

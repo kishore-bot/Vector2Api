@@ -21,8 +21,10 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    pub(crate) fn from_pkcs8(pkcs8: &[u8]) -> Option<Self> {
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8).ok()?;
+    /// A private key as OpenSSL writes it in DER: PKCS#8, or SEC 1 (RFC 5915), which
+    /// `openssl genpkey` of OpenSSL 3 gives for the same command.
+    pub(crate) fn from_der(der: &[u8]) -> Option<Self> {
+        let pair = EcdsaKeyPair::from_private_key_der(&ECDSA_P256_SHA256_FIXED_SIGNING, der).ok()?;
         let point = pair.public_key().as_ref().to_vec();
         let kid = crypto::hex(&crypto::sha256(&point)[..8]);
         Some(Self { kid, point, pair: Some(pair) })
@@ -94,5 +96,31 @@ impl Ring {
         let live: Vec<&Key> = self.0.iter().filter(|e| now < e.until).map(|e| &*e.key).collect();
         let first = |at: &usize| !live[..*at].iter().any(|one| one.kid == live[*at].kid);
         (0..live.len()).filter(first).map(|at| live[at]).collect::<Vec<_>>().into_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aws_lc_rs::rand::SystemRandom;
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING as P256, ECDSA_P384_SHA384_FIXED_SIGNING as P384};
+
+    use super::*;
+
+    #[test]
+    fn both_forms_of_openssl_are_the_same_key() {
+        let made = EcdsaKeyPair::generate_pkcs8(&P256, &SystemRandom::new()).expect("random numbers");
+        let pkcs8 = made.as_ref();
+        // The SEC 1 key stands inside: SEQUENCE, version 1, 32 bytes.
+        let inside = pkcs8.windows(5).position(|part| part == [0x02, 0x01, 0x01, 0x04, 0x20]).expect("a key") - 2;
+        let one = Key::from_der(pkcs8).expect("PKCS#8");
+        let same = Key::from_der(&pkcs8[inside..]).expect("SEC 1");
+        assert_eq!(one.kid, same.kid);
+    }
+
+    #[test]
+    fn another_curve_or_no_key_is_refused() {
+        let made = EcdsaKeyPair::generate_pkcs8(&P384, &SystemRandom::new()).expect("random numbers");
+        assert!(Key::from_der(made.as_ref()).is_none());
+        assert!(Key::from_der(b"").is_none() && Key::from_der(&[0x30; 121]).is_none());
     }
 }
