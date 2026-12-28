@@ -85,7 +85,7 @@ def test_unsupported_parameter_type_is_named():
     @unit
     class Bad:
         @query(public=True)
-        def value(self, tags: set[str]) -> Item:
+        def value(self, tags: complex) -> Item:
             return Item("x")
 
     _refused(Bad, "not supported yet")

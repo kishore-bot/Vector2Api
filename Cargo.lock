@@ -6552,6 +6552,7 @@ dependencies = [
  "serde",
  "serde_json",
  "v2-db",
+ "v2-schema",
  "v2-sql",
 ]
 
