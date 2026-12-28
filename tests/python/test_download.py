@@ -173,7 +173,7 @@ async def _until(check, what: str, seconds: float = 10):
 
 
 # One client may hold a quarter of `max_live`: here one place.
-_LIVE = "[limits]\nmax_live = 4\nwrite_timeout = \"60s\"\n"
+_LIVE = "[limits]\nmax_live = 4\nwrite_timeout = 60\n"
 
 
 async def _slow_and_leaving(client, server, path: str, token: str | None, name: str):
@@ -190,7 +190,8 @@ async def _slow_and_leaving(client, server, path: str, token: str | None, name: 
     await asyncio.sleep(0.5)
     assert _holds(name) == before + 1
     busy = await client.call("GET", path, headers=headers)
-    assert busy.status == 503, busy.status
+    # The share of this client is used up.
+    assert busy.status == 429, busy.status
     # A route without a place is served: no worker is held.
     assert (await client.call("GET", "/nothing-here")).status == 404
     held.close()
@@ -241,7 +242,7 @@ async def _rest(held: ssl.SSLSocket, head: bytes) -> bytes:
 
 async def test_a_file_that_is_removed_or_replaced_while_it_is_sent(serving, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    config = _config(tmp_path, "[limits]\nwrite_timeout = \"60s\"\nmax_body_bytes = 60000000\n")
+    config = _config(tmp_path, "[limits]\nwrite_timeout = 60\nmax_body_bytes = 60000000\n")
     async with serving(App(Docs, config=config, tokens=TOKENS)) as (client, server):
         for change in ["remove", "cut"]:
             await _put(client, "ann", "big.bin", BIG)

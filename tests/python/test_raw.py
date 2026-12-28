@@ -198,7 +198,7 @@ def test_what_a_raw_route_cannot_take_stops_the_start():
 async def test_the_test_client_the_description_and_a_module(tmp_path):
     from vector2.testing import Client
 
-    app = file_app(tmp_path, TCP, Raw)
+    app = file_app(tmp_path, TCP + '[modules]\nuse = ["testing"]\n', Raw, tokens=TOKENS)
     async with Client(app) as client:
         found = await client.post("/r/echo", content=b"\x00x", content_type="image/png")
         assert (found.status, found.body) == (200, b"\x00x")

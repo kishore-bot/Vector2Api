@@ -133,16 +133,16 @@ async def make_tables(app, folder):
     await _loop._command(app, _Create(), str(folder), "dev")
 
 
-def file_app(folder, config, *units):
+def file_app(folder, config, *units, **options):
     """An app that reads its own `vector.toml` in `folder`, as `vector2.testing` needs it."""
     (folder / "vector.toml").write_text(config, encoding="utf-8")
     (folder / "make_app.py").write_text(
-        "from vector2 import App\n\n\ndef make(*units):\n    return App(*units)\n", encoding="utf-8"
+        "from vector2 import App\n\n\ndef make(*units, **options):\n    return App(*units, **options)\n", encoding="utf-8"
     )
     spec = importlib.util.spec_from_file_location(f"make_app_{folder.name}", folder / "make_app.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.make(*units)
+    return module.make(*units, **options)
 
 
 @pytest.fixture
