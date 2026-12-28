@@ -4,25 +4,25 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use pyo3::exceptions::PyRuntimeError;
-use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyList, PyTuple, PyType};
-use v2_inject::From;
+use pyo3::types::{PyList, PyTuple};
 use v2_core::pulse::Trace;
 use v2_security::Verified;
 
 use super::asker::Asker;
-use super::once::{Claim, Stored, kept};
+use super::once::{Claim, Stored};
 use super::once_kept;
 use super::out;
 use super::hooked::Hooks;
 use super::make::{Made, Maker, Parts};
 use super::remote::Carry;
 use crate::bridge::encode::Encoder;
-use crate::bridge::invoke;
-use crate::declare::{How, Operation, Source, WorkArg, WorkMethod};
+use crate::declare::{How, Operation, WorkMethod};
 use crate::flows::Scope;
+
+mod handed;
+mod new;
+mod stored;
 
 /// What runs once the values are made.
 enum Runs {
@@ -100,92 +100,6 @@ pub(crate) struct Steps {
 }
 
 impl Steps {
-    pub fn of_app(makers: Arc<[Maker]>) -> Self {
-        Self {
-            makers,
-            made: Mutex::default(),
-            app: None,
-            caller: None,
-            sent: None,
-            who: None,
-            sets: None,
-            lineage: (0, None),
-            target: None,
-            once: None,
-            carry: None,
-            trace: None,
-            flows: false,
-            asker: OnceLock::new(),
-        }
-    }
-
-    pub fn of_request(
-        makers: Arc<[Maker]>,
-        app: Arc<Made>,
-        caller: Option<Py<PyAny>>,
-        operation: Arc<Operation>,
-        scopes: Scopes,
-        call: Py<PyAny>,
-        args: Vec<Py<PyAny>>,
-    ) -> Self {
-        Self {
-            makers,
-            made: Mutex::default(),
-            app: Some(app),
-            caller,
-            sent: None,
-            who: None,
-            sets: None,
-            lineage: (0, None),
-            target: Some(Target {
-                runs: Runs::Route(operation, call, args),
-                wraps: scopes.wraps,
-                asks: scopes.asks,
-                calls: scopes.calls,
-                early: scopes.early,
-                hooks: scopes.hooks,
-            }),
-            once: None,
-            carry: None,
-            trace: None,
-            flows: false,
-            asker: OnceLock::new(),
-        }
-    }
-
-    /// The steps of one run of work. It has the scope of a command.
-    pub fn of_work(
-        makers: Arc<[Maker]>,
-        app: Arc<Made>,
-        caller: Option<Py<PyAny>>,
-        method: Arc<WorkMethod>,
-        given: Vec<Option<Py<PyAny>>>,
-        (asks, calls): (bool, bool),
-    ) -> Self {
-        Self {
-            makers,
-            made: Mutex::default(),
-            app: Some(app),
-            caller,
-            sent: None,
-            who: None,
-            sets: None,
-            lineage: (0, None),
-            target: Some(Target {
-                runs: Runs::Work(method, given),
-                wraps: true,
-                asks,
-                calls,
-                early: false,
-                hooks: None,
-            }),
-            once: None,
-            carry: None,
-            trace: None,
-            flows: false,
-            asker: OnceLock::new(),
-        }
-    }
 
     pub fn made(&self) -> MutexGuard<'_, Made> {
         self.made.lock().unwrap_or_else(PoisonError::into_inner)
@@ -335,66 +249,12 @@ impl Steps {
     /// before the commit, in the database `entry`. Too large, or a cookie and no
     /// key to seal it: the command fails and nothing is saved.
     fn stored(&self, py: Python<'_>, result: &Bound<'_, PyAny>, entry: &str) -> PyResult<Stored> {
-        let Some(once) = &self.once else {
-            return Err(PyRuntimeError::new_err("this request has no key"));
-        };
-        let operation = self.target.as_ref().and_then(|target| match &target.runs {
-            Runs::Route(operation, ..) => Some(operation),
-            Runs::Work(..) => None,
-        });
-        // The fields that the route promises, so no secret gets into the table.
-        let promise = operation.and_then(|operation| operation.promise.as_deref());
-        let out = operation.and_then(|operation| operation.out.as_deref());
-        let out = out.filter(|out| result.get_type().is(out.classes.reply.bind(py)));
-        let (body, reply) = match out {
-            Some(out) => {
-                let response = out::reply(out, &once.rules, &once.encoder, promise, result)?;
-                let row = once_kept::write(&response, &once.keys, entry, once.claim.row())
-                    .map_err(PyRuntimeError::new_err)?;
-                (row, Some(kept(response)))
-            }
-            None => {
-                let json = match promise {
-                    Some(promise) => once.encoder.encode_promised(result, promise)?,
-                    None => once.encoder.encode(result)?,
-                };
-                (json, None)
-            }
-        };
-        let most = once.claim.keeping.1;
-        if body.len() > most {
-            let text = format!(
-                "the answer has {} bytes, and an Idempotency-Key keeps at most {most} \
-                 ([limits] once_answer_bytes), so nothing was saved",
-                body.len()
-            );
-            let error = py.import("vector2.errors")?.getattr("TooLarge")?.call1((text,))?;
-            return Err(PyErr::from_value(error));
-        }
-        let mut stored = Stored::new(body.into());
-        stored.reply = reply;
-        if let Some(operation) = operation.filter(|operation| !operation.after.is_empty()) {
-            let value = out::heard_of(operation.out.as_deref(), result.clone())?;
-            stored.first = Some(value.unbind());
-        }
-        Ok(stored)
+        self.stored_answer(py, result, entry)
     }
 
     /// The stored answer of the first run, as it goes out again.
     fn replay(&self, body: Vec<u8>, entry: &str) -> PyResult<Stored> {
-        if !once_kept::is_reply(&body) {
-            return Ok(Stored::new(body.into()));
-        }
-        let response = self.once.as_ref().and_then(|once| once_kept::read(&body, &once.keys, entry, once.claim.row()));
-        let Some(response) = response else {
-            return Err(PyRuntimeError::new_err(
-                "the stored answer of this Idempotency-Key cannot be opened. Was the encryption_key of the \
-                 database changed without old_encryption_keys? The command was not run again.",
-            ));
-        };
-        let mut stored = Stored::new(Default::default());
-        stored.reply = Some(kept(response));
-        Ok(stored)
+        self.replayed(body, entry)
     }
 
     /// What a `Call` says after the caller: the headers and the cookies.
@@ -416,47 +276,14 @@ impl Steps {
     /// None in an app without rules with `only`.
     #[getter]
     fn rights<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
-        static RIGHTS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-        let Some(sets) = &self.sets else {
-            return Ok(None);
-        };
-        // A public route and work without a user have none.
-        let user = self.who.as_ref().map(Verified::user).filter(|user| !user.is_empty());
-        let permissions: Vec<&str> =
-            self.who.as_ref().map_or_else(Vec::new, |who| who.permissions().collect());
-        RIGHTS
-            .import(py, "vector2._rights", "Rights")?
-            .call1((sets.clone_ref(py), user, PyTuple::new(py, permissions)?))
-            .map(Some)
+        self.rights_of(py)
     }
 
     /// `(tag, tenant, user, permissions, seconds left, depth, traceparent)`, for the calls to other
     /// services. None when the whole app runs here.
     #[getter]
     fn carry<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let Some(carry) = &self.carry else {
-            return Ok(None);
-        };
-        let who = self.who.as_ref();
-        let permissions: Vec<&str> = who.map_or_else(Vec::new, |who| who.permissions().collect());
-        // A stream or a session has no end of its own: each of its calls gets the
-        // whole time, which a negative number says.
-        let left = match self.lineage.1 {
-            Some(until) => until.saturating_duration_since(Instant::now()).as_secs_f64(),
-            None if self.writes().is_none() => -carry.deadline.as_secs_f64(),
-            None => carry.deadline.as_secs_f64(),
-        };
-        (
-            &*carry.tag,
-            who.map_or("", Verified::tenant),
-            who.map_or("", Verified::user),
-            PyTuple::new(py, permissions)?,
-            left,
-            self.lineage.0,
-            self.trace.as_ref().and_then(|trace| trace.context()).map_or_else(String::new, |one| one.to_text()),
-        )
-            .into_pyobject(py)
-            .map(Some)
+        self.carry_of(py)
     }
 
     /// Whether the handler may call a contract of another feature.
@@ -551,57 +378,6 @@ impl Steps {
 
     /// Calls the handler.
     fn run<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let Some(target) = &self.target else {
-            return Err(PyRuntimeError::new_err(
-                intern!(py, "there is no handler").to_string(),
-            ));
-        };
-        match &target.runs {
-            Runs::Route(operation, call, args) => {
-                let args = self.with(|parts| {
-                    let sources = operation.sources.iter().zip(args);
-                    sources
-                        .map(|(source, arg)| match source {
-                            Source::Injected(from @ From::Request(_)) => parts.get(py, *from),
-                            _ => Ok(arg.bind(py).clone()),
-                        })
-                        .collect::<PyResult<Vec<_>>>()
-                })?;
-                invoke::call(call.bind(py), &args, None)
-            }
-            Runs::Work(method, given) => self.run_work(py, method, given),
-        }
-    }
-}
-
-impl Steps {
-    /// Calls a marked method with every argument by its name.
-    fn run_work<'py>(
-        &self,
-        py: Python<'py>,
-        method: &WorkMethod,
-        given: &[Option<Py<PyAny>>],
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let (object, names, args) = self.with(|parts| {
-            let object = parts.get(py, method.this)?;
-            let mut names = Vec::with_capacity(given.len());
-            let mut args = Vec::with_capacity(given.len());
-            for (one, given) in method.args.iter().zip(given) {
-                let value = match &one.from {
-                    WorkArg::Given(..) | WorkArg::Handed(_) | WorkArg::Passed(_) => match given {
-                        Some(value) => value.bind(py).clone(),
-                        None => continue,
-                    },
-                    WorkArg::Caller => parts.get(py, From::Caller)?,
-                    WorkArg::Injected(from) => parts.get(py, *from)?,
-                };
-                names.push(one.name.clone_ref(py));
-                args.push(value);
-            }
-            Ok((object, names, args))
-        })?;
-        let function = object.getattr(&*method.function)?;
-        let names = PyTuple::new(py, names)?;
-        invoke::call(&function, &args, (!args.is_empty()).then_some(&names))
+        self.run_handler(py)
     }
 }
