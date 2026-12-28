@@ -52,7 +52,7 @@ pub(crate) fn bson(kind: Kind, value: &Datum) -> Result<Bson, Fault> {
         (Kind::Json, _) => return Err(Fault::Broken("a JSON field arrives as the text of its document".into())),
         (Kind::Bool, Datum::Bool(flag)) => Bson::Boolean(*flag),
         (Kind::Int, Datum::Int(number)) => int(*number),
-        (Kind::Duration, Datum::Duration(number) | Datum::Int(number)) => int(*number),
+        (Kind::Duration, Datum::Duration(number)) => int(*number),
         // The one spelling, so that the texts sort as the times do.
         (Kind::TimeOfDay, Datum::Text(text)) => Bson::String(
             v2_schema::time_of_day(text).map(v2_schema::time_text).ok_or_else(wrong)?,

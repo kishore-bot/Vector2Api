@@ -2,9 +2,7 @@
 //! `dict`. Checked once, when the application is made.
 
 use pyo3::prelude::*;
-use pyo3::types::{
-    PyByteArray, PyBytes, PyDict, PyEllipsis, PyMemoryView, PyNone, PyString, PyType,
-};
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyEllipsis, PyFrozenSet, PyMemoryView, PyNone, PySet, PyString, PyType};
 
 use super::tools::{Tools, module_of, type_name};
 use crate::errors::stop;
@@ -91,6 +89,11 @@ impl<'py> Tools<'py> {
                 "{here} returns {}. Say what is in it, such as list[Order].",
                 type_name(hint)
             );
+        }
+        if (is_class::<PySet>(base) || is_class::<PyFrozenSet>(base))
+            && inner.first().is_some_and(|item| self.is_dataclass(item).unwrap_or(false))
+        {
+            stop!("{here} returns {}. A set holds single values; return a list of classes.", type_name(hint));
         }
         // An async generator also names what it is sent, which no client sees.
         let shown = if streams { 1 } else { inner.len() };

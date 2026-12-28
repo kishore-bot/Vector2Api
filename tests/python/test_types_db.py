@@ -106,6 +106,42 @@ class Slots:
     def length(self, id: int) -> timedelta:
         return get(Slot, id).spent
 
+    @db
+    def among(self, ids: set[int]) -> list[Slot]:
+        return find(Slot, where=Slot.id.in_(ids), order=Slot.id)
+
+    # A whole number where a duration stands would be microseconds.
+    @db
+    def add_number(self, id: int, number: int) -> None:
+        change(Slot, where=[Slot.id == id], spent=Slot.spent + number)
+
+    @db
+    def over_number(self, number: int) -> list[Slot]:
+        return find(Slot, where=Slot.spent > number)
+
+    @db
+    def put_number(self, number: int) -> int:
+        return add(Slot(day="x", at=MEETINGS[0], spent=number, tags=set(), waits=[])).id
+
+    @db
+    def number_of(self, spent: timedelta) -> None:
+        change(Slot, where=[], id=spent)
+
+    @query(public=True, path="/among/{first}/{second}")
+    async def picked(self, first: int, second: int) -> list[Slot]:
+        return await self.among({first, second})
+
+    @command(public=True, path="/number/{way}/{id}")
+    async def number(self, way: str, id: int) -> None:
+        if way == "math":
+            await self.add_number(id, 5)
+        elif way == "where":
+            await self.over_number(5)
+        elif way == "put":
+            await self.put_number(5)
+        else:
+            await self.number_of(timedelta(seconds=1))
+
     # Without Python.
     @db
     @command(public=True, path="/straight")
@@ -262,5 +298,58 @@ async def test_types_in_the_database(serving, tmp_path, backend):
         await ok("POST", f"/s/more/{first}/PT30M")
         await ok("POST", f"/s/move/{first}/10:15")
         copy = await ok("POST", f"/s/same/{first}")
+        assert [row["id"] for row in await ok("GET", f"/s/among/{second}/{first}")] == [first, second]
+        for way in ("math", "where", "put", "into"):
+            reply = await client.call("POST", f"/s/number/{way}/{first}")
+            assert reply.status >= 400, (way, reply.text)
+        assert await ok("GET", f"/s/length/{first}") == "PT2H"
         found = await ok("GET", f"/s/one/{copy}")
         assert (found["spent"], found["at"], found["tags"]) == ("PT2H", "10:15:00", ["a", "b"])
+
+
+OLD = """
+from datetime import time, timedelta
+
+from vector2 import App, unit
+from vector2.db import Model, db, find, key
+
+
+class Grow(Model, table="types_grow"):
+    id: int = key()
+{fields}
+
+@unit
+class Rows:
+    @db
+    def all(self) -> list[Grow]:
+        return find(Grow)
+
+
+def make(config):
+    return App(Rows, config=config)
+"""
+
+NEW_FIELDS = """    at: time = time(9, 30)
+    late: time = time(23, 59, 59, 5)
+    spent: timedelta = timedelta(hours=1)
+    short: timedelta = timedelta(microseconds=-5)
+    tags: set[str] | None = None
+"""
+
+
+async def test_a_new_column_of_an_old_table(tmp_path, monkeypatch, backend):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name, fields in [("grow_old", "    note: str = 'a'\n"), ("grow_new", "    note: str = 'a'\n" + NEW_FIELDS)]:
+        (tmp_path / f"{name}.py").write_text(OLD.replace("{fields}", fields), encoding="utf-8")
+
+    async def run(name, *words):
+        job = _Job(*words)
+        app = __import__(name).make(config(backend, tmp_path))
+        await _loop._command(app, job, str(tmp_path), "dev")
+        assert job.code == 0, job.text
+        return job.text
+
+    await run("grow_old", "migrate")
+    await run("grow_new", "migrate")
+    again = await run("grow_new", "migrate", "--plan")
+    assert "types_grow" not in again, again

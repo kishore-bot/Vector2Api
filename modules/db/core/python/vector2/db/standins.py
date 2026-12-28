@@ -269,7 +269,7 @@ def make_stand(hint: Any, at: Callable[[tuple[int, ...]], Value], prefix: tuple[
     hint = unwrap(hint)
     if isinstance(hint, type) and dataclasses.is_dataclass(hint):
         return RecordStand(hint, at, prefix)
-    if typing.get_origin(hint) is list or hint is list:
+    if typing.get_origin(hint) in (list, set, frozenset) or hint in (list, set, frozenset):
         args = typing.get_args(hint)
         element = args[0] if args else object
         return ListStand(at(prefix), make_stand(element, lambda rest: Item(rest), ()))

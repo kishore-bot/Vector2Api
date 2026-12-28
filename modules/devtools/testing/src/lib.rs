@@ -12,6 +12,7 @@
 mod quiet;
 
 mod databases;
+mod distinct;
 pub mod fuzz;
 mod fuzz_form;
 mod input;

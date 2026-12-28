@@ -28,7 +28,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from vector2 import _loop
-from vector2._engine import delta_text, module_ask
+from vector2._engine import delta_text, module_ask, set_items
 from vector2.db import context
 from vector2.webhooks._mail import InboundMail, MailAttachment, MailGateway
 from vector2.webhooks._mark import webhook
@@ -89,7 +89,7 @@ def _plain(value):
     if isinstance(value, timedelta):
         return delta_text(value)
     if isinstance(value, set | frozenset):
-        return list(value)
+        return set_items(value)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
     raise TypeError(f"an event cannot hold a {type(value).__name__}; pass plain values or a dataclass")

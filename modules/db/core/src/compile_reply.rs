@@ -192,6 +192,7 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
                     shape: None,
                     sealed: None,
                     span: spans.get(place).copied().unwrap_or(false),
+                    plain: !spans.get(place).copied().unwrap_or(false),
                 })
                 .collect();
             Reply::Groups {
@@ -254,6 +255,7 @@ fn columns(b: &Build<'_>, step: u16, produced: &Produced, fields: &[(Box<str>, F
                 column,
                 shape: found.shape.clone(),
                 sealed,
+                plain: found.shape.is_none() && !found.encrypted && found.kind != Kind::Duration,
                 span: found.kind == Kind::Duration,
             })
         })

@@ -22,8 +22,7 @@ pub fn stored(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
         (_, Datum::Null) => Value::Null,
         (Kind::Bool, Datum::Bool(flag)) => Value::Integer(i64::from(*flag)),
         (Kind::Int, Datum::Int(number)) => Value::Integer(*number),
-        // A whole number comes from a row that was read.
-        (Kind::Duration, Datum::Duration(number) | Datum::Int(number)) => Value::Integer(*number),
+        (Kind::Duration, Datum::Duration(number)) => Value::Integer(*number),
         // The one spelling, so that the texts sort as the times do.
         (Kind::TimeOfDay, Datum::Text(text)) => Value::Text(
             v2_schema::time_of_day(text)

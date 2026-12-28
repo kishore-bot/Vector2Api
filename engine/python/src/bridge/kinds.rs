@@ -45,6 +45,12 @@ pub(crate) fn delta_of_json<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<
     delta_of_text(py, text)
 }
 
+/// The items of a set as a list, in the order of every other writer.
+#[pyfunction]
+pub(crate) fn set_items<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
+    in_order(value)
+}
+
 /// The items of a set in their order, so that an answer and its `ETag` are the
 /// same every time. An enum is ordered by its value.
 pub(crate) fn in_order<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {

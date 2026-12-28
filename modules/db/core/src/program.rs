@@ -247,6 +247,8 @@ pub struct Col {
     pub sealed: Option<(Arc<Column>, u16)>,
     /// A duration: the database keeps microseconds in a whole number.
     pub span: bool,
+    /// No shape, seal or duration: the value goes out as the database gives it.
+    pub plain: bool,
 }
 
 /// How the answer is written.

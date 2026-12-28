@@ -93,7 +93,7 @@ fn value(kind: Kind, datum: &Datum) -> Result<BoltType, Fault> {
         (_, Datum::Null) => null(),
         (Kind::Bool, Datum::Bool(flag)) => BoltType::Boolean(BoltBoolean::new(*flag)),
         (Kind::Int, Datum::Int(number)) => integer(*number),
-        (Kind::Duration, Datum::Duration(number) | Datum::Int(number)) => integer(*number),
+        (Kind::Duration, Datum::Duration(number)) => integer(*number),
         (Kind::TimeOfDay, Datum::Text(text)) => {
             let micros = v2_schema::time_of_day(text).ok_or_else(|| form(v2_schema::NOT_A_TIME))?;
             string(&v2_schema::time_text(micros))

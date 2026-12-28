@@ -11,7 +11,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from vector2 import _loop
-from vector2._engine import Secret, delta_text, module_ask
+from vector2._engine import Secret, delta_text, module_ask, set_items
 from vector2.db import context
 from vector2.jobs._saga import StepMethod
 
@@ -38,7 +38,7 @@ def _plain(value):
     if isinstance(value, timedelta):
         return delta_text(value)
     if isinstance(value, set | frozenset):
-        return list(value)
+        return set_items(value)
     if isinstance(value, (UUID, Decimal)):
         return str(value)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):

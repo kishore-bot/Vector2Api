@@ -1,6 +1,7 @@
 """`datetime.time`, `timedelta` and `set[T]` in every input and every answer. The
 database is in `test_types_db.py`."""
 
+import asyncio
 import datetime
 import enum
 import os
@@ -11,9 +12,9 @@ from typing import Annotated
 
 import pytest
 
-from conftest import TCP
+from conftest import TCP, file_app
 from vector2 import (
-    App, Cookie, CookieSession, Header, MaxLen, Query, Range, StartupError, command, query, unit,
+    App, Cookie, CookieSession, Form, Header, MaxLen, Query, Range, StartupError, command, query, service, unit,
 )
 
 
@@ -230,3 +231,107 @@ async def test_graphql_and_mcp_say_the_types(serving):
         assert reply.json == {"data": {"timesGiven": {"start": "14:30:00", "length": "PT1H30M", "ids": [1, 2]}}}, reply.text
         types = await client.call("POST", "/graphql", {"query": "{__schema {types {name}}}"})
         assert {"Time", "Duration"} <= {one["name"] for one in types.json["data"]["__schema"]["types"]}, types.text
+
+
+@dataclass
+class Sent:
+    at: time
+    tags: set[str]
+    spent: frozenset[timedelta] = frozenset()
+
+
+@unit(path="/f")
+class Forms:
+    @command(public=True)
+    async def send(self, new: Annotated[Sent, Form()]) -> Sent:
+        assert type(new.tags) is set and type(new.spent) is frozenset
+        return new
+
+
+async def test_a_form(serving):
+    head = {"content-type": "application/x-www-form-urlencoded"}
+    async with serving(App(Forms, config=TCP)) as (client, _):
+
+        async def send(body):
+            return await client.call("POST", "/f/send", body, head)
+
+        reply = await send("at=10:00&tags=b&tags=a&spent=PT2H&spent=PT1M")
+        assert reply.json == {"at": "10:00:00", "tags": ["a", "b"], "spent": ["PT1M", "PT2H"]}, reply.text
+        assert (await send("at=10:00&tags=a&spent=PT1M&spent=PT60S")).status == 422
+        assert fields(await send("at=10:00&tags=a&tags=a")) == [("form", "tags[1]", "duplicate")]
+
+
+@dataclass
+class Line:
+    at: time
+    spent: timedelta
+
+
+@unit(path="/c")
+class Sheets:
+    @query(public=True, path="/round")
+    async def round(self) -> list[Line]:
+        from vector2.csv import read_csv, write_csv
+        written = write_csv([Line(time(8, 5), timedelta(days=1, seconds=1))], Line)
+        assert written.splitlines()[1] == b"08:05:00,P1DT1S", written
+        read = read_csv(written + b"25:00,P1M\r\n", Line)
+        assert [one.field for one in read.errors] == ["at", "spent"], read.errors
+        assert type(read.good[0].at) is time and type(read.good[0].spent) is timedelta
+        return read.good
+
+
+async def test_csv(serving):
+    pytest.importorskip("vector2.csv")
+    async with serving(App(Sheets, config=f'{TCP}[modules]\nuse = ["csv"]\n')) as (client, _):
+        reply = await client.call("GET", "/c/round")
+        assert reply.json == [{"at": "08:05:00", "spent": "P1DT1S"}], reply.text
+
+
+@dataclass
+class Parts:
+    x: int
+
+
+def test_a_set_of_classes_is_no_answer():
+    @unit
+    class Bad:
+        @query(public=True)
+        async def get(self) -> set[Parts]: ...
+
+    async def start():
+        async with App(Bad, config=TCP).serve(port=0):
+            pass
+
+    with pytest.raises(StartupError, match="set"):
+        asyncio.run(start())
+
+
+PACKED = []
+
+
+async def test_a_job(tmp_path):
+    if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
+        pytest.skip("VECTOR2_TEST_ONLY_DB is not set")
+    jobs = pytest.importorskip("vector2.jobs")
+    from vector2 import testing
+
+    @service
+    class Packer:
+        @jobs.job
+        async def pack(self, at: time, how: timedelta, tags: set[str]) -> None:
+            PACKED.append((at, how, tags))
+
+    @unit(path="/j")
+    class Desk:
+        packer: Packer
+
+        @command(public=True, path="/pack")
+        async def pack(self) -> None:
+            await self.packer.pack.later(time(9, 30), timedelta(hours=1), {"b", "a"})
+
+    text = (f'{TCP}[modules]\nuse = ["db", "sqlite", "jobs", "testing"]\n'
+            f'[db]\nkind = "sqlite"\nname = "{tmp_path.as_posix()}/jobs_test.db"\n')
+    async with testing.Client(file_app(tmp_path, text, Desk, provide=[Packer])) as client:
+        assert (await client.post("/j/pack")).status < 300
+        await client.run_jobs()
+    assert PACKED == [(time(9, 30), timedelta(hours=1), {"a", "b"})]

@@ -1,5 +1,6 @@
 //! Bounded cases for local typed fixtures. This code performs no I/O.
 
+use crate::distinct::distinct;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -175,7 +176,7 @@ fn array(schema: &Value, variant: Variant, depth: usize, budget: &mut Budget) ->
             sample(item, variant, depth + 1, budget)?
         });
     }
-    Ok(Value::Array(made))
+    Ok(Value::Array(distinct(schema, made)))
 }
 
 pub(crate) fn length(schema: &Value, key: &str, default: usize, limit: usize) -> Result<usize, &'static str> {

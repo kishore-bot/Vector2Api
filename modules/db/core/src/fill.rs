@@ -240,9 +240,6 @@ fn math(op: Math, a: &Datum, b: &Datum) -> Result<Datum, Fault> {
             };
             result.map(Datum::Duration).ok_or_else(too_long)
         }
-        (Datum::Duration(x), Datum::Int(y)) | (Datum::Int(y), Datum::Duration(x)) if op == Math::Mul => {
-            x.checked_mul(*y).map(Datum::Duration).ok_or_else(too_long)
-        }
         _ => {
             let (Some(x), Some(y)) = (as_float(a), as_float(b)) else {
                 return Err(Fault::Form("arithmetic needs numbers".into()));
