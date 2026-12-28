@@ -47,13 +47,33 @@ pub(super) fn list(columns: &[String]) -> String {
     columns.iter().map(|name| MySql.quote(name)).collect::<Vec<_>>().join(", ")
 }
 
-/// `'1.50'` of a decimal column is `'1.5'`: the server pads it to the scale.
+/// `'1.50'` of a decimal column is `'1.5'`: the server pads it to the scale. It
+/// pads a `TIME(6)` too, so a time of day has its one spelling.
 pub(super) fn plain_decimal(text: &str) -> String {
     let Some((head, value)) = text.split_once(" DEFAULT '") else { return text.to_owned() };
     let Some(value) = value.strip_suffix('\'') else { return text.to_owned() };
+    if head.starts_with("TIME(6)")
+        && let Some(micros) = v2_schema::time_of_day(value)
+    {
+        return format!("{head} DEFAULT '{}'", v2_schema::time_text(micros));
+    }
     if !head.starts_with("DECIMAL") || !value.contains('.') {
         return text.to_owned();
     }
     let value = value.trim_end_matches('0').trim_end_matches('.');
     format!("{head} DEFAULT '{value}'")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_decimal;
+
+    #[test]
+    fn a_time_default_is_the_same_however_the_server_pads_it() {
+        for (read, written) in [("09:30:00.000000", "09:30:00"), ("09:30:00", "09:30:00"), ("23:59:59.000005", "23:59:59.000005")] {
+            let text = format!("TIME(6) NOT NULL DEFAULT '{read}'");
+            assert_eq!(plain_decimal(&text), format!("TIME(6) NOT NULL DEFAULT '{written}'"));
+        }
+        assert_eq!(plain_decimal("DECIMAL(38,10) DEFAULT '1.50'"), "DECIMAL(38,10) DEFAULT '1.5'");
+    }
 }

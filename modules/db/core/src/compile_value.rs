@@ -160,7 +160,7 @@ impl<'a> Build<'a> {
                 "field \"{name}\" is a decimal; arithmetic on decimals is not exact here, so compute the value outside and send it"
             )));
         }
-        if let Some(why) = math_fault(target, value) {
+        if let Some(why) = math_fault(target, source, value) {
             return Err(self.fail(why));
         }
         if target.refers.is_some() && !plain(value) {

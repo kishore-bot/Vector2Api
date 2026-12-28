@@ -41,9 +41,17 @@ impl Build<'_> {
     }
 }
 
-/// Why this arithmetic cannot be written to `target`. A plain number added to a
-/// duration would be microseconds.
-pub(crate) fn math_fault(target: &Field, value: &Value) -> Option<String> {
+/// Why this value cannot be written to `target`: a plain number that stands for
+/// a duration would be microseconds. `source` is the field of a column value.
+pub(crate) fn math_fault(target: &Field, source: Option<&Field>, value: &Value) -> Option<String> {
+    if let Some(source) = source
+        && (source.kind == Kind::Duration) != (target.kind == Kind::Duration)
+    {
+        return Some(format!(
+            "field \"{}\" cannot take the value of \"{}\": only a duration goes into a duration",
+            target.name, source.name
+        ));
+    }
     let Value::Math { op, left, right } = value else {
         return None;
     };

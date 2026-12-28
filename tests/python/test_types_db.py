@@ -36,6 +36,7 @@ class Slot(Model, table="types_slot"):
     at: time
     spent: timedelta
     late: time | None = None
+    seats: int = 0
     tags: set[str] = None
     waits: list[timedelta] = None
 
@@ -277,9 +278,9 @@ async def test_types_in_the_database(serving, tmp_path, backend):
 
         first = await ok("POST", "/s/straight", ONE)
         second = await ok("POST", "/s/through", TWO)
-        one = {"id": first, "day": "mon", "at": "09:00:00", "spent": "PT1H30M", "late": None, "tags": ["a", "b"],
+        one = {"id": first, "day": "mon", "at": "09:00:00", "spent": "PT1H30M", "late": None, "seats": 0, "tags": ["a", "b"],
                "waits": ["PT1S", "-PT1S"]}
-        two = {"id": second, "day": "mon", "at": "17:30:00.500000", "spent": "P1D", "late": "23:00:00", "tags": [],
+        two = {"id": second, "day": "mon", "at": "17:30:00.500000", "spent": "P1D", "late": "23:00:00", "seats": 0, "tags": [],
                "waits": []}
         assert await ok("GET", f"/s/straight/{first}") == one
         assert await ok("GET", f"/s/one/{first}") == one
@@ -354,3 +355,40 @@ async def test_a_new_column_of_an_old_table(tmp_path, monkeypatch, backend):
     await run("grow_new", "migrate")
     again = await run("grow_new", "migrate", "--plan")
     assert "types_grow" not in again, again
+
+
+MIXED = """
+from datetime import timedelta
+
+from vector2 import App, unit
+from vector2.db import Model, change, db, key
+
+
+class Mix(Model, table="types_mix"):
+    id: int = key()
+    seats: int = 0
+    spent: timedelta = timedelta(0)
+
+
+@unit
+class Rows:
+    @db
+    def mix(self, by: timedelta) -> None:
+        change(Mix, where=[], {change})
+
+
+def make(config):
+    return App(Rows, config=config)
+"""
+
+
+@pytest.mark.parametrize("line", ["spent=Mix.seats", "spent=Mix.seats + by", "seats=Mix.spent"])
+async def test_a_column_of_another_kind_is_refused_at_start(tmp_path, monkeypatch, line):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    name = "mix_" + re.sub(r"\W", "_", line)
+    (tmp_path / f"{name}.py").write_text(MIXED.replace("{change}", line), encoding="utf-8")
+    app = __import__(name).make(config("sqlite", tmp_path))
+    with pytest.raises(Exception) as error:
+        async with app.serve(port=0):
+            pass
+    assert type(error.value).__name__ == "StartupError", error.value

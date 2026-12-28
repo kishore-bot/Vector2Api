@@ -7,7 +7,13 @@ use std::fmt::Write;
 /// The spellings of a time that are read. The seconds may be left out.
 pub const TIME_PATTERN: &str = r"^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,6})?)?$";
 /// The spellings of a duration that are read.
-pub const DURATION_PATTERN: &str = r"^-?P([0-9]+W|([0-9]+D)?(T([0-9]+H)?([0-9]+M)?([0-9]+(\.[0-9]{1,6})?S)?)?)$";
+pub const DURATION_PATTERN: &str = concat!(
+    r"^-?P([0-9]+W",
+    // Days, with or without a time.
+    r"|[0-9]+D(T([0-9]+H([0-9]+M)?([0-9]+(\.[0-9]{1,6})?S)?|[0-9]+M([0-9]+(\.[0-9]{1,6})?S)?|[0-9]+(\.[0-9]{1,6})?S))?",
+    // A time alone.
+    r"|T([0-9]+H([0-9]+M)?([0-9]+(\.[0-9]{1,6})?S)?|[0-9]+M([0-9]+(\.[0-9]{1,6})?S)?|[0-9]+(\.[0-9]{1,6})?S))$",
+);
 
 const SECOND: i64 = 1_000_000;
 const MINUTE: i64 = 60 * SECOND;
@@ -176,7 +182,7 @@ pub fn duration_text(micros: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{duration_text, parse_duration, time_of_day, time_text};
+    use super::{DURATION_PATTERN, duration_text, parse_duration, time_of_day, time_text};
 
     #[test]
     fn a_time_has_one_spelling_that_sorts() {
@@ -212,6 +218,13 @@ mod tests {
         }
         for wrong in ["", "P", "PT", "P1", "1D", "+P1D", "P1DT", "PT1.5H", "PT1S1M", "P1WT1H", "P1W1D", "P1D1D", "pt1s", "PT.5S"] {
             assert!(parse_duration(wrong).is_err(), "{wrong}");
+        }
+        let pattern = regex::Regex::new(DURATION_PATTERN).expect("a pattern");
+        for read in ["PT1H30M", "P2DT3S", "PT0.5S", "P2W", "-P1D", "PT1H5S", "P1DT2M", "PT36H"] {
+            assert!(pattern.is_match(read) && parse_duration(read).is_ok(), "{read}");
+        }
+        for wrong in ["", "P", "PT", "P1", "1D", "+P1D", "P1DT", "PT1.5H", "PT1S1M", "P1WT1H", "P1W1D", "pt1s", "PT.5S"] {
+            assert!(!pattern.is_match(wrong), "{wrong}");
         }
         assert!(parse_duration("P1Y").is_err_and(|why| why.contains("months")));
         assert!(parse_duration("P1M").is_err_and(|why| why.contains("months")));

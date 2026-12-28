@@ -223,7 +223,7 @@ async def test_what_is_refused_at_start(hint, default, said):
 
 
 @pytest.mark.skipif(not os.environ.get("VECTOR2_TEST_GRAPHQL"), reason="VECTOR2_TEST_GRAPHQL is not set")
-async def test_graphql_and_mcp_say_the_types(serving):
+async def test_graphql_says_the_types(serving):
     config = f'{TCP}[session]\nkey = "{KEY}"\n[modules]\nuse = ["graphql"]\n[graphql]\nintrospection = true\n'
     async with serving(App(Times, config=config)) as (client, _):
         asked = {"query": '{timesGiven(start: "14:30", length: "PT90M", ids: [2, 1]) {start length ids}}'}
