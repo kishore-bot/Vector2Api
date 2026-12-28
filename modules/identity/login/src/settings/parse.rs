@@ -109,7 +109,7 @@ impl Config {
             "argon_rounds" => self.argon_rounds = number(key, &value, 2, 10)?,
             "hashes_at_once" => self.hashes_at_once = number(key, &value, 1, 64)? as usize,
             "flavor" => self.flavor = text(key, value)?,
-            "folder" | "secrets" => {}
+            "folder" => {}
             "key" => self.keys.key = Some(Secret::new(text(key, value)?)),
             "previous" => self.keys.previous = Some(Secret::new(text(key, value)?)),
             "data" => self.keys.data = Some(Secret::new(text(key, value)?)),
