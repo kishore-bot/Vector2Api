@@ -2,6 +2,9 @@
 //! the texts, watches the files, and runs the dev supervisor. The Python crate
 //! (`cli.rs`) imports and runs the app.
 
+// Printing does not panic when the reader is gone.
+include!("quiet.rs");
+
 mod args;
 mod args_checks;
 mod args_config;

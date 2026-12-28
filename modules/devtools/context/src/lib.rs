@@ -2,6 +2,9 @@
 //! agents. It reads the files of the project and never runs them. The one thing
 //! it writes is a decision, in `docs/decisions/`.
 
+// Printing does not panic when the reader is gone.
+include!("../../../../engine/cli/src/quiet.rs");
+
 mod cli;
 mod decisions;
 mod index;

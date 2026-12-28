@@ -1,6 +1,9 @@
 //! The engine as a Python module, `vector2._engine`. The only crate that knows
 //! Python: it reads what the developer declares, and turns requests into calls.
 
+// Printing does not panic when the reader is gone.
+include!("../../cli/src/quiet.rs");
+
 mod bridge;
 mod checking;
 mod circles;

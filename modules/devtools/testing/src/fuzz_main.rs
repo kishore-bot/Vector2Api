@@ -1,6 +1,9 @@
 //! `vector2 test --fuzz`. With `--fixture` it only writes the cases of a local
 //! JSON Schema; without, it calls every route of the app (`runner`).
 
+// Printing does not panic when the reader is gone.
+include!("../../../../engine/cli/src/quiet.rs");
+
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;

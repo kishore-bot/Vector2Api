@@ -1,5 +1,8 @@
 //! `vector2 guard`: checks a change before it goes into Git.
 
+// Printing does not panic when the reader is gone.
+include!("../../../../engine/cli/src/quiet.rs");
+
 use std::io;
 use std::process::ExitCode;
 

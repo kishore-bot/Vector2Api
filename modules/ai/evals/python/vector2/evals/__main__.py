@@ -32,7 +32,12 @@ def main(arguments: list[str] | None = None) -> int:
     except Exception as error:
         print(f"error: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
-    _print(scores, asked.json)
+    try:
+        _print(scores, asked.json)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # The reader is gone (`| head`). Python would complain again at the exit flush.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0 if all(one.ok for one in scores) else 1
 
 

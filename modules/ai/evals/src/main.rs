@@ -1,6 +1,9 @@
 //! `vector2 eval`: starts `python -m vector2.evals` with the Python beside this
 //! program, which is the one of the app's environment.
 
+// Printing does not panic when the reader is gone.
+include!("../../../../engine/cli/src/quiet.rs");
+
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {

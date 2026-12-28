@@ -1,6 +1,9 @@
 //! The parts of `vector2 guard` and `vector2 task`: grants and tasks that only
 //! a person at a terminal makes, hooks for agents, and their setup.
 
+// Printing does not panic when the reader is gone.
+include!("../../../../engine/cli/src/quiet.rs");
+
 pub mod hook;
 pub mod person;
 pub mod setup;
