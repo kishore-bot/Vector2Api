@@ -7,7 +7,9 @@ use std::path::{Component, Path, PathBuf};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use v2_cli::Target;
-use v2_cli::report::{Loaded, Record, file_line};
+use v2_cli::report::{Loaded, Record};
+#[cfg(target_os = "linux")]
+use v2_cli::report::file_line;
 
 use crate::circles::running;
 use crate::declare::base_of;
