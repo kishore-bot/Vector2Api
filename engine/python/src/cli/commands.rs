@@ -1,6 +1,7 @@
 //! The commands of the modules in use: `vector2 NAME`, and the words that the
 //! engine runs itself before `dev` and `run` serve.
 
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -39,6 +40,8 @@ impl Jobs {
             eprint!("{}", out.text);
         } else {
             print!("{}", out.text);
+            // A text without a line end stays in the buffer, and Python ends the process without it.
+            drop(std::io::stdout().flush());
         }
     }
 }

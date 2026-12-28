@@ -197,3 +197,23 @@ def test_split_and_join_change_only_the_config(tmp_path):
     text = config.read_text()
     assert "# keep me" in text and 'kind = "modular"' in text and "[services" not in text
     clean(app)
+
+
+@pytest.mark.skipif(not FULL, reason="db, sqlite and testing are not installed")
+@pytest.mark.parametrize("tenants", [False, True])
+def test_the_rows_of_a_table_are_said_as_json(tmp_path, tenants):
+    """The answer is short and is the whole output: it was once lost at the end of the process."""
+    app = with_database(tmp_path, tenants)
+    vector(app, "new", "feature", "orders", "title:str", "token:str")
+    vector(app, "migrate")
+
+    def said(*words, code=0):
+        lines = vector(app, "db", "rows", *words, "--json", code=code).splitlines()
+        return json.loads(next(line for line in reversed(lines) if line.startswith('{"database"')))["database"]
+
+    orders = next(one for one in said()["tables"] if any(column["name"] == "token" for column in one["columns"]))
+    assert next(one for one in orders["columns"] if one["name"] == "token")["hidden"]
+    assert bool(orders["tenant"]) == tenants
+    rows = said(orders["name"], *(["--tenant=a"] if tenants else []))["rows"]
+    assert rows["rows"] == [] and "title" in rows["columns"] and "token" not in rows["columns"]
+    vector(app, "db", "rows", "sqlite_master", "--json", code=1)

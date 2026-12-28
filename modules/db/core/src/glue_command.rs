@@ -89,7 +89,7 @@ impl<B: Backend> Glue<B> {
         let log = move |text: &str| host.log(Level::Error, text);
         let out = look::rows(&*db.driver, &db.catalog, &marked, words, flavor, &log).await;
         let out = out.map_err(|why| Error::refused("E_VALIDATION", why))?;
-        Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
+        Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out + "\n")])))
     }
 
     async fn sweep_once(&self, entry: &str, hours: &str) -> Result<Reply, Error> {
@@ -103,7 +103,7 @@ impl<B: Backend> Glue<B> {
         for db in databases {
             removed += db.sweep_once(now, before).await?;
         }
-        let out = format!("{removed} old idempotency keys removed");
+        let out = format!("{removed} old idempotency keys removed\n");
         Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
     }
 
@@ -116,7 +116,7 @@ impl<B: Backend> Glue<B> {
             db.has_keys().map_err(|text| Error::refused("E_VALIDATION", text))?;
             written += db.turn_key().await?;
         }
-        let out = format!("{written} values sealed again with the current key");
+        let out = format!("{written} values sealed again with the current key\n");
         Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
     }
 }
