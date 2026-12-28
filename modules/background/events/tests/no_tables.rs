@@ -7,7 +7,7 @@ mod common;
 
 use common::unmade;
 use v2_abi::Cell;
-use v2_loader::{Section, Setting};
+use v2_loader::{Section, Value as Setting};
 
 #[test]
 fn a_list_without_tables_says_to_migrate() {
