@@ -14,7 +14,6 @@ use = ["local", "files"]      # files serves the links of local storage
 [storage]
 kind = "local"
 max_size = 5242880
-signing_key = "change-me-32-bytes-or-more-for-dev"
 ```
 
 ```python
@@ -59,7 +58,14 @@ app = App(Notes, tokens={
 })
 ```
 
-`vector2 dev` (`local` needs Linux or another Unix; `tokens=` is for `dev`):
+A link is signed with a key of 32 bytes or more. Store it once, encrypted:
+
+```sh
+vector2 secrets init --flavor dev
+openssl rand -hex 32 | vector2 secrets set storage.signing_key --flavor dev
+```
+
+Then `vector2 dev` (`local` needs Linux or another Unix; `tokens=` is for `dev`):
 
 ```sh
 AUTH='authorization: Bearer ann-token'
@@ -91,18 +97,17 @@ and does not start or end with `.`. A second entry is `[storage.NAME]`, used as
 | `max_size` | 52428800 | one file, up to 10737418240 bytes |
 | `max_link_seconds` | 3600 | longest link, 1 to 604800 |
 | `link_prefix` | `/files` | where links point; `files` needs `/files` |
-| `signing_key` | none | 32 bytes or more, for links |
+| `signing_key` | secret `storage.signing_key` | 32 bytes or more, for links |
 | `path` | `.vector/files` | `local`: a folder inside the project |
 | `bucket` | required | cloud: bucket or container |
 | `prefix`, `endpoint`, `region` | none | cloud: folder in the bucket; HTTPS (HTTP in `dev`), needed for `azure`; `region` for `s3` |
-| `access_key`, `secret_key` | none | `s3`: needed |
-| `credential`, `project` | none | `gcs` and `azure` |
+| `access_key`, `secret_key` | none, secret `storage.secret_key` | `s3`: needed |
+| `credential`, `project` | secret `storage.credential`, none | `gcs` and `azure` |
 | `upload_memory` | 268435456 | cloud: 16777216 to 4294967296 bytes |
 
-**Keys and the vault:** `signing_key`, `access_key`, `secret_key` and
-`credential` are read from `vector.toml` only today. A value stored with
-`vector2 secrets set storage.signing_key` is **not** used. So a real key lies in
-`vector.toml`: keep such a file out of Git.
+`vector2 secrets set storage.secret_key --flavor release` stores a secret; of
+`[storage.NAME]` it is `storage.NAME.secret_key`. A secret written in
+`vector.toml` stops the start.
 
 A cloud provider signs its own `signed_url` (`azure` with an account key); then
 `files` and `signing_key` are not needed for it.
@@ -128,7 +133,7 @@ checking it. `share_link` needs the permission `files:share`.
 ## Test it without a provider
 
 Keep `kind = "local"` in `[storage]` and name the provider for release only:
-`[flavors.release.storage]` with `kind = "s3"` and its keys, and
+`[flavors.release.storage]` with `kind = "s3"` and its settings, and
 `[flavors.release.modules] use = ["s3"]`. The routes above are then tested as
 they are.
 

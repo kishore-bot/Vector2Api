@@ -8,7 +8,7 @@ use = ["local", "files"]
 
 [storage]
 kind = "local"
-signing_key = "..."        # 32 bytes or more; see storage.md on the vault
+# links need a key: vector2 secrets set storage.signing_key
 
 [files]
 quota = 10737418240        # bytes of one tenant

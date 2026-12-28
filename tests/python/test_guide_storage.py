@@ -1,8 +1,8 @@
 """Runs the example of docs/storage.md: its vector.toml and app against `vector2 dev`,
 its curl commands, and the faults it names. Needs the modules `local` and `files`."""
 
-import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -12,6 +12,8 @@ import tomllib
 from pathlib import Path
 
 import pytest
+
+import vector2
 
 pytest.importorskip("vector2.storage")
 if sys.platform == "win32" or not shutil.which("curl") or not shutil.which("bash"):
@@ -39,6 +41,14 @@ class Server:
         (folder / "vector.toml").write_text(config, encoding="utf-8")
         (folder / "app.py").write_text(blocks("python")[0], encoding="utf-8")
 
+    def keep_key(self):
+        """The first commands of the page: the key goes into the vault."""
+        words = "set -euo pipefail\nvector2() { " + shlex.quote(sys.executable) + ' -m vector2 "$@"; }\n'
+        done = subprocess.run(["bash", "-c", words + blocks("sh")[0]], cwd=self.folder, capture_output=True,
+                              text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return self
+
     def __enter__(self):
         with self.log.open("w") as out:
             self.run = subprocess.Popen([sys.executable, "-m", "vector2", "dev", "--port", str(self.port)],
@@ -65,8 +75,8 @@ class Server:
 
 
 def test_the_example_and_its_commands_work_as_written(tmp_path):
-    with Server(tmp_path, blocks("toml")[0]) as server:
-        script = blocks("sh")[0]
+    with Server(tmp_path, blocks("toml")[0]).keep_key() as server:
+        script = blocks("sh")[1]
         assert "127.0.0.1:8443" in script
         ran = subprocess.run(["bash", "-c", "set -eu\n" + script.replace(":8443", f":{server.port}")],
                              cwd=tmp_path, capture_output=True, text=True, timeout=60)
@@ -89,7 +99,7 @@ def test_the_example_and_its_commands_work_as_written(tmp_path):
 
 def test_the_limits_of_a_file_and_of_a_link(tmp_path):
     config = changed(blocks("toml")[0], "max_size = 5242880", "max_size = 4\nmax_link_seconds = 60")
-    with Server(tmp_path, config) as server:
+    with Server(tmp_path, config).keep_key() as server:
         (tmp_path / "note.txt").write_text("milk and more")
         status, body = server.curl("/notes/add", "ann-token", "-F", "name=a.txt", "-F", "file=@note.txt")
         assert status == 413 and "E_TOO_LARGE" in body, body
@@ -99,19 +109,21 @@ def test_the_limits_of_a_file_and_of_a_link(tmp_path):
         assert status == 422 and "E_VALIDATION" in body, body
 
 
-def test_a_key_in_the_vault_is_not_used(tmp_path):
-    """What the page warns about. When this fails, the fault is repaired: change the page."""
-    config = changed(blocks("toml")[0], 'signing_key = "change-me-32-bytes-or-more-for-dev"\n', "")
-    env = {**os.environ, "VECTOR_FLAVOR": "dev"}
-    (tmp_path / "vector.toml").write_text(config, encoding="utf-8")
-    for words, value in ((["init"], ""), (["set", "storage.signing_key"], "not-a-real-key-" * 3)):
-        done = subprocess.run([sys.executable, "-m", "vector2", "secrets", *words, "--flavor", "dev"], cwd=tmp_path,
-                              input=value, capture_output=True, text=True, timeout=60, env=env)
-        assert done.returncode == 0, done.stderr
-    with Server(tmp_path, config) as server:
+def test_a_link_needs_the_key_and_the_key_is_never_in_the_open(tmp_path):
+    with Server(tmp_path, blocks("toml")[0]) as server:
         status, body = server.curl("/notes/link?name=a.txt")
         assert status == 500 and "E_INTERNAL" in body, body
-    assert "signing_key is not set" in server.log.read_text()
+        assert "secrets set storage.signing_key" in server.log.read_text()
+    key = "not-a-real-key-" * 3
+    for module, line in (("local", f'signing_key = "{key}"'), ("s3", f'bucket = "b"\nsecret_key = "{key}"')):
+        if module == "s3" and not (Path(vector2.__file__).parent / "modules" / "s3").is_dir():
+            continue
+        config = changed(blocks("toml")[0], 'kind = "local"', f'kind = "{module}"\n{line}').replace('"local", ', f'"{module}", ')
+        (tmp_path / "vector.toml").write_text(config, encoding="utf-8")
+        done = subprocess.run([sys.executable, "-m", "vector2", "check"], cwd=tmp_path, capture_output=True, text=True,
+                              timeout=60)
+        said = done.stdout + done.stderr
+        assert done.returncode != 0 and "in the open" in said and key not in said, said
 
 
 def test_the_settings_of_the_page_are_those_of_the_module():
