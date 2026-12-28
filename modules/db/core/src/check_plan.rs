@@ -309,7 +309,6 @@ fn check_sum(ctx: &Ctx<'_>, model: ModelId, sum: Sum, field: Option<FieldId>) ->
         Sum::Count => Ok(()),
         Sum::Sum | Sum::Average => {
             plain(ctx, owner, "summed")?;
-            // Durations add up; their average is not a whole number of microseconds.
             if matches!(owner.kind, Kind::Int | Kind::Float | Kind::Decimal) || (sum == Sum::Sum && owner.kind == Kind::Duration) {
                 Ok(())
             } else {

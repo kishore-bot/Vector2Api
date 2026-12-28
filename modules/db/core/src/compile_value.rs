@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::compile::{Build, Shape};
-use crate::compile_step::model_of;
+use crate::compile_row::math_fault;
 use crate::datum::Datum;
 use crate::op::{Filter, Owned, Put, Slot};
 use crate::error::Res;
@@ -25,40 +25,7 @@ impl<'a> Build<'a> {
             },
             Value::Now => Source::Now,
             Value::Caller(part) => Source::Caller(*part),
-            Value::Row { step, field } => {
-                let produced = self.produced_of(step.0)?;
-                let column = crate::program::column_of(&produced.cols, *field).ok_or_else(|| {
-                    self.fail(format!(
-                        "step {} does not give field {}; the check should have added it",
-                        step.0, field.0
-                    ))
-                })?;
-                let from = self.plan.steps.get(usize::from(step.0)).and_then(model_of);
-                let span = match from {
-                    Some(model) => self.field(model, *field)?.kind == Kind::Duration,
-                    None => false,
-                };
-                let prior = Source::Prior { op: produced.op, column, span };
-                // A JSON field comes back as its document: read it into values.
-                match from.map(|model| self.field(model, *field)).transpose()? {
-                    Some(found) if found.shape.is_some() => Source::Cells {
-                        of: Box::new(prior),
-                        shape: found.shape.clone().ok_or_else(|| self.fail("internal: a shape"))?,
-                        field: found.name.clone(),
-                    },
-                    Some(found) if found.encrypted => {
-                        let owner = self.model(from.ok_or_else(|| self.fail("internal: a row reads no model"))?)?;
-                        let key = crate::program::column_of(&produced.cols, owner.key)
-                            .ok_or_else(|| self.fail("internal: a sealed value needs the key of its row"))?;
-                        Source::Open {
-                            of: Box::new(prior),
-                            key: Box::new(Source::Prior { op: produced.op, column: key, span: false }),
-                            column: Column::of(owner, *field),
-                        }
-                    }
-                    _ => prior,
-                }
-            }
+            Value::Row { step, field } => self.row_source(step.0, *field)?,
             Value::Counted(step) => {
                 let produced = self.produced_of(step.0)?;
                 match produced.shape {
@@ -193,21 +160,8 @@ impl<'a> Build<'a> {
                 "field \"{name}\" is a decimal; arithmetic on decimals is not exact here, so compute the value outside and send it"
             )));
         }
-        if let Value::Math { op, left, right } = value {
-            // A plain number added to a duration would be microseconds.
-            let number = |one: &Value| matches!(one, Value::Const(Datum::Int(_) | Datum::Float(_)));
-            let wrong = match target.kind {
-                Kind::TimeOfDay => true,
-                Kind::Duration => *op != Math::Mul && (number(left) || number(right)),
-                _ => false,
-            };
-            if wrong {
-                let name = target.name.clone();
-                return Err(self.fail(format!(
-                    "field \"{name}\" is a {}; add or subtract a timedelta to a duration, and give a time of day a whole new value",
-                    crate::check_value::kind_name(target.kind)
-                )));
-            }
+        if let Some(why) = math_fault(target, value) {
+            return Err(self.fail(why));
         }
         if target.refers.is_some() && !plain(value) {
             let name = target.name.clone();
