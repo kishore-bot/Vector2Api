@@ -12,7 +12,7 @@ pub(crate) struct Field {
     pub name: String,
     /// The annotation as written. It may be a type variable of a generic class.
     pub ty: Py<PyAny>,
-    /// The kind a module reads: bool, int, float, str, date, datetime, uuid,
+    /// The kind a module reads: bool, int, float, str, date, datetime, timeofday, duration, uuid,
     /// decimal, choice (an enum), list, any, or the name of another class.
     pub kind: String,
     pub nullable: bool,
@@ -101,6 +101,8 @@ pub(crate) fn kind_of<'py>(py: Python<'py>, ty: &Bound<'py, PyAny>) -> PyResult<
         let kind = match (module.as_str(), name.as_str()) {
             ("datetime", "datetime") => "datetime".to_owned(),
             ("datetime", "date") => "date".to_owned(),
+            ("datetime", "time") => "timeofday".to_owned(),
+            ("datetime", "timedelta") => "duration".to_owned(),
             ("uuid", "UUID") => "uuid".to_owned(),
             ("decimal", "Decimal") => "decimal".to_owned(),
             _ => {

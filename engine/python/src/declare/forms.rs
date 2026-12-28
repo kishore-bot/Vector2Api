@@ -3,7 +3,7 @@
 //! A wrong "no" costs time only, so every doubt is a "no".
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple, PyType};
 use v2_schema::Type;
 
 use super::build::Builder;
@@ -84,10 +84,11 @@ fn form(tools: &Tools<'_>, ty: &Type, builder: &Builder) -> PyResult<Option<Form
     Ok(match (ty.unwrapped(), builder) {
         (Type::Bool | Type::Int { .. } | Type::Float { .. } | Type::Text { .. }, Builder::Plain)
         | (Type::Choice(_), Builder::Choice(_))
-        | (Type::Date | Type::Decimal, Builder::FromText(_)) => Some(Form::Plain),
+        | (Type::Date | Type::Time | Type::Decimal, Builder::FromText(_)) => Some(Form::Plain),
+        (Type::Duration { .. }, Builder::Duration) => Some(Form::Duration),
         (Type::Uuid, Builder::FromText(_)) => Some(Form::Lower),
         (Type::DateTime, Builder::FromText(_)) => Some(Form::Time),
-        (Type::List { item, .. }, Builder::List(builder)) => {
+        (Type::List { item, .. }, Builder::List(builder) | Builder::Set(builder, _)) => {
             form(tools, item, builder)?.map(|item| Form::List(Box::new(item)))
         }
         (Type::Union(types), Builder::Union(builders)) => {
@@ -162,11 +163,19 @@ fn defaults(
         let default = field.getattr("default")?;
         found.push(match default.is(&tools.missing) {
             // `field(default_factory=list)` is an empty list.
-            true => field.getattr("default_factory")?.is(class.py().get_type::<PyList>()).then_some(Stored::Empty),
+            true => empty_factory(&field.getattr("default_factory")?).then_some(Stored::Empty),
             false => stored(tools, &default)?,
         });
     }
     Ok((found.len() == count).then_some(found))
+}
+
+/// `default_factory=list`, `set` or `frozenset`: nothing in it.
+fn empty_factory(factory: &Bound<'_, PyAny>) -> bool {
+    let py = factory.py();
+    factory.is(py.get_type::<PyList>())
+        || factory.is(py.get_type::<PySet>())
+        || factory.is(py.get_type::<PyFrozenSet>())
 }
 
 /// Whether `dataclasses` wrote this method. Its code has no file.
@@ -183,7 +192,11 @@ fn stored(tools: &Tools<'_>, value: &Bound<'_, PyAny>) -> PyResult<Option<Stored
     if value.is_none() {
         return Ok(Some(Stored::Null));
     }
-    if (value.cast_exact::<PyList>().is_ok() || value.cast_exact::<PyTuple>().is_ok()) && value.len()? == 0 {
+    let collection = value.cast_exact::<PyList>().is_ok()
+        || value.cast_exact::<PyTuple>().is_ok()
+        || value.cast_exact::<PySet>().is_ok()
+        || value.cast_exact::<PyFrozenSet>().is_ok();
+    if collection && value.len()? == 0 {
         return Ok(Some(Stored::Empty));
     }
     if value.is_instance(&tools.enum_class)? {

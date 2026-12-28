@@ -12,7 +12,7 @@ use tokio::task::spawn_blocking;
 use v2_core::error::{error_response, invalid};
 use v2_core::{Error, Response};
 use v2_router::Param;
-use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem, Value};
+use v2_schema::{Data, Fault, MAX_PROBLEMS, Place, Problem, Type, Value, arrange};
 
 use super::multipart::Head;
 use super::sniff::{ENOUGH, sniff};
@@ -150,6 +150,19 @@ impl Collector {
         }
     }
 
+    /// The values of a `set[T]` in their order; one that is there twice is refused.
+    fn in_order(&mut self, at: usize, item: &Type, name: &str) {
+        let mut all: Vec<Data> = std::mem::take(&mut self.got[at].values).into_iter().map(Data::Value).collect();
+        for place in arrange(item, &mut all) {
+            self.problem(&format!("{name}[{place}]"), Fault::new("duplicate", "is given twice"));
+        }
+        let values = all.into_iter().filter_map(|one| match one {
+            Data::Value(value) => Some(value),
+            _ => None,
+        });
+        self.got[at].values = values.collect();
+    }
+
     pub(super) fn start(&mut self, head: Head) -> Result<(), Response> {
         self.count()?;
         self.part = Part::Skip;
@@ -265,6 +278,9 @@ impl Collector {
     pub(super) fn finish(mut self) -> Result<Filled, Response> {
         let layout = self.layout.clone();
         for (at, slot) in layout.slots.iter().enumerate() {
+            if let Holds::Many { item, set: Some(_), .. } = &slot.holds {
+                self.in_order(at, item, &slot.name);
+            }
             let optional = slot.has_default || slot.nullable;
             let found = self.got[at].values.len() + self.got[at].files.len();
             let least = match &slot.holds {

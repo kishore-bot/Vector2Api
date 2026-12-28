@@ -28,10 +28,10 @@ impl Builder {
     pub fn has_checks(&self) -> bool {
         match self {
             Self::Object(_, fields, checks, _) => *checks || fields.iter().any(|(_, one)| one.has_checks()),
-            Self::List(one) | Self::Many(one) => one.has_checks(),
+            Self::List(one) | Self::Many(one) | Self::Set(one, _) => one.has_checks(),
             Self::Tuple(places) => places.iter().any(Self::has_checks),
             Self::Union(members) => members.iter().any(|(_, one)| one.has_checks()),
-            Self::Plain | Self::Secret | Self::FromText(_) | Self::Choice(_) => false,
+            Self::Plain | Self::Secret | Self::FromText(_) | Self::Duration | Self::Choice(_) => false,
         }
     }
 
@@ -40,10 +40,10 @@ impl Builder {
         match self {
             Self::Secret => true,
             Self::Object(_, fields, ..) => fields.iter().any(|(_, one)| one.has_secret()),
-            Self::List(one) | Self::Many(one) => one.has_secret(),
+            Self::List(one) | Self::Many(one) | Self::Set(one, _) => one.has_secret(),
             Self::Tuple(places) => places.iter().any(Self::has_secret),
             Self::Union(members) => members.iter().any(|(_, one)| one.has_secret()),
-            Self::Plain | Self::FromText(_) | Self::Choice(_) => false,
+            Self::Plain | Self::FromText(_) | Self::Duration | Self::Choice(_) => false,
         }
     }
 

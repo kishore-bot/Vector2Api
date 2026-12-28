@@ -449,7 +449,7 @@ pub(crate) fn travel<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, here: &s
 fn travels(tools: &Tools<'_>, builder: &Builder, here: &str) -> PyResult<()> {
     match builder {
         Builder::Secret => stop!("{here}: a Secret cannot travel. Pass what stands for it."),
-        Builder::List(item) | Builder::Many(item) => travels(tools, item, here),
+        Builder::List(item) | Builder::Many(item) | Builder::Set(item, _) => travels(tools, item, here),
         Builder::Tuple(places) => places.iter().try_for_each(|place| travels(tools, place, here)),
         Builder::Union(members) => members
             .iter()
@@ -467,7 +467,7 @@ fn travels(tools: &Tools<'_>, builder: &Builder, here: &str) -> PyResult<()> {
                 .iter()
                 .try_for_each(|(_, field)| travels(tools, field, here))
         }
-        Builder::Plain | Builder::FromText(_) | Builder::Choice(_) => Ok(()),
+        Builder::Plain | Builder::FromText(_) | Builder::Duration | Builder::Choice(_) => Ok(()),
     }
 }
 

@@ -4,7 +4,7 @@ use std::fs::File;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PySet};
 
 use super::form_in::{Body, Filled, Holds, Received, UploadBody};
 use crate::declare::{FormBody, check_refusal};
@@ -14,12 +14,20 @@ pub(super) fn build<'py>(py: Python<'py>, form: &FormBody, filled: &Filled) -> P
     for ((field, slot), got) in form.fields.iter().zip(&form.layout.slots).zip(&filled.0) {
         let name = field.name.bind(py);
         let many = matches!(slot.holds, Holds::Many { .. } | Holds::Files { many: true, .. });
+        let set = match slot.holds {
+            Holds::Many { set, .. } => set,
+            _ => None,
+        };
         if got.values.is_empty() && got.files.is_empty() {
             // A default stays; else `None`, or the empty list that was checked.
             if !slot.has_default {
                 match slot.nullable {
                     true => arguments.set_item(name, py.None())?,
-                    false => arguments.set_item(name, PyList::empty(py))?,
+                    false => match set {
+                        Some(true) => arguments.set_item(name, PyFrozenSet::empty(py)?)?,
+                        Some(false) => arguments.set_item(name, PySet::empty(py)?)?,
+                        None => arguments.set_item(name, PyList::empty(py))?,
+                    },
                 }
             }
             continue;
@@ -33,6 +41,8 @@ pub(super) fn build<'py>(py: Python<'py>, form: &FormBody, filled: &Filled) -> P
             made.push(upload(py, file)?);
         }
         match many {
+            true if set == Some(true) => arguments.set_item(name, PyFrozenSet::new(py, made)?)?,
+            true if set == Some(false) => arguments.set_item(name, PySet::new(py, made)?)?,
             true => arguments.set_item(name, PyList::new(py, made)?)?,
             false => arguments.set_item(name, made.into_iter().next())?,
         }

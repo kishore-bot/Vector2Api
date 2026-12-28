@@ -6,11 +6,14 @@
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{
+    PyBool, PyBytes, PyDelta, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple, PyType,
+};
 use pyo3::{create_exception, exceptions::PyException};
 use typed_arena::Arena;
 use v2_abi::Cell;
 
+use super::kinds::{delta_text, in_order};
 use super::shape::shape_of;
 use crate::host::Asker;
 
@@ -126,8 +129,15 @@ impl<'py> Args<'py> {
         {
             return self.dataclass(value, level);
         }
+        if value.is_instance_of::<PySet>() || value.is_instance_of::<PyFrozenSet>() {
+            return self.list(in_order(value)?.as_any(), level);
+        }
         if is_text_type(value)? {
-            let text = value.str()?.extract::<String>()?;
+            let text = match value.is_instance_of::<PyDelta>() {
+                // `str()` of a timedelta is not a duration that is read back.
+                true => delta_text(value)?,
+                false => value.str()?.extract::<String>()?,
+            };
             let src = self.owned(text);
             return Ok(Plan::Value(Scalar::Text(src)));
         }
@@ -260,7 +270,7 @@ fn too_deep(level: usize) -> PyResult<()> {
     }
 }
 
-/// Dates, times, UUIDs and decimals go as their text.
+/// Dates, times, durations, UUIDs and decimals go as their text.
 fn is_text_type(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     let module = value
         .get_type()

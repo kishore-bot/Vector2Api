@@ -27,7 +27,8 @@ use collect::Collector;
 
 pub(crate) enum Holds {
     One(Type),
-    Many { item: Type, min: usize, max: usize },
+    /// `set`: a `set[T]`, and whether it is a `frozenset`.
+    Many { item: Type, min: usize, max: usize, set: Option<bool> },
     /// `size`: `MaxSize`, else `[limits] max_body_bytes`.
     Files { size: Option<usize>, kinds: Vec<&'static str>, many: bool, min: usize, max: usize },
 }

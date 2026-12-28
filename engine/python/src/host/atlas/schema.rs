@@ -41,6 +41,8 @@ pub(super) fn schema(ty: &Type) -> Schema {
         },
         Type::Date => Schema::Date,
         Type::DateTime => Schema::DateTime,
+        Type::Time => Schema::Time,
+        Type::Duration { .. } => Schema::Duration,
         Type::Uuid => Schema::Uuid,
         Type::Decimal => Schema::Decimal,
         Type::Bytes { max_len } => Schema::Text {
@@ -48,7 +50,7 @@ pub(super) fn schema(ty: &Type) -> Schema {
             max_len: count(*max_len),
             rule: Some("bytes as base64url".into()),
         },
-        Type::List { item, min_len, max_len } => Schema::List {
+        Type::List { item, min_len, max_len, unique: _ } => Schema::List {
             item: Box::new(schema(item)),
             min_len: count(*min_len).filter(|min| *min > 0),
             max_len: count(*max_len),

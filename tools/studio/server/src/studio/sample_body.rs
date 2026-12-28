@@ -20,6 +20,8 @@ pub fn sample(schema: &Schema) -> Value {
         },
         Schema::Date => json!("2026-01-01"),
         Schema::DateTime => json!("2026-01-01T00:00:00Z"),
+        Schema::Time => json!("12:00:00"),
+        Schema::Duration => json!("PT1H"),
         Schema::Uuid => json!("00000000-0000-0000-0000-000000000000"),
         Schema::Decimal => json!("0.00"),
         Schema::List { item, .. } => json!([sample(item)]),

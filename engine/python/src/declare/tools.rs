@@ -34,7 +34,9 @@ pub(crate) struct Tools<'py> {
     pub any: Bound<'py, PyAny>,
     pub class_var: Bound<'py, PyAny>,
     pub enum_class: Bound<'py, PyAny>,
-    /// `date`, `datetime`, `UUID` and `Decimal`.
+    /// `date`, `datetime`, `time`, `timedelta`, `UUID` and `Decimal`.
+    pub time: Bound<'py, PyAny>,
+    pub timedelta: Bound<'py, PyAny>,
     pub date: Bound<'py, PyAny>,
     pub datetime: Bound<'py, PyAny>,
     pub uuid: Bound<'py, PyAny>,
@@ -99,6 +101,8 @@ impl<'py> Tools<'py> {
             any: typing.getattr("Any")?,
             class_var: typing.getattr("ClassVar")?,
             enum_class: py.import("enum")?.getattr("Enum")?,
+            time: datetime.getattr("time")?,
+            timedelta: datetime.getattr("timedelta")?,
             date: datetime.getattr("date")?,
             datetime: datetime.getattr("datetime")?,
             uuid: py.import("uuid")?.getattr("UUID")?,

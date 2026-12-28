@@ -12,6 +12,7 @@ use v2_abi::Value;
 use v2_loader::{CallError, Kind};
 
 use super::cells::ModuleError;
+use super::kinds::delta_of_text;
 use super::shape::shape_of;
 
 /// Pairs of a type variable and what it stands for.
@@ -48,6 +49,15 @@ pub(crate) fn to_python<'py>(py: Python<'py>, value: Value<'_>, hint: Option<&Bo
         }
         return Ok(list.into_any());
     }
+    let builtins = py.import("builtins")?;
+    if origin.is(&builtins.getattr("set")?) || origin.is(&builtins.getattr("frozenset")?) {
+        let Value::List(items) = value else {
+            return Err(PyTypeError::new_err("the module answered a value that is not a list"));
+        };
+        let element = args.get_item(0)?;
+        let made = items.iter().map(|item| to_python(py, item.get(), Some(&element))).collect::<PyResult<Vec<_>>>()?;
+        return origin.call1((PyList::new(py, made)?,));
+    }
     // A generic dataclass: its parameters take the arguments of the alias.
     let parameters = origin.getattr("__parameters__")?;
     let mut env: Env<'py> = Vec::new();
@@ -66,7 +76,8 @@ fn plain<'py>(py: Python<'py>, value: Value<'_>, hint: &Bound<'py, PyAny>) -> Py
     if let (Value::Text(text), "datetime" | "uuid" | "decimal") = (value, module.as_str()) {
         let name = hint.getattr("__name__")?.extract::<String>()?;
         return match name.as_str() {
-            "datetime" | "date" => hint.call_method1("fromisoformat", (text,)),
+            "datetime" | "date" | "time" => hint.call_method1("fromisoformat", (text,)),
+            "timedelta" => delta_of_text(py, text),
             _ => hint.call1((text,)),
         };
     }

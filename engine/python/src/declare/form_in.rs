@@ -43,8 +43,12 @@ impl FormBody {
         for slot in &self.layout.slots {
             let one = match &slot.holds {
                 Holds::One(ty) => of(ty),
-                Holds::Many { item, min, max } => {
-                    serde_json::json!({"type": "array", "items": of(item), "minItems": min, "maxItems": max})
+                Holds::Many { item, min, max, set } => {
+                    let mut schema = serde_json::json!({"type": "array", "items": of(item), "minItems": min, "maxItems": max});
+                    if set.is_some() {
+                        schema["uniqueItems"] = true.into();
+                    }
+                    schema
                 }
                 Holds::Files { many, kinds, min, max, .. } => {
                     let mut file = file.clone();
@@ -133,8 +137,11 @@ fn values<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, at: &str) -> PyResu
         !matches!(ty, Type::Object(_) | Type::List { .. } | Type::Tuple(_) | Type::Union(_) | Type::Nullable(_))
     };
     Ok(match (shape.ty, shape.builder) {
-        (Type::List { item, min_len, max_len }, Builder::List(builder)) if single(item.unwrapped()) => {
-            (Holds::Many { item: *item, min: min_len, max: max_len }, Some(*builder), nullable)
+        (Type::List { item, min_len, max_len, .. }, Builder::List(builder)) if single(item.unwrapped()) => {
+            (Holds::Many { item: *item, min: min_len, max: max_len, set: None }, Some(*builder), nullable)
+        }
+        (Type::List { item, min_len, max_len, .. }, Builder::Set(builder, frozen)) if single(item.unwrapped()) => {
+            (Holds::Many { item: *item, min: min_len, max: max_len, set: Some(frozen) }, Some(*builder), nullable)
         }
         (ty, builder) if single(ty.unwrapped()) => (Holds::One(ty), Some(builder), nullable),
         _ => stop!(

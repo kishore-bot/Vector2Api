@@ -3,7 +3,7 @@
 
 use typed_arena::Arena;
 use v2_abi::{Cell, TooLong};
-use v2_schema::{Data, Value, data_kind, micros};
+use v2_schema::{Data, Value, data_kind, micros, parse_duration};
 
 /// How a checked value becomes a cell. Compiled at startup.
 pub(crate) enum Form {
@@ -13,6 +13,8 @@ pub(crate) enum Form {
     Lower,
     /// `["time", microseconds since 1970]`
     Time,
+    /// `["span", microseconds]`
+    Duration,
     List(Box<Form>),
     /// The fields in order, with what stands for one that was left out.
     Object(Vec<(Form, Option<Stored>)>),
@@ -142,6 +144,10 @@ impl Form {
             (Self::Time, Value::Text(text)) => {
                 let at = micros(text).ok_or(Misfit)?;
                 return keep.list(vec![Cell::text("time")?, Cell::int(at)]);
+            }
+            (Self::Duration, Value::Text(text)) => {
+                let micros = parse_duration(text).map_err(|_| Misfit)?;
+                return keep.list(vec![Cell::text("span")?, Cell::int(micros)]);
             }
             (Self::Lower, Value::Text(text)) if text.bytes().any(|b| b.is_ascii_uppercase()) => {
                 let text: &'a String = keep.texts.alloc(text.to_ascii_lowercase());

@@ -3,7 +3,8 @@
 
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyBytes, PyDict, PyEllipsis, PyFloat, PyInt, PyList, PyNone, PyString, PyTuple, PyType,
+    PyBool, PyBytes, PyDict, PyEllipsis, PyFloat, PyFrozenSet, PyInt, PyList, PyNone, PySet, PyString,
+    PyTuple, PyType,
 };
 use v2_schema::{Type, Value};
 
@@ -15,6 +16,7 @@ use crate::values::{Secret, is_class};
 
 mod object;
 mod rules;
+mod sets;
 
 use rules::Rules;
 
@@ -28,8 +30,9 @@ const MAX_TEXT_CHARS: usize = 262_144;
 /// The longest `MaxLen` of `bytes`, the same as of a database field.
 const MAX_BYTES: usize = 8 << 20;
 
-const SUPPORTED: &str = "int, float, str, Secret, bool, bytes, date, datetime, UUID, Decimal, an Enum, a \
-     Literal, a dataclass, a list or a tuple of these, one of them with `| None`, or a union of them";
+const SUPPORTED: &str = "int, float, str, Secret, bool, bytes, date, datetime, time, timedelta, UUID, \
+     Decimal, an Enum, a Literal, a dataclass, a list, a tuple or a set of these, one of them with `| None`, \
+     or a union of them";
 
 pub(crate) struct Shape {
     pub ty: Type,
@@ -200,6 +203,7 @@ impl<'py> Tools<'py> {
         for (class, ty, build) in [
             (&self.date, Type::Date, Some("fromisoformat")),
             (&self.datetime, Type::DateTime, Some("fromisoformat")),
+            (&self.time, Type::Time, Some("fromisoformat")),
             (&self.uuid, Type::Uuid, None),
             (&self.decimal, Type::Decimal, None),
         ] {
@@ -211,7 +215,16 @@ impl<'py> Tools<'py> {
                 return Ok(Shape::of(ty, Builder::FromText(build.unbind())));
             }
         }
+        if hint.is(&self.timedelta) {
+            return self.duration(rules, here);
+        }
         let origin = self.origin(hint)?;
+        if let Some(origin) = &origin {
+            let frozen = is_class::<PyFrozenSet>(origin);
+            if frozen || is_class::<PySet>(origin) {
+                return self.set(hint, frozen, here, rules, inside);
+            }
+        }
         if origin
             .as_ref()
             .is_some_and(|origin| origin.is(&self.literal))
@@ -240,6 +253,7 @@ impl<'py> Tools<'py> {
                 item: Box::new(item),
                 min_len,
                 max_len,
+                unique: false,
             };
             return Ok(Shape::of(ty, Builder::List(Box::new(builder))));
         }
@@ -296,6 +310,7 @@ impl<'py> Tools<'py> {
                 item: Box::new(item),
                 min_len,
                 max_len,
+                unique: false,
             };
             return Ok(Shape::of(ty, Builder::Many(Box::new(builder))));
         }

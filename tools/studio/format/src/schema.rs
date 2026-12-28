@@ -91,6 +91,9 @@ pub enum Schema {
     },
     Date,
     DateTime,
+    /// A time of day without a zone.
+    Time,
+    Duration,
     Uuid,
     /// A number written as text, so no digit is lost.
     Decimal,

@@ -8,6 +8,7 @@ pub(crate) mod encode;
 pub(crate) mod promise;
 pub(crate) mod forms;
 pub(crate) mod inbox;
+pub(crate) mod kinds;
 pub(crate) mod invoke;
 pub(crate) mod made;
 pub(crate) mod pipe;
