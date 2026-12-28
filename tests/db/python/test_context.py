@@ -18,6 +18,7 @@ class Engine:
         self.fails: Exception | None = None
         self.begins: asyncio.Event | None = None
         self.refuses = False
+        self.unsaved = False
 
     def module_ask(self, service, args, returns, entry):
         self.asked.append((service, args))
@@ -37,6 +38,8 @@ class Engine:
             return None
         if service == "db.begin/1":
             return 7
+        if service == "db.end/1" and self.unsaved:
+            raise ValueError("not saved")
         return None
 
     def services(self) -> list[str]:
@@ -244,3 +247,29 @@ def test_a_cancel_at_the_commit_still_ends_the_transaction(engine, named) -> Non
     asyncio.run(main())
     # The commit may never have run in the module, so a rollback follows it.
     assert engine.ended() == engine.numbers() * 2 and engine.ends() == [True, False]
+
+
+async def stored_by_a_module() -> None:
+    """A transaction with a number of the module, as jobs and events begin it."""
+    async with context.around("a", True, None):
+        await context.transaction()
+
+
+def test_a_failed_commit_ends_its_transaction_once(engine) -> None:
+    engine.unsaved = True
+    with pytest.raises(ValueError, match="not saved"):
+        asyncio.run(stored_by_a_module())
+    assert engine.ends() == [True]
+
+
+def test_a_cancel_at_the_commit_of_a_module_transaction_ends_it(engine) -> None:
+    async def main() -> None:
+        running = asyncio.create_task(stored_by_a_module())
+        while "db.end/1" not in engine.services():
+            await asyncio.sleep(0)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(main())
+    assert engine.ended() == [7, 7] and engine.ends() == [True, False]

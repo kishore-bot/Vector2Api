@@ -127,3 +127,71 @@ def test_an_error_and_a_cancel_of_a_plain_request_reach_the_scope(monkeypatch):
 
     asyncio.run(main())
     assert HEARD == ["enter", "KeyError", "enter", "CancelledError"]
+
+
+class Ruled(Plain):
+    """Its rule runs in the scope, before the handler."""
+
+    def __init__(self, check) -> None:
+        super().__init__()
+        self.check = check
+
+    def rules(self):
+        return self.check()
+
+    def run(self) -> str:
+        HEARD.append("run")
+        return "done"
+
+
+async def refused() -> None:
+    raise KeyError("rule")
+
+
+@pytest.mark.parametrize("check, error", [(refused, "KeyError"), (lambda: asyncio.sleep(60), "CancelledError")])
+def test_an_error_and_a_cancel_in_a_rule_run_no_handler(monkeypatch, check, error) -> None:
+    monkeypatch.setattr(_loop, "around", [heard])
+    HEARD.clear()
+
+    async def main() -> None:
+        running = asyncio.create_task(_loop.scoped(Ruled(check), None))
+        while not HEARD:
+            await asyncio.sleep(0)
+        if error == "CancelledError":
+            running.cancel()
+        with pytest.raises(BaseException):
+            await running
+
+    asyncio.run(main())
+    assert HEARD == ["enter", error]
+
+
+@contextlib.asynccontextmanager
+async def lost_commit(tenant, writes, rights):
+    yield
+    raise ValueError("not saved")
+
+
+@contextlib.asynccontextmanager
+async def slow_commit(tenant, writes, rights):
+    yield
+    HEARD.append("committing")
+    await asyncio.sleep(60)
+
+
+def test_an_error_and_a_cancel_of_the_commit_of_a_plain_request_are_heard(monkeypatch) -> None:
+    monkeypatch.setattr(_loop, "around", [lost_commit])
+    with pytest.raises(ValueError, match="not saved"):
+        asyncio.run(_loop.scoped(Plain(), None))
+    monkeypatch.setattr(_loop, "around", [slow_commit])
+    HEARD.clear()
+
+    async def main() -> None:
+        running = asyncio.create_task(_loop.scoped(Plain(), None))
+        while not HEARD:
+            await asyncio.sleep(0)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(main())

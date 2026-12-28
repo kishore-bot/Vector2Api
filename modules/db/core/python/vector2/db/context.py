@@ -214,10 +214,7 @@ class Scope:
                         await self._rollback_heard()
                     raise VectorError("a @db call of this request failed, so its writes cannot be committed")
                 for entry, transaction in list(self.transactions.items()):
-                    # Forgotten only after the answer: a cancel may stop the commit
-                    # before the module runs it, and then it has to be ended.
-                    await ask("db.end/1", (transaction, True), entry)
-                    del self.transactions[entry]
+                    await self._end_heard(entry, transaction, True)
         except BaseException:
             self._rollback_all()
             raise
@@ -228,12 +225,21 @@ class Scope:
         self._rollback_all()
         self.failed = False
 
+    async def _end_heard(self, entry: str, transaction: int, commit: bool) -> None:
+        """Forgets the transaction only when the module has answered, also with an
+        error: a cancel may stop the end before the module runs it."""
+        try:
+            await ask("db.end/1", (transaction, commit), entry)
+        except Exception:
+            del self.transactions[entry]
+            raise
+        del self.transactions[entry]
+
     async def _rollback_heard(self) -> None:
         """For a command with `lock=` that answers an error: the error may rest on a row
         that is not on the disk yet, so the database module answers after the disk."""
         for entry, transaction in list(self.transactions.items()):
-            await ask("db.end/1", (transaction, False), entry)
-            del self.transactions[entry]
+            await self._end_heard(entry, transaction, False)
 
     def _rollback_all(self) -> None:
         for entry, transaction in list(self.transactions.items()):

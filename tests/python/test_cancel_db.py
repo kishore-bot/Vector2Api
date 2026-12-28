@@ -17,6 +17,7 @@ import pytest
 
 from conftest import make_tables
 from vector2 import App, Caller, command, unit
+from vector2.errors import VectorError
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
@@ -96,7 +97,9 @@ async def test_a_cancel_at_any_point_leaves_nothing_open(serving, tmp_path, data
     else:
         _migrate(tmp_path, config)
     run = uuid.uuid4().hex
-    async with serving(App(Notes, tokens=TOKENS, config=config)):
+    async with serving(App(Notes, tokens=TOKENS, config=config)) as (client, _):
+        # The command by its route: a request with nothing to stack (`Steps.plain`).
+        assert (await client.call("POST", "/notes/write")).status == 200
         notes = Notes()
         cancelled = 0
         for step in range(150):
@@ -120,3 +123,18 @@ async def test_a_cancel_at_any_point_leaves_nothing_open(serving, tmp_path, data
                 assert len(await notes.of(text)) in (0, 2)
                 assert len(await notes.of(f"{text}-next")) == 2
         assert cancelled > 0
+
+
+async def test_a_second_writer_under_its_caller_is_refused_and_runs_nothing(serving, tmp_path) -> None:
+    """SQLite has one writer: the real answer of `db.first/1`."""
+    config = '[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "sqlite"]\n' + _sqlite(tmp_path)
+    await make_tables(App(Notes, tokens=TOKENS, config=config), tmp_path)
+    async with serving(App(Notes, tokens=TOKENS, config=config)):
+        notes = Notes()
+        async with context.around("acme", True, None):
+            await notes.put("outer")
+            with pytest.raises(VectorError, match="before your first write"):
+                async with context.around("acme", True, None):
+                    await notes.put("inner")
+        async with context.around("acme", False, None):
+            assert len(await notes.of("outer")) == 1 and await notes.of("inner") == []
