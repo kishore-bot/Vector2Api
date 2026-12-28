@@ -1,5 +1,7 @@
 # Tools of other MCP servers
 
+To offer your own routes as tools, see [mcp.md](mcp.md).
+
 Agents can use tools of other MCP servers (revision 2026-07-28, Streamable HTTP).
 
 ```toml
