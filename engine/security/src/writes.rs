@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use http::{HeaderMap, Method};
 
-use crate::cookies::has_cookie;
+use v2_core::cookies::has_cookie;
 use crate::origin::Origins;
 
 /// The rule of 1.0.0 for `[session]`: every method but GET and HEAD that has the

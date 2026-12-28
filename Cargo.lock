@@ -6905,8 +6905,8 @@ name = "v2-router"
 version = "2.0.0-dev"
 dependencies = [
  "http",
+ "v2-core",
  "v2-schema",
- "v2-security",
 ]
 
 [[package]]

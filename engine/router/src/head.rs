@@ -2,7 +2,7 @@
 
 use http::HeaderMap;
 use v2_schema::{Data, Place, Problem};
-use v2_security::{Twice, cookie_value};
+use v2_core::cookies::{Twice, cookie_value};
 
 use crate::cells::take;
 use crate::param::{Origin, Param};
