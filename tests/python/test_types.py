@@ -3,6 +3,7 @@ database is in `test_types_db.py`."""
 
 import datetime
 import enum
+import os
 import uuid
 from dataclasses import dataclass, field
 from datetime import time, timedelta
@@ -218,3 +219,14 @@ async def test_what_is_refused_at_start(hint, default, said):
     with pytest.raises(StartupError, match=said):
         async with App(Bad, config=TCP).serve(port=0):
             pass
+
+
+@pytest.mark.skipif(not os.environ.get("VECTOR2_TEST_GRAPHQL"), reason="VECTOR2_TEST_GRAPHQL is not set")
+async def test_graphql_and_mcp_say_the_types(serving):
+    config = f'{TCP}[session]\nkey = "{KEY}"\n[modules]\nuse = ["graphql"]\n[graphql]\nintrospection = true\n'
+    async with serving(App(Times, config=config)) as (client, _):
+        asked = {"query": '{timesGiven(start: "14:30", length: "PT90M", ids: [2, 1]) {start length ids}}'}
+        reply = await client.call("POST", "/graphql", asked)
+        assert reply.json == {"data": {"timesGiven": {"start": "14:30:00", "length": "PT1H30M", "ids": [1, 2]}}}, reply.text
+        types = await client.call("POST", "/graphql", {"query": "{__schema {types {name}}}"})
+        assert {"Time", "Duration"} <= {one["name"] for one in types.json["data"]["__schema"]["types"]}, types.text
