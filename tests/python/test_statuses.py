@@ -182,7 +182,7 @@ async def test_every_error_class_and_the_faults_of_the_server(serving, folder):
         for kind, (_, status, code) in RAISED.items():
             reply = error_of(await client.call("GET", f"/s/fail?kind={kind}"), status, code)
             assert reply.json["error"]["message"] == "the reason", reply.text
-            if status in (429, 503):
+            if status == 503:  # a 429 of the app may leave out what it does not know
                 assert int(reply.headers["retry-after"]) >= 1, (kind, reply.headers)
             if status == 401:
                 assert reply.headers["www-authenticate"] == "Bearer"

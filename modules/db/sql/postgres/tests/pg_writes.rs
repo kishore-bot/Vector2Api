@@ -257,7 +257,13 @@ async fn behind(of: &str, change: &str) -> Option<Result<String, Failure>> {
 }
 
 fn not_found(answer: &Result<String, Failure>) -> bool {
-    matches!(answer, Err(Failure::Refused(refusal)) if &*refusal.code == "E_NOT_FOUND")
+    // A link to nothing also names its field.
+    let refused = match answer {
+        Err(Failure::Marked(inner, _)) => &**inner,
+        Err(other) => other,
+        Ok(_) => return false,
+    };
+    matches!(refused, Failure::Refused(refusal) if &*refusal.code == "E_NOT_FOUND")
 }
 
 #[tokio::test]
@@ -383,10 +389,10 @@ async fn the_first_refusal_of_a_trip_is_the_answer() {
     assert!(not_found(&answer), "{answer:?}");
     let answer = run(&db, ORPHAN, None, &[Datum::Int(7), Datum::Int(1), Datum::Int(1)]).await;
     // With the owner there, the unique rule of the second statement answers.
-    assert!(
-        matches!(&answer, Err(Failure::Refused(refusal)) if &*refusal.code == "E_CONFLICT"),
-        "{answer:?}"
-    );
+    let Err(Failure::Marked(inner, marks)) = &answer else { panic!("{answer:?}") };
+    assert!(matches!(&**inner, Failure::Refused(refusal) if &*refusal.code == "E_CONFLICT"), "{answer:?}");
+    // It names the field, so that a client can mark its input.
+    assert!(!marks.is_empty() && marks.iter().all(|mark| mark.rule == "unique"), "{marks:?}");
     // Nothing of either run was kept.
     run(&db, ORPHAN, None, &[Datum::Int(7), Datum::Int(1), Datum::Int(2)]).await.expect("free");
 }
