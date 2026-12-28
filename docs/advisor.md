@@ -59,6 +59,22 @@ The same question is answered from `.vector/advisor/`. A question that could
 pass `day_limit` is not sent. In the flavor `release` the advisor refuses, and
 a served app never loads it.
 
+## The assistant
+
+A talk about your app, in Vector Studio (the column beside the suggestions) or
+in a terminal:
+
+```bash
+vector2 advise --ask "which routes are open to everybody?"
+vector2 advise --ask "how do I fix problem 1?" --show
+```
+
+It uses the same settings, limit and rules as above, and streams the answer when
+the server can. It cannot run, write or change anything. Its words are shown as
+text; nothing in them becomes a link. In Studio a talk keeps the last 20
+messages, in memory only, and **Stop** ends an answer (what it might have cost
+stays counted).
+
 ## Proposed changes
 
 Only with `files`, and only for those files. A change is shown when
@@ -82,8 +98,8 @@ products. Send only what may be seen.
 
 The tab **Advisor** of Vector Studio has **Connect an AI** (the key goes into
 the secret storage of VS Code and to the program on its standard input),
-**Show what is sent**, **Explain with AI**, the tokens of today and **Apply**
-for a change that passed. See [vscode.md](vscode.md).
+**Show what is sent**, **Explain with AI**, the tokens of today, **Apply** for a
+change that passed, and the assistant with **Ask**, **Stop** and **New talk**. See [vscode.md](vscode.md).
 
 For coding agents the tool `problems` of the [context server](mcp.md) gives
 `why` and `ideas` of the last check.
