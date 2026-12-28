@@ -151,5 +151,4 @@ pub(crate) async fn recall<N: Notes, D: Doors>(
 }
 
 #[cfg(test)]
-#[path = "meaning_tests.rs"]
 mod tests;
