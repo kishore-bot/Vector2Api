@@ -38,6 +38,12 @@ enum ViewEvent {
         part: String,
     },
     InspectJobs,
+    InspectDb {
+        #[serde(rename = "do")]
+        what: String,
+        #[serde(default)]
+        value: String,
+    },
     InspectJob {
         #[serde(rename = "do")]
         what: String,
@@ -78,6 +84,7 @@ impl Server {
             ViewEvent::InspectPause => self.inspect_pause(),
             ViewEvent::InspectPart { part } => self.inspect_part(&part),
             ViewEvent::InspectJobs => self.inspect_refresh(),
+            ViewEvent::InspectDb { what, value } => self.inspect_db(&what, &value),
             ViewEvent::InspectJob { what, id } => self.inspect_job(&what, &id),
         }
         true

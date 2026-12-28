@@ -472,6 +472,21 @@ deleted or converted then, also not with `--approve`. On PostgreSQL, MongoDB and
 Neo4j, indexes and rules made by hand stay; on SQLite and MySQL an approved plan
 removes them.
 
+## Looking at rows
+
+`vector2 db rows --json` lists the tables that the `@db` functions of the app
+use; `vector2 db rows TABLE --json` gives 50 rows, the highest key first.
+`--after=KEY` gives the next 50, `--tenant=ID` is needed for a table with a
+tenant, and `--personal` for a table with `Person` or `Personal` marks.
+`--database NAME` picks `[db.NAME]`.
+
+It works only with the flavor `dev`, on PostgreSQL, SQLite (a file) and MySQL,
+in a read-only transaction with a limit of 3 seconds. Never read: encrypted
+fields, `bytes`, and columns whose name says password, secret, token, hash and
+the like. This is a rule on the name: a secret under another name is shown.
+Soft-deleted rows are left out. Rules of `only` do not apply, as there is no
+caller.
+
 ## Bytes
 
 `Annotated[bytes, MaxLen(n)]`: the size limit is required, from 1 byte to

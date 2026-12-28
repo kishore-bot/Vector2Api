@@ -116,6 +116,34 @@ pub fn job(target: &str, what: &str, id: &str) -> Result<Vec<String>, String> {
     Ok(words(&["jobs", what, &id, "--app", &target, "--flavor", "dev"]))
 }
 
+/// The tables, or the rows of one. What the page gave stays one word with its
+/// option, so it is never read as another. Always the flavor dev.
+pub fn rows(
+    target: &str,
+    table: Option<&str>,
+    tenant: Option<&str>,
+    after: Option<&str>,
+    personal: bool,
+) -> Result<Vec<String>, String> {
+    let mut args = words(&["db", "rows"]);
+    if let Some(table) = table {
+        args.push(value(table)?);
+    }
+    for (option, given) in [("--tenant", tenant), ("--after", after)] {
+        if let Some(given) = given {
+            if given.contains(['\0', '\n', '\r']) {
+                return Err(format!("{given:?} cannot be used as a value on the command line"));
+            }
+            args.push(format!("{option}={given}"));
+        }
+    }
+    if personal {
+        args.push("--personal".into());
+    }
+    args.extend(["--json".into(), "--app".into(), value(target)?, "--flavor".into(), "dev".into()]);
+    Ok(args)
+}
+
 /// The body goes on standard input and the token in the environment.
 pub fn call(
     method: &str,

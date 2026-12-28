@@ -38,6 +38,7 @@ impl Server {
     pub(super) fn reload(&mut self) {
         self.missing.clear();
         self.inspect.jobs.forget();
+        self.inspect.database = Default::default();
         self.explain = None;
         self.problems.clear();
         self.checked = Checked::default();

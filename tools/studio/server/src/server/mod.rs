@@ -58,6 +58,7 @@ pub enum Event {
     Called(Done, Option<Token>),
     /// A round of `vector2 jobs`, and of which project.
     Jobs(u64, inspect::jobs::Ran),
+    Database(u64, Result<inspect::database::Got, String>),
     /// The number tells an old program from the current one.
     App(u64, Told),
     Pulse(u64, Told),
@@ -233,6 +234,7 @@ impl Server {
             Event::Chat(number, told) => self.chat_told(number, told),
             Event::Called(done, token) => self.called(&done, token.as_ref()),
             Event::Jobs(project, ran) => self.jobs_ran(project, ran),
+            Event::Database(ticket, got) => self.database_ran(ticket, got),
             Event::App(number, told) => self.app_told(number, told),
             Event::Pulse(number, told) => self.pulse_told(number, told),
             Event::Tick => self.tick(),

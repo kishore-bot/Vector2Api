@@ -1,5 +1,6 @@
 //! The tab "Inspect": what it holds. It sends nothing while it is closed.
 
+pub mod database;
 pub mod jobs;
 mod requests;
 
@@ -13,8 +14,11 @@ pub(super) struct InspectTab {
     pub jobs: jobs::State,
     /// The part "Jobs" is chosen, not "Requests".
     on_jobs: bool,
+    pub database: database::State,
+    /// The part "Database" is chosen.
+    on_database: bool,
     /// What the page holds, one for each region. `None`: it is not known.
-    pub shown: [Option<String>; 3],
+    pub shown: [Option<String>; 4],
 }
 
 impl Server {
@@ -30,9 +34,17 @@ impl Server {
         }
         // The page holds nothing yet: say which part it shows, and read the jobs anew.
         if self.inspect.shown[2].is_none() {
-            let view = if self.inspect.on_jobs { "jobs" } else { "requests" };
+            let view = match (self.inspect.on_database, self.inspect.on_jobs) {
+                (true, _) => "database",
+                (_, true) => "jobs",
+                _ => "requests",
+            };
             self.notify("v2/studio/patch", serde_json::json!({"view": view}));
             self.inspect.jobs.open();
+            self.inspect.database.open();
+        }
+        if self.inspect.on_database {
+            return self.show_database();
         }
         let dev = self.is_dev();
         let [listed, one] = match (dev, self.inspect.on_jobs) {
@@ -54,8 +66,24 @@ impl Server {
         }
     }
 
+    fn show_database(&mut self) {
+        let html = if self.is_dev() {
+            self.inspect_database()
+        } else {
+            self.inspect.database = Default::default();
+            only_dev()
+        };
+        // The view is said once; the other regions are made anew with their part.
+        self.inspect.shown[2].get_or_insert_default();
+        if self.inspect.shown[3].as_ref() != Some(&html) {
+            self.notify("v2/studio/patch", serde_json::json!({"region": "inspectdb", "html": html}));
+            self.inspect.shown[3] = Some(html);
+        }
+    }
+
     pub(super) fn inspect_part(&mut self, part: &str) {
         self.inspect.on_jobs = part == "jobs";
+        self.inspect.on_database = part == "database";
         self.inspect.shown = Default::default();
         self.show_inspect();
     }

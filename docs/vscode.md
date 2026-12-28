@@ -68,7 +68,7 @@ it fills in the question of the tab Advisor and sends nothing.
 ## Inspect
 
 The tab **Inspect** looks closer at the running app. It works only with the
-flavor `dev`. It has one part, **Requests**: a time line and a list of the last
+flavor `dev`. The part **Requests** has a time line and a list of the last
 minute, the last 5 minutes or all requests that are kept. Choose a request to
 see its route, status, outcome, time by part and log lines. A part within another
 is counted there too. Database time and the names of queries are not recorded,
@@ -80,6 +80,12 @@ list is read when the part is opened, on **Refresh** and every 5 seconds while i
 is open (not while **Pause** is pressed); each read loads the app. **Run again**
 and **Remove** stand on failed jobs only, and **Remove** asks first. Scheduled
 runs are not listed apart.
+
+**Database** shows the tables of the app, their columns and indexes, and the
+newest rows, as `vector2 db rows` gives them ([Database](database.md)). It reads
+when you choose a table and on **Refresh**, and writes nothing. A table with a
+tenant asks for one first; personal data shows only after **Show personal
+data**, off again with each table. It reads the database `[db]`.
 
 ## Format
 

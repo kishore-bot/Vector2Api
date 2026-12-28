@@ -156,3 +156,15 @@ fn inspect_shows_only_exact_lines_only_while_open_and_not_for_release() {
     assert!(refused.contains("only with the flavor dev") && !refused.contains("/a"), "{refused}");
     assert!(refused.contains("\"region\":\"inspectone\""), "the chosen request is taken off the page");
 }
+
+#[test]
+fn the_database_part_reads_nothing_while_closed_and_refuses_release() {
+    let (mut server, mut said) = server();
+    server.studio_event(&json!({"type": "inspect_part", "part": "database"}));
+    server.studio_event(&json!({"type": "inspect_db", "do": "refresh"}));
+    assert_eq!(said(), "", "the tab is closed");
+    server.settings.flavor = "release".into();
+    server.studio_event(&json!({"type": "tab", "name": "inspect"}));
+    let refused = said();
+    assert!(refused.contains("only with the flavor dev") && refused.contains("\"region\":\"inspectdb\""), "{refused}");
+}
