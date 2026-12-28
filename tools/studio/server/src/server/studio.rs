@@ -134,6 +134,7 @@ impl Server {
     pub(super) fn studio_open(&mut self, nonce: &str) -> Value {
         // A new page starts on its first tab.
         self.chose_tab("routes");
+        self.reset_logs();
         let form = self.form();
         self.shown_form = form.clone().finish();
         let (list, detail) = self.advisor();
@@ -152,6 +153,9 @@ impl Server {
     }
 
     pub(super) fn studio_event(&mut self, params: &Value) {
+        if self.view_event(params) {
+            return;
+        }
         let Ok(event) = serde_json::from_value::<PageEvent>(params.clone()) else {
             return;
         };

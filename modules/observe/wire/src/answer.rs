@@ -70,6 +70,9 @@ pub struct Batch {
     /// Rates counted on the machine because the shared server could not say.
     /// `None` when rates are not shared.
     pub rate_fallbacks: Option<u64>,
+    /// Processor time of the process since it started, in nanoseconds. A reader
+    /// makes a share from two readings of one process.
+    pub cpu_ns: Option<u64>,
 }
 
 fn unknown() -> Error {
@@ -143,7 +146,12 @@ impl Batch {
             Some(count) => maybe(count, number)?,
             None => None,
         };
+        let cpu_ns = match more.next() {
+            Some(time) => maybe(time, number)?,
+            None => None,
+        };
         Ok(Self {
+            cpu_ns,
             rate_fallbacks,
             last: number(last)?,
             lost: number(lost)?,
@@ -251,5 +259,16 @@ mod tests {
         let unread = answer(vec![Val::List(vec![Val::Int(3), Val::Null]), Val::Int(1)]);
         assert_eq!((unread.in_flight, unread.memory_bytes), (Some(3), None));
         assert_eq!((new.rate_fallbacks, unread.rate_fallbacks), (None, Some(1)));
+        // An older engine says nothing of the processor time.
+        assert_eq!((old.cpu_ns, new.cpu_ns, unread.cpu_ns), (None, None, None));
+    }
+
+    #[test]
+    fn the_processor_time_is_after_what_an_older_reader_knows() {
+        // The pair of the live numbers keeps its two values, which old readers ask for.
+        let now = Val::List(vec![Val::Int(3), Val::Int(4096)]);
+        let batch = answer(vec![now, Val::Null, Val::Int(5_000_000)]);
+        assert_eq!((batch.in_flight, batch.memory_bytes, batch.rate_fallbacks), (Some(3), Some(4096), None));
+        assert_eq!(batch.cpu_ns, Some(5_000_000));
     }
 }

@@ -99,7 +99,7 @@ name = "app_test.db"
 def with_database(tmp_path, tenants):
     vector(tmp_path, "new", "shop", "--no-install", "--no-container")
     app = tmp_path / "shop"
-    config = (app / "vector.toml").read_text().replace('use = ["testing"]', 'use = ["db", "sqlite", "testing"]')
+    config = (app / "vector.toml").read_text().replace('use = ["testing", "pulse"]', 'use = ["db", "sqlite", "testing", "pulse"]')
     (app / "vector.toml").write_text(config + DATABASE)
     if tenants:
         (app / "core").mkdir()

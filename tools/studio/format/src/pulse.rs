@@ -42,6 +42,9 @@ pub struct RequestLine {
     /// When it ended, in milliseconds since 1970.
     #[serde(default)]
     pub ended_ms: u64,
+    /// The id that the lines of this request carry, when something asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 /// What came in since the line before, all workers together.
@@ -85,4 +88,26 @@ pub struct SecondLine {
     /// Kept requests since the line before that this view did not show.
     #[serde(default)]
     pub missed: u64,
+    /// Processor time of all workers as a share of one core: 100 is one core
+    /// fully used. `None`: there are not two readings yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub per_worker: Vec<WorkerLine>,
+}
+
+/// One worker now.
+///
+/// ```json
+/// {"pid": 4242, "cpu_percent": 12.5, "memory_bytes": 52428800}
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WorkerLine {
+    pub pid: u32,
+    #[serde(default)]
+    pub started_ms: u64,
+    #[serde(default)]
+    pub cpu_percent: Option<f64>,
+    #[serde(default)]
+    pub memory_bytes: Option<u64>,
 }

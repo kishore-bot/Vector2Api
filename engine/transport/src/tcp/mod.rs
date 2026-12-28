@@ -321,7 +321,7 @@ impl RefusalLog {
 
 fn sample_memory(state: &State) {
     if let Some(requests) = &state.requests {
-        requests.set_memory_bytes(crate::http3::resident_memory());
+        requests.set_memory_bytes(v2_beneath::memory_bytes());
     }
 }
 

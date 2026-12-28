@@ -1,43 +1,42 @@
 body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
   margin: 0;
-  padding: 0.5rem 1rem;
+  padding: 8px 16px;
   height: 100vh;
   box-sizing: border-box;
   color: var(--vscode-foreground);
   font: var(--vscode-font-size) var(--vscode-font-family);
 }
 [hidden] { display: none !important; }
-.panel { display: grid; flex: 1; min-height: 0; gap: 1rem; }
+.panel { display: grid; min-height: 0; gap: 16px; }
 .routes { grid-template-columns: minmax(12rem, 1fr) minmax(16rem, 2fr) minmax(16rem, 2fr); }
 .advisor { grid-template-columns: minmax(10rem, 1fr) minmax(16rem, 2fr) minmax(16rem, 2fr); }
 #assistant { overflow: auto; min-width: 0; }
 #assistant pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #question { width: 100%; box-sizing: border-box; }
 nav, main, section { overflow: auto; min-width: 0; }
-@media (max-width: 50rem) {
-  body { height: auto; }
-  .panel { display: block; }
-}
-[role="tablist"] { display: flex; gap: 0.25rem; }
-[role="tab"] { color: var(--vscode-foreground); background: transparent; border-bottom: 2px solid transparent; }
-[role="tab"][aria-selected="true"] { border-bottom-color: var(--vscode-focusBorder); font-weight: bold; }
+[role="tablist"] { display: flex; flex-direction: column; gap: 4px; }
+[role="tab"] { color: var(--vscode-foreground); background: transparent; border: 0; border-left: 2px solid transparent; text-align: left; white-space: nowrap; }
+[role="tab"][aria-selected="true"] { border-left-color: var(--vscode-focusBorder); font-weight: bold; }
 h2 { font-size: 1.2em; overflow-wrap: anywhere; }
-h3 { font-size: 1em; margin: 0.8em 0 0.2em; }
+h3 { font-size: 1em; margin: 8px 0 4px; }
 ul { list-style: none; margin: 0; padding: 0; }
 .hint { color: var(--vscode-descriptionForeground); }
+p.hint { max-width: 60ch; }
+.reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
 .method { font-weight: bold; }
-.notice { border-left: 3px solid var(--vscode-editorWarning-foreground); padding: 0.3rem 0.6rem; }
+.notice { border-left: 3px solid var(--vscode-editorWarning-foreground); padding: 4px 8px; }
 .good { color: var(--vscode-testing-iconPassed); }
 .warn { color: var(--vscode-editorWarning-foreground); }
 .bad { color: var(--vscode-editorError-foreground); }
-.row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-.field { display: flex; flex-direction: column; gap: 0.2rem; margin-bottom: 0.8rem; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 input, select, textarea {
   font: inherit;
-  padding: 0.3rem;
+  padding: 4px;
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, transparent));
@@ -47,7 +46,7 @@ nav input { width: 100%; box-sizing: border-box; }
 button {
   font: inherit;
   cursor: pointer;
-  padding: 0.3rem 0.8rem;
+  padding: 4px 8px;
   color: var(--vscode-button-foreground);
   background: var(--vscode-button-background);
   border: 1px solid var(--vscode-contrastBorder, transparent);
@@ -57,7 +56,7 @@ button.quiet { border-color: var(--vscode-button-secondaryBackground); }
 button.route { width: 100%; text-align: left; overflow-wrap: anywhere; }
 button.route:hover { background: var(--vscode-list-hoverBackground); }
 :focus-visible { outline: 2px solid var(--vscode-focusBorder); }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--vscode-textCodeBlock-background); padding: 0.6rem; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--vscode-textCodeBlock-background); padding: 8px; }
 dt { font-weight: bold; }
 button.item[aria-current="true"] { background: var(--vscode-list-inactiveSelectionBackground); }
 .said { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -71,4 +70,36 @@ button.item[aria-current="true"] { background: var(--vscode-list-inactiveSelecti
 .circle .cut polygon, .circle .cut .word { fill: var(--vscode-editorError-foreground); }
 .circle [data-act] { cursor: pointer; }
 .agents { grid-template-columns: minmax(0, 1fr); }
-.steps { margin: 0.2rem 0 0.8rem; padding-left: 2rem; }
+.steps { margin: 4px 0 8px; padding-left: 32px; }
+.app, .logs { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
+.app { grid-template-rows: auto minmax(0, 1fr); }
+.logs { grid-template-rows: auto auto minmax(0, 1fr); gap: 4px; }
+.logs input { flex: 1; min-width: 12rem; }
+#lognote { margin: 0; }
+button[aria-pressed="true"] { background: var(--vscode-list-inactiveSelectionBackground); font-weight: bold; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 8px; }
+figure { margin: 0; }
+figure svg, svg[role="img"] { display: block; width: 100%; }
+figure svg { height: 4rem; border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, transparent)); }
+figure polyline { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+figure .axis { stroke: var(--vscode-descriptionForeground); vector-effect: non-scaling-stroke; }
+.series-0 { stroke: var(--vscode-charts-blue); }
+.series-1 { stroke: var(--vscode-charts-orange); stroke-dasharray: 6 2; }
+.series-2 { stroke: var(--vscode-charts-green); stroke-dasharray: 2 2; }
+.row-button { width: 100%; text-align: left; font-family: var(--vscode-editor-font-family); }
+#loglines { margin: 0; padding: 0; overflow: auto; list-style: none; font-family: var(--vscode-editor-font-family); }
+#loglines li { white-space: pre; padding: 0 4px; }
+#loglines.wrap li { white-space: pre-wrap; overflow-wrap: anywhere; }
+#loglines.compact .time, #loglines.compact .logger, #loglines.compact .id { display: none; }
+#loglines .time, #loglines .id, #loglines .logger { color: var(--vscode-descriptionForeground); }
+#loglines .mark { border-top: 1px solid var(--vscode-focusBorder); font-weight: bold; }
+#loglines .lv-warning .level { color: var(--vscode-editorWarning-foreground); }
+#loglines .lv-error .level, #loglines .lv-critical .level { color: var(--vscode-editorError-foreground); font-weight: bold; }
+#loglines button { padding: 0 8px; }
+@media (max-width: 50rem) {
+  body { display: block; height: auto; }
+  .panel { display: block; }
+  [role="tablist"] { flex-direction: row; overflow-x: auto; }
+}

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tokio::time::sleep;
 use v2_core::pulse::Pulse;
+use v2_beneath::memory_bytes;
 use v2_runtime::Service;
 
 use crate::session::Sessions;
@@ -57,7 +58,7 @@ impl Shared {
 
     pub(super) fn check_memory(&self) {
         // An unreadable file must not stop the service.
-        let memory = resident_memory();
+        let memory = memory_bytes();
         let full = memory
             .zip(self.limits.max_memory)
             .is_some_and(|(used, max)| used > max);
@@ -75,16 +76,6 @@ pub(super) async fn watch_memory(shared: Weak<Shared>) {
         };
         shared.check_memory();
     }
-}
-
-/// Memory of this process in RAM, in bytes.
-pub fn resident_memory() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status
-        .lines()
-        .find_map(|line| line.strip_prefix("VmRSS:"))?;
-    let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
-    Some(kib * 1024)
 }
 
 /// How a request ended.

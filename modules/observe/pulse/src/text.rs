@@ -24,14 +24,18 @@ pub(crate) fn numbers(all: &Numbers) -> String {
     )
 }
 
-/// What is true now: requests that run, and memory.
-pub(crate) fn live(in_flight: Option<u64>, memory_bytes: Option<u64>) -> String {
+/// What is true now: requests that run, memory, and the processor, of which 100 %
+/// is one core.
+pub(crate) fn live(in_flight: Option<u64>, memory_bytes: Option<u64>, cpu_percent: Option<f64>) -> String {
     let mut text = String::new();
     if let Some(now) = in_flight {
         let _ = write!(text, ", {now} in flight");
     }
     if let Some(bytes) = memory_bytes {
         let _ = write!(text, ", {} MB in memory", bytes >> 20);
+    }
+    if let Some(percent) = cpu_percent {
+        let _ = write!(text, ", CPU {percent:.0}% of one core");
     }
     text
 }
@@ -67,7 +71,7 @@ pub(crate) fn report(report: &Report) -> String {
         report.app,
         report.workers,
         report.slow_ms,
-        live(report.in_flight, report.memory_bytes) + &shared(report.cache, report.rate_fallbacks),
+        live(report.in_flight, report.memory_bytes, report.cpu_percent) + &shared(report.cache, report.rate_fallbacks),
         numbers(&report.minute),
         report.per_second
     );

@@ -6,7 +6,7 @@ use serde::Serialize;
 use v2_observe_wire::{Counts, Total};
 
 use crate::history::SLOT_S;
-use crate::snapshot::{Brief, FORMAT, Snapshot};
+use crate::snapshot::{Brief, FORMAT, Snapshot, percent};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Numbers {
@@ -63,6 +63,8 @@ pub(crate) struct Report {
     /// Requests that run now and the memory of all workers. `None`: not said.
     pub in_flight: Option<u64>,
     pub memory_bytes: Option<u64>,
+    /// Processor of all workers between their last two files: 100 is one core.
+    pub cpu_percent: Option<f64>,
     /// Hits, misses and fallbacks of the shared cache, of all workers.
     pub cache: Option<[u64; 3]>,
     /// Shared rates that a machine counted instead, of all workers.
@@ -120,6 +122,10 @@ pub(crate) fn of(workers: &[Snapshot], now_ms: u64) -> Report {
         lost: workers.iter().map(|one| one.lost).sum(),
         in_flight: sum(workers.iter().map(|one| one.in_flight)),
         memory_bytes: sum(workers.iter().map(|one| one.memory_bytes)),
+        cpu_percent: workers
+            .iter()
+            .filter_map(|one| percent(one.cpu_before?, [one.written_ms, one.cpu_ns?]))
+            .reduce(|sum, one| sum + one),
         cache: workers.iter().filter_map(|one| one.cache).reduce(|a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]),
         rate_fallbacks: sum(workers.iter().map(|one| one.rate_fallbacks)),
         per_second: minute.requests() as f64 / seconds,

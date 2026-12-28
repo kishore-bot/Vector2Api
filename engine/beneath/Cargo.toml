@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# The processor time of the process.
+rustix = { version = "1", features = ["time"] }
+
 [target.'cfg(windows)'.dependencies]
 # Opens each folder inside the one before it.
 cap-fs-ext = "3.4"

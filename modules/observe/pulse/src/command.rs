@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use v2_observe_wire::Counts;
 use v2_sdk::{Call, Reply, Val, Work};
-use v2_studio_format::{FORMAT, Pulse, RequestLine, SecondLine};
+use v2_studio_format::{FORMAT, Pulse, RequestLine, SecondLine, WorkerLine};
 
 use crate::State;
 use crate::report::{self, Numbers};
-use crate::snapshot::{Brief, Snapshot, now_ms};
+use crate::snapshot::{Brief, Snapshot, now_ms, percent};
 use crate::store;
 use crate::text;
 
@@ -85,6 +85,10 @@ pub(crate) struct Seen {
     sequence: u64,
     written_ms: u64,
     counts: Counts,
+    started_ms: u64,
+    cpu_ns: Option<u64>,
+    /// Kept while the file of the worker does not change, so the sum holds.
+    cpu_percent: Option<f64>,
 }
 
 fn all(worker: &Snapshot) -> Counts {
@@ -104,6 +108,7 @@ pub(crate) fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: 
             continue;
         }
         changed = true;
+        let mut cpu_percent = None;
         let counts = all(worker);
         let newest = worker.recent.last().map_or(0, |one| one.sequence);
         if let Some(before) = seen.get(&worker.pid) {
@@ -122,15 +127,32 @@ pub(crate) fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: 
                 rate += came.requests() as f64 * 1000.0 / time as f64;
             }
             delta.add(&came);
+            // A process number that was used again is another process.
+            cpu_percent = before
+                .cpu_ns
+                .filter(|_| before.started_ms == worker.started_ms)
+                .zip(worker.cpu_ns)
+                .and_then(|(old, new)| percent([before.written_ms, old], [worker.written_ms, new]));
         }
         let sequence = newest.max(seen.get(&worker.pid).map_or(0, |one| one.sequence));
-        seen.insert(worker.pid, Seen { sequence, written_ms: worker.written_ms, counts });
+        let (started_ms, cpu_ns) = (worker.started_ms, worker.cpu_ns);
+        seen.insert(worker.pid, Seen { sequence, written_ms: worker.written_ms, counts, started_ms, cpu_ns, cpu_percent });
     }
     if !changed {
         return lines;
     }
     let bounds = workers.first().map_or(&[][..], |one| &one.bounds_ns);
     let numbers = Numbers::of(&delta, bounds);
+    let per_worker: Vec<WorkerLine> = workers
+        .iter()
+        .map(|worker| WorkerLine {
+            pid: worker.pid,
+            started_ms: worker.started_ms,
+            cpu_percent: seen.get(&worker.pid).and_then(|one| one.cpu_percent),
+            memory_bytes: worker.memory_bytes,
+        })
+        .collect();
+    let cpu_percent = per_worker.iter().filter_map(|one| one.cpu_percent).reduce(|sum, one| sum + one);
     let second = SecondLine {
         time_ms: now_ms(),
         workers: u32::try_from(workers.len()).unwrap_or(u32::MAX),
@@ -147,6 +169,8 @@ pub(crate) fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: 
         memory_bytes: report::sum(workers.iter().map(|one| one.memory_bytes)),
         lost: workers.iter().map(|one| one.lost).sum(),
         missed,
+        cpu_percent,
+        per_worker,
     };
     lines.push(match json {
         true => written(None, Some(second)),
@@ -154,7 +178,7 @@ pub(crate) fn frame(seen: &mut BTreeMap<u32, Seen>, workers: &[Snapshot], json: 
         false => format!(
             "-- {rate:.1} a second: {}{}",
             text::numbers(&numbers),
-            text::live(second.in_flight, second.memory_bytes)
+            text::live(second.in_flight, second.memory_bytes, second.cpu_percent)
         ),
     });
     lines
@@ -175,6 +199,7 @@ fn request_line(worker: u32, one: &Brief) -> RequestLine {
         outcome: one.outcome.clone(),
         slow: one.slow,
         ended_ms: one.time_ms,
+        request_id: one.request_id.clone(),
     }
 }
 

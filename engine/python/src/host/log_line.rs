@@ -13,11 +13,23 @@ use super::tag::Tag;
 /// Set at the start, for the lines that do not go through Python.
 pub(super) static JSON: AtomicBool = AtomicBool::new(false);
 
+/// Vector Studio starts its `vector2 dev` with this set to [`STUDIO_WORD`], so it
+/// gets a level with every line, from INFO up.
+const STUDIO_VARIABLE: &str = "VECTOR2_DEV_LOG";
+const STUDIO_WORD: &str = "json-info";
+
+/// Only the flavor `dev` listens: elsewhere the file alone says how lines look.
+fn for_studio(flavor: &str, asked: Option<&str>) -> bool {
+    flavor == "dev" && asked == Some(STUDIO_WORD)
+}
+
 /// `[server] log`, told to Python too.
-pub(super) fn use_form(py: Python<'_>, json: bool) -> PyResult<()> {
+pub(super) fn use_form(py: Python<'_>, json: bool, flavor: &str) -> PyResult<()> {
+    let studio = for_studio(flavor, std::env::var(STUDIO_VARIABLE).ok().as_deref());
+    let json = json || studio;
     JSON.store(json, Relaxed);
     let form = if json { "json" } else { "text" };
-    py.import("vector2._logs")?.call_method1("use", (form,)).map(drop)
+    py.import("vector2._logs")?.call_method1("use", (form, studio)).map(drop)
 }
 
 pub(super) fn object(fields: &[(&str, Option<&str>)]) -> String {
@@ -74,4 +86,18 @@ pub(crate) fn json_line(
         ("trace_id", trace.as_deref()),
         ("exception", exception),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::for_studio;
+
+    #[test]
+    fn only_dev_listens_to_studio() {
+        assert!(for_studio("dev", Some("json-info")));
+        for flavor in ["release", "uat"] {
+            assert!(!for_studio(flavor, Some("json-info")), "{flavor}");
+        }
+        assert!(!for_studio("dev", None) && !for_studio("dev", Some("json")));
+    }
 }

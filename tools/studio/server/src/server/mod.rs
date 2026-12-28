@@ -7,15 +7,21 @@ mod chat;
 #[cfg(test)]
 mod chat_tests;
 mod agents;
+mod app_tab;
 mod client;
 mod commands;
 mod format;
+mod logs_tab;
 mod messages;
 mod project;
 mod pulse_line;
 mod serving;
 mod settings;
 mod studio;
+mod tabs;
+mod views;
+#[cfg(test)]
+mod views_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufReader, Write};
@@ -52,7 +58,8 @@ pub enum Event {
     /// The number tells an old program from the current one.
     App(u64, Told),
     Pulse(u64, Told),
-    AgentsTick,
+    /// Look at the open tab again.
+    Tick,
     FormatProbe(Done),
     FormattedAll(Done),
     /// The id of the question, the address, the text that was sent.
@@ -101,6 +108,9 @@ pub struct Server {
     missing: HashMap<&'static str, String>,
     serving: Serving,
     agents: agents::AgentsTab,
+    tabs: tabs::Tabs,
+    app_tab: app_tab::AppTab,
+    logs: logs_tab::LogsTab,
     pending: HashMap<u64, Pending>,
     next_id: u64,
     selected: Option<String>,
@@ -173,6 +183,9 @@ impl Server {
             missing: HashMap::new(),
             serving: Serving::default(),
             agents: Default::default(),
+            tabs: Default::default(),
+            app_tab: Default::default(),
+            logs: Default::default(),
             pending: HashMap::new(),
             next_id: 0,
             selected: None,
@@ -216,7 +229,7 @@ impl Server {
             Event::Called(done, token) => self.called(&done, token.as_ref()),
             Event::App(number, told) => self.app_told(number, told),
             Event::Pulse(number, told) => self.pulse_told(number, told),
-            Event::AgentsTick => self.show_agents(),
+            Event::Tick => self.tick(),
             Event::FormatProbe(done) => self.format_probed(&done),
             Event::FormattedAll(done) => self.formatted_all(&done),
             Event::Formatted(id, address, input, done) => {
