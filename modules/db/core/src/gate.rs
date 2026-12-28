@@ -89,7 +89,9 @@ fn order_of(a: &Datum, b: &Datum, kind: Option<Kind>) -> Result<Ordering, Fault>
 /// The order of two values of one kind. Mixed kinds are a broken call.
 fn order(a: &Datum, b: &Datum) -> Result<Ordering, Fault> {
     Ok(match (a, b) {
-        (Datum::Int(x), Datum::Int(y)) | (Datum::Time(x), Datum::Time(y)) => x.cmp(y),
+        (Datum::Int(x), Datum::Int(y))
+        | (Datum::Time(x), Datum::Time(y))
+        | (Datum::Duration(x), Datum::Duration(y)) => x.cmp(y),
         (Datum::Bool(x), Datum::Bool(y)) => x.cmp(y),
         (Datum::Text(x), Datum::Text(y)) => x.cmp(y),
         (Datum::Bytes(x), Datum::Bytes(y)) => x.cmp(y),

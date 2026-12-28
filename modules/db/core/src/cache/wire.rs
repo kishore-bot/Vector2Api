@@ -60,6 +60,7 @@ fn datum(from: &mut &[u8], depth: u8) -> Option<Datum> {
         4 => Datum::Text(Arc::from(std::str::from_utf8(sized(from)?).ok()?)),
         5 => Datum::Bytes(Arc::from(sized(from)?)),
         6 => Datum::Time(i64::from_le_bytes(eight(from)?)),
+        8 => Datum::Duration(i64::from_le_bytes(eight(from)?)),
         7 if depth < DEEPEST => {
             let count = u64::from_le_bytes(eight(from)?);
             // Each item is at least one byte.
@@ -80,7 +81,7 @@ mod tests {
     #[test]
     fn an_answer_comes_back_and_a_broken_one_is_a_miss() {
         let value = Datum::List(
-            vec![Datum::Null, Datum::Bool(true), Datum::Int(-3), Datum::Text("a".into()), Datum::Time(9)].into(),
+            vec![Datum::Null, Datum::Bool(true), Datum::Int(-3), Datum::Text("a".into()), Datum::Time(9), Datum::Duration(-9)].into(),
         );
         for out in [Out::Cells(value), Out::Json(b"{}".to_vec())] {
             let mut bytes = Vec::new();

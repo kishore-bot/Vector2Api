@@ -182,7 +182,7 @@ def _compare(node: ast.Compare, scope: _Scope) -> None:
 
 # The rules of a branch: a plan has no branch, so each one gets the same hint.
 _BRANCH_RULES = {"plan-if", "plan-loop", "plan-try"}
-_SCALARS = (type(None), bool, int, float, str, bytes, decimal.Decimal, uuid.UUID, datetime.date, datetime.datetime, enum.Enum)
+_SCALARS = (type(None), bool, int, float, str, bytes, decimal.Decimal, uuid.UUID, datetime.date, datetime.datetime, datetime.time, datetime.timedelta, enum.Enum)
 
 
 def _allowed_value(value: object) -> bool:

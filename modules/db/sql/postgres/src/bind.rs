@@ -46,7 +46,7 @@ pub(crate) fn wire<'a>(datum: &'a Datum, ty: &Type) -> Result<Wire<'a>, String> 
         Datum::Null => Ok(Wire::Null),
         Datum::Bool(flag) if *ty == Type::BOOL => Ok(Wire::Bool(*flag)),
         Datum::Bool(_) => wrong("a bool"),
-        Datum::Int(n) => match *ty {
+        Datum::Int(n) | Datum::Duration(n) => match *ty {
             Type::INT2 => i16::try_from(*n)
                 .map(Wire::Int2)
                 .map_err(|_| too_large(ty)),

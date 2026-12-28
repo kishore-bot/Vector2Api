@@ -22,6 +22,8 @@ pub enum Node {
     Float,
     Text,
     Date,
+    TimeOfDay,
+    Duration,
     Time,
     Uuid,
     Decimal,
@@ -79,11 +81,13 @@ impl Node {
             Self::Float => Type::Float { min: f64::MIN, max: f64::MAX },
             Self::Text => Type::Text { min_len: 0, max_len: usize::MAX, rule: None },
             Self::Date => Type::Date,
+            Self::TimeOfDay => Type::Time,
+            Self::Duration => Type::Duration { min: i64::MIN, max: i64::MAX },
             Self::Time => Type::DateTime,
             Self::Uuid => Type::Uuid,
             Self::Decimal => Type::Decimal,
             Self::Optional(inner) => Type::Nullable(Box::new(inner.ty())),
-            Self::List(item) => Type::List { item: Box::new(item.ty()), min_len: 0, max_len: usize::MAX },
+            Self::List(item) => Type::List { item: Box::new(item.ty()), min_len: 0, max_len: usize::MAX, unique: false },
             Self::Record(members) => Type::Object(
                 members
                     .iter()
@@ -207,6 +211,11 @@ fn write(node: &Node, value: &Datum, out: &mut Vec<u8>) -> Result<(), Wrong> {
             write_str(out, text);
         }
         (Node::Date, Datum::Text(text)) => checked(&Type::Date, text, "must be a date like 2026-12-20", out)?,
+        (Node::TimeOfDay, Datum::Text(text)) => match v2_schema::time_of_day(text) {
+            Some(micros) => write_str(out, &v2_schema::time_text(micros)),
+            None => return wrong(v2_schema::NOT_A_TIME),
+        },
+        (Node::Duration, Datum::Duration(micros)) => write_str(out, &v2_schema::duration_text(*micros)),
         (Node::Uuid, Datum::Text(text)) => checked(&Type::Uuid, text, "must be a UUID", out)?,
         (Node::Decimal, Datum::Text(text)) => checked(&Type::Decimal, text, DECIMAL, out)?,
         (Node::Decimal, Datum::Int(number)) => write_str(out, &number.to_string()),
@@ -262,6 +271,7 @@ fn cells(node: &Node, data: Data) -> Option<Datum> {
         (_, Data::Value(Value::Int(number))) => Datum::Int(number),
         (_, Data::Value(Value::Float(number))) => Datum::Float(number),
         (Node::Time, Data::Value(Value::Text(text))) => Datum::Time(micros(&text)?),
+        (Node::Duration, Data::Value(Value::Text(text))) => Datum::Duration(v2_schema::parse_duration(&text).ok()?),
         (_, Data::Value(Value::Text(text))) => Datum::Text(Arc::from(&*text)),
         (Node::List(item), Data::List(items)) => {
             Datum::List(items.into_iter().map(|data| cells(item, data)).collect::<Option<Vec<_>>>()?.into())

@@ -132,6 +132,8 @@ pub enum Source {
     Prior {
         op: usize,
         column: u16,
+        /// The value is a duration, kept as a whole number of microseconds.
+        span: bool,
     },
     Math {
         op: Math,
@@ -243,6 +245,8 @@ pub struct Col {
     pub shape: Option<Arc<Shape>>,
     /// For an encrypted field: what is bound in, and the column of the row key.
     pub sealed: Option<(Arc<Column>, u16)>,
+    /// A duration: the database keeps microseconds in a whole number.
+    pub span: bool,
 }
 
 /// How the answer is written.

@@ -16,6 +16,9 @@ pub enum Datum {
     Bytes(Arc<[u8]>),
     /// Microseconds since 1970, UTC.
     Time(i64),
+    /// A length of time in microseconds. Its own kind, so that it is never
+    /// mixed up with a number.
+    Duration(i64),
     /// For `in_`, and for the rows of one `add`.
     List(Arc<[Self]>),
 }

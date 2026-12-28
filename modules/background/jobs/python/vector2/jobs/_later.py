@@ -6,12 +6,12 @@ import enum
 import functools
 import inspect
 import json
-from datetime import date
+from datetime import date, time, timedelta
 from decimal import Decimal
 from uuid import UUID
 
 from vector2 import _loop
-from vector2._engine import Secret, module_ask
+from vector2._engine import Secret, delta_text, module_ask
 from vector2.db import context
 from vector2.jobs._saga import StepMethod
 
@@ -33,8 +33,12 @@ def _plain(value):
         raise TypeError("a job cannot take a Secret; read the secret inside the job")
     if isinstance(value, enum.Enum):
         return value.value
-    if isinstance(value, date):
+    if isinstance(value, date | time):
         return value.isoformat()
+    if isinstance(value, timedelta):
+        return delta_text(value)
+    if isinstance(value, set | frozenset):
+        return list(value)
     if isinstance(value, (UUID, Decimal)):
         return str(value)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):

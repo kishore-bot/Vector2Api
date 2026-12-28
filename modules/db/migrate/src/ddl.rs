@@ -53,8 +53,9 @@ fn literal(d: &dyn Dialect, kind: Kind, value: &Datum, name: &str) -> Result<Opt
         (_, Datum::Null) => return Ok(None),
         (Kind::Bool, Datum::Bool(flag)) => flag.to_string(),
         (Kind::Int, Datum::Int(number)) => number.to_string(),
+        (Kind::Duration, Datum::Duration(number)) => number.to_string(),
         (Kind::Float, Datum::Float(number)) if number.is_finite() => number.to_string(),
-        (Kind::Text | Kind::Date | Kind::Uuid | Kind::Decimal | Kind::Json, Datum::Text(text))
+        (Kind::Text | Kind::Date | Kind::TimeOfDay | Kind::Uuid | Kind::Decimal | Kind::Json, Datum::Text(text))
             if !text.contains('\0') =>
         {
             format!("'{}'::{}", text.replace('\'', "''"), d.type_name(kind))

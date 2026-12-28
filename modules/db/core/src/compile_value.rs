@@ -33,12 +33,13 @@ impl<'a> Build<'a> {
                         step.0, field.0
                     ))
                 })?;
-                let prior = Source::Prior {
-                    op: produced.op,
-                    column,
-                };
-                // A JSON field comes back as its document: read it into values.
                 let from = self.plan.steps.get(usize::from(step.0)).and_then(model_of);
+                let span = match from {
+                    Some(model) => self.field(model, *field)?.kind == Kind::Duration,
+                    None => false,
+                };
+                let prior = Source::Prior { op: produced.op, column, span };
+                // A JSON field comes back as its document: read it into values.
                 match from.map(|model| self.field(model, *field)).transpose()? {
                     Some(found) if found.shape.is_some() => Source::Cells {
                         of: Box::new(prior),
@@ -51,7 +52,7 @@ impl<'a> Build<'a> {
                             .ok_or_else(|| self.fail("internal: a sealed value needs the key of its row"))?;
                         Source::Open {
                             of: Box::new(prior),
-                            key: Box::new(Source::Prior { op: produced.op, column: key }),
+                            key: Box::new(Source::Prior { op: produced.op, column: key, span: false }),
                             column: Column::of(owner, *field),
                         }
                     }
@@ -64,6 +65,7 @@ impl<'a> Build<'a> {
                     Shape::Count => Source::Prior {
                         op: produced.op,
                         column: produced.column,
+                        span: false,
                     },
                     _ => Source::Changed { op: produced.op },
                 }
@@ -73,6 +75,7 @@ impl<'a> Build<'a> {
                 Source::Prior {
                     op: produced.op,
                     column: u16::try_from(produced.cols.len()).unwrap_or(u16::MAX),
+                    span: false,
                 }
             }
             Value::Clock(_) => return Err(self.fail("the database clock is a whole new value or one side of a condition")),
@@ -189,6 +192,22 @@ impl<'a> Build<'a> {
             return Err(self.fail(format!(
                 "field \"{name}\" is a decimal; arithmetic on decimals is not exact here, so compute the value outside and send it"
             )));
+        }
+        if let Value::Math { op, left, right } = value {
+            // A plain number added to a duration would be microseconds.
+            let number = |one: &Value| matches!(one, Value::Const(Datum::Int(_) | Datum::Float(_)));
+            let wrong = match target.kind {
+                Kind::TimeOfDay => true,
+                Kind::Duration => *op != Math::Mul && (number(left) || number(right)),
+                _ => false,
+            };
+            if wrong {
+                let name = target.name.clone();
+                return Err(self.fail(format!(
+                    "field \"{name}\" is a {}; add or subtract a timedelta to a duration, and give a time of day a whole new value",
+                    crate::check_value::kind_name(target.kind)
+                )));
+            }
         }
         if target.refers.is_some() && !plain(value) {
             let name = target.name.clone();

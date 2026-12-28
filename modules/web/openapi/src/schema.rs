@@ -42,6 +42,8 @@ pub(crate) fn sample(schema: &Value) -> Value {
         Some("string") => match schema["format"].as_str() {
             Some("date") => json!("2026-01-01"),
             Some("date-time") => json!("2026-01-01T00:00:00Z"),
+            Some("time-local") => json!("12:00:00"),
+            Some("iso8601-duration") => json!("PT1H"),
             Some("uuid") => json!("00000000-0000-4000-8000-000000000000"),
             _ => json!(""),
         },

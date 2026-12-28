@@ -222,6 +222,8 @@ fn text(schema: &Value, rng: &mut Rng) -> Option<String> {
         Some("uri") => Some("https://example.test/x"),
         Some("date") => Some("2030-01-02"),
         Some("date-time") => Some("2030-01-02T03:04:05Z"),
+        Some("time-local") => Some("03:04:05"),
+        Some("iso8601-duration") => Some("PT1M"),
         Some("uuid") => Some("00000000-0000-4000-8000-000000000001"),
         _ => None,
     };

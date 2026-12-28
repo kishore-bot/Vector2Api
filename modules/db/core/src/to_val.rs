@@ -20,6 +20,7 @@ pub fn val(value: &Datum) -> Result<Val, Fault> {
         Datum::Text(text) => Val::Text(text.to_string()),
         Datum::Bytes(bytes) => Val::Bytes(bytes.to_vec()),
         Datum::Time(micros) => Val::List(vec![Val::Text("time".into()), Val::Int(*micros)]),
+        Datum::Duration(micros) => Val::List(vec![Val::Text("span".into()), Val::Int(*micros)]),
         Datum::List(items) => Val::List(items.iter().map(val).collect::<Result<_, _>>()?),
     })
 }

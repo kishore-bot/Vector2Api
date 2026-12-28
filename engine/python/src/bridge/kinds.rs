@@ -39,6 +39,12 @@ pub(crate) fn delta_text(value: &Bound<'_, PyAny>) -> PyResult<String> {
     Ok(duration_text(delta_micros(value)?))
 }
 
+/// The `timedelta` of its JSON spelling.
+#[pyfunction]
+pub(crate) fn delta_of_json<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+    delta_of_text(py, text)
+}
+
 /// The items of a set in their order, so that an answer and its `ETag` are the
 /// same every time. An enum is ordered by its value.
 pub(crate) fn in_order<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {

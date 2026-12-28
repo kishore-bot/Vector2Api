@@ -141,6 +141,7 @@ fn datum(item: &Scalar, kind: Kind) -> Option<Datum> {
         (Scalar::Null, _) => Datum::Null,
         (Scalar::Bool(flag), Kind::Bool) => Datum::Bool(*flag),
         (Scalar::Number(text), Kind::Int) => Datum::Int(text.parse().ok()?),
+        (Scalar::Number(text), Kind::Duration) => Datum::Duration(text.parse().ok()?),
         (Scalar::Number(text), Kind::Float) => {
             let number: f64 = text.parse().ok()?;
             if !number.is_finite() {
@@ -149,7 +150,9 @@ fn datum(item: &Scalar, kind: Kind) -> Option<Datum> {
             Datum::Float(number)
         }
         (Scalar::Text(text), Kind::Time) => Datum::Time(parse_time(text)?),
-        (Scalar::Text(text), Kind::Text | Kind::Uuid | Kind::Date | Kind::Decimal) => Datum::Text(Arc::from(text.as_str())),
+        (Scalar::Text(text), Kind::Text | Kind::Uuid | Kind::Date | Kind::TimeOfDay | Kind::Decimal) => {
+            Datum::Text(Arc::from(text.as_str()))
+        }
         _ => return None,
     })
 }

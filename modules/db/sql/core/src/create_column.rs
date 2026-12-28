@@ -70,11 +70,12 @@ fn literal(kind: Kind, value: &Datum, name: &str) -> Result<Option<String>, Stri
         (_, Datum::Null) => return Ok(None),
         (Kind::Bool, Datum::Bool(flag)) => if *flag { "1" } else { "0" }.to_owned(),
         (Kind::Int | Kind::Float, Datum::Int(number)) => number.to_string(),
+        (Kind::Duration, Datum::Duration(number)) => number.to_string(),
         (Kind::Float, Datum::Float(number)) if number.is_finite() => number.to_string(),
         // Quoted: SQLite keeps a decimal as text.
         (Kind::Decimal, Datum::Int(number)) => format!("'{number}'"),
         (Kind::Decimal, Datum::Float(number)) if number.is_finite() => format!("'{number}'"),
-        (Kind::Text | Kind::Uuid | Kind::Date | Kind::Decimal | Kind::Json, Datum::Text(text))
+        (Kind::Text | Kind::Uuid | Kind::Date | Kind::TimeOfDay | Kind::Decimal | Kind::Json, Datum::Text(text))
             if !text.contains('\0') =>
         {
             format!("'{}'", text.replace('\'', "''"))

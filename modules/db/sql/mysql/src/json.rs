@@ -43,7 +43,7 @@ pub fn write_item(item: &Datum, kind: Kind, out: &mut Vec<u8>) -> Result<(), Fau
         _ if kind == Kind::Json => return Err(Fault::Broken("a JSON value is not a document".into())),
         // 1 and 0: a TINYINT column of JSON_TABLE takes them on every server.
         Datum::Bool(flag) => out.push(if *flag { b'1' } else { b'0' }),
-        Datum::Int(number) => write_value(out, &Json::Int(*number)),
+        Datum::Int(number) | Datum::Duration(number) => write_value(out, &Json::Int(*number)),
         Datum::Float(number) if number.is_finite() && kind == Kind::Decimal => {
             let text = number.to_string();
             check_decimal(&text)?;

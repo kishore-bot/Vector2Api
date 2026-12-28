@@ -42,6 +42,7 @@ pub(super) fn datum(out: &mut Vec<u8>, value: &Datum) {
         Datum::Text(value) => bytes(out, 4, value.as_bytes()),
         Datum::Bytes(value) => bytes(out, 5, value),
         Datum::Time(value) => number(out, 6, value.to_le_bytes()),
+        Datum::Duration(value) => number(out, 8, value.to_le_bytes()),
         Datum::List(items) => {
             out.push(7);
             length(out, items.len());

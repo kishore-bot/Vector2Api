@@ -37,6 +37,7 @@ pub fn datum(value: &Datum) -> Val {
         Datum::Text(text) => Val::Text(text.to_string()),
         Datum::Bytes(bytes) => Val::Bytes(bytes.to_vec()),
         Datum::Time(micros) => variant("time", [Val::Int(*micros)]),
+        Datum::Duration(micros) => variant("span", [Val::Int(*micros)]),
         Datum::List(items) => list(std::iter::once(word("list")).chain(items.iter().map(datum))),
     }
 }
@@ -48,6 +49,8 @@ pub(crate) fn kind(kind: Kind) -> &'static str {
         Kind::Float => "float",
         Kind::Text => "text",
         Kind::Date => "date",
+        Kind::TimeOfDay => "timeofday",
+        Kind::Duration => "duration",
         Kind::Time => "time",
         Kind::Uuid => "uuid",
         Kind::Bytes => "bytes",

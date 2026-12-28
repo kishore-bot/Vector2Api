@@ -56,8 +56,8 @@ fn filled(model: &Model, columns: &[&str]) -> Result<Option<Document>, String> {
     for field in model.fields.iter().filter(|field| field.nullable && columns.contains(&&*field.name)) {
         let stored = match field.kind {
             Kind::Bool => "bool",
-            Kind::Int | Kind::Float => "number",
-            Kind::Text | Kind::Uuid => "string",
+            Kind::Int | Kind::Float | Kind::Duration => "number",
+            Kind::Text | Kind::Uuid | Kind::TimeOfDay => "string",
             Kind::Date | Kind::Time => "date",
             Kind::Decimal => "decimal",
             Kind::Json => return Err(format!("{}.{} is JSON and cannot be unique", model.name, field.name)),

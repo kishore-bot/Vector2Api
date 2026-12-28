@@ -68,6 +68,11 @@ pub enum Kind {
     Float,
     Text,
     Date,
+    /// A time of day without a zone, as its text `14:30:00[.ffffff]`, which
+    /// sorts as the times do.
+    TimeOfDay,
+    /// A length of time in microseconds.
+    Duration,
     /// A moment in UTC.
     Time,
     Uuid,

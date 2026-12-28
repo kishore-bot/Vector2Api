@@ -39,7 +39,9 @@ pub(crate) fn datum(kind: Kind, name: &str, raw: Option<RawBsonRef<'_>>) -> Resu
         (Kind::Bool, RawBsonRef::Boolean(flag)) => Datum::Bool(flag),
         // A double here means a number overflowed 64 bits.
         (Kind::Int, RawBsonRef::Int32(number)) => Datum::Int(i64::from(number)),
-        (Kind::Int, RawBsonRef::Int64(number)) => Datum::Int(number),
+        (Kind::Int | Kind::Duration, RawBsonRef::Int64(number)) => Datum::Int(number),
+        (Kind::Duration, RawBsonRef::Int32(number)) => Datum::Int(i64::from(number)),
+        (Kind::TimeOfDay, RawBsonRef::String(text)) => Datum::Text(text.into()),
         (Kind::Float, RawBsonRef::Double(number)) => Datum::Float(number),
         (Kind::Float, RawBsonRef::Int32(number)) => Datum::Float(f64::from(number)),
         #[allow(clippy::cast_precision_loss)]

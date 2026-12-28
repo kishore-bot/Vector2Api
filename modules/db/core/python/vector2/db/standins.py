@@ -20,7 +20,10 @@ from vector2.db.column import Arith, Column
 from vector2.db.recorder import TraceError, current
 from vector2.db.values import Arg, Const, Item, Made, Math, Now, Row, Value
 
-_SCALARS = (bool, int, float, str, bytes, decimal.Decimal, datetime.date, uuid.UUID, enum.Enum)
+_SCALARS = (
+    bool, int, float, str, bytes, decimal.Decimal, datetime.date, datetime.time, datetime.timedelta,
+    uuid.UUID, enum.Enum,
+)
 
 
 class _Guards:

@@ -142,6 +142,8 @@ fn node(raw: &Val, depth: usize) -> Res<Node> {
         "float" => Node::Float,
         "text" => Node::Text,
         "date" => Node::Date,
+        "timeofday" => Node::TimeOfDay,
+        "duration" => Node::Duration,
         "time" => Node::Time,
         "uuid" => Node::Uuid,
         "decimal" => Node::Decimal,
@@ -208,6 +210,8 @@ pub(crate) fn kind(name: &str) -> Res<Kind> {
         "float" => Kind::Float,
         "text" => Kind::Text,
         "date" => Kind::Date,
+        "timeofday" => Kind::TimeOfDay,
+        "duration" => Kind::Duration,
         "time" => Kind::Time,
         "uuid" => Kind::Uuid,
         "decimal" => Kind::Decimal,
@@ -216,7 +220,7 @@ pub(crate) fn kind(name: &str) -> Res<Kind> {
         other => {
             return Err(Error::new(
                 "decode_field",
-                format!("unknown kind \"{other}\"; write one of bool, int, float, text, date, time, uuid, decimal, json, bytes"),
+                format!("unknown kind \"{other}\"; write one of bool, int, float, text, date, time, timeofday, duration, uuid, decimal, json, bytes"),
             ));
         }
     })

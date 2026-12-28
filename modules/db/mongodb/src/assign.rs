@@ -115,7 +115,7 @@ fn increment(set: &Set, values: &[Datum]) -> Result<Option<Bson>, Fault> {
         return Ok(None);
     }
     Ok(match (*operator, fill::slot(values, *slot)?) {
-        ("$add", value @ (Datum::Int(_) | Datum::Float(_))) => Some(value::bson(set.key.kind, value)?),
+        ("$add", value @ (Datum::Int(_) | Datum::Float(_) | Datum::Duration(_))) => Some(value::bson(set.key.kind, value)?),
         ("$subtract", Datum::Int(number)) => match number.checked_neg() {
             Some(number) => Some(value::bson(set.key.kind, &Datum::Int(number))?),
             None => None,

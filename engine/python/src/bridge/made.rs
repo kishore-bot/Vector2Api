@@ -4,6 +4,7 @@
 //!
 //! `None`: the value as it is. `("call", f)`: `f(value)`. `("time", epoch, unit)`: a
 //! list whose second item counts units. `("list", part)`: one part for each item.
+//! `("set", kind, part)`: `kind` of one part for each item.
 //! `("each", parts)`: a list of a fixed length. `("object", cls, names, parts)`: a
 //! list of fields, given to `cls` by name. `("nothing",)`: always None. A NULL stays
 //! None, except for `("each", ...)`, which needs its list.
@@ -24,6 +25,8 @@ enum Part {
     Call(Py<PyAny>),
     List(Box<Part>),
     Each(Vec<Part>),
+    /// `set` or `frozenset`, and one part for each item.
+    Set(Py<PyAny>, Box<Part>),
     Object { class: Py<PyAny>, names: Py<PyTuple>, parts: Vec<Part> },
 }
 
@@ -92,6 +95,7 @@ fn read(description: &Bound<'_, PyAny>) -> PyResult<Part> {
         "call" => Part::Call(at(1)?.unbind()),
         "list" => Part::List(Box::new(read(&at(1)?)?)),
         "each" => Part::Each(parts(at(1)?)?),
+        "set" => Part::Set(at(1)?.unbind(), Box::new(read(&at(2)?)?)),
         "object" => {
             let names = at(2)?.cast_into::<PyTuple>()?;
             let parts = parts(at(3)?)?;
@@ -121,7 +125,7 @@ fn make<'py>(py: Python<'py>, part: &Part, value: Value<'_>) -> PyResult<Bound<'
     Ok(match part {
         Part::Plain => untyped(py, value)?,
         Part::Nothing => py.None().into_bound(py),
-        Part::Time { .. } | Part::Call(_) | Part::List(_) | Part::Object { .. } if null => py.None().into_bound(py),
+        Part::Time { .. } | Part::Call(_) | Part::List(_) | Part::Set(..) | Part::Object { .. } if null => py.None().into_bound(py),
         Part::Time { epoch, unit } => {
             let Value::List([_, count]) = value else {
                 return Err(PyTypeError::new_err("the module answered a value that is not a time"));
@@ -135,6 +139,13 @@ fn make<'py>(py: Python<'py>, part: &Part, value: Value<'_>) -> PyResult<Bound<'
             };
             let made = items.iter().map(|item| make(py, inner, item.get())).collect::<PyResult<Vec<_>>>()?;
             PyList::new(py, made)?.into_any()
+        }
+        Part::Set(class, inner) => {
+            let Value::List(items) = value else {
+                return Err(PyTypeError::new_err("the module answered a value that is not a list"));
+            };
+            let made = items.iter().map(|item| make(py, inner, item.get())).collect::<PyResult<Vec<_>>>()?;
+            class.bind(py).call1((PyList::new(py, made)?,))?
         }
         Part::Each(parts) => {
             let items = fields(value, parts.len())?;
