@@ -39,4 +39,4 @@ pub use rows::SqliteRows;
 pub use settings::{Config, Target};
 pub use tx::SqliteTx;
 
-v2_db::export_db!(SqliteModule, SqliteBackend);
+v2_db::export_db!(SqliteModule, SqliteBackend; "db.begin_locked/1", "db.run_locked/1");

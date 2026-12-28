@@ -162,6 +162,80 @@ It runs as a locked read that counts the rows, then one `UPDATE` (on SQLite one
 prepared `UPDATE` run for each row, in the same transaction). With `audit=True`
 each row gets one entry.
 
+## One at a time: `lock=`
+
+Some writes must not run side by side for one tenant: the next number of a
+list, a limit of a plan, a total kept in a row. `lock=` on the command says so:
+
+```toml
+[modules]
+use = ["db", "sqlite"]
+
+[db]
+kind = "sqlite"
+name = ":memory:"
+```
+
+```python
+from vector2 import App, command, unit
+from vector2.db import Model, add, count, db, key
+
+
+class Ticket(Model):
+    id: int = key()
+    number: int
+
+
+@unit
+class Tickets:
+    @db
+    def taken(self) -> int:
+        return count(Ticket)
+
+    @db
+    def put(self, number: int) -> Ticket:
+        return add(Ticket(number=number))
+
+    @command(path="/", public=True, lock="tickets")
+    async def take(self) -> Ticket:
+        return await self.put(await self.taken() + 1)
+
+
+app = App(Tickets)
+```
+
+```http
+POST /tickets -> 200 {"id": 1, "number": 1}
+POST /tickets -> 200 {"id": 2, "number": 2}
+```
+
+- Of all commands with the same lock name and the same tenant, one runs at a
+  time, over all workers and machines. Other tenants do not wait. A public
+  route has no tenant: then the name alone counts.
+- All commands with the same name wait for each other, also those of other
+  units. Give each thing that they protect its own name.
+- The lock is held from the first database call of the command to its commit or
+  rollback. What the command does before that first call is not locked.
+- `@unit(lock="tickets")` is for every command of the unit; `lock=None` on a
+  command takes it off. Queries, streams and sessions never take it.
+- A command with `lock=` uses exactly one database, `[db]` or one `[db.NAME]`.
+- PostgreSQL takes an advisory lock that goes in the same trip as `BEGIN`.
+  SQLite runs one writing transaction at a time anyway. The other databases have
+  no such lock: the start and `vector2 check` refuse `lock=`.
+- One process uses at most two connections for a lock, so a busy tenant does not
+  use up the pool. The others wait without a connection, first come, first
+  served. A wait in the process or in the database ends after
+  `statement_timeout` of the entry with 503 and `Retry-After`.
+- A command that calls a command of another feature (a contract) takes the lock
+  for its own transaction only: the other command has its own and takes none.
+- A `@raw` route that writes takes the lock of its unit too; `lock=None` turns
+  it off.
+- A client that leaves while its command waits keeps its place in the line until
+  its turn; then it ends without a statement.
+
+Use `get(..., lock=True)` when only the callers of one row must wait, and a
+`version()` field when two writes of one row are rare: then nobody waits.
+
 ## Optional filters
 
 `optional(cond)` is left out when its argument is `None`. The condition uses one

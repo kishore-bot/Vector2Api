@@ -81,6 +81,7 @@ pub(crate) fn mark_contract<'py>(class: Bound<'py, PyAny>) -> PyResult<Bound<'py
             || mark.adaptive.is_some()
             || mark.share
             || mark.once
+            || !mark.lock.is(pyo3::types::PyEllipsis::get(mark.lock.py()))
             || mark.streams
             || mark.session
             || !["GET", "POST"].contains(&&*mark.method);

@@ -53,10 +53,30 @@ pub fn run<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();
     let items = owned(&call);
     Box::pin(async move {
-        glue.run_with(&items?, |watch| {
+        glue.run_with(&items?, None, |watch| {
             let _ = call.background(watch);
         }).await
     })
+}
+
+/// `db.run_locked/1`: the name of the lock, then the items of `db.run/1`.
+pub fn run_locked<B: Backend>(call: Call<Glue<B>>) -> Work {
+    let glue = call.instance().clone();
+    let items = owned(&call);
+    Box::pin(async move {
+        let items = items?;
+        let Some((Val::Text(name), run)) = items.split_first() else {
+            return Err(Error::failed("E_INTERNAL", "db.run_locked/1 needs the name of the lock first"));
+        };
+        glue.run_with(run, Some(name), |_| {}).await
+    })
+}
+
+/// `db.begin_locked/1`: `[entry, caller's transaction, lock name, tenant]`.
+pub fn begin_locked<B: Backend>(call: Call<Glue<B>>) -> Work {
+    let glue = call.instance().clone();
+    let items = owned(&call);
+    Box::pin(async move { glue.begin_locked(&items?).await })
 }
 
 /// `db.begin/1`: `[entry, writes]`. Answers the transaction number.

@@ -47,6 +47,9 @@ pub(super) struct Direct {
     /// The rule sets of the route; None in an app without rules with `only`.
     rules: Option<Box<[i64]>>,
     replica: bool,
+    /// The name of `lock=`: then the call is `db.run_locked/1`, which takes the
+    /// name before the items of `db.run/1`.
+    lock: Option<Box<str>>,
     /// The keys of the module's JSON that are written otherwise outside.
     renames: Arc<[(Box<str>, Box<str>)]>,
 }
@@ -180,16 +183,24 @@ pub(super) fn of(
     };
     // A write in a database with audited models sends the caller too.
     let audited = mark.len() > 6 && mark.get_item(6)?.is_truthy()?;
+    let lock = match &operation.lock {
+        // Only a plan of a database can hold a lock; Python runs the rest.
+        Some(_) if service != "db.run/1" => return Ok(None),
+        Some(name) => Some(Box::<str>::from(name.bind(tools.py).to_str()?)),
+        None => None,
+    };
     let set = modules::current()?;
+    let target = if lock.is_some() { "db.run_locked/1" } else { service.as_str() };
     Ok(Some(Direct {
-        service: modules::target(&set, &service, &entry)?,
+        service: modules::target(&set, target, &entry)?,
         set: Arc::downgrade(&set),
         number,
         needs_tenant,
         inputs,
         renames: operation.answer_names.pairs.clone().into(),
         // A module step may have written before this operation runs.
-        replica: replica && reads && operation.door.is_none() && service == "db.run/1",
+        replica: replica && reads && operation.door.is_none() && service == "db.run/1" && lock.is_none(),
+        lock,
         rules: sets
             .map(|sets| sets.extract::<Vec<i64>>())
             .transpose()?
@@ -338,6 +349,12 @@ impl Direct {
             let [plan, tx, tenant, now, args, json, lock, rights] = cells;
             let replica = [plan, tx, tenant, now, args, json, lock, rights, Cell::bool(true)];
             return Ok(set.call_bytes(self.service, &Cell::list(&replica)?));
+        }
+        if let Some(name) = &self.lock {
+            let mut named = [Cell::NULL; 9];
+            named[0] = Cell::text(name)?;
+            named[1..=len].copy_from_slice(&cells[..len]);
+            return Ok(set.call_bytes(self.service, &Cell::list(&named[..=len])?));
         }
         Ok(set.call_bytes(self.service, &Cell::list(&cells[..len])?))
     }

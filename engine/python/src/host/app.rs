@@ -95,6 +95,8 @@ pub(crate) struct App {
     pub(super) reach: Vec<Reach>,
     /// Each command with `once=True`: its route number, name and what it reaches.
     pub(super) once: Vec<(usize, String, Py<PyTuple>)>,
+    /// Each command with `lock=`, as `once`.
+    pub(super) locked: Vec<(usize, String, Py<PyTuple>)>,
     /// The methods that modules run, by number.
     /// The `@on_success` methods.
     pub(super) afters: Vec<Runnable>,
@@ -236,6 +238,20 @@ impl App {
     fn _once(&self, py: Python<'_>) -> Vec<(usize, String, Py<PyTuple>)> {
         let commands = self.once.iter();
         commands.map(|(number, name, classes)| (*number, name.clone(), classes.clone_ref(py))).collect()
+    }
+
+    /// The commands with `lock=`, for the check of their database.
+    fn _locked(&self, py: Python<'_>) -> Vec<(usize, String, Py<PyTuple>)> {
+        let commands = self.locked.iter();
+        commands.map(|(number, name, classes)| (*number, name.clone(), classes.clone_ref(py))).collect()
+    }
+
+    /// Why the database of this entry cannot hold a `lock=`, or None.
+    fn _lock_refusal(&self, entry: &str) -> Option<String> {
+        match &self.modules {
+            Some(plan) => plan.lock_refusal(entry),
+            None => Some("there is no database. Add [db] to vector.toml, or remove lock=".into()),
+        }
     }
 
     /// `[limits] once_hours`, for the sweep of the database module.

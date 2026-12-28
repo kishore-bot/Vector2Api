@@ -261,6 +261,15 @@ impl Steps {
         }
     }
 
+    /// The name of `lock=` of the command, for `vector2._loop`.
+    #[getter]
+    fn lock(&self, py: Python<'_>) -> Option<Py<pyo3::types::PyString>> {
+        match self.target.as_ref().map(|target| &target.runs) {
+            Some(Runs::Route(operation, ..)) => operation.lock.as_ref().map(|name| name.clone_ref(py)),
+            _ => None,
+        }
+    }
+
     /// Whether `vector2._loop.around` is entered around the handler.
     #[getter]
     fn wraps(&self) -> bool {

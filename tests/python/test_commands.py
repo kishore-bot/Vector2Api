@@ -24,6 +24,9 @@ class FakeApp:
     def _once(self):
         return []
 
+    def _locked(self):
+        return []
+
     def _use_rules(self):
         self.events.append("rules")
 

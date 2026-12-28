@@ -290,6 +290,17 @@ pub(super) fn app<'py>(
             Ok((number, operation.name.clone(), classes.unbind()))
         })
         .collect::<PyResult<Vec<_>>>()?;
+    // `lock=`: the same, for the check of the one database of each such command.
+    let locked = compiled
+        .iter()
+        .zip(&reach)
+        .enumerate()
+        .filter(|(_, ((operation, _), _))| operation.lock.is_some())
+        .map(|(number, ((operation, _), reach))| {
+            let classes = PyTuple::new(py, reach.classes(py, &world, &plan.start))?;
+            Ok((number, operation.name.clone(), classes.unbind()))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
     // After the routes and the work: every rule must be asked by one of them.
     let Collected { works: drafts_of_work, faults: drafts_of_faults } = collected;
     for draft in &drafts_of_work {
@@ -578,6 +589,7 @@ pub(super) fn app<'py>(
         unit_gates,
         reach,
         once,
+        locked,
         works,
         afters,
         takes,

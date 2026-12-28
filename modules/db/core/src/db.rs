@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::lock::Turns;
 use crate::audit::Audit;
 use crate::cache::{self, Cache};
 use crate::check_catalog;
@@ -52,6 +53,8 @@ pub struct Db<D: Driver, P: Pause> {
     /// Index = the plan number that `db.load/1` gave.
     pub(crate) plans: Vec<Ready<D>>,
     pub(crate) sessions: Arc<Sessions<Open<D::Tx>>>,
+    /// The lines of `lock=`, shared by all owners of the database.
+    pub(crate) turns: Arc<Turns>,
     /// The answers of `@cached` and the numbers of the tables.
     pub(crate) cache: Arc<Cache>,
     /// The mask of each rule set of `only`; its number is its place.
@@ -100,6 +103,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             catalog,
             plans: compiled,
             sessions: Arc::new(Sessions::new(limits.max_open, limits.idle)),
+            turns: Arc::default(),
             rule_sets: rules.sets.clone(),
             statement: limits.statement,
             keys: None,
@@ -144,6 +148,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             catalog,
             plans: compiled,
             sessions: Arc::clone(&self.sessions),
+            turns: Arc::clone(&self.turns),
             rule_sets: rules.sets.clone(),
             statement: self.statement,
             keys: self.keys.clone(),

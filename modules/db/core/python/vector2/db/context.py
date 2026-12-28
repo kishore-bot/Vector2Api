@@ -95,12 +95,12 @@ async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
     return reply
 
 
-async def _begin(entry: str, parent: int | None) -> int | None:
+async def _begin(service: str, arguments: tuple[Any, ...], entry: str) -> int | None:
     """The number of a new transaction, or None when the database has one writer and
-    the transaction `parent` of a caller holds it. When the handler is cancelled while it waits,
-    the number may still come: then the transaction is ended, not forgotten."""
-    arguments = (entry, True) if parent is None else (entry, True, parent)
-    reply = asyncio.ensure_future(ask("db.begin/1", arguments, entry))
+    a caller holds its transaction. When the handler is cancelled while it waits,
+    the number may still come: then the transaction is ended, not forgotten. With
+    `lock=` that is at the turn of the one who left, before anything is sent."""
+    reply = asyncio.ensure_future(ask(service, arguments, entry))
     try:
         return await asyncio.shield(reply)
     except asyncio.CancelledError:
@@ -153,13 +153,21 @@ class Scope:
     transactions: dict[str, int] = dataclasses.field(default_factory=dict)
     # The database that holds the claim of a command with once=True.
     once: str | None = None
+    # The name of `lock=` of the command that runs here.
+    lock_name: str | None = None
 
     async def begin(self, entry: str) -> int:
         """The transaction of `entry` for this handler. The caller holds `lock`."""
         if self.once is not None and entry != self.once:
             raise VectorError(ONE_DATABASE)
         if entry not in self.transactions:
-            transaction = await _begin(entry, self._held_above(entry))
+            above = self._held_above(entry)
+            if self.lock_name is None:
+                arguments = (entry, True) if above is None else (entry, True, above)
+                transaction = await _begin("db.begin/1", arguments, entry)
+            else:
+                arguments = (entry, above, self.lock_name, tenant.get())
+                transaction = await _begin("db.begin_locked/1", arguments, entry)
             if transaction is None:
                 raise VectorError(SECOND_WRITER)
             if not self.open:

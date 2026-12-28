@@ -36,6 +36,10 @@ on_open = []
 # before `on_open`, and `once_claim(once)` inside the transaction of the command.
 once_prepare = []
 once_claim = []
+# `@command(lock=)`: `lock_check(commands, refusal)` at every start and in
+# `vector2 check`, and `lock_scope(name)` in the scope of such a command.
+lock_check = []
+lock_scope = []
 # Each `on_serve()` runs when an app is served, after the modules said `ready`;
 # not for a command that only opens the modules.
 on_serve = []
@@ -79,8 +83,18 @@ def open_app(app):
         raise StartupError(f"{commands[0][1]} has once=True, which needs a database module. Remove once=True.")
     for hook in once_prepare:
         hook(commands, app._once_hours)
+    check_locks(app)
     for hook in on_open:
         hook(app._units())
+
+
+def check_locks(app):
+    """Refuses a `lock=` that no database would hold. `vector2 check` asks it too."""
+    commands = app._locked()
+    if commands and not lock_check:
+        raise StartupError(f"{commands[0][1]} has lock=, which needs a database module. Remove lock=.")
+    for hook in lock_check:
+        hook(commands, app._lock_refusal)
 
 
 async def scoped(steps, sink):
@@ -126,6 +140,9 @@ async def scoped(steps, sink):
                 stack.push(lambda kind, error, trace: None if error is None else lost.append(error))
                 # Entered last, so it ends before the values of the request are closed.
                 await _enter(stack, steps.tenant, steps.writes, rights)
+                if (lock := steps.lock) is not None:
+                    # Before anything opens the transaction of the command.
+                    lock_scope[0](lock)
                 if (once := steps.once) is not None:
                     # First in the transaction: a second request with the key waits here.
                     kept, keep, entry = await once_claim[0](once)
