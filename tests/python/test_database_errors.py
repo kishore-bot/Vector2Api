@@ -129,6 +129,10 @@ def said(reply):
     return reply.status, reply.json["error"]["code"], reply.json["error"]["message"]
 
 
+def named(reply):
+    return [(one["in"], one["field"], one["rule"]) for one in reply.json["error"].get("fields", [])]
+
+
 async def test_the_errors_of_a_database(serving, tmp_path, backend):
     config = await made_for(backend, tmp_path)
     async with serving(App(Shelves, config=config, provide=[Worded])) as (client, _):
@@ -136,12 +140,16 @@ async def test_the_errors_of_a_database(serving, tmp_path, backend):
         first = await client.call("POST", f"/shelves/make/{code}/{MOST}")
         assert first.status == 200, first.text
         shelf = first.json
-        assert said(await client.call("POST", f"/shelves/make/{code}/1")) == (409, "E_CONFLICT", "code is taken")
+        twice = await client.call("POST", f"/shelves/make/{code}/1")
+        assert said(twice) == (409, "E_CONFLICT", "code is taken")
+        assert named(twice) == [("path", "code", "unique")], twice.text
         missing = await client.call("POST", "/shelves/box/999999999")
         assert said(missing) == (404, "E_NOT_FOUND", "shelf not found"), missing.text
         assert (await client.call("POST", f"/shelves/box/{shelf}")).status == 200
         used = await client.call("POST", f"/shelves/drop/{shelf}")
         assert said(used)[:2] == (409, "E_CONFLICT"), used.text
+        assert named(missing) == [("path", "shelf", "not_found")], missing.text
+        assert named(used) == [("path", "id", "in_use")], used.text
         over = await client.call("POST", f"/shelves/more/{shelf}/{MOST}")
         # SQLite makes a number with a point of it, which the column keeps.
         if backend == "postgres":

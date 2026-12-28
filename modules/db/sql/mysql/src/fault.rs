@@ -44,8 +44,8 @@ pub fn server_fault(code: u16, message: &str) -> Fault {
         // A wrong sign-in is a setting, not a value of the client.
         1044 | 1045 => Fault::Broken(message.to_owned()),
         // The value does not fit its column (strict mode).
-        1048 => column("required", after(message, "Column '"), message),
-        1364 => column("required", after(message, "Field '"), message),
+        1048 => column("required", after(message, "Column "), message),
+        1364 => column("required", after(message, "Field "), message),
         1264 => column("range", after(message, "for column "), message),
         1406 => column("max_length", after(message, "for column "), message),
         1265 | 1292 | 1366 => column("type", after(message, "for column "), message),
@@ -60,13 +60,16 @@ pub fn server_fault(code: u16, message: &str) -> Fault {
 /// earlier in the text, so it cannot put a name here. MariaDB writes
 /// `` `database`.`table`.`column` `` in some texts: the last part counts.
 fn after<'a>(message: &'a str, before: &str) -> Option<&'a str> {
-    let before = before.trim_end_matches('\'');
-    let (_, rest) = message.rsplit_once(before)?;
-    let rest = rest.split_once(" at row ").map_or(rest, |(name, _)| name);
-    let quoted = rest.split(" failed for ").next()?.split(" is ").next()?;
-    let name = quoted.rsplit('.').next()?;
-    let name = name.trim_matches(['\'', '`', '"']);
-    (!name.is_empty()).then_some(name)
+    let (_, mut rest) = message.rsplit_once(before)?;
+    loop {
+        let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '`' | '"'))?;
+        let (name, left) = rest.get(1..)?.split_once(quote)?;
+        match left.strip_prefix('.') {
+            Some(next) => rest = next,
+            // A name without a database: `'t.column'` keeps its last part.
+            None => return name.rsplit('.').next().filter(|name| !name.is_empty()),
+        }
+    }
 }
 
 fn column(rule: &'static str, name: Option<&str>, message: &str) -> Fault {

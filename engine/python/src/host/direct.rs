@@ -53,8 +53,9 @@ pub(super) struct Direct {
     lock: Option<Box<str>>,
     /// The keys of the module's JSON that are written otherwise outside.
     renames: Arc<[(Box<str>, Box<str>)]>,
-    /// For the `fields` of a refusal of the database.
-    sent: Arc<[named::Sent]>,
+    /// For the `fields` of a refusal of the database. None for a route that only
+    /// reads: a request of it pays nothing.
+    sent: Option<Arc<[named::Sent]>>,
 }
 
 /// Whether any method of the class calls a module. It reads the class and its
@@ -203,7 +204,7 @@ pub(super) fn of(
         needs_tenant,
         inputs,
         renames: operation.answer_names.pairs.clone().into(),
-        sent: named::sent(tools.py, operation).into(),
+        sent: writes.then(|| named::sent(tools.py, operation).into()),
         // A module step may have written before this operation runs.
         replica: replica && reads && operation.door.is_none() && service == "db.run/1" && lock.is_none(),
         lock,
@@ -293,7 +294,7 @@ impl Direct {
                         Some(names) => rename_keys(&json, names).into(),
                         None => json,
                     }),
-                Err(error) => refusal_of(&error, &sent),
+                Err(error) => refusal_of(&error, sent.as_deref().unwrap_or_default()),
             }
         }))
     }

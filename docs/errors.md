@@ -293,7 +293,8 @@ model. The tenant, the value and the name of a constraint are never given.
 
 In a handler, `Conflict`, `NotFound` and `Invalid` of the database have `fields`
 with the names of the model and an empty `place`. `@on_error` and the answer get
-the names of the client. A route without Python does not ask `@on_error` for them.
+the names of the client. A route without Python asks `@on_error` for the 422, not
+for the 404 and the 409: the engine writes those itself.
 
 The database has to name its rule. PostgreSQL names no column for a text that is
 too long or a number out of range, and a check only by its name: give it the name

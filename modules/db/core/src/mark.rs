@@ -46,6 +46,7 @@ pub(crate) fn of_fault(catalog: &Catalog, op: &Op, fault: Fault) -> Failure {
             Op::Insert { model: id, .. }
             | Op::InsertMany { model: id, .. }
             | Op::Update { model: id, .. }
+            | Op::UpdateMany { model: id, .. }
             | Op::Upsert { model: id, .. }
             | Op::Take { model: id, .. },
         ) => {

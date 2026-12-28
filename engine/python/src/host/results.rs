@@ -297,10 +297,11 @@ fn problems(fields: &Bound<'_, PyAny>) -> PyResult<Vec<Problem>> {
     let py = fields.py();
     fields
         .try_iter()?
-        // Without a place: a field of a model that no route has named.
+        // Only a `Problem` with a place. Without one it is a field of a model that
+        // no route has named; anything else is an attribute of the app's own.
         .filter(|one| {
             let place = one.as_ref().ok().and_then(|one| one.getattr(intern!(py, "place")).ok());
-            place.is_none_or(|place| place.extract::<&str>().map_or(true, |place| !place.is_empty()))
+            one.is_err() || place.is_some_and(|place| place.extract::<&str>().is_ok_and(|place| !place.is_empty()))
         })
         .take(MAX_PROBLEMS)
         .map(|one| {

@@ -100,6 +100,14 @@ class Users:
     async def both(self, new: New) -> int:
         return await self.two(new)
 
+    @command(path="/query/{team}")
+    async def queried(self, team: int, email: str) -> int:
+        return await self.other(email, team)
+
+    @command(path="/twice/{email}")
+    async def twice(self, email: str, new: New) -> int:
+        return await self.put(new)
+
     @command(path="/address/{address}/{team}")
     async def address(self, address: str, team: int) -> int:
         return await self.other(address, team)
@@ -179,6 +187,11 @@ async def test_the_fields_of_a_database_error(made, serving):
         for path in ("/straight/drop/1", "/drop/1"):
             reply = await post(path)
             assert entries(reply) == (409, used), reply.text
+        reply = await post(f"/query/1?email={SECRET}")
+        assert entries(reply) == (409, [("query", "email", "unique")]), reply.text
+        # Two inputs with one name: neither is marked.
+        reply = await post("/twice/x", new(SECRET, "Bo"))
+        assert entries(reply) == (409, []), reply.text
         # The column is no input of this route: the message alone.
         reply = await post(f"/address/{SECRET}/1")
         assert entries(reply) == (409, []), reply.text
