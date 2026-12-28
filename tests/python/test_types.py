@@ -178,7 +178,7 @@ async def test_a_cookie_session(serving):
         first = await client.call("POST", "/t/keep", sent)
         assert first.status == 200, first.text
         cookie = first.headers["set-cookie"].split(";")[0]
-        again = await client.call("POST", "/t/keep", sent, {"cookie": cookie, "sec-fetch-site": "same-origin"})
+        again = await client.call("POST", "/t/keep", sent, {"cookie": cookie, "origin": f"https://127.0.0.1:{client.port}"})
         assert again.json == {"when": "10:00:00", "how_long": "PT1H30M", "numbers": [1, 2]}, again.text
 
 
