@@ -23,6 +23,9 @@ mod list;
 mod reader;
 mod upload;
 
+#[cfg(test)]
+mod tests;
+
 pub use backend::LocalBackend;
 
 // The module: `local`, serving the entries of `kind = "local"`.

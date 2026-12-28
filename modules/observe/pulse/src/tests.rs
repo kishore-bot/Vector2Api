@@ -1,5 +1,6 @@
 //! The rules of the module. Written and compiled; they need no server.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 use v2_observe_wire::{About, Batch, Counts, Record, Total};
@@ -58,6 +59,7 @@ fn workers_are_merged_and_metrics_keep_them_apart() {
     assert_eq!(report::of(&[], 0).minute.p50_ms, None);
 }
 
+#[cfg(unix)]
 #[test]
 fn files_are_private_and_old_ones_are_not_read() {
     let app = std::env::temp_dir().join(format!("v2-pulse-test-{}", std::process::id()));

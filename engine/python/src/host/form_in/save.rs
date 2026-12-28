@@ -129,7 +129,10 @@ pub(crate) fn upload_save<'py>(
     path: String,
 ) -> PyResult<Bound<'py, PyAny>> {
     let Some(asker) = asker else {
-        return Err(PyRuntimeError::new_err("save needs the caller of a request: call it from a handler"));
+        return Err(PyRuntimeError::new_err(
+            "save needs a signed-in caller, because files belong to a customer. Call it from a handler with allow=, \
+             not from one with public=True",
+        ));
     };
     let set = modules::current()?;
     let service = |name: &str| {

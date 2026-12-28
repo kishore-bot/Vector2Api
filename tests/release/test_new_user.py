@@ -2,9 +2,11 @@
 new app, `check`, `dev`, `run`, requests. Runs on Linux and on Windows. Needs uv,
 curl and openssl. The tests run in their order and share one folder."""
 
+import base64
 import json
 import os
 import pathlib
+import secrets
 import shutil
 import signal
 import subprocess
@@ -23,12 +25,16 @@ TOML = """
 http_tcp = true
 log = "json"
 [modules]
-use = ["db", "sqlite", "openapi", "static", "local"]
+use = ["db", "sqlite", "login", "openapi", "static", "local"]
 [db]
 kind = "sqlite"
 name = "shop.db"
 [openapi]
 serve = true
+[login]
+sign_up = true
+tenant = "acme"
+permissions = ["notes"]
 [static]
 dir = "public"
 path = "/assets"
@@ -99,11 +105,11 @@ class Shop:
     async def mine(self, cart: CookieSession[Cart]) -> Cart:
         return cart.data or Cart(set())
 
-    @command(path="/notes", public=True)
+    @command(path="/notes", allow="notes")
     async def note(self, new: Annotated[Note, Form()]) -> str:
         return (await new.file.save(self.files, f"notes/{new.name}")).path
 
-    @query(path="/notes/{name}", public=True)
+    @query(path="/notes/{name}", allow="notes")
     async def read(self, name: str) -> Download:
         return Download(FileRef(f"notes/{name}"))
 
@@ -188,7 +194,12 @@ def shop(place, vector2):
     env = {**os.environ, "MSYS_NO_PATHCONV": "1"}
     run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2", "-subj", "/CN=localhost",
         "-addext", "subjectAltName=DNS:localhost", "-keyout", "certs/server.key", "-out", "certs/server.pem", cwd=folder, env=env)
-    run(vector2, "install", "sqlite", "openapi", "static", "local", "--from", place / "wheels", cwd=folder)
+    run(vector2, "install", "sqlite", "login", "openapi", "static", "local", "--from", place / "wheels", cwd=folder)
+    for flavor in ("dev", "release"):
+        run(vector2, "secrets", "init", "--flavor", flavor, cwd=folder)
+        run(vector2, "secrets", "set", "session.key", "--flavor", flavor, cwd=folder, input=secrets.token_urlsafe(48))
+        made = subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-outform", "DER"], capture_output=True, check=True)
+        run(vector2, "secrets", "set", "login.key", "--flavor", flavor, cwd=folder, input=base64.b64encode(made.stdout).decode())
     return folder
 
 
@@ -218,8 +229,6 @@ def test_dev_shows_an_edit(shop, vector2):
 
 @pytest.fixture(scope="module")
 def release(shop, vector2):
-    run(vector2, "secrets", "init", "--flavor", "release", cwd=shop)
-    run(vector2, "secrets", "set", "session.key", "--flavor", "release", cwd=shop, input="k" * 48)
     run(vector2, "check", "--flavor", "release", cwd=shop)
     run(vector2, "migrate", "--flavor", "release", cwd=shop)
     server = Server(vector2, 18472, "run", "--flavor", "release", cwd=shop)
@@ -228,17 +237,21 @@ def release(shop, vector2):
     assert code == 0, f"{code}\n{server.text()[-2000:]}"
 
 
-JSON = ("-H", "content-type: application/json", "-H", "origin: https://localhost:18472")
+# Over HTTP/2 a browser says with `sec-fetch-site` that the page is of this server.
+OWN = ("-H", "origin: https://localhost:18472", "-H", "sec-fetch-site: same-origin")
+JSON = ("-H", "content-type: application/json", *OWN)
 
 
 def test_a_database_answers(release, shop):
     jar = ("-b", str(shop / "jar"), "-c", str(shop / "jar"))
     tea = '{"name":"tea","lasts":"PT1H30M"}'
-    assert release.get("/shop/items", *JSON, *jar, "-d", tea) == (201, tea.encode()) or release.get("/shop/items")[0] == 200
+    assert release.get("/shop/items", *JSON, *jar, "-d", tea) == (200, tea.encode())
     status, body = release.get("/shop/items", *JSON, "-d", tea)
     assert status == 409 and b'"name"' in body
     assert json.loads(release.get("/shop/items")[1])[0]["lasts"] == "PT1H30M"
     assert release.get("/shop/cart", *jar)[1] == b'{"names":["tea"]}'
+    foreign = ("-H", "origin: https://evil.example", "-H", "content-type: application/json")
+    assert release.get("/shop/items", *foreign, "-d", tea.replace("tea", "x"))[0] == 403
 
 
 def test_files_stay_inside_their_folder(release):
@@ -252,13 +265,17 @@ def test_files_stay_inside_their_folder(release):
 def test_an_upload_comes_back(release, shop):
     (shop / "up.bin").write_bytes(bytes(range(256)) * 2000)
     where = str(shop / "up.bin").replace("\\", "/")
-    origin = ("-H", "origin: https://localhost:18472")
+    account = '{"username":"ann","password":"correct horse battery"}'
+    status, body = release.get("/auth/sign-up", "-H", "content-type: application/json", "-d", account)
+    assert status in (200, 201), body
+    signed = ("-H", "authorization: Bearer " + json.loads(body)["access_token"])
+    assert release.get("/shop/notes/one.bin")[0] == 401
     for _ in range(2):  # The second time it takes the place of a file.
-        status, body = release.get("/shop/notes", *origin, "-F", "name=one.bin", "-F", f'file=@"{where}"')
+        status, body = release.get("/shop/notes", *signed, "-F", "name=one.bin", "-F", f'file=@"{where}"')
         assert status in (200, 201), body
-    status, body = release.get("/shop/notes/one.bin")
+    status, body = release.get("/shop/notes/one.bin", *signed)
     assert (status, body) == (200, (shop / "up.bin").read_bytes())
-    assert release.get("/shop/notes/none.bin")[0] == 404
+    assert release.get("/shop/notes/none.bin", *signed)[0] == 404
 
 
 def test_the_api_page_and_http2(release):
