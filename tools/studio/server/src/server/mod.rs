@@ -11,6 +11,7 @@ mod app_tab;
 mod client;
 mod commands;
 mod format;
+mod inspect;
 mod logs_tab;
 mod messages;
 mod project;
@@ -111,6 +112,7 @@ pub struct Server {
     tabs: tabs::Tabs,
     app_tab: app_tab::AppTab,
     logs: logs_tab::LogsTab,
+    inspect: inspect::InspectTab,
     pending: HashMap<u64, Pending>,
     next_id: u64,
     selected: Option<String>,
@@ -186,6 +188,7 @@ impl Server {
             tabs: Default::default(),
             app_tab: Default::default(),
             logs: Default::default(),
+            inspect: Default::default(),
             pending: HashMap::new(),
             next_id: 0,
             selected: None,

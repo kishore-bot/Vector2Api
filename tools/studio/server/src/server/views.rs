@@ -27,6 +27,13 @@ enum ViewEvent {
     LogAsk {
         line: String,
     },
+    InspectRange {
+        range: String,
+    },
+    InspectRequest {
+        number: String,
+    },
+    InspectPause,
 }
 
 impl Server {
@@ -53,6 +60,13 @@ impl Server {
                     self.log_ask(number);
                 }
             }
+            ViewEvent::InspectRange { range } => self.inspect_range(&range),
+            ViewEvent::InspectRequest { number } => {
+                if let Ok(number) = number.parse() {
+                    self.inspect_request(number);
+                }
+            }
+            ViewEvent::InspectPause => self.inspect_pause(),
         }
         true
     }

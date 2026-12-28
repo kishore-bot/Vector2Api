@@ -3,7 +3,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use v2_observe_wire::{Counts, Record, Total};
+use v2_studio_format::PartLine;
+use v2_observe_wire::{Counts, Record, Span, Total};
 
 /// The number of this form of the files and of the JSON answers.
 pub(crate) const FORMAT: u32 = 1;
@@ -56,7 +57,7 @@ pub(crate) struct Point {
     pub counts: Counts,
 }
 
-/// A kept request, without its spans.
+/// A kept request, its spans summed.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Brief {
     pub sequence: u64,
@@ -70,6 +71,23 @@ pub(crate) struct Brief {
     /// The trace id in hex: what the log lines of the request call their id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// The spans of the record, summed by kind and by where they lie.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartLine>,
+}
+
+fn parts(spans: &[Span]) -> Vec<PartLine> {
+    let mut all: Vec<PartLine> = Vec::new();
+    for span in spans {
+        let outer = span.parent.and_then(|id| spans.iter().find(|one| one.id == id));
+        let within = outer.map(|one| one.kind.as_str());
+        let ms = span.duration_ns as f64 / 1e6;
+        match all.iter_mut().find(|one| one.kind == span.kind && one.within.as_deref() == within) {
+            Some(part) => part.ms += ms,
+            None => all.push(PartLine { kind: span.kind.clone(), within: within.map(str::to_owned), ms }),
+        }
+    }
+    all
 }
 
 impl Brief {
@@ -84,6 +102,7 @@ impl Brief {
             request_id: record.trace_id.map(|id| id.iter().map(|byte| format!("{byte:02x}")).collect()),
             ms: record.duration_ns as f64 / 1e6,
             slow: record.events.iter().any(|event| event.kind == "slow"),
+            parts: parts(&record.spans),
         }
     }
 }
@@ -100,4 +119,18 @@ pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod part_tests {
+    use v2_observe_wire::Span;
+
+    #[test]
+    fn spans_are_summed_by_kind_and_by_the_part_they_lie_in() {
+        let span = |id, parent, kind: &str| Span { id, parent, kind: kind.into(), start_ns: 0, duration_ns: 1_000_000 };
+        let spans = [span(1, None, "endpoint"), span(2, Some(1), "native"), span(3, Some(1), "native")];
+        let found: Vec<_> = super::parts(&spans).into_iter().map(|one| (one.kind, one.within, one.ms)).collect();
+        let native = ("native".to_owned(), Some("endpoint".to_owned()), 2.0);
+        assert_eq!(found, [("endpoint".to_owned(), None, 1.0), native]);
+    }
 }

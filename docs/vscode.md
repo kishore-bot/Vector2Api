@@ -65,6 +65,15 @@ until you scroll up. **Pause**, **Clear**, **Copy**, **Wrap**, **Compact** and
 are no patterns and no brackets. A line with an error has **Ask the assistant**:
 it fills in the question of the tab Advisor and sends nothing.
 
+## Inspect
+
+The tab **Inspect** looks closer at the running app. It works only with the
+flavor `dev`. It has one part, **Requests**: a time line and a list of the last
+minute, the last 5 minutes or all requests that are kept. Choose a request to
+see its route, status, outcome, time by part and log lines. A part within another
+is counted there too. Database time and the names of queries are not recorded,
+and no header and no body is kept.
+
 ## Format
 
 The button **Format** runs `vector2 format` on the project. **Format Document**

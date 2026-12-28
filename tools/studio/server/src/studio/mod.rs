@@ -12,6 +12,7 @@ pub mod chart;
 pub mod drawing;
 pub mod form;
 pub mod html;
+pub mod inspect;
 pub mod log_data;
 pub mod log_query;
 pub mod log_view;

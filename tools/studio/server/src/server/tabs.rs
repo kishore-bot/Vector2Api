@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::{Event, Server};
 
 const EVERY: Duration = Duration::from_millis(500);
-const LIVE: [&str; 3] = ["agents", "app", "logs"];
+const LIVE: [&str; 4] = ["agents", "app", "inspect", "logs"];
 
 #[derive(Default)]
 pub struct Tabs {
@@ -32,6 +32,7 @@ impl Server {
         self.agents.shown.clear();
         self.app_tab.shown = Default::default();
         self.logs.sent = None;
+        self.inspect.shown = Default::default();
         if self.tabs.open.is_empty() {
             return;
         }
@@ -54,6 +55,7 @@ impl Server {
             "agents" => self.show_agents(),
             "app" => self.show_app(),
             "logs" => self.show_logs(),
+            "inspect" => self.show_inspect(),
             _ => {}
         }
     }

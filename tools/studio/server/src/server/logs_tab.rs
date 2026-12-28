@@ -42,6 +42,7 @@ impl Server {
         self.logs.text.clear();
         self.logs.paused = false;
         self.app_tab.paused = false;
+        self.inspect = Default::default();
     }
 
     fn note(&mut self, text: &str) {
