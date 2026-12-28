@@ -63,8 +63,9 @@ impl Turns {
         let line = {
             let mut lines = self.lines();
             let line = lines.entry(key).or_insert_with(|| Arc::new(Semaphore::new(PLACES)));
-            // The table holds one of them, and each user another one.
-            if Arc::strong_count(line) > PLACES + LINE {
+            // The table holds one of them, and each user two: the place and its
+            // wait or permit.
+            if Arc::strong_count(line) > 2 * (PLACES + LINE) {
                 return Err(Fault::Unavailable("too many requests wait for one lock".into()));
             }
             Arc::clone(line)

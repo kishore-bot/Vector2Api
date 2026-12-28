@@ -179,6 +179,11 @@ class Tickets:
 app = App(Tickets)
 ```
 
+```http
+POST /tickets -> 200 {"id": 1, "number": 1}
+POST /tickets -> 200 {"id": 2, "number": 2}
+```
+
 - Of all commands with the same lock name and the same tenant, one runs at a
   time, over all workers and machines. Other tenants do not wait. A public
   route has no tenant: then the name alone counts.
@@ -194,12 +199,14 @@ app = App(Tickets)
   no such lock: the start and `vector2 check` refuse `lock=`.
 - One process uses at most two connections for a lock, so a busy tenant does not
   use up the pool. The others wait without a connection, first come, first
-  served. After `statement_timeout` of the entry, or the deadline of the request,
-  they get 503 or 504 and try again.
-- A command that calls a command of another feature with the same lock, after
-  its first database call, would wait for itself: that call is an error. Two
-  different names that call each other in opposite order can wait until the
-  time limit.
+  served. A wait in the process or in the database ends after
+  `statement_timeout` of the entry with 503 and `Retry-After`.
+- A command that calls a command of another feature (a contract) takes the lock
+  for its own transaction only: the other command has its own and takes none.
+- A `@raw` route that writes takes the lock of its unit too; `lock=None` turns
+  it off.
+- A client that leaves while its command waits keeps its place in the line until
+  its turn; then it ends without a statement.
 
 Use `get(..., lock=True)` when only the callers of one row must wait, and a
 `version()` field when two writes of one row are rare: then nobody waits.

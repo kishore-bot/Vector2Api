@@ -260,7 +260,7 @@ def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, e
 def raw[F: Callable](
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"], path: str | None = None, /, *, public: bool = False,
     allow: str | None = None, essential: bool = False, rate: Rate | None = None,
-    adaptive: AdaptiveLimit | None = None, fresh: str | None = None,
+    adaptive: AdaptiveLimit | None = None, fresh: str | None = None, lock: str | None = ...,
 ) -> Callable[[F], F]:
     """Marks a method that gets the request as it came and writes the body itself:
 
@@ -274,7 +274,7 @@ def raw[F: Callable](
     cannot call such a route.
     """
     mark = OperationMark(
-        method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, fresh=fresh, raw=True,
+        method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, fresh=fresh, lock=lock, raw=True,
     )
     return _marking("__vector_operation__", mark, None)
 

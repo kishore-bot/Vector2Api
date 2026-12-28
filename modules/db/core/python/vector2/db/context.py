@@ -43,10 +43,6 @@ ONCE_ALONE = (
     "a command with once=True called a @command of another feature, which commits on its own and would run "
     "again after a failure here: keep its writes in this command, or send a durable event"
 )
-SAME_LOCK = (
-    "this command and its caller have the same lock=, and the caller holds it, so it would wait for itself: "
-    "call the other feature before your first database call, or give one of them another name"
-)
 QUERY_COMMANDS = (
     "a @query called a @command of another feature. A query only reads: "
     "make the route a @command, or call a @query of the feature"
@@ -99,12 +95,12 @@ async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
     return reply
 
 
-async def _begin(entry: str, parent: int | None) -> int | None:
+async def _begin(service: str, arguments: tuple[Any, ...], entry: str) -> int | None:
     """The number of a new transaction, or None when the database has one writer and
-    the transaction `parent` of a caller holds it. When the handler is cancelled while it waits,
-    the number may still come: then the transaction is ended, not forgotten."""
-    arguments = (entry, True) if parent is None else (entry, True, parent)
-    reply = asyncio.ensure_future(ask("db.begin/1", arguments, entry))
+    a caller holds its transaction. When the handler is cancelled while it waits,
+    the number may still come: then the transaction is ended, not forgotten. With
+    `lock=` that is at the turn of the one who left, before anything is sent."""
+    reply = asyncio.ensure_future(ask(service, arguments, entry))
     try:
         return await asyncio.shield(reply)
     except asyncio.CancelledError:
@@ -165,10 +161,13 @@ class Scope:
         if self.once is not None and entry != self.once:
             raise VectorError(ONE_DATABASE)
         if entry not in self.transactions:
+            above = self._held_above(entry)
             if self.lock_name is None:
-                transaction = await _begin(entry, self._held_above(entry))
+                arguments = (entry, True) if above is None else (entry, True, above)
+                transaction = await _begin("db.begin/1", arguments, entry)
             else:
-                transaction = await self._begin_locked(entry)
+                arguments = (entry, above, self.lock_name, tenant.get())
+                transaction = await _begin("db.begin_locked/1", arguments, entry)
             if transaction is None:
                 raise VectorError(SECOND_WRITER)
             if not self.open:
@@ -186,24 +185,6 @@ class Scope:
                 return scope.transactions[entry]
             scope = scope.parent
         return None
-
-    async def _begin_locked(self, entry: str) -> int | None:
-        """A transaction that holds the lock of the command. A client that leaves
-        while it waits gives its place in the line back: the call is cancelled with it."""
-        above = self.parent
-        while above is not None:
-            if above.lock_name == self.lock_name and entry in above.transactions:
-                raise VectorError(SAME_LOCK)
-            above = above.parent
-        arguments = (entry, self._held_above(entry), self.lock_name, tenant.get())
-        reply = asyncio.ensure_future(ask("db.begin_locked/1", arguments, entry))
-        try:
-            return await reply
-        except asyncio.CancelledError:
-            # The number was here already when the task was cancelled.
-            if reply.done() and not reply.cancelled() and reply.exception() is None and reply.result() is not None:
-                tell("db.end/1", (reply.result(), False), entry)
-            raise
 
     async def finish(self, commit: bool) -> None:
         """Ends every transaction of the handler. A commit after a failed call is a fault."""

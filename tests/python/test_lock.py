@@ -6,7 +6,6 @@ built; PostgreSQL needs VECTOR2_TEST_DB and runs the app in two processes."""
 
 import asyncio
 import contextlib
-import json
 import os
 import subprocess
 import sys
@@ -135,10 +134,22 @@ def _postgres(tmp_path) -> None:
 
 async def test_two_processes_lose_no_count_and_another_tenant_does_not_wait(tmp_path):
     _postgres(tmp_path)
+    said = _run(tmp_path, "-m", "vector2", "explain", "app.py:app")
+    assert "POST /tasks/direct: without Python" in said.stdout + said.stderr, said.stdout + said.stderr
     with _process(tmp_path) as one, _process(tmp_path) as two:
         replies = await asyncio.gather(*(_write(one if at % 2 else two) for at in range(30)))
         assert [reply.status for reply in replies] == [200] * 30, replies[0].body
         assert sorted(reply.json["number"] for reply in replies) == list(range(1, 31))
+
+        # `vector2 call` is a third process: it waits for the holder too.
+        held = asyncio.create_task(_write(one, wait=4.0))
+        await asyncio.sleep(0.5)
+        called = await asyncio.to_thread(
+            _run, tmp_path, "-m", "vector2", "call", "POST", "/tasks", "--app", "app.py:app", token="one"
+        )
+        assert called.returncode == 0, called.stdout + called.stderr
+        assert held.done(), "vector2 call answered while the lock was held"
+        assert (await held).status == 200
 
         held = asyncio.create_task(_write(one, wait=2.0))
         await asyncio.sleep(0.5)
@@ -152,14 +163,17 @@ async def test_two_processes_lose_no_count_and_another_tenant_does_not_wait(tmp_
         assert (await behind).status == 200
         assert held.done() and held.result().status == 200
 
-
-def test_vector2_call_takes_the_lock(tmp_path):
-    _folder(tmp_path, SQLITE)
-    _made(tmp_path)
-    for number in (1, 2):
-        done = _run(tmp_path, "-m", "vector2", "call", "POST", "/tasks", "--app", "app.py:app", "--json", token="one")
-        assert done.returncode == 0, done.stdout + done.stderr
-        assert f'"number": {number}' in done.stdout or f'"number":{number}' in done.stdout.replace("\\", ""), done.stdout
+        # Clients that leave while they wait do not keep the lock.
+        held = asyncio.create_task(_write(one, wait=1.0))
+        await asyncio.sleep(0.3)
+        gone = [two.open("POST", "/tasks", headers=two.bearer("one")) for _ in range(6)]
+        await asyncio.sleep(0.3)
+        for connection in gone:
+            connection.close()
+        assert (await held).status == 200
+        start = time.monotonic()
+        assert (await _write(two)).status == 200
+        assert time.monotonic() - start < 3.0
 
 
 async def test_sqlite_takes_the_word(tmp_path):
@@ -220,3 +234,42 @@ def test_without_a_database_the_start_and_check_refuse(tmp_path):
     served = _run(tmp_path, "-c", "import asyncio\nfrom app import app\n\n\nasync def main():\n"
                   "    async with app.serve(port=0):\n        pass\n\n\nasyncio.run(main())\n")
     assert served.returncode != 0 and "lock=" in served.stderr, served.stdout + served.stderr
+
+
+def _checked(tmp_path, settings: str, code: str) -> str:
+    (tmp_path / "vector.toml").write_text(settings, encoding="utf-8")
+    (tmp_path / "app.py").write_text(code, encoding="utf-8")
+    done = _run(tmp_path, "-m", "vector2", "check", "--app", "app.py:app", "--json")
+    assert done.returncode == 1, done.stdout + done.stderr
+    return done.stdout
+
+
+def test_a_database_without_such_a_lock_is_refused(tmp_path):
+    settings = (
+        '[modules]\nuse = ["db", "mysql"]\n[db]\nkind = "mysql"\nname = "shop"\nhost = "127.0.0.1"\nuser = "shop"\n'
+    )
+    assert "the module mysql has no lock" in _checked(tmp_path, settings, APP)
+
+
+def test_two_databases_are_refused(tmp_path):
+    settings = (
+        '[modules]\nuse = ["db", "sqlite"]\n[db]\n' + SQLITE + '\n[db.logs]\nkind = "sqlite"\nname = "logs.db"\n'
+    )
+    code = APP.replace("    @db\n    def mark(self)", '    @db("logs")\n    def mark(self)').replace(
+        "        number = await self.taken()", "        await self.mark()\n        number = await self.taken()"
+    )
+    assert "exactly one database" in _checked(tmp_path, settings, code)
+
+
+async def test_once_and_lock_work_together(tmp_path):
+    _folder(tmp_path, SQLITE)
+    (tmp_path / "app.py").write_text(
+        APP.replace('@command(path="/", allow="tasks:write")', '@command(path="/", allow="tasks:write", once=True)'),
+        encoding="utf-8",
+    )
+    _made(tmp_path)
+    with _process(tmp_path) as client:
+        headers = {**client.bearer("one"), "idempotency-key": "k1"}
+        first, again = await asyncio.gather(*(client.call("POST", "/tasks", headers=headers) for _ in range(2)))
+        assert (first.status, again.status) == (200, 200), first.body
+        assert first.body == again.body
