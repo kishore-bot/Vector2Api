@@ -123,8 +123,8 @@ pub(super) fn before_serving(py: Python<'_>, app: &Bound<'_, App>, serve: &Serve
     Ok(code)
 }
 
-/// `(service, entry, words)` of each database with `migrate = "start"`: what a
-/// start of the server runs for it, also without `vector2 run`.
+/// `(service, entry, words)` of each database with `migrate = "start"`: what
+/// `vector2 run` runs for it, for `app.serve()`.
 pub(crate) fn at_start_runs(py: Python<'_>, config: &mut Config) -> PyResult<Vec<(String, String, Vec<String>)>> {
     let mut entries = config.entry_kinds();
     entries.retain(|entry| entry.table.get("migrate").and_then(|value| value.as_str()) == Some("start"));

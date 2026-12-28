@@ -8,6 +8,7 @@ use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
 use v2_security::AccessTable;
 
+use crate::cli::commands::at_start_runs;
 use crate::declare::{StateMethod, StoredCode};
 
 use super::doors::infos_of;
@@ -23,7 +24,7 @@ use super::work::Runnable;
 use crate::declare::Takes;
 use super::dpop;
 use super::workers::{Shared, run_seat};
-use super::{at_start, read, start, starts};
+use super::{read, start, starts};
 use crate::declare::{Hook, Operation, unrun};
 use crate::errors::{from_core, stop};
 use crate::flows::Events;
@@ -154,8 +155,16 @@ impl App {
         host: Option<&str>,
         port: Option<u16>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let glue = slf.py().import("vector2._loop")?;
-        glue.call_method1("serving", (slf, host, port))
+        let py = slf.py();
+        let app = slf.get();
+        // `vector2 run` does this before it calls `run`; `serve` has nobody before it.
+        let runs = at_start_runs(py, &mut app.config.lock().unwrap_or_else(PoisonError::into_inner))?;
+        if runs.is_empty() {
+            return py.import("vector2._loop")?.call_method1("serving", (slf, host, port));
+        }
+        let (folder, flavor, _) = &app.unrun_in;
+        let args = (slf, host, port, folder.display().to_string(), flavor, runs);
+        py.import("vector2._at_start")?.call_method1("serving", args)
     }
 
     /// Serves until SIGTERM or Ctrl+C, then finishes running requests. A second
@@ -361,19 +370,17 @@ impl App {
         &self,
         py: Python<'py>,
         steps: &Bound<'py, Steps>,
-    ) -> PyResult<Vec<(usize, String, bool, f64, Bound<'py, PyAny>)>> {
+    ) -> PyResult<Vec<(usize, &str, bool, f64, Bound<'py, PyAny>)>> {
         if let Some(first) = self.unrun(py)?.into_iter().next() {
             stop!("{first}");
         }
-        let (folder, flavor, _) = &self.unrun_in;
-        // First, so that the hooks of the app find the tables.
-        let mut all = at_start::hooks(py, &mut self.config.lock().unwrap_or_else(PoisonError::into_inner), folder, flavor)?;
-        for hook in &self.hooks {
+        let hooks = self.hooks.iter();
+        let hooks = hooks.map(|hook| {
             let made = steps.get().made()[hook.step].clone_ref(py);
             let call = made.bind(py).getattr(&*hook.method)?;
-            all.push((hook.step, hook.name.to_string(), hook.starts, hook.timeout, call));
-        }
-        Ok(all)
+            Ok((hook.step, &*hook.name, hook.starts, hook.timeout, call))
+        });
+        hooks.collect()
     }
 
     /// `[shape] kind`: "monolith", "modular" or "services".

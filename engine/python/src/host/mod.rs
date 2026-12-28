@@ -6,7 +6,6 @@ mod app;
 mod asker;
 mod atlas;
 mod asking;
-mod at_start;
 mod auth;
 mod calls;
 mod catches;
