@@ -97,7 +97,7 @@ impl Route {
     /// The route reads and writes these cookies. A write that carries one needs
     /// an `Origin` of this server or of `origins`.
     pub fn cookie_jar(mut self, names: &[String], origins: Arc<Origins>) -> Self {
-        self.jar = Some(Arc::new(CookieNames::new(names, origins)));
+        self.jar = (!names.is_empty()).then(|| Arc::new(CookieNames::new(names, origins)));
         self
     }
 

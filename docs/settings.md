@@ -179,6 +179,19 @@ A header that a handler sets itself is left as it is.
 Without `http_tcp = true` only HTTP/3 over UDP is served, so `curl` cannot reach
 the server.
 
+## `[session]`: sessions in a cookie
+
+Read only by an app with a [`CookieSession`](cookie_sessions.md).
+
+```toml
+[session]
+age = "7d"          # 1 minute to 90 days, counted from the last save
+same_site = "lax"   # or "strict"
+```
+
+Its secrets are `session.key` (32 characters or more, needed in every flavor)
+and `session.previous_key`.
+
 ## `[cache]`: a server that workers and machines share
 
 ```toml
