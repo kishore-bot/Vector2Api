@@ -6,7 +6,7 @@ use v2_inject::{Kind, Provider, Role, Scope};
 
 use super::contract::is_contract;
 use super::givers::refuse_marks;
-use super::hooks::refuse_per_request;
+use super::hooks::{keep_made, refuse_per_request};
 use super::marks::{Flavors, PROVIDER, ProviderMark, ROLE, RoleMark, UNIT};
 use super::tools::{module_of, own, type_name};
 use super::world::{How, PyWorld};
@@ -132,8 +132,14 @@ impl<'py> PyWorld<'_, 'py> {
                 type_name(&gives)
             );
         }
+        // The class itself, and for a function what it says that it gives.
+        let made_class = if class { source } else { &gives };
         if scope == Scope::Request {
-            refuse_per_request(&gives)?;
+            refuse_per_request(made_class)?;
+        }
+        let flavor = &self.config.flavor;
+        if flavors.as_ref().is_some_and(|names| !names.contains(flavor)) {
+            keep_made(made_class)?;
         }
         let module = module_of(&named);
         let line = match class {

@@ -264,8 +264,7 @@ pub(super) fn app<'py>(
     }
     let hooks = hooks_of_start(&tools, &world, &plan.start)?;
     // With `replace=` or in one service of a split app, a class is not made on purpose.
-    let may_miss = replaced_some || part.is_some();
-    let unrun_in = (!may_miss).then(|| (folder.clone(), flavor.clone()));
+    let unrun_in = (folder.clone(), flavor.clone(), !replaced_some && part.is_none());
     let step_of = |unit: &Provider| {
         let found = plan
             .start

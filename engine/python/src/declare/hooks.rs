@@ -69,20 +69,15 @@ pub(crate) fn hooks_of_start<'py>(
     world: &PyWorld<'_, 'py>,
     start: &[Step],
 ) -> PyResult<Vec<Hook>> {
-    let made = tools.py.import("vector2.declare")?.getattr("_made")?;
     let mut hooks = Vec::new();
     for (step, one) in start.iter().enumerate() {
         let Some(class) = class_of(world, &one.provider) else {
             continue;
         };
-        if let Ok(class) = class.cast::<PyType>() {
-            for base in class.mro().iter() {
-                // `object` and the classes of C cannot be kept, and need not be.
-                let _ = made.call_method1("add", (base,));
-            }
-        } else {
+        if !class.is_instance_of::<PyType>() {
             continue;
         }
+        keep_made(&class)?;
         for (method, member, HookMark { when, timeout }) in marked(&class)? {
             let name = format!("{}.{method}", type_name(&class));
             if !tools.is_function(&member)? || !tools.is_coroutine(&member)? {
@@ -101,6 +96,20 @@ pub(crate) fn hooks_of_start<'py>(
         }
     }
     Ok(hooks)
+}
+
+/// Says that a mark of this class and of its bases has nothing to be refused
+/// for: the app makes it, or would in another flavor.
+pub(crate) fn keep_made(class: &Bound<'_, PyAny>) -> PyResult<()> {
+    let Ok(class) = class.cast::<PyType>() else {
+        return Ok(());
+    };
+    let made = class.py().import("vector2.declare")?.getattr("_made")?;
+    for base in class.mro().iter() {
+        // `object` and the classes of C cannot be kept, and need not be.
+        let _ = made.call_method1("add", (base,));
+    }
+    Ok(())
 }
 
 /// A class that is made for each request has no start and no stop.
@@ -146,7 +155,9 @@ fn excused(class: &Bound<'_, PyAny>, made: &Bound<'_, PyAny>, flavor: &str) -> P
 /// What is marked in the code of the app and never runs: a method of a class
 /// that no app of this process makes, or a function outside a class. Asked when
 /// the app starts and by `check`, after every `App(...)` of the module is read.
-pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec<String>> {
+/// Without `classes`, only functions outside a class are told: a class may then
+/// be left out on purpose.
+pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) -> PyResult<Vec<String>> {
     let declare = py.import("vector2.declare")?;
     let (hooked, made) = (declare.getattr("_hooked")?, declare.getattr("_made")?);
     let loaded = py.import("sys")?.getattr("modules")?;
@@ -175,6 +186,9 @@ pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec
             ));
             continue;
         };
+        if !classes {
+            continue;
+        }
         let mut owner = Some(module);
         for part in owners.split('.') {
             owner = match owner {
@@ -187,7 +201,8 @@ pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str) -> PyResult<Vec
             found.push(format!(
                 "{name} is marked @on_{when}, but the app never makes {owners}, so it never runs. \
                  Ask for {owners} in a unit or a service, list it in App(..., provide=[{owners}]) \
-                 or in its Feature, or remove the mark."
+                 or in its Feature, or remove the mark. If a @provider function makes it, write \
+                 {owners} as its return type."
             ));
         }
     }

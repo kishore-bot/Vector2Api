@@ -81,9 +81,9 @@ pub(crate) struct App {
     /// The step of the start that makes each unit.
     pub(super) units: Vec<usize>,
     pub(super) hooks: Vec<Hook>,
-    /// The folder and the flavor, to say which marks never run. None when a
-    /// class may be left out on purpose.
-    pub(super) unrun_in: Option<(std::path::PathBuf, String)>,
+    /// The folder and the flavor, to say which marks never run, and whether
+    /// classes are asked too: not when one may be left out on purpose.
+    pub(super) unrun_in: (std::path::PathBuf, String, bool),
     pub(super) operations: Vec<(Arc<Operation>, Arc<[Maker]>)>,
     /// The installed modules in use, checked; opened when the app starts.
     pub(super) modules: Option<modules::Plan>,
@@ -301,7 +301,11 @@ impl App {
     }
 
     /// Refuses to start when a rule of the flavor is broken. Gives the warnings.
-    fn _enforce(&self) -> PyResult<Vec<String>> {
+    fn _enforce(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        // Here too, so `run --migrate` changes nothing before it is refused.
+        if let Some(first) = self.unrun(py)?.into_iter().next() {
+            stop!("{first}");
+        }
         let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
         let mut warnings = warnings;
@@ -381,10 +385,8 @@ impl App {
 impl App {
     /// What is marked `@on_start` or `@on_stop` and never runs.
     pub(crate) fn unrun(&self, py: Python<'_>) -> PyResult<Vec<String>> {
-        match &self.unrun_in {
-            Some((folder, flavor)) => unrun(py, folder, flavor),
-            None => Ok(Vec::new()),
-        }
+        let (folder, flavor, classes) = &self.unrun_in;
+        unrun(py, folder, flavor, *classes)
     }
 
     /// What `engine.routes/1`, `engine.works/1` and `engine.events/1` answer.

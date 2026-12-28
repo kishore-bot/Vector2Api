@@ -67,6 +67,26 @@ class Stock:
 
 app = App(Shop, provide=[Stock])
 """
+GIVES = """
+from typing import Protocol
+
+
+class Greeter(Protocol):
+    def hello(self) -> str: ...
+
+
+@provider(scope="request", gives=Greeter)
+class English:
+    @on_start
+    async def up(self) -> None:
+        pass
+
+    def hello(self) -> str:
+        return "hello"
+
+
+app = App(Shop, provide=[English])
+"""
 FINE = """
 class Warm:
     @on_start
@@ -100,7 +120,23 @@ class Later:
         pass
 
 
-app = App(Shop, provide=[Cache])
+class Smtp:
+    @on_start
+    async def up(self) -> None:
+        pass
+
+
+@provider(flavor="release")
+def mail() -> Smtp:
+    return Smtp()
+
+
+@unit
+class Post:
+    mails: list[Smtp] = []
+
+
+app = App(Shop, Post, provide=[Cache])
 other = App(Shop, provide=[Later])
 """
 REFUSED = {
@@ -108,6 +144,7 @@ REFUSED = {
     "plain": (PLAIN, "Cache.flush is marked @on_stop, but the app never makes Cache"),
     "outside": (OUTSIDE, "warm_up is marked @on_start, but is not a method of a class"),
     "request": (REQUEST, "Visit is made for each request, so @on_start never runs"),
+    "gives": (GIVES, "English is made for each request, so @on_start never runs"),
     "static": (STATIC, "Stock.load: a start or stop hook is an `async def` method"),
 }
 START = """
@@ -208,3 +245,25 @@ async def test_an_object_of_a_provider_or_given_ready_runs_its_hooks(serving, gi
 
     async with serving(App(Shop, provide=[line if given == "function" else Line()], config=TCP)):
         assert events == ["up"]
+
+
+@pytest.mark.parametrize("body, message", [(UNUSED, None), (OUTSIDE, "not a method of a class")])
+def test_with_replace_only_a_function_outside_a_class_is_refused(tmp_path, body, message):
+    extra = """
+class Real:
+    pass
+
+
+@provider(gives=Real)
+class Fake(Real):
+    pass
+
+
+app = App(Shop, provide=[Real], replace=[Fake])
+"""
+    project(tmp_path, body.replace("app = App(Shop)", extra))
+    code, text = run(tmp_path, "-c", START)
+    if message is None:
+        assert code == 0 and "served" in text, text
+    else:
+        assert code != 0 and message in text, text
