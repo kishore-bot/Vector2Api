@@ -44,6 +44,8 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
         Ok(app) => {
             routes = app.call_method0("routes")?.extract()?;
             found.extend(app.get().findings().into_iter().map(of_finding));
+            let unrun = app.get().unrun(py)?.into_iter();
+            found.extend(unrun.map(|text| plain(problem("hook.unrun", text))));
             if let Some(atlas) = &app.get().atlas {
                 found.extend(entries::of(atlas));
             }

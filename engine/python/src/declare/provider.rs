@@ -6,6 +6,7 @@ use v2_inject::{Kind, Provider, Role, Scope};
 
 use super::contract::is_contract;
 use super::givers::refuse_marks;
+use super::hooks::refuse_per_request;
 use super::marks::{Flavors, PROVIDER, ProviderMark, ROLE, RoleMark, UNIT};
 use super::tools::{module_of, own, type_name};
 use super::world::{How, PyWorld};
@@ -130,6 +131,9 @@ impl<'py> PyWorld<'_, 'py> {
                 type_name(&gives),
                 type_name(&gives)
             );
+        }
+        if scope == Scope::Request {
+            refuse_per_request(&gives)?;
         }
         let module = module_of(&named);
         let line = match class {

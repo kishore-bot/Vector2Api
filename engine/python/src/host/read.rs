@@ -33,7 +33,7 @@ use crate::circles;
 use crate::declare::{
     answers_tables, check_error_classes, forgotten, Access, After, Chain, Collected, Features, PyWorld, Tools, UNIT, UnitMark, WorkArg,
     Naming, WorkDraft, Operation, app_wrapper, caller_globals, collect_after, collect_work, compile, forgotten_after,
-    find_givers, hooks_of, module_of, own, type_name,
+    find_givers, hooks_of_start, module_of, own, type_name,
 };
 use crate::errors::{from_core, stop};
 use crate::values::Caller;
@@ -107,6 +107,7 @@ pub(super) fn app<'py>(
     let provided = modules.as_ref().map(|plan| plan.provided().to_vec());
     let provided = provided.unwrap_or_default();
     let (mut provide, mut replace) = (listed(provide)?, listed(replace)?);
+    let replaced_some = !replace.is_empty();
     let everywhere = Chain::read(&tools, "App", guards, around)?;
     let by_feature = feature_chains(&tools, &features)?;
     let access = Access::read(&tools, &provide, &replace, &units, installed("roles"))?;
@@ -261,10 +262,10 @@ pub(super) fn app<'py>(
         let steps = makers(&world, &operation.needs.steps, None)?;
         compiled.push((Arc::new(operation), steps));
     }
-    let mut hooks = Vec::new();
-    for (number, (_, class)) in units.iter().enumerate() {
-        hooks.extend(hooks_of(&tools, number, class)?);
-    }
+    let hooks = hooks_of_start(&tools, &world, &plan.start)?;
+    // With `replace=` or in one service of a split app, a class is not made on purpose.
+    let may_miss = replaced_some || part.is_some();
+    let unrun_in = (!may_miss).then(|| (folder.clone(), flavor.clone()));
     let step_of = |unit: &Provider| {
         let found = plan
             .start
@@ -571,6 +572,7 @@ pub(super) fn app<'py>(
         classes,
         units: places,
         hooks,
+        unrun_in,
         operations: compiled,
         modules,
         shape,
