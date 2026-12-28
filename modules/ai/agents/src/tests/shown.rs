@@ -107,3 +107,20 @@ fn texts_are_written_only_when_asked_for() {
         }
     }
 }
+
+#[test]
+fn a_cancelled_request_leaves_no_step_running() {
+    let app = tempfile::tempdir().expect("app");
+    let world = recorded([], app.path(), false);
+    world.fake.hangs.set(true);
+    block_on(async {
+        let agent = agent();
+        let who = ann();
+        let run = world.run();
+        let cancelled = tokio::time::timeout(std::time::Duration::from_millis(20), run.start(&who, &agent, "go", "t1"));
+        assert!(cancelled.await.is_err());
+    });
+    let run = &runs(app.path())[0];
+    assert_eq!((run.state.as_str(), run.input_tokens), ("stopped", 0));
+    assert_eq!(steps(run), [("model", "model", "uncertain")]);
+}

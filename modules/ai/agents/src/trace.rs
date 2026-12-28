@@ -84,6 +84,13 @@ impl<'a> Trace<'a> {
         }
     }
 
+    /// The totals of the run so far, only of answers that came.
+    pub(crate) fn tokens(&self, input: i64, output: i64) {
+        if let Some(journal) = self.journal {
+            journal.tokens(&self.id, count(input), count(output));
+        }
+    }
+
     /// A call that the guard did not let through.
     pub(crate) fn guard(&self, tool: &str, status: &str) {
         if let Some(journal) = self.journal {
@@ -112,7 +119,6 @@ impl<'a> Trace<'a> {
         match done {
             Ok(run) => {
                 let (limit, error) = self.limit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                journal.tokens(&self.id, count(run.body.input), count(run.body.output));
                 if run.state == State::Done {
                     journal.answer(&self.id, &run.body.answer);
                 }

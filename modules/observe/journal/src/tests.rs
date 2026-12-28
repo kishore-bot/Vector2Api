@@ -93,3 +93,16 @@ fn coding_calls_are_listed_only_when_asked_for() {
     assert!(read(app.path(), false).coding.is_empty());
     assert!(app.path().join(".vector/.gitignore").exists());
 }
+
+#[test]
+fn names_of_runs_without_a_database_do_not_meet() {
+    let app = tempfile::tempdir().expect("folder");
+    let journal = Journal::new(app.path(), false);
+    journal.run("m1", "Help.ask");
+    journal.step("m1", "model", "model", "running", None);
+    journal.state("m1", "stopped", None, None);
+    journal.flush().expect("write");
+    let run = &read(app.path(), false).agents[0];
+    assert!(run.run.starts_with("m1-"), "{}", run.run);
+    assert_eq!(run.steps[0].status, "uncertain");
+}

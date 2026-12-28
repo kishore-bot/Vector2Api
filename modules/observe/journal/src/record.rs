@@ -28,6 +28,8 @@ struct Kept {
 pub struct Journal {
     app: PathBuf,
     file: String,
+    /// Tells the ids of this process from those of another one.
+    stamp: String,
     texts: bool,
     kept: Mutex<Kept>,
 }
@@ -54,10 +56,24 @@ impl Journal {
     pub fn new(app: impl Into<PathBuf>, texts: bool) -> Self {
         let app = app.into();
         files::prune(&app, "run-");
-        Self { app, file: format!("run-{}.json", std::process::id()), texts, kept: Mutex::default() }
+        let stamp = format!("{}-{}", std::process::id(), now_ms());
+        let file = format!("run-{}.json", std::process::id());
+        Self { app, file, stamp, texts, kept: Mutex::default() }
+    }
+
+    /// Without a database a run is named `m1`, `m2` in each worker again, so
+    /// such a name gets the process added: two runs must not look like one.
+    fn key(&self, id: &str) -> String {
+        match id.strip_prefix('m') {
+            Some(rest) if !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()) => {
+                name(&format!("{id}-{}", self.stamp))
+            }
+            _ => name(id),
+        }
     }
 
     fn change(&self, id: &str, change: impl FnOnce(&mut AgentRun)) {
+        let id = self.key(id);
         let mut kept = lock(&self.kept);
         if let Some(run) = kept.runs.iter_mut().rev().find(|run| run.run == id) {
             change(run);
@@ -68,6 +84,7 @@ impl Journal {
 
     /// A run that starts or goes on: its state is `thinking`.
     pub fn run(&self, id: &str, agent: &str) {
+        let id = self.key(id);
         let mut kept = lock(&self.kept);
         kept.dirty = true;
         let now = now_ms();
@@ -80,7 +97,7 @@ impl Journal {
             kept.runs.pop_front();
         }
         kept.runs.push_back(AgentRun {
-            run: name(id),
+            run: id,
             agent: name(agent),
             state: "thinking".to_owned(),
             started_ms: now,
@@ -95,6 +112,13 @@ impl Journal {
             state.clone_into(&mut run.state);
             run.limit = limit.map(name);
             run.error = error.map(name);
+            // A cancelled request leaves its step open: nobody will end it.
+            if matches!(state, "done" | "failed" | "stopped") {
+                for step in run.steps.iter_mut().filter(|step| step.status == "running") {
+                    "uncertain".clone_into(&mut step.status);
+                    step.ms = Some(now_ms().saturating_sub(step.at_ms));
+                }
+            }
         });
     }
 

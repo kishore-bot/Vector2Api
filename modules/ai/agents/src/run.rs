@@ -239,6 +239,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         self.book.settle(&who.tenant, day, "t", change).await?;
         run.body.input += said.input - estimate;
         run.body.output += said.output;
+        trace.tokens(run.body.input, run.body.output);
         if said.calls.is_empty() {
             run.body.answer = said.text;
             run.state = State::Done;

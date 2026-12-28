@@ -98,3 +98,14 @@ fn a_tool_call_is_noted_without_its_words() {
     assert!(names.contains(&"decisions") && names.contains(&"unknown tool"), "{names:?}");
     assert!(!serde_json::to_string(&seen).expect("json").contains("MARK"));
 }
+
+#[test]
+fn the_app_in_a_folder_below_is_found() {
+    let root = tempfile::tempdir().expect("project");
+    let app = root.path().join("services/shop");
+    std::fs::create_dir_all(&app).expect("folders");
+    std::fs::write(app.join("vector.toml"), "").expect("file");
+    let asked = Asked::new(root.path(), root.path());
+    asked.done("map", asked.start(), true);
+    assert_eq!(v2_agent_journal::read(&app, true).coding.len(), 1);
+}

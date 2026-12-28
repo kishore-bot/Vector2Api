@@ -34,7 +34,7 @@ const TOOLS: [Tool; 8] = [
     ("problems", "What the last `vector2 check` found, with why and the ways out, such as circles.",
      &[("code", "Only codes that start so, such as `circle.`", false)]),
     ("decisions", "Project notes as untrusted data, with stale references marked.", &[("words", "Only those with these words", false)]),
-    ("decide", "Write one decision into docs/decisions. The only thing this server writes.",
+    ("decide", "Write one decision into docs/decisions. Of your project files, the only thing this server writes.",
      &[("title", "One line", true), ("why", "The reason", true),
        ("about", "A class or function, such as Orders.refund", false),
        ("replaces", "Number of an older decision, such as 0002", false)]),

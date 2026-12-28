@@ -18,6 +18,9 @@ fn join(mut old: AgentRun, mut new: AgentRun) -> AgentRun {
         std::mem::swap(&mut old, &mut new);
     }
     new.started_ms = new.started_ms.min(old.started_ms);
+    // The totals only grow; a part that asked no model knows none.
+    new.input_tokens = new.input_tokens.max(old.input_tokens);
+    new.output_tokens = new.output_tokens.max(old.output_tokens);
     new.dropped_steps += old.dropped_steps;
     new.question = new.question.or(old.question);
     new.answer = new.answer.or(old.answer);

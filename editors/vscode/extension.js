@@ -146,7 +146,7 @@ function activate(context) {
     });
     panel.onDidDispose(() => {
       panel = undefined;
-      server.notify("v2/studio/event", { type: "tab", name: "" });
+      server?.notify("v2/studio/event", { type: "tab", name: "" });
     });
     panel.webview.onDidReceiveMessage(async (message) => {
       const { token: _, identity, ...event } = message;
