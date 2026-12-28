@@ -218,7 +218,7 @@ async fn a_wait_ends_at_the_time_limit_and_nothing_runs() {
     let Some([one, two]) = setup("limit", [LONG, short]).await else { return };
     let key = lock_key("limit", Some("a"));
     let held = holds(&one, key).await;
-    // In the database: the lock and the write are sent in one trip.
+    // In the database: the lock goes in one trip with the first statement, a read.
     let waited = command(&two, key).await;
     assert!(matches!(waited, Err(Failure::Fault(Fault::TooSlow))), "{waited:?}");
     // In the line of the process: the two places are taken.
