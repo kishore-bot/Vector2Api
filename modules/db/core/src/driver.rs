@@ -98,6 +98,12 @@ pub trait Driver: Send + Sync + 'static {
         false
     }
 
+    /// Whether `vector2 db rows` may read here: a `begin` without writes is then
+    /// a transaction in which the database itself refuses a write.
+    fn browses(&self) -> bool {
+        false
+    }
+
     /// Whether a request must bind its tenant inside its database transaction.
     fn tenant_scoped(&self) -> bool {
         false

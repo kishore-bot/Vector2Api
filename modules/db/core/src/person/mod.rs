@@ -59,6 +59,8 @@ pub struct Person<D: Driver> {
     /// With audited models: the plans that blank and that show the entries of a
     /// person, and the kind of the tenant in them.
     pub(crate) log: Option<Log>,
+    /// The models with a mark of personal data.
+    pub(crate) marked: std::collections::BTreeSet<ModelId>,
 }
 
 /// The statements of the audit log for one person.
@@ -120,7 +122,8 @@ impl<D: Driver> Person<D> {
             }
             None => None,
         };
-        Ok(Self { db, sources, warnings, notes, log })
+        let marked = marks.owners.keys().copied().chain(marks.personal.iter().map(|one| one.0)).collect();
+        Ok(Self { db, sources, warnings, notes, log, marked })
     }
 
     /// `(warnings, notes)`.

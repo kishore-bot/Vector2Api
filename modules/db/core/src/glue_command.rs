@@ -9,7 +9,8 @@ use v2_sdk::{Error, Level, Reply, Val};
 
 use crate::backend::{Backend, CommandError};
 use crate::cells::{list, parts, text};
-use crate::glue::Glue;
+use crate::glue::{Glue, Load};
+use crate::look;
 
 const AT: &str = "db.command";
 
@@ -37,6 +38,10 @@ impl<B: Backend> Glue<B> {
             && word == "sweep-once"
         {
             return self.sweep_once(&entry, hours).await;
+        }
+        // What Vector Studio shows of the tables, the same for every database.
+        if words.first().is_some_and(|word| word == "rows") {
+            return self.look(&entry, &words[1..], &flavor).await;
         }
         let catalog = self.catalog_of(&entry);
         let ddl = self.ddl_of(&entry);
@@ -67,6 +72,24 @@ impl<B: Backend> Glue<B> {
                 Err(Error::refused(code, &error.shown))
             }
         }
+    }
+
+    /// `vector2 db rows`: the models of the app only, not the tables of modules.
+    async fn look(&self, entry: &str, words: &[String], flavor: &str) -> Result<Reply, Error> {
+        let app = |load: &&Load<B::Driver>| load.entry == entry && load.owner.is_empty() && !load.fixed;
+        let found = self.lock().loads.iter().find(app).map(|load| {
+            let marked = load.person.as_ref().map(|person| person.marked.clone()).unwrap_or_default();
+            (Arc::clone(&load.db), marked)
+        });
+        let Some((db, marked)) = found else {
+            let why = "the app has no @db functions on this database, so there is no table to show";
+            return Err(Error::refused("E_VALIDATION", why));
+        };
+        let host = self.inner.host;
+        let log = move |text: &str| host.log(Level::Error, text);
+        let out = look::rows(&*db.driver, &db.catalog, &marked, words, flavor, &log).await;
+        let out = out.map_err(|why| Error::refused("E_VALIDATION", why))?;
+        Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
     }
 
     async fn sweep_once(&self, entry: &str, hours: &str) -> Result<Reply, Error> {

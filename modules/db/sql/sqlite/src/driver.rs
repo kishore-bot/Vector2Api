@@ -62,6 +62,10 @@ impl Driver for SqliteDriver {
     type Rows = SqliteRows;
     type Tx = SqliteTx;
 
+    fn browses(&self) -> bool {
+        self.schema.is_none()
+    }
+
     fn statement(&self) -> Duration {
         self.statement
     }
