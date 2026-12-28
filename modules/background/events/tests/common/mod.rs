@@ -121,6 +121,21 @@ pub fn open(data: &Path) -> App {
 /// Opens the app on the database of `entry`, served by the module `kind`. `made`:
 /// its tables are there already.
 pub fn open_on(data: &Path, kind: &str, entry: Section, made: bool) -> App {
+    let app = unmade(data, kind, entry);
+    // Once: two processes must not make the same tables at one time.
+    if !made {
+        // PostgreSQL makes tables without a migration only in a database of its own.
+        let words = [text(if kind == "sqlite" { "create" } else { "migrate" })];
+        let folder = data.display().to_string();
+        let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
+        app.call("db.command/1", &args).expect("makes the tables");
+    }
+    app.call("events.ready/1", &[]).expect("ready");
+    app
+}
+
+/// The app before its tables are made and before `ready`.
+pub fn unmade(data: &Path, kind: &str, entry: Section) -> App {
     let root = TempDir::new().expect("temp");
     let db = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\n";
     install(root.path(), "db", db, false);
@@ -144,15 +159,6 @@ pub fn open_on(data: &Path, kind: &str, entry: Section, made: bool) -> App {
     set.bind_doors(Arc::new(FakeEngine));
     let app = App { set, _root: root };
     app.call("events.load/1", &[]).expect("loads the tables");
-    // Once: two processes must not make the same tables at one time.
-    if !made {
-        // PostgreSQL makes tables without a migration only in a database of its own.
-        let words = [text(if kind == "sqlite" { "create" } else { "migrate" })];
-        let folder = data.display().to_string();
-        let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
-        app.call("db.command/1", &args).expect("makes the tables");
-    }
-    app.call("events.ready/1", &[]).expect("ready");
     app
 }
 
