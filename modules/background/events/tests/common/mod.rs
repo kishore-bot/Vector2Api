@@ -112,27 +112,34 @@ fn text(value: &str) -> Cell<'_> {
 
 /// Opens the app; its database is `events.db` in `data`.
 pub fn open(data: &Path) -> App {
-    let made = data.join("events.db").exists();
-    let root = TempDir::new().expect("temp");
-    let db = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\n";
-    install(root.path(), "db", db, false);
-    let sqlite = "[module]\nname = \"sqlite\"\nabout = \"x\"\nstate = \"trial\"\nneeds = [\"db\"]\n\
-        gives = [\"db.load/1\", \"db.run/1\", \"db.begin/1\", \"db.end/1\", \"db.command/1\"]\n";
-    install(root.path(), "sqlite", sqlite, true);
-    install(root.path(), "events", include_str!("../../module.toml"), true);
-    let loaded: Vec<Loaded> = ["db", "sqlite", "events"].map(|name| load(root.path(), name).expect("loads")).into();
-
     let mut entry = Section::empty();
     entry.set("kind", Setting::Text("sqlite".into()));
     entry.set("name", Setting::Text("events.db".into()));
+    open_on(data, "sqlite", entry, data.join("events.db").exists())
+}
+
+/// Opens the app on the database of `entry`, served by the module `kind`. `made`:
+/// its tables are there already.
+pub fn open_on(data: &Path, kind: &str, entry: Section, made: bool) -> App {
+    let root = TempDir::new().expect("temp");
+    let db = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\n";
+    install(root.path(), "db", db, false);
+    let driver = format!(
+        "[module]\nname = \"{kind}\"\nabout = \"x\"\nstate = \"trial\"\nneeds = [\"db\"]\n\
+         gives = [\"db.load/1\", \"db.run/1\", \"db.begin/1\", \"db.end/1\", \"db.command/1\"]\n"
+    );
+    install(root.path(), kind, &driver, true);
+    install(root.path(), "events", include_str!("../../module.toml"), true);
+    let loaded: Vec<Loaded> = ["db", kind, "events"].map(|name| load(root.path(), name).expect("loads")).into();
+
     let mut database = Section::empty();
     database.set("folder", Setting::Text(data.display().to_string()));
     database.add_entry("", entry);
     let mut events = Section::empty();
     events.set("poll", Setting::Text("50ms".into()));
     events.set("forward", Setting::List(vec![Setting::Text(BROKER.into())]));
-    let kinds = vec![KindEntry { entry: String::new(), module: "sqlite".into(), section: "db".into() }];
-    let sections = [("sqlite".into(), database), ("events".into(), events)];
+    let kinds = vec![KindEntry { entry: String::new(), module: kind.into(), section: "db".into() }];
+    let sections = [(kind.into(), database), ("events".into(), events)];
     let set = Arc::new(Set::open(&loaded, &sections, kinds, 64).expect("opens"));
     set.bind_doors(Arc::new(FakeEngine));
     let app = App { set, _root: root };

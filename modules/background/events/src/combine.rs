@@ -87,8 +87,16 @@ impl<T> Combiner<T> {
             }
             // One bad item must not stop the others: each on its own.
             Err(_) => {
+                let mut busy = None;
                 for (item, answer) in items.iter().zip(answers) {
+                    // A busy database is not asked once more for every item: the
+                    // row would stay taken for one timeout after the other.
+                    if let Some(error) = &busy {
+                        tell(answer, Err(Error::clone(error)));
+                        continue;
+                    }
                     let ended = block(std::slice::from_ref(item)).await;
+                    busy = ended.as_ref().err().filter(|error| reason(error) == Reason::Busy).cloned();
                     tell(answer, ended.map(|ended| ended.first() == Some(&true)));
                 }
             }

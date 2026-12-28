@@ -207,7 +207,7 @@ class Many:
 async def test_many_keyed_ends_at_once_keep_the_order_of_every_key(serving):
     DONE.clear()
     async with serving(App(Many, Steps, config=CONFIG, tokens=TOKENS)) as (client, _):
-        assert (await client.call("POST", "/many/send", {"keys": 50}, client.bearer("a"))).status in (200, 204)
+        assert (await client.call("POST", "/many/send?keys=50", None, client.bearer("a"))).status in (200, 204)
         await until(lambda: len(DONE) == 100)
         for order in range(2, 52):
             assert DONE.index(order * 10 + 2) < DONE.index(order * 10 + 3)

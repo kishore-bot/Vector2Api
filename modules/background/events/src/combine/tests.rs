@@ -92,6 +92,41 @@ async fn a_busy_database_is_told_to_the_whole_block_and_nothing_is_run_again() {
 }
 
 #[tokio::test]
+async fn a_database_that_gets_busy_one_by_one_is_not_asked_for_the_rest() {
+    run(async {
+        let all = Rc::new(Combiner::default());
+        let calls = Rc::new(RefCell::new(0));
+        let held = all.row.lock().await;
+        let ends: Vec<_> = (0..5)
+            .map(|item| {
+                let (all, calls) = (Rc::clone(&all), Rc::clone(&calls));
+                spawn_local(async move {
+                    // The block of all fails, then item 0 goes, item 1 finds it busy.
+                    let block = async |items: &[u32]| {
+                        *calls.borrow_mut() += 1;
+                        match items {
+                            [0] => Ok(vec![true]),
+                            [_] => Err(busy()),
+                            _ => Err(Error::refused("E_CONFLICT", "no")),
+                        }
+                    };
+                    all.end(item, block).await
+                })
+            })
+            .collect();
+        yield_now().await;
+        drop(held);
+        let mut answers = Vec::new();
+        for waiting in ends {
+            answers.push(waiting.await.expect("runs"));
+        }
+        assert_eq!(answers, [Ok(true), Err(busy()), Err(busy()), Err(busy()), Err(busy())]);
+        assert_eq!(*calls.borrow(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_stopped_holder_loses_no_item_and_a_caller_that_left_leaves_none() {
     run(async {
         let (all, blocks) = (Rc::new(Combiner::default()), Blocks::default());
