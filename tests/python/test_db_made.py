@@ -3,6 +3,7 @@ SQLite: no server is needed."""
 
 import dataclasses
 import inspect
+import sqlite3
 from typing import Annotated
 
 import pytest
@@ -228,6 +229,8 @@ async def test_nested_objects_and_lists(tmp_path, serving, monkeypatch):
             raise AssertionError("Python answered")
 
         monkeypatch.setattr("vector2.db.call.run", never)
+        # The control: a route that does go through Python now fails.
+        assert (await client.call("GET", "/python")).status == 500
         assert (await client.call("GET", "/stats")).json == EXPECTED
         assert (await client.call("GET", "/direct")).json == {"total": 3, "by_priority": [{"priority": 1, "open": 3}]}
         assert (await client.call("GET", "/deep")).json == {
@@ -251,11 +254,14 @@ async def test_cached_keeps_the_nested_answer(tmp_path, serving):
     async with serving(app) as (client, _):
         await _three(client)
         first = (await client.call("GET", "/kept")).json
+        # A write of another program is not seen by the cache: the second answer is the kept one.
+        with sqlite3.connect(tmp_path / "made_test.db") as other:
+            other.execute("insert into made_task (priority, done) values (1, 0)")
         second = (await client.call("GET", "/kept")).json
         await client.call("POST", "/put?priority=1&done=false")
         after = (await client.call("GET", "/kept")).json
     assert first == second == {"total": 3, "by_priority": [{"priority": 1, "open": 3}]}
-    assert after["total"] == 4
+    assert after["total"] == 5
 
 
 # ---------------------------------------------------------------- refusals
@@ -295,7 +301,7 @@ async def test_a_wrong_type_names_the_line_and_the_field(tmp_path):
     def wrong(self) -> Boxes:
         return Boxes(many=[
             Priorities(priority=1, open=count(MadeTask)),
-            Priorities(priority="two", open=find(MadeTask)),  # here
+            Priorities(priority=2, open=find(MadeTask)),  # here
         ])
 
     await _refused(tmp_path, wrong, "# here", "many[1].open is declared int, but the answer gives RowsRef")

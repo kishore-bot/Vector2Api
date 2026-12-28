@@ -38,22 +38,28 @@ fn reads_are_joined_only_where_the_database_can() {
     }
 }
 
-/// Counts inside a written-out list of made objects are marks of one statement.
+/// Counts inside a written-out list of made objects are marks of one statement,
+/// and the run costs what the same counts in a flat answer cost.
 #[test]
-fn counts_in_a_list_of_objects_are_one_statement() {
+fn counts_in_a_list_of_objects_cost_what_flat_counts_cost() {
     let model = ModelId(2);
     let count = || Step::Count { model, wheres: Vec::new() };
     let number = |at| Answer::Value(Value::Counted(StepId(at)));
     let inner = |at| Answer::Object(vec![("open".into(), number(at))]);
-    let answer = Answer::Object(vec![
+    let flat = Answer::Object(vec![("a".into(), number(0)), ("b".into(), number(1)), ("c".into(), number(2))]);
+    let nested = Answer::Object(vec![
         ("total".into(), number(0)),
         ("by".into(), Answer::List(vec![inner(1), inner(2)])),
     ]);
-    let plan = Plan { name: "nested".into(), steps: vec![count(), count(), count()], answer };
-    let fake = Fake::default();
-    fake.reads(1);
-    fake.cells(Datum::Int(3));
-    let db = Db::new(fake.clone(), NoPause, catalog(), &[plan], Limits::default()).unwrap();
-    block_on(db.run(0, None, None, 1_000, &[], true)).unwrap();
-    assert_eq!(fake.statements().len(), 1);
+    let cost = [flat, nested].map(|answer| {
+        let plan = Plan { name: "counts".into(), steps: vec![count(), count(), count()], answer };
+        let fake = Fake::default();
+        fake.reads(1);
+        fake.cells(Datum::Int(3));
+        let db = Db::new(fake.clone(), NoPause, catalog(), &[plan], Limits::default()).unwrap();
+        block_on(db.run(0, None, None, 1_000, &[], true)).unwrap();
+        (fake.statements().len(), fake.begins(), fake.commits())
+    });
+    assert_eq!(cost[0], cost[1]);
+    assert_eq!(cost[0].0, 1);
 }
