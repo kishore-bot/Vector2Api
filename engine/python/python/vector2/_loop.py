@@ -13,7 +13,7 @@ import sys
 from vector2 import _rights
 from vector2._engine import Flow, FlowReading, ModuleFlow
 from vector2._flows import scope as sending
-from vector2._scopes import allowed, gathering, surrounded
+from vector2._scopes import allowed, gathering, plain, surrounded
 from vector2.errors import DeadlineExceeded, StartupError, VectorError
 from vector2.hooks import Call
 
@@ -126,6 +126,8 @@ async def scoped(steps, sink):
             call = Call(hooks.handler, hooks.method, hooks.path, steps.caller, *steps.sent)
             # Before anything is made for the request.
             await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant, rights)
+        if sink is None and steps.plain and len(around) == 1:
+            return await plain(steps, around[0](steps.tenant, steps.writes, rights))
         async with contextlib.AsyncExitStack() as stack:
             if steps.early:
                 # A query writes nothing, also not in one of its providers.

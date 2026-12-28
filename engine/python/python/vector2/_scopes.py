@@ -41,6 +41,24 @@ async def allowed(guards, call, scopes, tenant, rights):
     raise Forbidden("you may not do this")
 
 
+async def plain(steps, scope):
+    """A request with nothing to stack (`Steps.plain`): the handler in the one scope
+    of the modules, with the rules of the route before it."""
+    # Makes the values of the request: none of them waits.
+    steps.advance()
+    done = False
+    async with scope:
+        if (check := steps.rules()) is not None:
+            await check
+        result = steps.run()
+        if steps.is_async:
+            result = await result
+        done = True
+    if not done:
+        raise RuntimeError(f"a module swallowed an error of {steps.name}. It must raise it again.")
+    return result
+
+
 class surrounded:
     """One `@around`. An error of the handler stays an error, also when the
     around catches it, so the transaction is never committed after one. A class:
