@@ -20,5 +20,6 @@ serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 tempfile = "3"
 toml = "1.2"
+v2-agent-journal = { path = "../../observe/journal" }
 v2-devtools-core = { path = "../core" }
 v2-jsonrpc = { path = "../../protocols/jsonrpc" }

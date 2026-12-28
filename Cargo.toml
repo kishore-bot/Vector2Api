@@ -69,6 +69,7 @@ members = [
     "modules/identity/oidc",
     "modules/identity/roles",
     "modules/observe/wire",
+    "modules/observe/journal",
     "modules/observe/pulse",
     "modules/observe/otel",
     "modules/protocols/a2a",

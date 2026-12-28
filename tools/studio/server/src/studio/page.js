@@ -12,6 +12,8 @@ function select(name) {
     tab.tabIndex = chosen ? 0 : -1;
     byId(`panel-${tab.dataset.tab}`).hidden = !chosen;
   }
+  // Only the chosen tab is kept fresh.
+  api.postMessage({ type: "tab", name });
 }
 
 // A button, or a part of a drawing: all its data goes along.

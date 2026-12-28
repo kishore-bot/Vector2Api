@@ -54,6 +54,11 @@ pub(crate) struct Recording {
 }
 
 impl Recording {
+    /// Whether agent runs are recorded, and whether with their texts.
+    pub(crate) fn agents(&self) -> (bool, bool) {
+        (self.settings.enabled, self.settings.agent_texts)
+    }
+
     /// `reader`: the module `pulse` is in use, which answers `/metrics` and health.
     pub(crate) fn read(config: &mut Config, reader: bool) -> PyResult<Self> {
         let settings = config.pulse().map_err(from_core)?;

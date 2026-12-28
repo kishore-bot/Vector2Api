@@ -1,12 +1,14 @@
 //! `vector2 context`: the MCP server over standard input and output for coding
 //! agents. It reads the files of the project and never runs them. The one thing
-//! it writes is a decision, in `docs/decisions/`.
+//! it writes on request is a decision, in `docs/decisions/`; it also notes which
+//! tool was asked in `.vector/pulse/agents/` of the app.
 
 // Printing does not panic when the reader is gone.
 #[path = "../../../../engine/cli/src/quiet.rs"]
 #[macro_use]
 mod quiet;
 
+mod asked;
 mod cli;
 mod decisions;
 mod index;
@@ -47,8 +49,10 @@ fn line(input: &mut impl BufRead) -> io::Result<Option<(Vec<u8>, bool)>> {
 }
 
 fn serve() -> io::Result<()> {
-    let root = git::root(&std::env::current_dir()?)?;
-    let project = tools::Project { root, home: state::home()? };
+    let from = std::env::current_dir()?;
+    let root = git::root(&from)?;
+    let asked = asked::Asked::new(&from, &root);
+    let project = tools::Project { root, home: state::home()?, asked };
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     while let Some((message, too_long)) = line(&mut input)? {

@@ -57,6 +57,11 @@ impl Web {
         })
     }
 
+    /// What `engine.about/1` says of the recording of agent runs.
+    pub fn agents_recorded(&self) -> (bool, bool) {
+        self.pulse.agents()
+    }
+
     /// The catalog shared by the route arguments and the HTTP response policy.
     pub fn languages(&self) -> PyResult<Option<Arc<Languages>>> {
         if self.languages {

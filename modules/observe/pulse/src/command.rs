@@ -14,7 +14,7 @@ use crate::snapshot::{Brief, Snapshot, now_ms};
 use crate::store;
 use crate::text;
 
-const HELP: &str = "vector2 pulse [--follow] [--json]\n  Requests, errors and times of the app that runs from this folder, as this user.\n  --follow  one line for each kept request and one for each second, until Ctrl+C\n  --json    the same as JSON\n";
+const HELP: &str = "vector2 pulse [--follow] [--json] [--agents]\n  Requests, errors and times of the app that runs from this folder, as this user.\n  --follow  one line for each kept request and one for each second, until Ctrl+C\n  --json    the same as JSON\n  --agents  what the agents of the app did; in dev also the tools coding agents asked\n";
 const NONE: &str = "No running app found here. It must run from this folder, as this user, with [pulse] enabled = true and the module pulse in use.\n";
 
 /// The workers as they are now.
@@ -39,11 +39,12 @@ pub(crate) fn service(call: Call<State>) -> Work {
     Box::pin(async move {
         let state = call.instance();
         let words = call.args()?.list(2)?;
-        let (mut follow, mut json) = (false, false);
+        let (mut follow, mut json, mut agents) = (false, false, false);
         for at in 0..words.len() {
             match words.text(at)? {
                 "--follow" => follow = true,
                 "--json" => json = true,
+                "--agents" => agents = true,
                 "--help" | "-h" => return Ok(answer(0, HELP.to_owned())),
                 other => return Ok(answer(2, format!("error: unknown word {other}\n{HELP}"))),
             }
@@ -51,6 +52,17 @@ pub(crate) fn service(call: Call<State>) -> Work {
         if !state.config.enabled {
             let message = "error: vector.toml [pulse] enabled is not true, so nothing is recorded\n";
             return Ok(answer(1, message.to_owned()));
+        }
+        if agents {
+            if follow {
+                return Ok(answer(2, format!("error: --agents has no --follow\n{HELP}")));
+            }
+            let coding = call.args()?.text(3)? == "dev";
+            let view = v2_agent_journal::read(&state.config.folder, coding);
+            return Ok(answer(0, match json {
+                true => serde_json::to_string(&view).unwrap_or_default() + "\n",
+                false => crate::agents_text::view(&view),
+            }));
         }
         if follow {
             self::follow(state, json).await;
