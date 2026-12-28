@@ -46,14 +46,23 @@ pub fn column(d: &dyn Dialect, field: &Field) -> Result<String, String> {
     Ok(out)
 }
 
+/// A whole number as PostgreSQL shows the default of a `bigint` column, so
+/// that the next plan finds it unchanged.
+fn whole(number: i64) -> String {
+    match i32::try_from(number) {
+        Ok(small) if small >= 0 => small.to_string(),
+        Ok(below) => format!("'{below}'::integer"),
+        Err(_) => format!("'{number}'::bigint"),
+    }
+}
+
 /// A default written as a literal of the column type. Values come from the
 /// model, never from a request.
 fn literal(d: &dyn Dialect, kind: Kind, value: &Datum, name: &str) -> Result<Option<String>, String> {
     let text = match (kind, value) {
         (_, Datum::Null) => return Ok(None),
         (Kind::Bool, Datum::Bool(flag)) => flag.to_string(),
-        (Kind::Int, Datum::Int(number)) => number.to_string(),
-        (Kind::Duration, Datum::Duration(number)) => number.to_string(),
+        (Kind::Int, Datum::Int(number)) | (Kind::Duration, Datum::Duration(number)) => whole(*number),
         (Kind::Float, Datum::Float(number)) if number.is_finite() => number.to_string(),
         (Kind::Text | Kind::Date | Kind::TimeOfDay | Kind::Uuid | Kind::Decimal | Kind::Json, Datum::Text(text))
             if !text.contains('\0') =>

@@ -26,7 +26,8 @@ ADDRESS = os.environ.get("VECTOR2_TEST_DB")
 BACKENDS = ["sqlite", *(["postgres"] if SHARED and ADDRESS else [])]
 OWN = "v2_types_test"
 # A plan reads a constant of its module, as it does for a date.
-MEETINGS = (time(9, 0), time(17, 30))
+NINE = time(9, 0)
+MEETINGS = (NINE, time(17, 30))
 
 
 class Slot(Model, table="types_slot"):
@@ -121,7 +122,7 @@ class Slots:
 
     @db
     def put_number(self, number: int) -> int:
-        return add(Slot(day="x", at=MEETINGS[0], spent=number, tags=set(), waits=[])).id
+        return add(Slot(day="x", at=NINE, spent=number, tags=set(), waits=[])).id
 
     @db
     def number_of(self, spent: timedelta) -> None:
