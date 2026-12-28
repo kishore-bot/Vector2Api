@@ -41,7 +41,8 @@ fn rig() -> Rig {
             .cookie(cookie.clone())
     };
     let rule = SessionRule { input: SessionInput::Bytes, origins: origins.clone(), protocols: Vec::new() };
-    let routes = vec![route("/closed"), route("/open").optional(), route("/live").session(rule)];
+    let fresh = route("/fresh").fresh(300);
+    let routes = vec![route("/closed"), route("/open").optional(), route("/live").session(rule), fresh];
     let dpop = Dpop::new(Some(vec![HERE.to_owned()]), None, Arc::new(LocalReplay::default()));
     Rig { app: App::new(routes).unwrap().with_dpop(Arc::new(dpop)), key }
 }
@@ -136,4 +137,19 @@ fn a_401_says_why_and_names_the_algorithm() {
     assert_eq!(challenge(&[]), "Bearer, DPoP algs=\"ES256\"");
     let bearer = challenge(&[(AUTHORIZATION, "Bearer bound".into())]);
     assert!(bearer.starts_with("DPoP error=\"invalid_token\"") && bearer.ends_with("algs=\"ES256\""), "{bearer}");
+}
+
+#[test]
+fn the_401_of_an_old_login_names_the_scheme_of_the_token() {
+    let rig = rig();
+    let challenge = |pairs: &[(http::HeaderName, String)]| {
+        let refusal = rig.app.admit(&head("/fresh", &headers(pairs))).map(drop).unwrap_err();
+        let found = refusal.headers.iter().find(|(name, _)| name == "www-authenticate").unwrap();
+        found.1.to_str().unwrap().to_owned()
+    };
+    let bound = challenge(&rig.with_proof("/fresh"));
+    assert!(bound.starts_with("DPoP error=\"insufficient_user_authentication\""), "{bound}");
+    assert!(bound.ends_with("max_age=\"300\", algs=\"ES256\""), "{bound}");
+    let free = challenge(&[(AUTHORIZATION, "Bearer free".into())]);
+    assert!(free.starts_with("Bearer error=\"insufficient_user_authentication\""), "{free}");
 }
