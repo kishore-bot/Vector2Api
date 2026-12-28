@@ -54,6 +54,7 @@ fn same_title(tenant: usize, body: &[u8], title: &str) -> std::result::Result<()
 }
 
 fn id_of(body: &[u8]) -> Option<u64> {
+    // A 201 passed `same_title`, so the row is there to read.
     serde_json::from_slice::<Value>(body).ok()?["id"].as_u64()
 }
 
@@ -91,8 +92,8 @@ impl Client {
             self.ask(route, &send, 201, planned, |body| same_title(tenant, body, &title)).await;
         match outcome {
             Outcome::Ok => {
-                self.shared.added[feature].fetch_add(1, Ordering::Relaxed);
                 if let Some(id) = answer.and_then(|a| id_of(&a.body)) {
+                    self.shared.confirmed(feature, id);
                     self.own(Owned { feature, id, titles: vec![title] });
                 }
             }

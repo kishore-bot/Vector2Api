@@ -19,6 +19,9 @@ pub enum Outcome {
     Away,
     /// 503 or 504 without it.
     AwayBare,
+    /// 502: the server does not know whether the commit happened. Right only while
+    /// the database goes away.
+    Uncertain,
     /// Another 5xx.
     Server,
     /// A status or a body that is not the expected one.
@@ -35,6 +38,7 @@ impl Outcome {
             Self::Ok => "ok",
             Self::Away => "away",
             Self::AwayBare => "away_no_retry_after",
+            Self::Uncertain => "uncertain",
             Self::Server => "server_error",
             Self::Wrong => "wrong",
             Self::Transport => "transport",

@@ -16,6 +16,16 @@ fn rows(tenant: usize, list: &Value) -> Checked {
     list.as_array().ok_or("no list of rows")?.iter().try_for_each(|one| app::row(tenant, one))
 }
 
+/// A value of a query string.
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            true => char::from(b).to_string(),
+            false => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// One JSON value on each line, as a stream sends them.
 fn lines(body: &[u8]) -> std::result::Result<Vec<Value>, String> {
     body.split(|&b| b == b'\n').filter(|line| !line.is_empty()).map(parsed).collect()
@@ -75,10 +85,7 @@ impl Client {
                 .await;
             }
             40..65 => self.variant(feature, planned).await,
-            65..80 => {
-                let send = Call::get(format!("/{name}?size=10"), &token);
-                self.ask("plain page", &send, 200, planned, |body| rows(tenant, &parsed(body)?["items"])).await;
-            }
+            65..80 => self.two_pages(&name, planned).await,
             // A row that this client made: a change may still be in another worker's cache.
             80..90 => {
                 let own: Vec<u64> = self.owned.iter().filter(|o| o.feature == feature).map(|o| o.id).collect();
@@ -102,6 +109,29 @@ impl Client {
                 self.ask("viewer writes", &send, 403, planned, |_| Ok(())).await;
             }
         }
+    }
+
+    /// A page and the one after it: the cursor goes on where the first one ended.
+    async fn two_pages(&mut self, name: &str, planned: Instant) {
+        let (tenant, token) = (self.tenant, self.clerk());
+        let send = Call::get(format!("/{name}?size=10"), &token);
+        let (_, first) =
+            self.ask("plain page", &send, 200, planned, |body| rows(tenant, &parsed(body)?["items"])).await;
+        let Some(first) = first.and_then(|answer| parsed(&answer.body).ok()) else { return };
+        // There are 100 seeded rows and more, so a first page of 10 has a next one.
+        let cursor = first["next"].as_str().unwrap_or_default();
+        let last = first["items"].as_array().and_then(|l| l.last()).and_then(|r| r["id"].as_u64());
+        let send = Call::get(format!("/{name}?size=10&cursor={}", encoded(cursor)), &token);
+        self.ask("plain page two", &send, 200, Instant::now(), |body| {
+            let found = parsed(body)?;
+            rows(tenant, &found["items"])?;
+            let ids: Vec<u64> = found["items"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_u64()).collect();
+            match ids.len() == 10 && ids.is_sorted() && ids.first().copied() > last {
+                true => Ok(()),
+                false => Err(format!("after the row {last:?} came {ids:?}")),
+            }
+        })
+        .await;
     }
 
     /// stats, find with a filter class and a header, or the export stream.

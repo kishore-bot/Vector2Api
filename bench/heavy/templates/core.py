@@ -1,6 +1,8 @@
 """The files of the app that no feature owns."""
 
-SEED = '''from vector2 import Conflict, Secret, on_start, unit
+SEED = '''import os
+
+from vector2 import Conflict, Secret, on_start, unit
 from vector2.login import Accounts
 
 # A password of a test app that lives for one run.
@@ -11,12 +13,15 @@ TENANTS = $tenants
 # A unit without routes: `@on_start` of a @service is never run.
 @unit
 class Seeder:
-    """One clerk and one viewer for each tenant. Each worker tries; the first wins."""
+    """One clerk and one viewer for each tenant, at the first start of a run. Each
+    worker tries; the first wins."""
 
     accounts: Accounts
 
     @on_start(timeout=120)
     async def seed(self) -> None:
+        if os.environ.get("V2_HEAVY_SEED") != "1":
+            return
         for number in range(TENANTS):
             tenant = f"t{number}"
             for role in ("clerk", "viewer"):

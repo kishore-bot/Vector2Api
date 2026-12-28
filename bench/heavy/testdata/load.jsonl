@@ -100,4 +100,4 @@
 {"type": "tick", "t": 1099, "groups": {"quiet": {"n": {"ok": 10}, "hist": {"155": 10}, "missed": 0}, "loud": {"n": {}, "hist": {}, "missed": 0}}}
 {"type": "tick", "t": 1100, "groups": {"quiet": {"n": {"ok": 10}, "hist": {"155": 10}, "missed": 0}, "loud": {"n": {}, "hist": {}, "missed": 0}}}
 {"type": "fault", "t": 1030, "outcome": "wrong", "route": "plain one", "status": 200, "detail": "tenant t1 got the row t2/s4"}
-{"type": "end", "t": 1101, "checked": 12, "wrong": 0, "unread": 0, "added": {"orders000": 10}, "unknown": {"orders000": 1}}
+{"type": "end", "t": 1101, "checked": 12, "wrong": 0, "unread": 0, "added": {"orders000": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}, "unknown": {"orders000": 1}}

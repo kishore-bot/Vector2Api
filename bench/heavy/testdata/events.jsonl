@@ -1,5 +1,5 @@
 {"type": "app", "t": 990, "features": 5, "routes": 25, "tables": 5, "workers": 2, "pool": 10, "max_connections": 300, "seconds": 100, "import_features_s": 0.2, "app_s": 0.05, "ready_s": 1.5}
 {"type": "db_stop", "t": 1050}
 {"type": "db_ready", "t": 1070}
-{"type": "check", "t": 1105, "drain_seconds": 1.0, "too_many_clients": 0, "rows": [["written", "orders000", 8], ["leaks", "orders000", 0], ["job_pending", "orders000", 0]]}
+{"type": "check", "t": 1105, "drain_seconds": 1.0, "too_many_clients": 0, "rows": [["written", "orders000", 8], ["lost", "orders000", 2], ["leaks", "orders000", 0], ["job_pending", "orders000", 0]]}
 {"type": "server_end", "t": 1106, "code": 0, "seconds": 0.2, "early": false}

@@ -198,6 +198,10 @@ def errors(page: Page, ticks: list[dict], times: dict[str, float], faults: list[
                total("away_no_retry_after") == 0)
     outside = sum(counts[n].get(k, 0) for n in ("before", "after") for k in ("away", "away_no_retry_after"))
     page.judge("503/504 while the database was there", str(outside), "0", outside == 0)
+    unsure = sum(counts[n].get("uncertain", 0) for n in ("before", "after"))
+    page.judge("502 (commit unknown) while the database was there",
+               f"{unsure} (during the outage: {counts['outage and recovery'].get('uncertain', 0)})",
+               "0", unsure == 0)
     page.judge("answers that were right", str(total("ok")), "> 0", total("ok") > 0)
     if faults:
         page.more += ["## Examples of faults", ""]
@@ -211,13 +215,15 @@ def data(page: Page, check: dict | None, end: dict | None) -> None:
         page.judge("data checks", "the run did not reach them", "-", False)
         return
     sums: dict[str, int] = {}
-    lost = extra = 0
+    extra = 0
     for kind, name, count in check["rows"]:
         sums[kind] = sums.get(kind, 0) + count
         if kind == "written":
-            lost += max(0, end["added"].get(name, 0) - count)
-            extra += max(0, count - end["added"].get(name, 0) - end["unknown"].get(name, 0))
-    page.judge("confirmed writes that are not there", str(lost), "0", lost == 0)
+            extra += max(0, count - len(end["added"].get(name, [])) - end["unknown"].get(name, 0))
+    confirmed = sum(len(ids) for ids in end["added"].values())
+    lost = sums.get("lost", 0)
+    page.judge("confirmed writes that are not there", f"{lost} of {confirmed} confirmed ids", "0",
+               confirmed > 0 and lost == 0)
     page.judge("rows that nobody wrote", str(extra), "0", extra == 0)
     page.judge("rows with another tenant's data", str(sums.get("leaks", 0)), "0", not sums.get("leaks"))
     page.judge("half of a command stored", str(sums.get("half_written", 0)), "0", not sums.get("half_written"))

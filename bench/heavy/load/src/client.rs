@@ -1,7 +1,7 @@
 //! One client: its tenant, its token, a kept connection and the rows that it made.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -36,12 +36,17 @@ pub struct Shared {
     pub tokens: Vec<(String, String)>,
     /// Numbers of rows and uploads: each is used once.
     pub next: AtomicU64,
-    /// For each feature: writes of new rows that the server confirmed, and unknown ones.
-    pub added: Vec<AtomicU64>,
+    /// For each feature: the ids of the new rows that the server confirmed, and the
+    /// number of writes of new rows with an unknown end.
+    pub added: Vec<Mutex<Vec<u64>>>,
     pub unknown: Vec<AtomicU64>,
 }
 
 impl Shared {
+    pub fn confirmed(&self, feature: usize, id: u64) {
+        self.added[feature].lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(id);
+    }
+
     pub fn number(&self) -> u64 {
         self.next.fetch_add(1, Ordering::Relaxed)
     }
@@ -201,6 +206,7 @@ where
     let outcome = match answer.status {
         503 | 504 if answer.retry_after => Outcome::Away,
         503 | 504 => Outcome::AwayBare,
+        502 => Outcome::Uncertain,
         500..=599 => Outcome::Server,
         429 => Outcome::Limited,
         found if found == status => match check(&answer.body) {

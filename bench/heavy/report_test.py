@@ -79,7 +79,7 @@ class Saved(unittest.TestCase):
         self.assertTrue(rows["p99 after the outage"].startswith("PASS"))
         self.assertTrue(rows["quiet tenants beside the loud one"].startswith("PASS"))
         self.assertTrue(rows["memory growth (last two thirds)"].startswith("not judged"))
-        self.assertEqual(rows["confirmed writes that are not there"], "FAIL: 2")
+        self.assertEqual(rows["confirmed writes that are not there"], "FAIL: 2 of 10 confirmed ids")
         self.assertEqual(rows["jobs that never ran"], "PASS: 0 after 1.0 s")
         self.assertIn("| worker |", text)
 
@@ -103,7 +103,7 @@ def save() -> None:
          "max_connections": 300, "seconds": 100, "import_features_s": 0.2, "app_s": 0.05, "ready_s": 1.5},
         {"type": "db_stop", "t": 1050}, {"type": "db_ready", "t": 1070},
         {"type": "check", "t": 1105, "drain_seconds": 1.0, "too_many_clients": 0,
-         "rows": [["written", "orders000", 8], ["leaks", "orders000", 0], ["job_pending", "orders000", 0]]},
+         "rows": [["written", "orders000", 8], ["lost", "orders000", 2], ["leaks", "orders000", 0], ["job_pending", "orders000", 0]]},
         {"type": "server_end", "t": 1106, "code": 0, "seconds": 0.2, "early": False},
     ]
     load = [{"type": "start", "t": 1000, "seconds": 100, "calm": 20}]
@@ -118,7 +118,7 @@ def save() -> None:
                  "detail": "tenant t1 got the row t2/s4"})
     load[30]["groups"]["quiet"]["n"] = {"ok": 9, "wrong": 1}
     load.append({"type": "end", "t": 1101, "checked": 12, "wrong": 0, "unread": 0,
-                 "added": {"orders000": 10}, "unknown": {"orders000": 1}})
+                 "added": {"orders000": list(range(10))}, "unknown": {"orders000": 1}})
     samples = [{"type": "sample", "t": t, "label": "before the first request" if t == 999 else "",
                 "workers": [{"pid": 7, "rss_mb": 100.0, "cpu": 5.0}, {"pid": 8, "rss_mb": 101.0, "cpu": 5.0}],
                 "supervisor": None, "client": {"pid": 9, "rss_mb": 20.0, "cpu": 30.0}, "connections": 12}

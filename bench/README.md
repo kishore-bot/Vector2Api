@@ -57,15 +57,17 @@ Tests: `python -I bench/release/tool_test.py` and `cargo test -p v2-load`.
 ## `heavy/`: what breaks in a large app under long load
 
 ```sh
-PY=VENV/bin/python bench/heavy/run.sh MINUTES [FEATURES] [WORKERS]   # in Linux or WSL
+cargo build --release -p v2-heavy-load        # the load client, once
+PY=VENV/bin/python LOAD=target/release/v2-heavy-load \
+    bench/heavy/run.sh MINUTES [FEATURES] [WORKERS]   # in Linux or WSL
 ```
 
 `PY` is the Python of a venv with Vector2API installed, with the modules `db`,
 `postgres`, `login`, `roles`, `jobs`, `events` and `compression`. Defaults: 60
-features, 8 workers. It needs Podman, `openssl`, the image
-`postgres:18.7-trixie` (`PG_IMAGE`; it is never pulled) and, unless `LOAD` names
-a built `v2-heavy-load`, the Rust toolchain (`TOOLS`, default
-`$HOME/vector2/tools`). The exit code is 1 when a check says FAIL.
+features, 8 workers. It needs Podman, `openssl` and the image
+`postgres:18.7-trixie` (`PG_IMAGE`; it is never pulled). The exit code is 1 when
+a check says FAIL. A first start of the app makes the accounts; the run then
+measures a second start.
 
 | File | What it does |
 | --- | --- |

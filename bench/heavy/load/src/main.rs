@@ -20,8 +20,8 @@ mod stats;
 mod writes;
 
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -69,10 +69,9 @@ async fn run(args: &[String]) -> Result<()> {
     let target = Target::new(addr, ca)?;
     let app = app::Manifest::read(manifest)?;
     let (tokens, seeded) = setup::prepare(&target, &app).await?;
-    let zeros = || (0..app.features.len()).map(|_| AtomicU64::new(0)).collect::<Vec<_>>();
     let shared = Arc::new(Shared {
-        added: zeros(),
-        unknown: zeros(),
+        added: app.features.iter().map(|_| Mutex::default()).collect(),
+        unknown: app.features.iter().map(|_| AtomicU64::new(0)).collect(),
         next: AtomicU64::new(1000),
         stats: Stats::new(out)?,
         target,
@@ -179,12 +178,11 @@ async fn verify(shared: &Arc<Shared>, owners: Vec<Client>) {
             }
         }
     }
-    let count = |all: &[AtomicU64]| -> serde_json::Map<String, Value> {
-        all.iter()
-            .enumerate()
-            .map(|(at, n)| (shared.app.features[at].name.clone(), json!(n.load(Ordering::Relaxed))))
-            .collect()
+    let named = |values: Vec<Value>| -> serde_json::Map<String, Value> {
+        shared.app.features.iter().map(|f| f.name.clone()).zip(values).collect()
     };
+    let added = shared.added.iter().map(|ids| json!(*ids.lock().unwrap_or_else(PoisonError::into_inner)));
+    let unknown = shared.unknown.iter().map(|n| json!(n.load(Ordering::Relaxed)));
     shared.stats.line(&json!({"type": "end", "t": now(), "checked": checked, "wrong": wrong, "unread": unread,
-        "added": count(&shared.added), "unknown": count(&shared.unknown)}));
+        "added": named(added.collect()), "unknown": named(unknown.collect())}));
 }

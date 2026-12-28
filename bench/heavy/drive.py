@@ -106,9 +106,21 @@ class Run:
              "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-keyout", "certs/server.key",
              "-out", "certs/server.pem"], self.app)
 
-    def start_server(self) -> float:
-        env = os.environ | {"VECTOR_KEY_FILE": str(self.app / ".vector/keys/release.key")}
-        log = self.folder / "server.log"
+    def seed_accounts(self) -> None:
+        """A first start that makes the accounts. Their password hashes must not be
+        in the start time and the memory of the run."""
+        self.start_server("seed.log", V2_HEAVY_SEED="1")
+        wanted, began = 2 * self.manifest["tenants"], time.monotonic()
+        while int(self.database.sql("SELECT count(*) FROM v2_users;")[0][0]) < wanted:
+            if time.monotonic() - began > 180:
+                raise RuntimeError("the accounts were not made:\n" + (self.folder / "seed.log").read_text()[-4000:])
+            time.sleep(0.5)
+        self.server.send_signal(signal.SIGTERM)
+        self.server.wait(timeout=120)
+
+    def start_server(self, name: str = "server.log", **more: str) -> float:
+        env = os.environ | {"VECTOR_KEY_FILE": str(self.app / ".vector/keys/release.key")} | more
+        log = self.folder / name
         began = time.monotonic()
         with open(log, "wb") as out:
             self.server = subprocess.Popen([*VECTOR, "run", "--flavor", "release"], cwd=self.app,
@@ -155,6 +167,13 @@ class Run:
                 raise RuntimeError("the load client ended early:\n" + (self.folder / "load.log").read_text()[-4000:])
             time.sleep(min(left, 0.5))
 
+    def confirmed(self) -> dict[str, list[int]]:
+        """The ids of the rows that the server said it had added."""
+        for line in report.lines(self.folder / "load.jsonl"):
+            if line["type"] == "end":
+                return line["added"]
+        return {}
+
     def check(self) -> None:
         """Waits for jobs and events to drain, then looks at the rows."""
         began = time.monotonic()
@@ -164,6 +183,7 @@ class Run:
             if not pending or time.monotonic() - began > 120:
                 break
             time.sleep(2)
+        rows += self.database.sql(pg.lost_sql(self.confirmed()))
         self.event("check", drain_seconds=round(time.monotonic() - began, 1),
                    rows=[[check, name, int(n)] for check, name, n in rows],
                    too_many_clients=self.database.too_many_clients())
@@ -193,6 +213,7 @@ class Run:
     def go(self) -> None:
         port = self.prepare()
         imported, app_read = map(float, run([sys.executable, "-c", MEASURE], self.app).split()[-2:])
+        self.seed_accounts()
         ready = self.start_server()
         sampler = Sampler(str(self.folder / "samples.jsonl"), self.server.pid, self.database)
         time.sleep(8)

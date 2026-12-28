@@ -93,6 +93,17 @@ def seed_sql(manifest: dict) -> str:
     return "\n".join(out)
 
 
+def lost_sql(added: dict[str, list[int]]) -> str:
+    """One line for each feature: the confirmed ids that have no row."""
+    parts = []
+    for name, ids in added.items():
+        if ids:
+            listed = ",".join(str(int(one)) for one in ids)
+            parts.append(f"SELECT 'lost', '{name}', count(*) FROM unnest('{{{listed}}}'::bigint[]) AS a(id) "
+                         f'WHERE NOT EXISTS (SELECT 1 FROM "{name}" r WHERE r.id = a.id)')
+    return " UNION ALL ".join(parts) + ";" if parts else ""
+
+
 def check_sql(manifest: dict) -> str:
     """One line for each thing to look at: (check, feature, count)."""
     written = "title LIKE '%/w%'"
