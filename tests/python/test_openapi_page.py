@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 
 import pytest
-from conftest import TCP, file_app
+from conftest import TCP, file_app, make_tables
 
 from vector2 import Caller, Created, NoContent, command, query, unit
 
@@ -58,7 +58,9 @@ def config(folder, login: str = "", modules: str = '"login", ') -> str:
     return text + (f'[login]\ntenant = "acme"\n{login}' if "login" in modules else "")
 
 
-async def document(serving, app) -> tuple[dict, str, str]:
+async def document(serving, app, folder=None) -> tuple[dict, str, str]:
+    if folder:
+        await make_tables(app, folder)
     async with serving(app) as (client, _):
         made = (await client.call("GET", "/openapi.json")).json
         page = await client.call("GET", "/docs")
@@ -69,7 +71,7 @@ async def document(serving, app) -> tuple[dict, str, str]:
 async def test_login_with_cookies_keys_and_dpop(tmp_path, serving):
     login = 'cookie = true\norigins = ["https://shop.example.com"]\napi_keys = true\ndpop = "optional"\n'
     app = file_app(tmp_path, config(tmp_path, login), Orders, Notes)
-    made, page, policy = await document(serving, app)
+    made, page, policy = await document(serving, app, tmp_path)
 
     schemes = made["components"]["securitySchemes"]
     assert sorted(schemes) == ["apiKey", "bearer", "cookie", "dpop"]
@@ -100,7 +102,7 @@ async def test_login_with_cookies_keys_and_dpop(tmp_path, serving):
 
 async def test_required_dpop_takes_no_plain_bearer_token(tmp_path, serving):
     app = file_app(tmp_path, config(tmp_path, 'dpop = "required"\n'), Orders)
-    made, _, _ = await document(serving, app)
+    made, _, _ = await document(serving, app, tmp_path)
     assert sorted(made["components"]["securitySchemes"]) == ["dpop"]
     assert made["paths"]["/orders/mine"]["get"]["security"] == [{"dpop": ["orders:read"]}]
 

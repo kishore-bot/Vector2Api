@@ -39,12 +39,14 @@ const useToken = () => {
   if (!given) return;
   token = given;
   refresh = null;
+  forget();
   signedAs("token", "A token is set.");
   at("signin").close();
 };
 const signIn = async () => {
   const body = { username: at("username").value, password: at("password").value };
   if (at("code").value) body.code = at("code").value;
+  forget();
   token = null;
   const answer = await asJson("auth/login", body);
   if (!answer.ok) {
