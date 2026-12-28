@@ -141,7 +141,8 @@ takes `tolerance` and `max_bytes`, and no secret or tenant.
 ## Say what you send
 
 Declare the event as a dataclass and the API description shows it under `webhooks` ([openapi.md](openapi.md)), with the
-body and the headers that an endpoint gets. `@sends` goes on a `@query` or `@command`.
+body and the headers that an endpoint gets. `@sends` goes on a `@command`; a `@query` cannot send. On a `@job` or a
+`@listen` method it is not read, so name the event on the command that leads to it.
 
 ```python
 from dataclasses import dataclass

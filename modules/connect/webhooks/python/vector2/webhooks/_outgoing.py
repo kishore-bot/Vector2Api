@@ -39,8 +39,8 @@ def event_name(event: object) -> str | None:
 
 
 def sends[F: Callable](*events: type) -> Callable[[F], F]:
-    """Says that a `@query` or `@command` sends these events, so that they stand
-    under `webhooks` in `/openapi.json`."""
+    """Says that a `@command` sends these events, so that they stand under
+    `webhooks` in `/openapi.json`. On a job or a listener it is not read."""
     for event in events:
         if not isinstance(event, type) or event_name(event) is None:
             raise StartupError(f"@sends takes classes marked @outgoing, not {event!r}")

@@ -163,8 +163,26 @@ fn each_way_to_sign_in_is_a_scheme_of_its_own() {
     assert_eq!(all.login["password"]["cookie"], true);
     // With DPoP required a plain bearer token of the login is refused.
     assert_eq!(names(&facts(&json!({"dpop": "required"}))), ["dpop"]);
-    let oidc = Auth::read(&json!({"modules": [{"name": "oidc", "sections": [{"issuer": "https://id.example.com/"}]}]}));
-    assert_eq!(oidc.schemes()["oidc"]["openIdConnectUrl"], "https://id.example.com/.well-known/openid-configuration");
+}
+
+#[test]
+fn a_provider_is_a_way_in_by_its_audience_and_its_login() {
+    let read = |section: Value| {
+        let facts = json!({"cookie": "__Host-access", "modules": [{"name": "oidc", "sections": [section]}]});
+        let auth = Auth::read(&facts);
+        (auth.schemes(), auth.login)
+    };
+    let issuer = "https://id.example.com/";
+    let (api, login) = read(json!({"entry": "", "issuer": issuer, "audience": "shop"}));
+    assert_eq!(api["oidc"]["openIdConnectUrl"], "https://id.example.com/.well-known/openid-configuration");
+    assert!(api.len() == 1 && login == json!({}));
+    let (web, login) = read(json!({"entry": "google", "issuer": issuer, "client_id": "web"}));
+    assert_eq!(web.keys().collect::<Vec<_>>(), ["cookie"]);
+    assert_eq!(login["oidc"], json!(["google"]));
+    let (both, _) = read(json!({"entry": "", "issuer": issuer, "audience": ["a", "b"], "client_id": "web"}));
+    assert_eq!(both.keys().collect::<Vec<_>>(), ["cookie", "oidc"]);
+    let (bound, _) = read(json!({"entry": "", "issuer": issuer, "audience": "shop", "dpop": "required"}));
+    assert_eq!(bound.keys().collect::<Vec<_>>(), ["dpop"]);
 }
 
 #[test]

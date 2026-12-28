@@ -93,6 +93,10 @@ def _plain(value):
     raise TypeError(f"an event cannot hold a {type(value).__name__}; pass plain values or a dataclass")
 
 
+# `send` without `data`: None is a value that an event may carry.
+_ABSENT = object()
+
+
 class Webhooks:
     """Ask for it by type. Every method works on the tenant of the request;
     where there is no request (a job, a command), pass `tenant=`."""
@@ -100,15 +104,17 @@ class Webhooks:
     async def _ask(self, service: str, tenant: str | None, *values):
         return await module_ask(f"webhooks.{service}/1", (_loop.asker.get(), tenant, *values), None, "")
 
-    async def send(self, event: object, data: object = None, *, tenant: str | None = None) -> str:
+    async def send(self, event: object, data: object = _ABSENT, *, tenant: str | None = None) -> str:
         """Stores the event for every endpoint of the tenant that listens, and
         gives the event id. `event` is its name, with `data` as a dict, a list
         or a dataclass; or `event` is one object of an `@outgoing` class."""
         if not isinstance(event, str):
             name = event_name(event)
-            if name is None or isinstance(event, type) or data is not None:
+            if name is None or isinstance(event, type) or data is not _ABSENT:
                 raise TypeError("webhooks.send takes a name and data, or one object of a class marked @outgoing")
             event, data = name, event
+        elif data is _ABSENT:
+            raise TypeError("webhooks.send with a name needs the data: send(\"order.paid\", {...})")
         scope = context.current.get()
         if scope is not None and scope.writes is False:
             raise RuntimeError("webhooks.send is not allowed in a @query, which only reads. Use a @command.")

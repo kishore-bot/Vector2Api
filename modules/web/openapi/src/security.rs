@@ -45,17 +45,30 @@ impl Auth {
                     auth.login["password"] = json!({"cookie": in_cookie, "dpop": dpop, "code": settings["totp"] == true});
                 }
                 Some("oidc") => {
+                    let mut links = Vec::new();
                     for settings in sections {
                         let Some(issuer) = settings["issuer"].as_str() else { continue };
-                        providers += 1;
-                        let name = if providers == 1 { "oidc".to_owned() } else { format!("oidc_{providers}") };
-                        let url = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
-                        auth.add(&name, json!({"type": "openIdConnect", "openIdConnectUrl": url}));
-                        proofs |= text(settings, "dpop", "off") != "off";
+                        // Without an audience the tokens of the provider are no way in: only its login is.
+                        let api = match &settings["audience"] {
+                            Value::String(one) => !one.is_empty(),
+                            Value::Array(all) => !all.is_empty(),
+                            _ => false,
+                        };
+                        let dpop = text(settings, "dpop", "off");
+                        proofs |= api && dpop != "off";
+                        if api && dpop != "required" {
+                            providers += 1;
+                            let name = if providers == 1 { "oidc".to_owned() } else { format!("oidc_{providers}") };
+                            let url = format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/'));
+                            auth.add(&name, json!({"type": "openIdConnect", "openIdConnectUrl": url}));
+                        }
                         if settings["client_id"].is_string() {
                             cookies = true;
-                            auth.login["oidc"] = true.into();
+                            links.push(Value::from(text(settings, "entry", "")));
                         }
+                    }
+                    if !links.is_empty() {
+                        auth.login["oidc"] = links.into();
                     }
                 }
                 _ => auth.add("bearer", bearer("A token of this app.")),

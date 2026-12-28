@@ -116,8 +116,9 @@ const tryIt = (box, path, method, op) => {
       const [content, media] = body();
       if (media) sent["content-type"] = media;
       // Only this app: the policy of the page lets it call no other one.
-      const address = filled.slice(1) + (query.size ? "?" + query : "");
-      const answer = await fetch(address || "./", { method: method.toUpperCase(), headers: sent, body: content,
+      // "./" so that a path such as /v1:batch is never read as a scheme.
+      const address = "./" + filled.slice(1) + (query.size ? "?" + query : "");
+      const answer = await fetch(address, { method: method.toUpperCase(), headers: sent, body: content,
         credentials: "same-origin", signal: mine.signal });
       await read(answer, out);
       if (answer.status === 401) authorize();

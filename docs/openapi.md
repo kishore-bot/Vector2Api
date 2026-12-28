@@ -40,9 +40,10 @@ left out. Defaults of parameters are never written.
 ## Signing in and "Try it"
 
 Open an operation on `/docs` to send a request. **Authorize** takes a token or an API key, signs in with name and
-password when the module `login` is in use, or sends you to the provider of `oidc`. The token stays in the memory of
+password when the module `login` is in use, or sends you to the provider of `oidc`. A token stays in the memory of
 the page: a reload forgets it, and it is never put in the storage of the browser, the address or a log. With
-`[login] cookie = true` the browser keeps the cookies, so the address of the page must be in `[login] origins`. A
+`[login] cookie = true`, and after a sign-in at a provider, the browser keeps cookies instead: they stay after a
+reload, until **Sign out of this browser**. The address of the page must then be in `[login] origins`. A
 closed route has a lock, its permission and `fresh=`; a 401 opens the dialog. A token bound with DPoP needs a tool
 that signs proofs. The address after `#` is the operation: it can be sent to somebody.
 
@@ -52,7 +53,7 @@ that signs proofs. The address after `#` is the operation: it can be sent to som
 its docstring. The groups are in the order in which the app lists its units.
 
 What the app sends to others stands under `webhooks` when it is declared: `@outgoing` on the dataclass of an event,
-`@sends` on the method that sends it (the module [webhooks](webhooks.md)). OpenAPI `callbacks` are not written: no
+`@sends` on the command that sends it (the module [webhooks](webhooks.md)). OpenAPI `callbacks` are not written: no
 method takes the address to call from its request.
 
 ```toml

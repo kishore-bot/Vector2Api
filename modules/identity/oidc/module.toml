@@ -19,7 +19,7 @@ secrets = ["client_secret", "client_key", "cookie_key"]
 verify = "identity.verify/1"
 cookie = "__Host-access"
 # No secrets: the API description says how one signs in.
-tells = ["issuer", "client_id", "dpop"]
+tells = ["issuer", "audience", "client_id", "dpop"]
 
 # Login for a website. Without its settings each of the three answers 404.
 [[routes]]

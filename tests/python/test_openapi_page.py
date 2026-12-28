@@ -129,15 +129,29 @@ app = App(Orders)
 """
 
 
-def test_the_export_knows_how_to_sign_in(tmp_path):
-    """The export opens no database and no other module."""
-    (tmp_path / "vector.toml").write_text(config(tmp_path, "api_keys = true\n"), encoding="utf-8")
-    (tmp_path / "app.py").write_text(APP, encoding="utf-8")
+def export(folder, toml: str) -> dict:
+    """`vector2 api export`, which opens no database and no other module."""
+    (folder / "vector.toml").write_text(toml, encoding="utf-8")
+    (folder / "app.py").write_text(APP, encoding="utf-8")
     command = [sys.executable, "-m", "vector2", "api", "export", "--openapi", "made.json"]
-    ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    ran = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=120)
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    made = json.loads((tmp_path / "made.json").read_text(encoding="utf-8"))
+    return json.loads((folder / "made.json").read_text(encoding="utf-8"))
+
+
+def test_the_export_knows_how_to_sign_in(tmp_path):
+    made = export(tmp_path, config(tmp_path, "api_keys = true\n"))
     assert sorted(made["components"]["securitySchemes"]) == ["apiKey", "bearer"]
+
+
+PROVIDER = 'issuer = "https://id.example.com"\naudience = ["shop"]\ntenant = "acme"\n'
+
+
+@pytest.mark.parametrize("section", ['[oidc]\n', '[oidc]\nkind = "oidc"\n', '[oidc.main]\nkind = "oidc"\n'])
+def test_one_provider_is_one_scheme(tmp_path, section):
+    pytest.importorskip("vector2.oidc", reason="the module oidc is not built")
+    made = export(tmp_path, TCP + f'[modules]\nuse = ["oidc", "openapi"]\n{section}{PROVIDER}')
+    assert sorted(made["components"]["securitySchemes"]) == ["oidc"]
 
 
 async def test_send_takes_an_object_of_an_outgoing_class(monkeypatch):
@@ -160,6 +174,10 @@ async def test_send_takes_an_object_of_an_outgoing_class(monkeypatch):
         await hooks.send(OrderPaid(7), {"order": 8})
     with pytest.raises(TypeError):
         await hooks.send(object())
+    with pytest.raises(TypeError):
+        await hooks.send("order.paid")
+    await hooks.send("order.paid", None)
+    assert asked[-1][1][3:] == ("order.paid", b"null")
 
 
 def test_a_wrong_declaration_stops_at_once():
