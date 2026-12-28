@@ -393,8 +393,35 @@ class CookieSession[T]:
         """Removes the cookie once the command succeeds."""
 
 
+def put_mark[T](target: T, name: str, mark: object, /) -> T:
+    """Marks what a decorator marks. A text there is a path without `path=`."""
+
+
 def redact(text: str) -> str:
     """`text` without the values of `secrets.toml`, for logs."""
+
+
+class Tag:
+    """What a line in the log says about the request it was written in."""
+
+    @property
+    def request_id(self) -> str: ...
+
+    @property
+    def kind(self) -> str:
+        """`request`, `stream`, `session` or `work`."""
+
+    @property
+    def route(self) -> str:
+        """The template of the path, or the name of the method that a module runs."""
+
+    @property
+    def trace_id(self) -> str | None: ...
+
+
+def json_line(created: float, level: str, logger: str, message: str, request_id: str | None,
+              tag: Tag | None, exception: str | None) -> str:
+    """One line of `[server] log = "json"`."""
 
 
 def main() -> int:

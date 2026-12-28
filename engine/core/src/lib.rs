@@ -10,6 +10,8 @@ pub mod parent;
 pub mod profile;
 pub mod pulse;
 mod refusal;
+pub mod request_id;
+pub mod stamp;
 mod startup;
 pub mod tally;
 

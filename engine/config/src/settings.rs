@@ -29,6 +29,15 @@ pub struct ServerSettings {
     pub http_tcp: bool,
     pub errors: ErrorShape,
     pub event_loop: EventLoop,
+    pub log: LogForm,
+}
+
+/// How a line of the log is written when the app configures no logging.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogForm {
+    Text,
+    /// One JSON object for each line.
+    Json,
 }
 
 /// The JSON of an error.
@@ -152,6 +161,7 @@ impl Config {
             optional("http_tcp", Type::Bool, "false"),
             optional("errors", choice(["vector", "problem"]), "\"vector\""),
             optional("loop", choice(["uvloop", "asyncio"]), "\"uvloop\""),
+            optional("log", choice(["text", "json"]), "\"text\""),
         ];
         let mut values = self.fields("server", "ServerSettings", fields)?;
         Ok(ServerSettings {
@@ -168,6 +178,10 @@ impl Config {
             event_loop: match values.text().as_deref() {
                 Some("asyncio") => EventLoop::Asyncio,
                 _ => EventLoop::Uvloop,
+            },
+            log: match values.text().as_deref() {
+                Some("json") => LogForm::Json,
+                _ => LogForm::Text,
             },
         })
     }

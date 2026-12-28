@@ -27,6 +27,8 @@ mod guard;
 mod host;
 mod instance;
 mod module;
+mod near_names;
+pub mod tool_route;
 mod reply;
 pub mod settings;
 mod table;

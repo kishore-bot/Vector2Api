@@ -228,3 +228,13 @@ def test_private_route_without_tokens_is_refused():
 
     with pytest.raises(StartupError, match="needs a known caller"):
         App(Closed, config=TCP)
+
+
+@pytest.mark.parametrize("name", ["command", "query", "stream", "session", "unit"])
+def test_a_path_as_the_first_word_says_to_write_path(name):
+    import vector2
+
+    with pytest.raises(StartupError) as refused:
+        getattr(vector2, name)("/cart/{item}")
+    assert f"test_declarations.py:" in str(refused.value)
+    assert f"Write @{name}(path='/cart/{{item}}')" in str(refused.value)

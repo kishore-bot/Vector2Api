@@ -12,6 +12,7 @@ use std::time::Instant;
 use tokio::sync::{Notify, oneshot};
 use v2_core::pulse::Trace;
 use v2_core::Response;
+use v2_core::request_id::RequestId;
 use v2_runtime::{Jar, Call, SessionLink, RawRequest};
 use v2_schema::{Data, Value};
 use v2_security::Verified;
@@ -60,6 +61,8 @@ pub(crate) struct Job {
     pub jar: Option<Arc<Jar>>,
     /// What Pulse records of the request; None without Pulse.
     pub trace: Option<Arc<Trace>>,
+    /// The id of its log lines, shared with the side that sends the answer.
+    pub request: Arc<RequestId>,
     /// When it was queued.
     pub since: Instant,
     pub reply: oneshot::Sender<Answer>,
@@ -102,6 +105,7 @@ pub(crate) struct Refusal {
     /// What is sent when no method makes another answer.
     pub response: Response,
     pub reply: oneshot::Sender<Answer>,
+    pub request: Arc<RequestId>,
 }
 
 #[derive(Default)]
@@ -215,7 +219,8 @@ impl Inbox {
         language: Option<Arc<str>>,
         form: Option<Box<Filled>>,
         raw: Option<Box<RawRequest>>,
-    ) -> Option<(u64, oneshot::Receiver<Answer>)> {
+    ) -> Option<(u64, oneshot::Receiver<Answer>, Arc<RequestId>)> {
+        let request = Arc::new(RequestId::new(call.trace.clone()));
         let (reply, answer) = oneshot::channel();
         let mut state = self.lock();
         if state.len() >= self.capacity {
@@ -248,6 +253,7 @@ impl Inbox {
             until: call.until,
             jar: call.jar,
             trace: call.trace,
+            request: request.clone(),
             since: Instant::now(),
             reply,
         };
@@ -263,7 +269,7 @@ impl Inbox {
         if now {
             self.signal();
         }
-        Some((id, answer))
+        Some((id, answer, request))
     }
 
     /// A call that has not started is removed, so its handler never runs.

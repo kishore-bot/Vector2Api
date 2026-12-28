@@ -7,7 +7,7 @@ use std::time::Duration;
 use rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs, version};
 
 use super::fake::{Mode, Seen, serve};
-use crate::message::Message;
+use crate::message::{Attachment, Message};
 use crate::secret::Secret;
 use crate::send::{Mailer, assemble, run};
 use crate::settings::{Login, MAX_MESSAGE, MailSettings, Tls};
@@ -23,7 +23,7 @@ fn settings(port: u16) -> MailSettings {
         timeout: Duration::from_secs(5),
         max_recipients: 50,
         max_message_bytes: MAX_MESSAGE,
-        max_attachment_bytes: 30 * 1024,
+        max_attachment_bytes: 28 * 1024,
     }
 }
 
@@ -169,4 +169,17 @@ fn bytes_sent_before_starttls_end_the_send() {
         !seen.commands.iter().any(|c| c.starts_with("AUTH")),
         "no AUTH may follow the injected reply"
     );
+}
+
+#[test]
+fn the_default_limit_of_attachments_fits_in_one_message_with_two_bodies() {
+    let mut whole = message();
+    whole.html = Some("<p>Hi Ann</p>".to_owned());
+    let settings = settings(25);
+    whole.attachments.push(Attachment {
+        file_name: "report.pdf".to_owned(),
+        content_type: "application/pdf".to_owned(),
+        data: vec![7; settings.max_attachment_bytes],
+    });
+    assert!(assemble(whole, None, &settings).is_ok());
 }

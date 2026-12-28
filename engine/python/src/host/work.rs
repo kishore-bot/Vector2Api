@@ -10,6 +10,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use v2_core::error::{error_response, problem_details};
+use v2_core::request_id::RequestId;
 use v2_schema::Data;
 
 use super::calls::Started;
@@ -18,6 +19,7 @@ use super::make::Maker;
 use super::remote::Carry;
 use super::server::Server;
 use super::steps::Steps;
+use super::tag::{self, Of, Tag};
 use super::who::caller_object;
 use crate::bridge::invoke;
 use crate::bridge::work_queue::{WorkJob, WorkReply};
@@ -49,6 +51,9 @@ impl Server {
         let (py, this) = (slf.py(), slf.get());
         let WorkJob { id, work, who, input, seconds, name, reply } = job;
         let runnable = &this.works[work];
+        let request = name.as_deref().map_or_else(RequestId::default, RequestId::named);
+        let of = Of::Work(runnable.method.info.name.clone());
+        let _tagged = tag::enter(py, Tag::new(Arc::new(request), "work", of))?;
         let start = || -> PyResult<Started<'_>> {
             let given = arguments(py, &runnable.method, &input)?;
             let caller = who.as_ref().map(|who| caller_object(py, who));
@@ -198,6 +203,7 @@ impl WorkDone {
     fn __call__(&self, task: &Bound<'_, PyAny>) -> PyResult<()> {
         let server = self.server.get();
         server.check_owner()?;
+        let _current = tag::resumed(task.py());
         server.work_done(self.id, task)
     }
 }

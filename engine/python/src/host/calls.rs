@@ -22,6 +22,7 @@ use super::make::make_now;
 use super::once::{Claim, Sent};
 use super::server::{Handler, Output, Server, Waiting};
 use super::steps::{Once, Scopes, Steps};
+use super::tag::{self, Of, Tag};
 use super::who::caller_object;
 use crate::bridge::cookie_session::CookieSession;
 use crate::bridge::inbox::{Answer, Job, Message};
@@ -115,6 +116,13 @@ impl Server {
         } else {
             Output::Once(job.reply)
         };
+        // Until the answer is made or the task has its context, which copies this.
+        let kind = match (input.session.is_some(), handler.operation.streams) {
+            (true, _) => "session",
+            (false, true) => "stream",
+            (false, false) => "request",
+        };
+        let _tagged = tag::enter(py, Tag::new(job.request, kind, Of::Route(handler.operation.clone())))?;
         let launched = this.launch(py, handler, at, &input, sink);
         // Moved, not copied: only a route with `@on_error`, `@on_success` or a
         // Download keeps the caller.
@@ -340,6 +348,7 @@ impl Done {
     fn __call__(&self, task: &Bound<'_, PyAny>) -> PyResult<()> {
         let server = self.server.get();
         server.check_owner()?;
+        let _current = tag::resumed(task.py());
         server.finished_task(self.id, task)
     }
 }

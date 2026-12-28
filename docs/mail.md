@@ -90,7 +90,7 @@ The password is a secret: `vector2 secrets set mail.password --flavor release`.
 | `timeout` | 20 | 1 to 120 seconds for one step; the whole send has four times that |
 | `max_recipients` | 50 | 1 to 100, `to`, `cc` and `bcc` together |
 | `max_message_bytes` | 40960 | 1024 to 40960, the built message |
-| `max_attachment_bytes` | 30720 | 1 to 40960, all attachments, not over `max_message_bytes` |
+| `max_attachment_bytes` | 28672 | 1 to 40960, all attachments before base64 (a third more in the message), not over `max_message_bytes` |
 
 A wrong setting stops the start. `AUTH PLAIN` or `LOGIN`, only over TLS 1.2 or
 1.3, and the certificate is always checked.

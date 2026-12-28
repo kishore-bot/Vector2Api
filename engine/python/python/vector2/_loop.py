@@ -10,7 +10,7 @@ import os
 import signal
 import sys
 
-from vector2 import _rights
+from vector2 import _logs, _rights
 from vector2._engine import Flow, FlowReading, ModuleFlow
 from vector2._flows import scope as sending
 from vector2._scopes import allowed, gathering, plain, surrounded
@@ -322,7 +322,11 @@ def after(steps, name, seconds):
         log.error("%s was not run: %d @on_success methods run already", name, len(_after))
         return
     loop = asyncio.get_running_loop()
-    task = loop.create_task(_follow(steps, name, seconds), context=contextvars.Context())
+    # Its lines name the request that it follows; nothing else of it is carried.
+    context = contextvars.Context()
+    if (tag := _logs.request.get()) is not None:
+        context.run(_logs.request.set, tag)
+    task = loop.create_task(_follow(steps, name, seconds), context=context)
     _after.add(task)
     task.add_done_callback(_after.discard)
 

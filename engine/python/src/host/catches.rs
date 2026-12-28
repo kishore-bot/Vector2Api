@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyType};
 use tokio::sync::oneshot;
 use v2_core::error::fault_response;
+use super::tag;
 use v2_core::Response;
 use v2_security::Verified;
 
@@ -298,6 +299,7 @@ impl Caught {
 
 impl Caught {
     fn failed(&self, py: Python<'_>, error: PyErr) -> PyResult<()> {
+        let _current = tag::resumed(py);
         let (id, response) = fault_response();
         self.send(response);
         self.failed.call1(py, (&self.name, error.into_value(py), id))?;

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use pyo3::prelude::*;
-use v2_config::{Config, LimitSettings, ServerSettings};
+use v2_config::{Config, LimitSettings, LogForm, ServerSettings};
 use v2_inject::Provider;
 use v2_router::Origin;
 
@@ -12,10 +12,12 @@ use crate::checking;
 use crate::declare::{Naming, Operation, Tools, answers_tables, app_wrapper};
 use crate::errors::{from_core, stop};
 use super::super::dpop;
+use super::super::log_line;
 use super::super::make::Maker;
 use super::super::modules;
 use super::super::shared_cache::SharedRates;
 use super::super::web::Web;
+use super::mcp;
 
 pub(super) struct Settings {
     pub(super) config: Config,
@@ -89,6 +91,9 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     };
     let (headers, fresh) = (security.headers, security.fresh);
     let web = Web::read(&mut config, modules, security.session_cookie)?;
+    if modules.is_some_and(|plan| plan.uses("mcp")) {
+        mcp::check(&mut config, compiled)?;
+    }
     if checking::active() {
         answers_tables(py, units, compiled.iter().map(|(one, _)| &**one), apart)?;
     }
@@ -96,9 +101,7 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     if alone {
         config.refuse_unused().map_err(from_core)?;
     }
-    if v2_config::redact::active() {
-        clean_logs(py)?;
-    }
+    clean_logs(py, server.log)?;
     Ok(Settings {
         name: app.name,
         server,
@@ -115,15 +118,19 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     })
 }
 
-/// Logs and tracebacks from now on pass through `redact`.
-fn clean_logs(py: Python<'_>) -> PyResult<()> {
+/// From now on a line of the log has the id of its request, is written as
+/// `[server] log` says, and passes through `redact` when the app has secrets.
+fn clean_logs(py: Python<'_>, form: LogForm) -> PyResult<()> {
     static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.swap(true, Relaxed) {
-        return Ok(());
+    static HIDING: AtomicBool = AtomicBool::new(false);
+    let logs = py.import("vector2._logs")?;
+    if !DONE.swap(true, Relaxed) {
+        logs.call_method0("install")?;
     }
-    py.import("vector2._logs")?
-        .call_method0("install")
-        .map(drop)
+    if v2_config::redact::active() && !HIDING.swap(true, Relaxed) {
+        logs.call_method0("hide")?;
+    }
+    log_line::use_form(py, form == LogForm::Json)
 }
 
 /// A handler that read the cookie of the login could give it away, or believe it

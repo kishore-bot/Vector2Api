@@ -31,6 +31,7 @@ mod out;
 mod place;
 mod placed;
 mod promised;
+mod marking;
 mod provided;
 mod provider;
 mod raised;
@@ -50,6 +51,7 @@ mod world;
 mod wrapper;
 
 pub(crate) use access::Access;
+pub(crate) use marking::put_mark;
 pub(crate) use after::{After, collect as collect_after, forgotten as forgotten_after};
 pub(crate) use wrapper::app_wrapper;
 pub(crate) use access_stored::StoredCode;

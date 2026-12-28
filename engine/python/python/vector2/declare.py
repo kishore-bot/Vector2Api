@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any, Concatenate, Literal, Protocol, dataclass_transform, overload
 
-from vector2._engine import Flow
+from vector2._engine import Flow, put_mark
 from vector2.answer import Accepted, Created, NoContent, Ok
 from vector2.fields import AdaptiveLimit, Rate
 
@@ -100,8 +100,7 @@ class EventMark:
 
 def _marking(name: str, mark: object, target):
     def leave(target):
-        setattr(target, name, mark)
-        return target
+        return put_mark(target, name, mark)
 
     return leave if target is None else leave(target)
 

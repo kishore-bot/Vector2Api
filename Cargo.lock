@@ -6820,6 +6820,7 @@ dependencies = [
  "v2-router",
  "v2-runtime",
  "v2-schema",
+ "v2-sdk",
  "v2-security",
  "v2-server",
  "v2-studio-format",

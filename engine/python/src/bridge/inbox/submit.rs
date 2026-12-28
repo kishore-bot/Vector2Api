@@ -2,8 +2,11 @@
 
 use std::sync::Arc;
 use bytes::Bytes;
+use http::HeaderValue;
 use tokio::sync::oneshot;
 use v2_core::{Error, Response};
+use v2_core::error::REQUEST_ID;
+use v2_core::request_id::RequestId;
 use v2_runtime::{Call, Languages, Reply, RawRequest};
 use v2_security::Verified;
 use super::super::pipe;
@@ -19,13 +22,28 @@ impl Inbox {
             return Reply::Now(response);
         }
         let (reply, answer) = oneshot::channel();
-        self.push(Message::Refused(Box::new(Refusal { handler, who, response, reply })));
+        let request = Arc::new(RequestId::default());
+        let refusal = Refusal { handler, who, response, reply, request: request.clone() };
+        self.push(Message::Refused(Box::new(refusal)));
         Reply::Later(Box::pin(async move {
             match answer.await {
-                Ok(Answer::Full(response)) => response,
+                Ok(Answer::Full(mut response)) => {
+                    name(&request, &mut response);
+                    response
+                }
                 _ => Error::Internal.into(),
             }
         }))
+    }
+}
+
+/// `X-Request-Id` on the answer of a request whose lines in the log have an id.
+fn name(request: &RequestId, response: &mut Response) {
+    if let Some(id) = request.made()
+        && !response.headers.iter().any(|(name, _)| *name == REQUEST_ID)
+        && let Ok(value) = HeaderValue::from_str(id)
+    {
+        response.headers.push((REQUEST_ID, value));
     }
 }
 
@@ -75,7 +93,7 @@ pub(crate) fn submit(
     let tag = spoken.as_ref().map(|(languages, language)| languages.tag(*language));
     // Only a route with a File asks for its headers.
     let file_ask = call.request.as_deref().and_then(FileAsk::of);
-    let Some((id, answer)) = inbox.call(handler, call, once, tag, form, raw) else {
+    let Some((id, answer, request)) = inbox.call(handler, call, once, tag, form, raw) else {
         return Reply::Now(Error::Busy.into());
     };
     let mut ticket = Ticket {
@@ -116,6 +134,7 @@ pub(crate) fn submit(
         if let Some((languages, language)) = spoken {
             languages.label(language, &mut response);
         }
+        name(&request, &mut response);
         response
     }))
 }
