@@ -70,7 +70,7 @@ impl Server {
         let html = if self.is_dev() {
             self.inspect_database()
         } else {
-            self.inspect.database = Default::default();
+            self.inspect.database.forget();
             only_dev()
         };
         // The view is said once; the other regions are made anew with their part.

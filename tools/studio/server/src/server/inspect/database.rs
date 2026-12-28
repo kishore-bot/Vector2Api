@@ -37,6 +37,10 @@ pub(in crate::server) struct State {
     running: Option<u64>,
     /// Something was asked that no command has read yet.
     wanted: bool,
+    /// The running command read another project: its answer is dropped.
+    stale: bool,
+    /// The list of tables is read before the rows.
+    relist: bool,
     tables: Option<Vec<Table>>,
     open: Option<String>,
     tenant: Option<String>,
@@ -50,7 +54,25 @@ pub(in crate::server) struct State {
 impl State {
     /// The part was opened: what is kept shows until it is read again.
     pub(in crate::server) fn open(&mut self) {
-        self.wanted = self.tables.is_none();
+        self.wanted |= self.tables.is_none() && (self.running.is_none() || self.stale);
+    }
+
+    /// Another project or flavor: nothing that is known holds. A command that
+    /// still runs stays known, so no second one starts beside it.
+    pub(in crate::server) fn forget(&mut self) {
+        let wanted = self.tables.is_some() || self.running.is_some();
+        let running = self.running;
+        *self = Self { running, stale: running.is_some(), wanted, ..Self::default() };
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// The open table has a tenant and none is chosen: there is nothing to read.
+    fn needs_tenant(&self) -> bool {
+        let table = self.tables.iter().flatten().find(|one| self.open.as_deref() == Some(&one.name));
+        self.tenant.is_none() && table.is_some_and(|one| one.tenant.is_some())
     }
 
     /// One click of the page. An answer that runs is of the old choice.
@@ -70,15 +92,12 @@ impl State {
             },
             "first" => self.after = None,
             "personal" => self.personal = !self.personal,
-            "refresh" => {
-                if self.open.is_none() {
-                    self.tables = None;
-                }
-            }
+            "refresh" => self.relist = true,
             _ => return,
         }
-        // Old rows never stand under a new choice.
-        (self.rows, self.running, self.wanted) = (None, None, true);
+        // Old rows never stand under a new choice. A running command ends first.
+        self.rows = None;
+        self.wanted = self.relist || !self.needs_tenant();
     }
 
     fn take(&mut self, ticket: u64, got: Result<Got, String>) {
@@ -86,8 +105,16 @@ impl State {
             return;
         }
         self.running = None;
+        // Something else was asked since: the next command reads that.
+        if std::mem::take(&mut self.stale) || self.wanted {
+            return;
+        }
         match got {
-            Ok(Got::Tables(tables)) => (self.tables, self.trouble) = (Some(tables), None),
+            Ok(Got::Tables(tables)) => {
+                self.open = self.open.take().filter(|open| tables.iter().any(|one| one.name == *open));
+                (self.tables, self.trouble, self.relist) = (Some(tables), None, false);
+                self.wanted = self.open.is_some() && !self.needs_tenant();
+            }
             Ok(Got::Rows(page)) => (self.rows, self.trouble) = (Some(page), None),
             Err(why) => self.trouble = Some(why),
         }
@@ -95,7 +122,7 @@ impl State {
 
     /// Without a table, the list is read; with one, its rows.
     fn args(&self, target: &str) -> Result<Vec<String>, String> {
-        let table = self.open.as_deref().filter(|_| self.tables.is_some());
+        let table = self.open.as_deref().filter(|_| self.tables.is_some() && !self.relist);
         argv::rows(target, table, self.tenant.as_deref(), self.after.as_deref(), self.personal)
     }
 }
@@ -125,7 +152,7 @@ fn run(spec: &Spec) -> Result<Got, String> {
 impl Server {
     /// Starts the command that was asked for and gives the region.
     pub(super) fn inspect_database(&mut self) -> String {
-        if self.inspect.database.wanted && self.inspect.database.running.is_none() {
+        if self.inspect.database.wanted && !self.inspect.database.busy() && !self.inspect.jobs.busy() {
             self.start_database();
         }
         let state = &self.inspect.database;
@@ -184,7 +211,8 @@ mod tests {
     }
 
     #[test]
-    fn a_late_answer_is_dropped_and_a_new_table_hides_personal_data_again() {
+    fn one_command_at_a_time_and_the_answer_of_an_old_choice_is_dropped() {
+        const ROWS: &str = r#"{"database":{"rows":{"table":"orders","columns":[],"rows":[],"next":null,"note":null}}}"#;
         let mut state = State { running: Some(1), ..State::default() };
         state.take(1, got(TABLES));
         assert!(state.tables.is_some() && !state.wanted);
@@ -195,9 +223,20 @@ mod tests {
         assert!(state.personal && state.wanted);
         state.running = Some(2);
         state.press("open", "orders");
-        assert!(!state.personal);
-        state.take(2, got(r#"{"database":{"rows":{"table":"orders","columns":[],"rows":[],"next":null,"note":null}}}"#));
-        assert!(state.rows.is_none(), "the answer of the old choice");
-        assert!(state.args("app.py").is_ok_and(|args| !args.contains(&"--personal".to_owned())));
+        state.press("refresh", "");
+        assert!(!state.personal && state.busy(), "the running command is still known");
+        state.take(2, got(ROWS));
+        assert!(state.rows.is_none() && state.wanted && !state.busy());
+        assert!(state.args("app.py").is_ok_and(|args| !args.contains(&"orders".to_owned())), "the list first");
+        state.running = Some(3);
+        state.wanted = false;
+        state.take(3, got(TABLES));
+        assert!(state.wanted && state.args("app.py").is_ok_and(|args| args.contains(&"orders".to_owned())));
+        state.running = Some(4);
+        state.forget();
+        assert!(state.busy() && state.tables.is_none());
+        state.wanted = false;
+        state.take(4, got(TABLES));
+        assert!(state.tables.is_none() && !state.busy(), "of another project");
     }
 }

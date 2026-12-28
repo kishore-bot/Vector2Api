@@ -85,7 +85,8 @@ runs are not listed apart.
 newest rows, as `vector2 db rows` gives them ([Database](database.md)). It reads
 when you choose a table and on **Refresh**, and writes nothing. A table with a
 tenant asks for one first; personal data shows only after **Show personal
-data**, off again with each table. It reads the database `[db]`.
+data**, off again with each table. It reads the database `[db]`,
+and no other `[db.NAME]`.
 
 ## Format
 

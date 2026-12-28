@@ -82,7 +82,7 @@ addEventListener("submit", (event) => {
   const fields = {};
   for (const field of form.querySelectorAll("[name]")) fields[field.name] = field.value;
   // A form that is an action of the page: its fields go with it.
-  if (form.dataset.act) return api.postMessage({ type: form.dataset.act, do: form.dataset.do, ...fields });
+  if (form.dataset.post) return api.postMessage({ type: form.dataset.post, do: form.dataset.do, ...fields });
   const identity = form.querySelector("[data-identity]").value;
   api.postMessage({ type: "send", route: form.dataset.route, identity, fields });
 });

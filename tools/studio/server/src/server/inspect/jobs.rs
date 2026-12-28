@@ -55,6 +55,10 @@ impl State {
         *self = Self { running: self.running, project: self.project + 1, ..Self::default() };
     }
 
+    pub(super) fn busy(&self) -> bool {
+        self.running
+    }
+
     fn take(&mut self, ran: Ran) {
         self.running = false;
         match ran {
@@ -113,7 +117,7 @@ impl Server {
     pub(super) fn inspect_jobs(&mut self) -> String {
         let held = self.inspect.requests.paused;
         let state = &self.inspect.jobs;
-        if !state.running && (state.next.is_some() || state.due(held)) {
+        if !state.running && !self.inspect.database.busy() && (state.next.is_some() || state.due(held)) {
             self.start_jobs();
         }
         let state = &self.inspect.jobs;

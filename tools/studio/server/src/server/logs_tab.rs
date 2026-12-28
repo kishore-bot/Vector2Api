@@ -42,7 +42,10 @@ impl Server {
         self.logs.text.clear();
         self.logs.paused = false;
         self.app_tab.paused = false;
+        // A running `db rows` stays known, so no second one starts beside it.
+        let database = std::mem::take(&mut self.inspect.database);
         self.inspect = Default::default();
+        self.inspect.database = database;
     }
 
     fn note(&mut self, text: &str) {

@@ -96,10 +96,13 @@ pub fn view(shown: &Shown) -> Html {
     };
     columns(&mut html, table);
     if let Some(tenant) = &table.tenant {
-        html.raw("<form class=\"row\" data-act=\"inspect_db\" data-do=\"tenant\"><label>Tenant (");
+        html.raw("<form class=\"row\" data-post=\"inspect_db\" data-do=\"tenant\"><label>Tenant (");
         html.text(tenant).raw(") <input name=\"value\" data-key=\"db-tenant\"");
         html.attr("value", shown.tenant.unwrap_or_default());
         html.raw("></label><button type=\"submit\" class=\"quiet\">Show its rows</button></form>");
+    }
+    if table.tenant.is_some() && shown.tenant.is_none() {
+        note(&mut html, "hint", "Choose a tenant to see rows.");
     }
     if let Some(page) = shown.rows.filter(|page| page.table == table.name) {
         rows(&mut html, shown, table, page);
@@ -139,7 +142,8 @@ fn rows(html: &mut Html, shown: &Shown, table: &Table, page: &Page) {
         html.raw("</div>");
     }
     match page.note.as_deref() {
-        Some("tenant") => return note(html, "hint", "Choose a tenant to see rows."),
+        // Said above.
+        Some("tenant") => return,
         Some("personal") => return note(html, "hint", "This table has personal data. Its values are not shown yet."),
         Some("key") => return note(html, "hint", "The key of this table is secret, so no rows are shown."),
         _ => {}

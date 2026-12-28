@@ -166,13 +166,14 @@ fn cell(kind: Kind, written: &[u8]) -> Option<String> {
     if text == "null" {
         return None;
     }
-    let parsed = (kind == Kind::Json || text.starts_with('"')).then(|| serde_json::from_str::<Value>(&text).ok());
-    Some(cut(match parsed.flatten() {
-        Some(mut value) if kind == Kind::Json => {
-            redact(&mut value);
-            value.to_string()
-        }
-        Some(Value::String(plain)) => plain,
+    if kind == Kind::Json {
+        // Names that cannot be read could be secrets.
+        let Ok(mut value) = serde_json::from_str::<Value>(&text) else { return Some("hidden".into()) };
+        redact(&mut value);
+        return Some(cut(value.to_string()));
+    }
+    Some(cut(match serde_json::from_str::<String>(&text) {
+        Ok(plain) if text.starts_with('"') => plain,
         _ => text,
     }))
 }
