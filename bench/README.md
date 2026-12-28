@@ -53,3 +53,46 @@ A module that the app does not load is built without counts. To train one, use i
 and add its requests to `release/load/src/mix.rs`.
 
 Tests: `python -I bench/release/tool_test.py` and `cargo test -p v2-load`.
+
+## `heavy/`: what breaks in a large app under long load
+
+```sh
+cargo build --release -p v2-heavy-load        # the load client, once
+PY=VENV/bin/python LOAD=target/release/v2-heavy-load \
+    bench/heavy/run.sh MINUTES [FEATURES] [WORKERS]   # in Linux or WSL
+```
+
+`PY` is the Python of a venv with Vector2API installed, with the modules `db`,
+`postgres`, `login`, `roles`, `jobs`, `events` and `compression`. Defaults: 60
+features, 8 workers. It needs Podman, `openssl` and the image
+`postgres:18.7-trixie` (`PG_IMAGE`; it is never pulled). The exit code is 1 when
+a check says FAIL. A first start of the app makes the accounts; the run then
+measures a second start.
+
+| File | What it does |
+| --- | --- |
+| `make.py`, `templates/` | Writes the app: per ten features eight with a table, one with two tables, one without; five routes each. 60 features give 300 routes and 60 tables. The same seed gives the same app. |
+| `load/` | The load client (it shares `wire.rs` with `release/load`). Ten tenants, each row carries its tenant; every answer is checked. |
+| `drive.py`, `pg.py`, `sample.py` | One run: app, PostgreSQL in a container `v2-heavy-db-*` without a network, seeded rows, load, a stop of the database in the middle, the checks of the data, clean up. |
+| `report.py` | The JSON lines of a run into `report.md`, PASS or FAIL for each check with its limit. |
+
+**The load** (of a quiet tenant: `RATE` = 100 requests a second on `CLIENTS` = 4
+connections; 60 % HTTP/2, 30 % HTTP/1.1, 10 % HTTP/3): 70 % reads, 20 % writes,
+5 % lists of 100, 3 % bodies of 100 kB, 2 % slow clients that send their body
+over 10 s. The tenant `t0` sends the same for the first fifth of the run and ten
+times as much after it. In the middle PostgreSQL stops for `OUTAGE` = 20 s (at
+most a quarter of the run).
+
+**The results** are in `V2_HEAVY_WORK/run-*/` (default `$HOME/vector2/heavy`):
+`report.md`, `load.jsonl` (a line of counts each second, p50, p99 and errors
+each 10 s), `samples.jsonl` (memory and CPU of each worker and the connections
+each 10 s), `events.jsonl`, `server.log`. Other settings: `SEED`, `POOL` (10),
+`PG_MAX` (300), `PORT`.
+
+Memory growth needs 5 minutes of samples in the last two thirds: run 8 minutes
+or more, else it says "not judged". With the default pool of a database entry
+(30) and 8 workers an app can open 240 connections, more than PostgreSQL allows
+by default (100); the test sets `pool = 10` in the app.
+
+Tests of the report: `python -I bench/heavy/report_test.py` (the saved run is in
+`heavy/testdata/`, written by `report_test.py save`).
