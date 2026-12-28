@@ -3,6 +3,8 @@ name = "kafka"
 about = "Kafka for events"
 state = "trial"
 needs = ["events", "db.run/1"]
+# From the vault: `vector2 secrets set kafka.password`.
+secrets = ["password", "secret"]
 gives = ["kafka.load/1", "kafka.ready/1"]
 private = ["kafka.load/1", "kafka.ready/1"]
 prepare = "kafka.load/1"

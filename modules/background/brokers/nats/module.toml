@@ -3,6 +3,8 @@ name = "nats"
 about = "NATS JetStream for events"
 state = "trial"
 needs = ["events", "db.run/1"]
+# From the vault: `vector2 secrets set nats.password`.
+secrets = ["password", "secret"]
 gives = ["nats.load/1", "nats.ready/1"]
 private = ["nats.load/1", "nats.ready/1"]
 prepare = "nats.load/1"

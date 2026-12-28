@@ -18,15 +18,20 @@ forward = ["nats/out"]           # every stored event goes to the broker
 
 [nats]
 servers = ["broker.example:4222"]
-user = "shop"
-password = "..."
+user = "shop"                    # the password is a secret, see below
 send = "shop.{type}"             # {type} is the event type
 receive = ["billing.paid"]       # where messages come from
 accept = ["Paid"]                # the only event types that may come in
 tenants = ["billing.*=acme"]     # source = tenant; "news=" is no tenant
-secret = "..."                   # 32 characters or more: signs and checks
 stream = "BILLING"               # nats only
 ```
+
+```sh
+vector2 secrets set nats.password --flavor release
+vector2 secrets set nats.secret --flavor release   # 32 characters or more: signs and checks
+```
+
+A secret written in `vector.toml` stops the start.
 
 `send` alone only sends; `receive` alone only receives. A name in `forward`
 without `send` collects deliveries that nothing takes.
@@ -59,15 +64,13 @@ without `send` collects deliveries that nothing takes.
 ```toml
 database = ""        # the same as [events] database
 servers = ["host:port"]   # needed; no login in an address
-# user = "..."       # with password
-# password = "..."
+# user = "..."       # with the secret password
 tls = true           # false only on purpose; a password then only to localhost
 # ca_file = "ca.pem" # from the app folder; see below
 # send = "..."
 receive = []
 accept = []
 tenants = []
-# secret = "..."
 max_open = 16        # unsettled messages in one process, 1 to 100
 send_timeout = 10    # seconds, 1 to 30 (Kafka: 3 or more); well below [events] lease
 keep_days = 7
