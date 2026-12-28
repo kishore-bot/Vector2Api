@@ -130,6 +130,7 @@ workers = 1                  # 1 to 64 processes on one port
 http_tcp = false             # also serve HTTP/1.1 and HTTP/2 over TCP
 errors = "vector"            # or "problem" (RFC 9457)
 loop = "uvloop"              # or "asyncio"
+log = "text"                 # or "json": one object per line, see logs.md
 ```
 
 ```toml

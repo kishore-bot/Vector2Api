@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from test_session import open_socket
-from vector2 import App, Session, command, on_error, on_success, query, session, stream, unit
+from vector2 import App, Session, command, on_error, on_success, query, service, session, stream, unit
 from vector2.errors import Conflict
 
 log = logging.getLogger("shop")
@@ -62,11 +62,12 @@ class Api:
         return 1
 
     @on_error(Conflict)
-    async def said(self, error: Conflict) -> None:
+    async def said(self, error: Conflict) -> Conflict:
         log.warning("caught")
+        return error
 
     @on_success(add)
-    async def told(self) -> None:
+    async def told(self, answer: int) -> None:
         log.warning("followed")
 
     @stream(path="/flow", public=True)
@@ -122,7 +123,7 @@ async def test_a_fault_a_refusal_and_what_follows_keep_the_id(serving, caplog):
     assert found["caught"].request_id not in ("-", found["adding"].request_id)
     assert stream.status == 200
     assert found["streaming"].request_id != "-"
-    assert taken.status != 500
+    assert taken.status == 409
 
 
 async def test_a_session_has_one_id_for_all_its_messages(serving, caplog):
@@ -171,7 +172,7 @@ def ask(url):
         print(error.headers["x-request-id"])
 
 async def main():
-    app = App(Api, config=sys.argv[1])
+    app = App(Api, config=open(sys.argv[1]).read())
     if sys.argv[2] == "own":
         logging.basicConfig(format="OWN %(request_id)s %(message)s", stream=sys.stderr)
     async with app.serve(port=0) as server:
@@ -221,3 +222,34 @@ def test_an_app_that_configures_logging_keeps_its_format(tmp_path):
 def test_an_unknown_form_does_not_start(form):
     with pytest.raises(Exception, match="log"):
         App(Api, config=CONFIG + f'log = "{form}"\n')
+
+
+@pytest.mark.skipif(not os.environ.get("VECTOR2_TEST_EVENTS"), reason="VECTOR2_TEST_EVENTS is not set")
+async def test_a_listener_that_a_module_runs_has_an_id_of_its_own(serving, caplog):
+    from test_events import CONFIG as STORED, TOKENS, Paid
+    from vector2 import Send
+    from vector2.events import listen
+
+    @service
+    class Hears:
+        @listen
+        async def take(self, paid: Paid) -> None:
+            log.warning("took %s", paid.order)
+
+    @unit(path="/pay")
+    class Pays:
+        paid: Send[Paid]
+
+        @command
+        async def one(self) -> None:
+            log.warning("paying")
+            await self.paid(Paid(1))
+
+    async with serving(App(Pays, Hears, config=STORED, tokens=TOKENS)) as (client, _):
+        assert (await client.call("POST", "/pay/one", None, client.bearer("a"))).status in (200, 204)
+        for _ in range(500):
+            if "took 1" in lines(caplog):
+                break
+            await asyncio.sleep(0.01)
+    found = lines(caplog)
+    assert found["took 1"].request_id not in ("-", found["paying"].request_id)

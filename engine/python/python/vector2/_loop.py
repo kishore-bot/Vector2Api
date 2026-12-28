@@ -322,11 +322,7 @@ def after(steps, name, seconds):
         log.error("%s was not run: %d @on_success methods run already", name, len(_after))
         return
     loop = asyncio.get_running_loop()
-    # Its lines name the request that it follows; nothing else of it is carried.
-    context = contextvars.Context()
-    if (tag := _logs.request.get()) is not None:
-        context.run(_logs.request.set, tag)
-    task = loop.create_task(_follow(steps, name, seconds), context=context)
+    task = loop.create_task(_follow(steps, name, seconds), context=_logs.following())
     _after.add(task)
     task.add_done_callback(_after.discard)
 

@@ -19,6 +19,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [cache.md](cache.md): one `@cached` cache for all workers and machines (Redis, Valkey).
 - [injection.md](injection.md): providers, scopes, cleanup, start and stop, tests.
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
+- [logs.md](logs.md): the id of a request in every log line, text or JSON.
 - [modules.md](modules.md): add and remove features.
 - [native-extensions.md](native-extensions.md): write a module in C or C++.
 

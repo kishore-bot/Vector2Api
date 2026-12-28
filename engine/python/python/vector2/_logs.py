@@ -13,6 +13,14 @@ from vector2._engine import json_line, redact
 request = contextvars.ContextVar("vector2_request", default=None)
 
 
+def following():
+    """An empty context for what runs after a request: only the lines name it."""
+    context = contextvars.Context()
+    if (tag := request.get()) is not None:
+        context.run(request.set, tag)
+    return context
+
+
 def install():
     """Every record gets `request_id`."""
     make_record = logging.Logger.makeRecord
