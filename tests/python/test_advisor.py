@@ -92,7 +92,7 @@ class Changer(Model):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         type(self).seen.append((self.headers["authorization"], body))
-        change = {"n": 1, "title": "limit it", "edits": [
+        change = {"n": 0, "title": "limit it", "edits": [
             {"file": "app.py", "find": "public=True", "replace": 'public=True, rate=Rate(5, per="minute")'},
             {"file": "app.py", "find": "App, query", "replace": "App, Rate, query"}]}
         answer = {"summary": "s", "problems": [], "ideas": [], "changes": [change]}
