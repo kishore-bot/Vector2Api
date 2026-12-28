@@ -2,7 +2,9 @@
 //! `vector2 pulse` and draws what that measured, and nothing else.
 
 // Printing does not panic when the reader is gone.
-include!("../../../../engine/cli/src/quiet.rs");
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 mod args;
 mod clean;

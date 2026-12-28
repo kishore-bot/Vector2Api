@@ -7,7 +7,9 @@
 //! marked for tests, or the module does not open.
 
 // Printing does not panic when the reader is gone.
-include!("../../../../engine/cli/src/quiet.rs");
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 mod databases;
 pub mod fuzz;

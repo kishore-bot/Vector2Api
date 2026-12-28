@@ -3,7 +3,9 @@
 //! (`cli.rs`) imports and runs the app.
 
 // Printing does not panic when the reader is gone.
-include!("quiet.rs");
+#[path = "quiet.rs"]
+#[macro_use]
+mod quiet;
 
 mod args;
 mod args_checks;

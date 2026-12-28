@@ -2,7 +2,9 @@
 //! JSON Schema; without, it calls every route of the app (`runner`).
 
 // Printing does not panic when the reader is gone.
-include!("../../../../engine/cli/src/quiet.rs");
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};

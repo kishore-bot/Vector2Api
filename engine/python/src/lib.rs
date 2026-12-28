@@ -2,7 +2,9 @@
 //! Python: it reads what the developer declares, and turns requests into calls.
 
 // Printing does not panic when the reader is gone.
-include!("../../cli/src/quiet.rs");
+#[path = "../../cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 mod bridge;
 mod checking;

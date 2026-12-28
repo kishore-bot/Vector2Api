@@ -2,7 +2,9 @@
 //! a person at a terminal makes, hooks for agents, and their setup.
 
 // Printing does not panic when the reader is gone.
-include!("../../../../engine/cli/src/quiet.rs");
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 pub mod hook;
 pub mod person;

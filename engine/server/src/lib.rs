@@ -2,7 +2,9 @@
 //! same port. A program without Python and the Python bridge both start here.
 
 // Printing does not panic when the reader is gone.
-include!("../../cli/src/quiet.rs");
+#[path = "../../cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 mod dev_cert;
 mod service_certs;

@@ -4,7 +4,9 @@
 //! files are readable by that user only; nothing goes into an answer of the app.
 
 // Printing does not panic when the reader is gone.
-include!("../../../../engine/cli/src/quiet.rs");
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 mod args;
 mod private;

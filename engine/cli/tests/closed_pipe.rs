@@ -3,7 +3,9 @@
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
-include!("../src/quiet.rs");
+#[path = "../src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 const CHILD: &str = "V2_CLOSED_PIPE_CHILD";
 

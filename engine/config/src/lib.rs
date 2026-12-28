@@ -5,7 +5,9 @@
 //! mostly a typo.
 
 // Printing does not panic when the reader is gone.
-include!("../../cli/src/quiet.rs");
+#[path = "../../cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 mod answers;
 mod file;

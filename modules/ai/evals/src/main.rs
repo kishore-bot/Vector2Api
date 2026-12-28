@@ -2,7 +2,9 @@
 //! program, which is the one of the app's environment.
 
 // Printing does not panic when the reader is gone.
-include!("../../../../engine/cli/src/quiet.rs");
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
 
 use std::process::{Command, ExitCode};
 
