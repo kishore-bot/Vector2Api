@@ -93,7 +93,8 @@ class Changer(Model):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         type(self).seen.append((self.headers["authorization"], body))
         change = {"n": 1, "title": "limit it", "edits": [
-            {"file": "app.py", "find": "public=True", "replace": 'public=True, rate="5/minute"'}]}
+            {"file": "app.py", "find": "public=True", "replace": 'public=True, rate=Rate(5, per="minute")'},
+            {"file": "app.py", "find": "App, query", "replace": "App, Rate, query"}]}
         answer = {"summary": "s", "problems": [], "ideas": [], "changes": [change]}
         reply = json.dumps({"choices": [{"message": {"content": json.dumps(answer)}, "finish_reason": "stop"}]}).encode()
         self.send_response(200)
@@ -118,7 +119,7 @@ def test_a_change_passes_with_a_vault_and_a_stored_value_is_never_sent(tmp_path)
         shown = run(tmp_path, "advise", "--show")
         assert "public=True" in shown["sent"] and stored not in shown["sent"], shown["sent"]
         answer = run(tmp_path, "advise")
-        assert answer["error"] is None and len(answer["changes"]) == 1, answer
+        assert answer["error"] is None and len(answer["changes"]) == 1, answer["notes"]
         ((_, body),) = Model.seen
         assert stored not in json.dumps(body)
         assert (tmp_path / "app.py").read_text(encoding="utf-8").startswith(APP), "never applied"

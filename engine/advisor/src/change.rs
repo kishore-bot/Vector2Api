@@ -119,18 +119,20 @@ fn kind(problem: &Problem) -> (String, String) {
     (problem.code.clone(), text)
 }
 
-/// The target is gone, and nothing is wrong that was not wrong before.
-pub(crate) fn better(before: &[Problem], after: &[Problem], target: Option<&Problem>) -> bool {
+/// The target is gone, and nothing is wrong that was not wrong before. Else why not.
+pub(crate) fn better(before: &[Problem], after: &[Problem], target: Option<&Problem>) -> Result<(), String> {
     let old: BTreeSet<_> = before.iter().map(kind).collect();
     // The copy has no key of the vault, on purpose, so what the check says of
     // secrets there is not from the change: it only touches `.py` files.
     let sealed = |code: &str| code.starts_with("setting.secrets.") || code.starts_with("setting.keys.");
-    let new = after
-        .iter()
-        .filter(|one| one.level != Level::Info && !sealed(&one.code))
-        .any(|one| !old.contains(&kind(one)));
-    let gone = target.is_none_or(|target| !after.iter().any(|one| kind(one) == kind(target)));
-    !new && gone
+    let mut new = after.iter().filter(|one| one.level != Level::Info && !sealed(&one.code));
+    if let Some(new) = new.find(|one| !old.contains(&kind(one))) {
+        return Err(format!("it brings a new problem: {} {}", new.code, new.text));
+    }
+    match target.filter(|target| after.iter().any(|one| kind(one) == kind(target))) {
+        Some(target) => Err(format!("{} is still there after it", target.code)),
+        None => Ok(()),
+    }
 }
 
 fn copy(root: &Path, into: &Path) -> Result<(), String> {
@@ -168,10 +170,7 @@ pub(crate) fn passes(
         std::fs::write(scratch.0.join(name), text).map_err(|error| error.to_string())?;
     }
     let after = engine.check(&scratch.0, true)?;
-    match better(before, &after, target) {
-        true => Ok(()),
-        false => Err("it did not pass `vector2 check`".into()),
-    }
+    better(before, &after, target).map_err(|why| format!("it did not pass `vector2 check`: {why}"))
 }
 
 #[cfg(test)]

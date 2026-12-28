@@ -36,7 +36,7 @@ pub(crate) const TABLE: &[(&str, Known)] = &[
     ("check.exit", ("Code that exits while it is imported stops every command of the engine.",
         &["Move the call of exit into a function that is not run at the import."])),
     ("cost.public", ("Anybody can call this as often as they like, and each call costs money.",
-        &["Add rate= to the route, such as rate=\"5/minute\".",
+        &["Add rate= to the route, such as rate=Rate(5, per=\"minute\").",
           "Remove public=True, so that only a signed-in caller can reach it."])),
     ("db.version", ("Two requests can read the same version, both pass the test and one change is lost.",
         &["Read the row with lock=True before you compare its version.",
