@@ -9,7 +9,7 @@ use crate::features::tree::features;
 
 const SCRIPT: &str = include_str!("page.js");
 const STYLE: &str = include_str!("page.css");
-/// Where `studio/ai.rs` puts its part. It is no text of the app: that is escaped.
+/// Where the column of the assistant goes. It is no text of the app: that is escaped.
 pub const AI_PLACE: &str = "<!--ai-->";
 
 /// Every word of the filter must be in the method, path or handler.
@@ -102,13 +102,13 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
     html.raw("<section id=\"answer\" aria-label=\"Answer\" aria-live=\"polite\">");
     html.raw("<p class=\"hint\">The answer shows here.</p></section></div>");
     html.raw("<div id=\"panel-advisor\" class=\"panel advisor\" role=\"tabpanel\" aria-labelledby=\"tab-advisor\" hidden>");
-    html.raw("<section id=\"ai\" tabindex=\"-1\" aria-label=\"AI\" aria-live=\"polite\">");
-    html.raw(AI_PLACE).raw("</section>");
     html.raw("<nav id=\"advice\" tabindex=\"-1\" aria-label=\"Suggestions\">")
         .add(advice)
         .raw("</nav><main id=\"detail\" tabindex=\"-1\" aria-label=\"Advice\">")
         .add(detail)
-        .raw("</main></div>");
+        .raw("</main><aside id=\"assistant\" aria-label=\"Assistant\">")
+        .raw(AI_PLACE)
+        .raw("</aside></div>");
     html.raw("<script")
         .attr("nonce", &nonce)
         .raw(">")

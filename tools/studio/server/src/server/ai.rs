@@ -12,6 +12,7 @@ use crate::project::argv;
 use crate::read;
 use crate::run::tool::Done;
 use crate::safety::token::Token;
+use crate::studio::html::Html;
 use crate::studio::ai::{Offer, View, part};
 
 #[derive(Default)]
@@ -23,7 +24,7 @@ pub(super) struct Ai {
     busy: bool,
     note: Option<String>,
     /// The region that the page holds.
-    shown: String,
+    pub(super) shown: String,
 }
 
 impl Server {
@@ -101,7 +102,7 @@ impl Server {
         offers.collect()
     }
 
-    pub(super) fn ai_part(&self) -> String {
+    pub(super) fn ai_part(&self) -> Html {
         let chosen = self.ai.answer.as_ref().zip(self.advised.as_ref()).and_then(|(answer, id)| {
             let found = answer.problems.iter().find(|one| key(&one.problem) == *id)?;
             (!found.why.is_empty()).then_some((found.why.as_str(), found.ideas.as_slice()))
@@ -114,19 +115,21 @@ impl Server {
             busy: self.ai.busy,
             note: self.ai.note.as_deref(),
         };
-        part(&view).finish()
+        part(&view)
     }
 
-    pub(super) fn opened_ai(&mut self) -> String {
-        self.ai.shown = self.ai_part();
-        self.ai.shown.clone()
+    pub(super) fn ai_ready(&self) -> bool {
+        self.ai.status.as_ref().is_some_and(|status| status.configured)
     }
 
-    pub(super) fn refresh_ai(&mut self) {
-        let now = self.ai_part();
-        if now != self.ai.shown {
-            self.notify("v2/studio/patch", json!({"region": "ai", "html": now}));
-            self.ai.shown = now;
+    /// The end of a question to the assistant: the tokens, a refusal and the changes.
+    pub(super) fn chat_answered(&mut self, answer: Advise, done: &Done) {
+        self.ai.status = Some(answer.status.clone());
+        self.ai.note.clone_from(&answer.error);
+        if answer.sent.is_none() {
+            self.keep_checked(&answer, done);
+            // The sent text of the chat is shown below the talk, not here.
+            self.ai.answer = Some(answer);
         }
     }
 

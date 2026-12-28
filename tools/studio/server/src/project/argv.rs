@@ -57,6 +57,13 @@ pub fn advise(target: &str, flavor: &str, what: Option<&str>, key: bool) -> Resu
     Ok(args)
 }
 
+/// A question to the assistant; the talk is on standard input.
+pub fn talk(target: &str, flavor: &str, what: Option<&str>) -> Result<Vec<String>, String> {
+    let mut args = advise(target, flavor, what, false)?;
+    args.push("--talk-stdin".into());
+    Ok(args)
+}
+
 /// Answers only whether `format` is there.
 pub fn format_probe() -> Vec<String> {
     words(&["format", "--help"])

@@ -3,6 +3,7 @@
 
 pub mod advisor;
 pub mod ai;
+pub mod chat;
 pub mod answer;
 pub mod drawing;
 pub mod form;

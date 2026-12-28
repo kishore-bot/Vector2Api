@@ -3,6 +3,7 @@
 
 mod advice;
 mod ai;
+mod chat;
 mod client;
 mod commands;
 mod format;
@@ -42,6 +43,8 @@ pub enum Event {
     Checked(Done),
     Explained(Done),
     Advised(Done),
+    /// The number tells a stopped question from the current one.
+    Chat(u64, Told),
     Called(Done, Option<Token>),
     /// The number tells an old program from the current one.
     App(u64, Told),
@@ -101,6 +104,7 @@ pub struct Server {
     shown_form: String,
     checker: Worker<Spec>,
     ai: ai::Ai,
+    chat: chat::Chat,
     /// Runs `advise`; a model may take minutes.
     advisor_program: Worker<Spec>,
     explainer: Worker<Spec>,
@@ -140,6 +144,7 @@ impl Server {
             checker: worker(events.clone(), 120, Event::Checked),
             explainer: worker(events.clone(), 120, Event::Explained),
             ai: ai::Ai::default(),
+            chat: chat::Chat::default(),
             // Longer than two tries of the longest time limit and the checks of its changes.
             advisor_program: worker(events.clone(), 1800, Event::Advised),
             caller,
@@ -201,6 +206,7 @@ impl Server {
             Event::Checked(done) => self.checked(&done),
             Event::Explained(done) => self.explained(&done),
             Event::Advised(done) => self.advise_done(&done),
+            Event::Chat(number, told) => self.chat_told(number, told),
             Event::Called(done, token) => self.called(&done, token.as_ref()),
             Event::App(number, told) => self.app_told(number, told),
             Event::Pulse(number, told) => self.pulse_told(number, told),

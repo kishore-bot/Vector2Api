@@ -53,7 +53,9 @@ pub fn part(view: &View<'_>) -> Html {
             html.number(status.used).raw(" of ").number(status.limit).raw(".</p>");
         }
         None => {
-            html.raw("<p class=\"hint\">No AI is set up. Add [advisor] to vector.toml. Everything else works without it.</p>");
+            html.raw("<p class=\"hint\">No AI is connected. Everything else works without it. To connect one, add ");
+            html.raw("to vector.toml: [advisor] with provider (openai, anthropic or gemini), model, base_url and ");
+            html.raw("key = \"advisor.key\". Then press Connect an AI, or run vector2 secrets set advisor.key.</p>");
         }
     }
     if view.busy {

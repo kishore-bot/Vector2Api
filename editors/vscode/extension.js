@@ -165,7 +165,7 @@ function activate(context) {
       // Neither a token nor a key is ever taken from the page.
       const { token: _, key: __, identity, ...event } = message;
       if (event.type === "ai_connect") return connectAi();
-      if (event.type === "ai_ask") event.key = await context.secrets.get(aiKey());
+      if (event.type === "ai_ask" || event.type === "chat_ask") event.key = await context.secrets.get(aiKey());
       if (event.type === "send" && identities().includes(identity)) {
         event.token = await context.secrets.get(secretKey(identity));
       }

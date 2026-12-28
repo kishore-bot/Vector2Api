@@ -27,6 +27,13 @@ addEventListener("click", (event) => {
 addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.dataset.ask) {
+    const type = event.submitter?.dataset.send ?? "chat_ask";
+    const question = byId("question");
+    api.postMessage({ type, question: question.value });
+    if (type === "chat_ask") question.value = "";
+    return;
+  }
   const fields = {};
   for (const field of form.querySelectorAll("[name]")) fields[field.name] = field.value;
   const identity = form.querySelector("[data-identity]").value;
@@ -51,7 +58,8 @@ addEventListener("keydown", (event) => {
     select(tab.dataset.tab);
     tab.focus();
   } else if (command && event.key === "Enter") {
-    if (!byId("panel-routes").hidden) document.querySelector("form")?.requestSubmit();
+    if (!byId("panel-routes").hidden) document.querySelector("#form form")?.requestSubmit();
+    else if (!byId("panel-advisor").hidden) byId("ask")?.requestSubmit();
   } else if (command && event.key === "k") {
     select("routes");
     byId("filter").focus();
