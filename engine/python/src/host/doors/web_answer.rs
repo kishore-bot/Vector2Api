@@ -4,7 +4,7 @@
 //! header and status the module gives is checked here; a wrong one is a 500 and a log line.
 
 use bytes::Bytes;
-use http::header::{CACHE_CONTROL, CONTENT_TYPE, SET_COOKIE};
+use http::header::{CACHE_CONTROL, CONTENT_TYPE, SET_COOKIE, WWW_AUTHENTICATE};
 use http::{HeaderName, HeaderValue, StatusCode};
 use v2_abi::{Answer, Cell, Value, shape};
 use v2_core::error::fault_response;
@@ -78,6 +78,10 @@ fn cell_response(value: Value<'_>, sets_cookies: bool, head_only: bool) -> Resul
     if response.headers.iter().any(|(name, _)| name == SET_COOKIE) {
         response.headers.retain(|(name, _)| name != CACHE_CONTROL);
         response.headers.push((CACHE_CONTROL, HeaderValue::from_static("no-store")));
+    }
+    // As every 401 of the engine: it says how to sign in.
+    if status == StatusCode::UNAUTHORIZED && !response.headers.iter().any(|(name, _)| name == WWW_AUTHENTICATE) {
+        response.headers.push((WWW_AUTHENTICATE, HeaderValue::from_static("Bearer")));
     }
     match body.get() {
         Value::Null => {}

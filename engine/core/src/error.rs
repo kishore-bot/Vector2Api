@@ -134,11 +134,7 @@ impl Error {
 impl From<Error> for Response {
     fn from(error: Error) -> Self {
         let (status, code, message) = error.parts();
-        let response = error_response(status, code, message, &[]);
-        match error {
-            Error::UnknownCaller => response.header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer")),
-            _ => response,
-        }
+        error_response(status, code, message, &[])
     }
 }
 
@@ -157,7 +153,8 @@ pub fn login_too_old(max_age: u32) -> Response {
         "Bearer error=\"insufficient_user_authentication\", \
          error_description=\"More recent authentication is required\", max_age=\"{max_age}\""
     );
-    let response = refusal(Error::UnknownCaller, &message);
+    let mut response = refusal(Error::UnknownCaller, &message);
+    response.headers.retain(|(name, _)| *name != WWW_AUTHENTICATE);
     match HeaderValue::from_str(&challenge) {
         Ok(value) => response.header(WWW_AUTHENTICATE, value),
         Err(_) => response,
@@ -248,6 +245,8 @@ pub fn detailed_response(
         .body(out);
     match status {
         StatusCode::SERVICE_UNAVAILABLE => response.header(RETRY_AFTER, HeaderValue::from_static("1")),
+        // RFC 9110, 15.5.2: every 401 says how to sign in, also one of a handler.
+        StatusCode::UNAUTHORIZED => response.header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer")),
         _ => response,
     }
 }
