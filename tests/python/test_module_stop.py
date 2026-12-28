@@ -90,5 +90,7 @@ async def test_a_start_that_fails_half_way_lets_the_work_end(serving, tmp_path):
 
 async def test_engine_about_says_what_a_module_may_know(serving, tmp_path):
     async with serving(App(Plain, config=config(tmp_path, "never"))) as (client, _):
-        flavor, workers, deadline, max_body, drain = (await client.call("GET", "/plain/about")).json
+        flavor, workers, deadline, max_body, drain, *runs = (await client.call("GET", "/plain/about")).json
     assert (flavor, workers, deadline, max_body, drain) == ("dev", 1, 30_000, 1_048_576, 500)
+    # [pulse] is off: agent runs are not recorded, and neither are their texts.
+    assert runs == [False, False]
