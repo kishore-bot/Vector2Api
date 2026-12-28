@@ -1,0 +1,222 @@
+"""`@command(lock=...)`: of all commands with one name and one tenant, one runs at
+a time.
+
+SQLite needs the switch of the `only` tests, which says that `db` and `sqlite` are
+built; PostgreSQL needs VECTOR2_TEST_DB and runs the app in two processes."""
+
+import asyncio
+import contextlib
+import json
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+
+from conftest import Client, file_app, make_tables, own_database
+from vector2 import App, command, query, unit
+from vector2.errors import StartupError
+
+if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
+    pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
+
+APP = '''import asyncio
+
+from vector2 import App, Caller, command, unit
+from vector2.db import Model, add, count, db, key
+
+
+class LockTask(Model, tenant=True):
+    id: int = key()
+    tenant_id: str
+    number: int
+
+
+@unit(lock="tasks")
+class Tasks:
+    @db
+    def taken(self) -> int:
+        return count(LockTask)
+
+    @db
+    def put(self, number: int) -> LockTask:
+        return add(LockTask(number=number))
+
+    @db
+    def mark(self) -> LockTask:
+        return add(LockTask(number=0))
+
+    @command(path="/", allow="tasks:write")
+    async def write(self, wait: float = 0.01) -> LockTask:
+        number = await self.taken()
+        await asyncio.sleep(wait)
+        return await self.put(number + 1)
+
+    @command(allow="tasks:write")
+    async def direct(self) -> LockTask:
+        return await self.mark()
+
+    @command(allow="tasks:write", lock=None)
+    async def free(self) -> LockTask:
+        return await self.mark()
+
+
+TOKENS = {"one": Caller("acme", "u1", ("tasks:write",)), "far": Caller("globex", "u2", ("tasks:write",))}
+app = App(Tasks, tokens=TOKENS)
+'''
+
+SERVE = '''import asyncio, sys
+
+from app import app
+
+
+async def main():
+    async with app.serve(port=0) as server:
+        print(server.port, flush=True)
+        await asyncio.to_thread(sys.stdin.read)
+
+
+asyncio.run(main())
+'''
+
+SQLITE = 'kind = "sqlite"\nname = "lock_test.db"'
+
+
+def _folder(tmp_path, lines: str):
+    (tmp_path / "vector.toml").write_text(
+        f'[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "{"postgres" if "postgres" in lines else "sqlite"}"]\n'
+        f"[db]\n{lines}\n", encoding="utf-8"
+    )
+    (tmp_path / "app.py").write_text(APP, encoding="utf-8")
+    (tmp_path / "serve.py").write_text(SERVE, encoding="utf-8")
+
+
+def _run(folder, *words, token: str | None = None):
+    env = {**os.environ, "VECTOR_FLAVOR": "dev"}
+    if token:
+        env["VECTOR_TOKEN"] = token
+    return subprocess.run([sys.executable, *words], cwd=folder, env=env, capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, timeout=90)
+
+
+@contextlib.contextmanager
+def _process(folder):
+    env = {**os.environ, "VECTOR_FLAVOR": "dev"}
+    served = subprocess.Popen([sys.executable, "serve.py"], cwd=folder, env=env, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        yield Client(int(served.stdout.readline()), timeout=30)
+    finally:
+        served.stdin.close()
+        try:
+            served.wait(20)
+        except subprocess.TimeoutExpired:
+            served.kill()
+
+
+def _made(folder):
+    done = _run(folder, "-m", "vector2", "db", "create")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def _write(client, token: str = "one", wait: float = 0.01, path: str = "/tasks"):
+    query_ = f"?wait={wait}" if path == "/tasks" else ""
+    return client.call("POST", path + query_, headers=client.bearer(token))
+
+
+def _postgres(tmp_path) -> None:
+    address, lines = own_database("lock_test")
+    if address is None:
+        pytest.skip("VECTOR2_TEST_DB is not set")
+    _folder(tmp_path, lines)
+    _made(tmp_path)
+
+
+async def test_two_processes_lose_no_count_and_another_tenant_does_not_wait(tmp_path):
+    _postgres(tmp_path)
+    with _process(tmp_path) as one, _process(tmp_path) as two:
+        replies = await asyncio.gather(*(_write(one if at % 2 else two) for at in range(30)))
+        assert [reply.status for reply in replies] == [200] * 30, replies[0].body
+        assert sorted(reply.json["number"] for reply in replies) == list(range(1, 31))
+
+        held = asyncio.create_task(_write(one, wait=2.0))
+        await asyncio.sleep(0.5)
+        # Without Python, in the other process: it waits for the holder.
+        behind = asyncio.create_task(_write(two, path="/tasks/direct"))
+        start = time.monotonic()
+        assert (await _write(two, "far", path="/tasks/direct")).status == 200
+        assert (await _write(two, path="/tasks/free")).status == 200
+        assert time.monotonic() - start < 1.0
+        assert not behind.done()
+        assert (await behind).status == 200
+        assert held.done() and held.result().status == 200
+
+
+def test_vector2_call_takes_the_lock(tmp_path):
+    _folder(tmp_path, SQLITE)
+    _made(tmp_path)
+    for number in (1, 2):
+        done = _run(tmp_path, "-m", "vector2", "call", "POST", "/tasks", "--app", "app.py:app", "--json", token="one")
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert f'"number": {number}' in done.stdout or f'"number":{number}' in done.stdout.replace("\\", ""), done.stdout
+
+
+async def test_sqlite_takes_the_word(tmp_path):
+    _folder(tmp_path, SQLITE)
+    _made(tmp_path)
+    with _process(tmp_path) as client:
+        replies = await asyncio.gather(*(_write(client) for _ in range(8)))
+        assert sorted(reply.json["number"] for reply in replies) == list(range(1, 9))
+        assert (await _write(client, path="/tasks/direct")).status == 200
+
+
+@pytest.mark.parametrize("change, says", [
+    ('lock=""', "1 to 64 bytes"),
+    (f'lock="{"a" * 65}"', "1 to 64 bytes"),
+    ("lock=7", "a fixed text"),
+    ('lock="tasks-{id}"', "a fixed text"),
+])
+def test_a_wrong_name_is_refused(change, says):
+    with pytest.raises(StartupError, match=says):
+        _app_with(change)
+
+
+def _app_with(change: str):
+    space: dict = {}
+    code = f'''from vector2 import App, command, unit
+
+@unit
+class Bad:
+    @command(public=True, {change})
+    async def write(self) -> None:
+        pass
+
+app = App(Bad)
+'''
+    exec(compile(code, "bad_lock", "exec"), space)
+    return space["app"]
+
+
+def test_a_query_takes_no_lock():
+    @unit
+    class Reads:
+        @query(public=True, lock="tasks")
+        async def read(self) -> None:
+            pass
+
+    with pytest.raises(StartupError, match="goes with a @command"):
+        App(Reads)
+
+
+def test_without_a_database_the_start_and_check_refuse(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "from vector2 import App, command, unit\n\n\n@unit\nclass Bad:\n    @command(public=True, lock='a')\n"
+        "    async def write(self) -> None:\n        pass\n\n\napp = App(Bad)\n", encoding="utf-8"
+    )
+    (tmp_path / "vector.toml").write_text("[server]\nhttp_tcp = true\n", encoding="utf-8")
+    done = _run(tmp_path, "-m", "vector2", "check", "--app", "app.py:app", "--json")
+    assert done.returncode == 1 and "lock=" in done.stdout, done.stdout + done.stderr
+    served = _run(tmp_path, "-c", "import asyncio\nfrom app import app\n\n\nasync def main():\n"
+                  "    async with app.serve(port=0):\n        pass\n\n\nasyncio.run(main())\n")
+    assert served.returncode != 0 and "lock=" in served.stderr, served.stdout + served.stderr

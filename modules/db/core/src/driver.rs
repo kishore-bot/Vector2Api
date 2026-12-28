@@ -144,6 +144,19 @@ pub trait Driver: Send + Sync + 'static {
 
     fn begin(&self, begin: Begin) -> impl Future<Output = Result<Self::Tx, Fault>> + Send;
 
+    /// A writing transaction that holds the lock `key` until it ends, for `lock=`.
+    /// A database with one writer needs no lock: the transaction is alone. Another
+    /// one must take it with its first statement, or it does not give the services
+    /// of `lock=`.
+    fn begin_locked(&self, begin: Begin, _key: i64) -> impl Future<Output = Result<Self::Tx, Fault>> + Send {
+        async move {
+            if !self.one_writer() {
+                return Err(Fault::Broken("this database has no lock that ends with a transaction".into()));
+            }
+            self.begin(Begin { writes: true, ..begin }).await
+        }
+    }
+
     /// Takes the standby monitor once, for the module's tracked background work.
     fn replica_watch(&self) -> Option<ReplicaWatch> {
         None

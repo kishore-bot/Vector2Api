@@ -4,7 +4,7 @@ Each `@db` function is read once at startup (`prepare`) and becomes a plan that 
 engine runs. Its Python body never runs for a request."""
 
 from vector2 import _loop
-from vector2.db import context, once
+from vector2.db import context, lock, once
 from vector2.db.cached import cached
 from vector2.db.decorator import db
 from vector2.db.load import prepare
@@ -29,6 +29,8 @@ def _prepare(units):
 _loop.on_open.append(_prepare)
 _loop.once_prepare.append(once.prepare)
 _loop.once_claim.append(once.claim)
+_loop.lock_check.append(lock.check)
+_loop.lock_scope.append(lock.scope)
 _loop.on_serve.append(once.start_sweeping)
 _loop.on_end.append(once.stop_sweeping)
 _loop.around.append(context.around)

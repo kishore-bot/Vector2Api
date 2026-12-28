@@ -206,6 +206,28 @@ impl Plan {
         given.any(|name| name == service)
     }
 
+    /// Why the database of `entry` cannot hold a `lock=`, or None. The module
+    /// that gives the entry is found as a call finds it, and must also give the
+    /// services of `lock=`: a database without such a lock, or a module that is
+    /// older than the word, does not.
+    pub(crate) fn lock_refusal(&self, entry: &str) -> Option<String> {
+        let gives = |one: &Loaded, service: &str| one.manifest.gives.iter().any(|name| name == service);
+        let drivers: Vec<&Loaded> = self.loaded.iter().filter(|one| gives(one, "db.begin/1")).collect();
+        let named = self.kinds.iter().filter(|kind| kind.entry == entry);
+        let of_entry = named
+            .filter_map(|kind| drivers.iter().find(|one| one.manifest.name == kind.module))
+            .next();
+        match of_entry.or(if drivers.len() == 1 { drivers.first() } else { None }) {
+            Some(one) if gives(one, "db.begin_locked/1") && gives(one, "db.run_locked/1") => None,
+            Some(one) => Some(format!(
+                "the module {} has no lock that ends with a transaction. Use PostgreSQL or SQLite for this \
+                 command, update the module, or remove lock=",
+                one.manifest.name
+            )),
+            None => Some("there is no database for it. Add [db] to vector.toml, or remove lock=".into()),
+        }
+    }
+
     /// The modules that say who a caller is, each with its service.
     pub(crate) fn auth(&self) -> &[(String, String)] {
         &self.auth

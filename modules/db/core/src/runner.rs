@@ -55,7 +55,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         json: bool,
         rights: &Rights,
     ) -> Result<Out, Failure> {
-        self.run_routed(plan, tx, tenant, now, args, json, rights, false).await
+        self.run_routed(plan, tx, tenant, now, args, json, rights, false, None).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -69,6 +69,8 @@ impl<D: Driver, P: Pause> Db<D, P> {
         json: bool,
         rights: &Rights,
         replica: bool,
+        // The lock of a command that is answered without Python.
+        lock: Option<i64>,
     ) -> Result<Out, Failure> {
         let ready = self
             .plans
@@ -100,6 +102,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
         };
         match (tx, ready.keep) {
             (Some(id), _) => self.in_transaction(ready, &variant, id, &ctx, json).await,
+            // Always in a transaction: the lock is taken and held by it.
+            (None, _) if lock.is_some() => {
+                let out = self.own(ready, &variant, &ctx, json, false, lock).await;
+                if !ready.tables.writes.is_empty() {
+                    self.cache.send().await;
+                }
+                out
+            }
             (None, Some(keep)) => self.kept(ready, keep, number, &variant, asked, &ctx, json).await,
             (None, None) => {
                 let out = self.alone_routed(ready, &variant, &ctx, json, replica && !program.writes).await;
@@ -133,14 +143,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
     ) -> Result<Out, Failure> {
         let program = &variant.program;
         if self.binds(ready, ctx) {
-            return self.own(ready, variant, ctx, json, false).await;
+            return self.own(ready, variant, ctx, json, false, None).await;
         }
         let writes = if program.single || self.joins(variant) {
             false
         } else if self.takes_alone(ready, variant)? {
             true
         } else {
-            return self.own(ready, variant, ctx, json, replica).await;
+            return self.own(ready, variant, ctx, json, replica, None).await;
         };
         // One statement that commits by itself.
         let mut written = self.cache.writing(&ready.tables.writes);
@@ -165,8 +175,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
         ctx: &Ctx<'_>,
         json: bool,
         replica: bool,
+        lock: Option<i64>,
     ) -> Result<Out, Failure> {
         let program = &variant.program;
+        // Held over every attempt and given back after the last commit or rollback.
+        let _turn = match lock {
+            Some(key) => self.turn(key).await?,
+            None => None,
+        };
         if replica && let Some(mut tx) = self.driver.begin_replica().await {
             let read = self.exec(ready, variant, Link::Tx(&mut tx), ctx);
             match tokio::time::timeout(self.driver.replica_timeout(), read).await {
@@ -198,7 +214,9 @@ impl<D: Driver, P: Pause> Db<D, P> {
             // Dropped at the end of each attempt, after its commit or rollback.
             let mut written = self.cache.writing(&ready.tables.writes);
             let scoped = self.binds(ready, ctx);
-            let opened = if program.writes || scoped {
+            let opened = if let Some(key) = lock {
+                self.driver.begin_locked(begin, key).await
+            } else if program.writes || scoped {
                 self.driver.begin(begin).await
             } else {
                 self.driver.begin_reads(begin).await

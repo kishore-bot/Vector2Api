@@ -185,6 +185,12 @@ impl Driver for PgDriver {
         Ok(PgTx::new(lease, begin, self.statement))
     }
 
+    async fn begin_locked(&self, begin: Begin, key: i64) -> Result<PgTx, Fault> {
+        let mut tx = self.begin(begin).await?;
+        tx.lock(key);
+        Ok(tx)
+    }
+
     fn prepare_together(&self, catalog: &Catalog, ops: &[Op]) -> Option<Prepared> {
         statement::prepare_together(catalog, ops).ok()
     }

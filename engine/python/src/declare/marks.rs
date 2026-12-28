@@ -25,6 +25,7 @@ pub(crate) struct UnitMark<'py> {
     pub around: Bound<'py, PyAny>,
     pub answer: Option<Bound<'py, PyAny>>,
     pub json_names: Option<String>,
+    pub lock: Option<Bound<'py, PyAny>>,
 }
 
 #[derive(FromPyObject)]
@@ -66,6 +67,8 @@ pub(crate) struct OperationMark<'py> {
     /// `@raw`: the request as it came.
     pub raw: bool,
     pub once: bool,
+    /// `...`: as the unit says. See `declare::lock`.
+    pub lock: Bound<'py, PyAny>,
     /// `Ok()`, `Created()`, `Accepted()` or `NoContent()`.
     pub success: Option<Bound<'py, PyAny>>,
     pub errors: Bound<'py, PyAny>,

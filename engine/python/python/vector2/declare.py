@@ -34,6 +34,7 @@ class UnitMark:
     around: tuple[type, ...]
     answer: type | None = None
     json_names: str | None = None
+    lock: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,8 @@ class OperationMark:
     share: bool = False
     session: bool = False
     once: bool = False
+    # `...`: as the unit says; None: no lock.
+    lock: object = ...
     success: Success | None = None
     errors: tuple[type, ...] = ()
     answer: type | None = None
@@ -108,9 +111,10 @@ def unit[T](cls: type[T], /) -> type[T]: ...
 @overload
 def unit[T](
     *, path: str | None = None, max_inflight: int | None = None, guards: tuple[type, ...] = (),
-    around: tuple[type, ...] = (), answer: type | None = None, json_names: Literal["camel", "python"] | None = None,
+    around: tuple[type, ...] = (), answer: type | None = None, json_names: Literal["camel", "python"] | None = None, lock: str | None = None,
 ) -> Callable[[type[T]], type[T]]: ...
-def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), answer=None, json_names=None):
+def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), answer=None, json_names=None,
+         lock=None):
     """Marks a class as a unit. Its path comes from its name: `Orders` is
     `/orders`. Annotated attributes are filled in by type.
 
@@ -124,8 +128,10 @@ def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), ans
 
     `json_names="camel"`: `first_name` is `firstName` in its bodies, answers and
     query. It wins over the one of the feature and of the app.
+
+    `lock="tasks"`: `lock=` of every command of the unit, see `command`.
     """
-    mark = UnitMark(path, max_inflight, guards, around, answer, json_names)
+    mark = UnitMark(path, max_inflight, guards, around, answer, json_names, lock)
     return _marking("__vector_unit__", mark, cls)
 
 
@@ -186,7 +192,7 @@ def query[F: Callable](
 ) -> Callable[[F], F]: ...
 def query(
     fn=None, /, *, path=None, public=False, allow=None, essential=False, etag=False, rate=None, adaptive=None,
-    share=False, success=None, errors=(), answer=None, fresh=None,
+    share=False, success=None, errors=(), answer=None, fresh=None, lock=...,
 ):
     """Marks a method as a read, served with GET.
 
@@ -205,6 +211,7 @@ def query(
     """
     mark = OperationMark(
         "GET", path, public, allow, essential=essential, etag=etag, rate=rate, adaptive=adaptive, share=share,
+        lock=lock,
         success=success, errors=tuple(errors), answer=answer, fresh=fresh,
     )
     return _marking("__vector_operation__", mark, fn)
@@ -218,11 +225,11 @@ def command[F: Callable](
     allow: str | None = None, essential: bool = False, rate: Rate | None = None,
     adaptive: AdaptiveLimit | None = None, once: bool = False, success: Success | None = None,
     errors: tuple[type, ...] | list[type] = (), answer: type | None = None,
-    fresh: str | None = None,
+    fresh: str | None = None, lock: str | None = ...,
 ) -> Callable[[F], F]: ...
 def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, essential=False, rate=None,
             adaptive=None, once=False, success=None, errors=(), answer=None,
-            fresh=None):
+            fresh=None, lock=...):
     """Marks a method as a write, served with POST, PUT, PATCH or DELETE.
 
     One parameter may be a dataclass or a list. It is read from the JSON body,
@@ -237,9 +244,14 @@ def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, e
 
     `fresh="5m"`: the caller logged in at most that long ago, else 401
     `insufficient_user_authentication` and the client logs in again.
+
+    `lock="tasks"`: of all commands with this name and the same tenant, one runs
+    at a time, over all workers and machines, from the first database call until
+    the commit or rollback. Without a tenant the name alone counts. `lock=None`
+    takes the lock of the unit off. PostgreSQL and SQLite.
     """
     mark = OperationMark(
-        method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once,
+        method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, once=once, lock=lock,
         success=success, errors=tuple(errors), answer=answer, fresh=fresh,
     )
     return _marking("__vector_operation__", mark, fn)

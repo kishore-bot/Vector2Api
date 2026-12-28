@@ -43,6 +43,10 @@ ONCE_ALONE = (
     "a command with once=True called a @command of another feature, which commits on its own and would run "
     "again after a failure here: keep its writes in this command, or send a durable event"
 )
+SAME_LOCK = (
+    "this command and its caller have the same lock=, and the caller holds it, so it would wait for itself: "
+    "call the other feature before your first database call, or give one of them another name"
+)
 QUERY_COMMANDS = (
     "a @query called a @command of another feature. A query only reads: "
     "make the route a @command, or call a @query of the feature"
@@ -153,13 +157,18 @@ class Scope:
     transactions: dict[str, int] = dataclasses.field(default_factory=dict)
     # The database that holds the claim of a command with once=True.
     once: str | None = None
+    # The name of `lock=` of the command that runs here.
+    lock_name: str | None = None
 
     async def begin(self, entry: str) -> int:
         """The transaction of `entry` for this handler. The caller holds `lock`."""
         if self.once is not None and entry != self.once:
             raise VectorError(ONE_DATABASE)
         if entry not in self.transactions:
-            transaction = await _begin(entry, self._held_above(entry))
+            if self.lock_name is None:
+                transaction = await _begin(entry, self._held_above(entry))
+            else:
+                transaction = await self._begin_locked(entry)
             if transaction is None:
                 raise VectorError(SECOND_WRITER)
             if not self.open:
@@ -177,6 +186,24 @@ class Scope:
                 return scope.transactions[entry]
             scope = scope.parent
         return None
+
+    async def _begin_locked(self, entry: str) -> int | None:
+        """A transaction that holds the lock of the command. A client that leaves
+        while it waits gives its place in the line back: the call is cancelled with it."""
+        above = self.parent
+        while above is not None:
+            if above.lock_name == self.lock_name and entry in above.transactions:
+                raise VectorError(SAME_LOCK)
+            above = above.parent
+        arguments = (entry, self._held_above(entry), self.lock_name, tenant.get())
+        reply = asyncio.ensure_future(ask("db.begin_locked/1", arguments, entry))
+        try:
+            return await reply
+        except asyncio.CancelledError:
+            # The number was here already when the task was cancelled.
+            if reply.done() and not reply.cancelled() and reply.exception() is None and reply.result() is not None:
+                tell("db.end/1", (reply.result(), False), entry)
+            raise
 
     async def finish(self, commit: bool) -> None:
         """Ends every transaction of the handler. A commit after a failed call is a fault."""

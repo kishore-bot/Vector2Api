@@ -15,6 +15,8 @@ use crate::driver::Fault;
 pub(crate) struct Open<T> {
     pub tx: T,
     pub writes: Writes,
+    /// The place in the line of `lock=`, given back after the commit or rollback.
+    pub(crate) turn: Option<crate::lock::Turn>,
 }
 
 /// The open transactions. Each one has a number, a limit, and an idle time after

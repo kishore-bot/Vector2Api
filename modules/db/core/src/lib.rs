@@ -9,6 +9,7 @@
 //! 4. A request only fills in values and runs what was prepared.
 
 mod alive;
+mod glue_lock;
 pub mod audit;
 pub mod backend;
 pub mod cache;
@@ -49,6 +50,7 @@ mod glue_fixed;
 mod glue_load;
 mod owners;
 pub mod json;
+pub mod lock;
 pub mod model;
 pub mod names;
 pub mod needed;

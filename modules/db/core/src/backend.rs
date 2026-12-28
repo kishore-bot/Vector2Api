@@ -148,9 +148,12 @@ pub trait Backend: Send + Sync + 'static {
 /// ```ignore
 /// v2_db::export_db!(PostgresModule, PostgresBackend);
 /// ```
+///
+/// Behind a `;` stand the two services of `lock=`, for a database that has a lock
+/// that ends with the transaction.
 #[macro_export]
 macro_rules! export_db {
-    ($module:ident, $backend:ty $(, $ready:literal $(, $test:literal)?)?) => {
+    ($module:ident, $backend:ty $(, $ready:literal $(, $test:literal)?)? $(; $begin_locked:literal, $run_locked:literal)?) => {
         /// The module, as the SDK sees it.
         pub struct $module;
 
@@ -166,6 +169,8 @@ macro_rules! export_db {
                 $crate::sdk::Service::now("db.cache_counts/1", $crate::services::cache_counts::<$backend>),
                 $crate::sdk::Service::later("db.run/1", $crate::services::run::<$backend>),
                 $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
+                $($crate::sdk::Service::later($begin_locked, $crate::services::begin_locked::<$backend>),
+                    $crate::sdk::Service::later($run_locked, $crate::services::run_locked::<$backend>),)?
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),
                 $crate::sdk::Service::later("db.alive/1", $crate::services::alive::<$backend>),
                 $($crate::sdk::Service::later($ready, $crate::services::ready::<$backend>),

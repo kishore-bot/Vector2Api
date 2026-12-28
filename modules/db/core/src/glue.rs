@@ -69,8 +69,8 @@ pub(crate) struct State<D: Driver> {
     /// Drivers that only answer `db.alive/1`: entries with no load.
     pub(crate) probes: Vec<(String, Arc<D>)>,
     /// Transaction number -> (a load of its entry, the number in that database).
-    txs: HashMap<u64, (usize, u64)>,
-    next_tx: u64,
+    pub(crate) txs: HashMap<u64, (usize, u64)>,
+    pub(crate) next_tx: u64,
     /// How many plan numbers are handed out so far.
     pub(crate) plans: u64,
     /// The entries whose catalog has entered its startup security check.
@@ -136,11 +136,11 @@ impl<B: Backend> Glue<B> {
     /// an eighth NULL or `[rule sets, user or NULL, permissions]`. A plan that a rule
     /// of `only` touches is refused without the eighth. A true ninth value allows a replica.
     pub async fn run(&self, items: &[Val]) -> Result<Reply, Error> {
-        self.run_with(items, |_| {}).await
+        self.run_with(items, None, |_| {}).await
     }
 
     pub(crate) async fn run_with(
-        &self, items: &[Val], start: impl FnOnce(crate::driver::ReplicaWatch),
+        &self, items: &[Val], lock: Option<&str>, start: impl FnOnce(crate::driver::ReplicaWatch),
     ) -> Result<Reply, Error> {
         let f = parts(items, items.len().clamp(6, 9), AT)?;
         let fine = match f.get(6) {
@@ -169,7 +169,8 @@ impl<B: Backend> Glue<B> {
         if replica && local_tx.is_none() && let Some(watch) = db.driver.replica_watch() {
             start(watch);
         }
-        let out = db.run_routed(local_plan, local_tx, tenant, now, &values, json, &rights, replica).await;
+        let lock = lock.map(|name| crate::glue_lock::key_of(name, tenant.as_ref().unwrap_or(&Datum::Null)));
+        let out = db.run_routed(local_plan, local_tx, tenant, now, &values, json, &rights, replica, lock).await;
         reply(out.map_err(|failure| answer_of(failure, fine))?)
     }
 
@@ -177,7 +178,6 @@ impl<B: Backend> Glue<B> {
     /// a caller of this handler holds. Answers the transaction number, or NULL
     /// when the database has one writer and that transaction holds it.
     pub async fn begin(&self, items: &[Val]) -> Result<Reply, Error> {
-        self.ensure_sweeper();
         let f = parts(items, if items.len() == 3 { 3 } else { 2 }, AT)?;
         let name = text(&f[0], AT)?;
         let writes = boolean(&f[1], AT)?;
@@ -185,30 +185,11 @@ impl<B: Backend> Glue<B> {
             Some(value) => Some(u64::try_from(int(value, AT)?).map_err(|_| Failure::Fault(Fault::Closed))?),
             None => None,
         };
-        let (index, db) = {
-            let state = self.lock();
-            let index = state
-                .loads
-                .iter()
-                .position(|load| load.entry == name)
-                .ok_or_else(|| Error::failed("E_INTERNAL", format!("the entry {name:?} is not loaded")))?;
-            (index, Arc::clone(&state.loads[index].db))
-        };
-        db.sweep().await;
-        // A second writer would wait for its own caller, which waits for it.
-        if writes && parent.is_some_and(|parent| self.holds_the_writer(parent, &db)) {
-            return Ok(Reply::Value(Val::Null));
-        }
-        let local = db.begin(writes).await?;
-        let mut state = self.lock();
-        state.next_tx += 1;
-        let id = state.next_tx;
-        state.txs.insert(id, (index, local));
-        Ok(Reply::Value(Val::Int(i64::try_from(id).unwrap_or(i64::MAX))))
+        self.begin_as(name, writes, parent, None).await
     }
 
     /// Whether the transaction with this number is open on the only writer of `db`.
-    fn holds_the_writer(&self, id: u64, db: &Db<B::Driver, TokioPause>) -> bool {
+    pub(crate) fn holds_the_writer(&self, id: u64, db: &Db<B::Driver, TokioPause>) -> bool {
         let state = self.lock();
         state.txs.get(&id).is_some_and(|(home, local)| {
             state.loads.get(*home).is_some_and(|home| home.db.same_database(db) && db.one_writer() && db.is_open(*local))
@@ -237,7 +218,7 @@ impl<B: Backend> Glue<B> {
 
     /// Starts the sweep timer on the runtime of the module, once. It runs as long as
     /// the instance lives; it holds the instance only weakly.
-    fn ensure_sweeper(&self) {
+    pub(crate) fn ensure_sweeper(&self) {
         {
             let mut state = self.lock();
             if state.sweeping {

@@ -112,6 +112,8 @@ pub(crate) struct Operation {
     pub share: bool,
     /// `@command(once=True)`: a request with an `Idempotency-Key` runs once.
     pub once: bool,
+    /// `lock=`: the name of the lock that the transaction of the command holds.
+    pub lock: Option<Py<pyo3::types::PyString>>,
     /// Set for a `@session`.
     pub session: Option<Arc<SessionShape>>,
     /// The module with a step before and after the handler, and its options.
@@ -640,6 +642,8 @@ impl<'py> Handler<'_, 'py> {
             stop!("{place}: a route with a step of the module {} cannot be @raw.", door.module);
         }
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
+        let command = mark.method != "GET" && !streams && !mark.session;
+        let lock = super::lock::of(&mark.lock, self.unit.lock.as_ref(), command, place)?;
         let answers = match streams || mark.session {
             true => None,
             false => tools.edge(|| self.answers(&names, &hints, out.as_deref(), form.as_deref()))?,
@@ -716,6 +720,7 @@ impl<'py> Handler<'_, 'py> {
                 hooks,
                 share: mark.share,
                 once: mark.once,
+                lock,
                 session,
                 door,
                 answers,
