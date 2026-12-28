@@ -291,6 +291,19 @@ pub fn check(checks: &[Check], slots: &[Datum]) -> Result<(), Failure> {
                     ))));
                 }
             }
+            Check::Unmixed(slot, kind) => {
+                let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
+                let mixed = |value: &Datum| match kind {
+                    crate::model::Kind::Duration => matches!(value, Datum::Int(_) | Datum::Float(_)),
+                    _ => matches!(value, Datum::Duration(_)),
+                };
+                if mixed(value) || matches!(value, Datum::List(items) if items.iter().any(mixed)) {
+                    return Err(Failure::Fault(Fault::Form(format!(
+                        "a value does not have the form of a {} field",
+                        kind_name(*kind)
+                    ))));
+                }
+            }
             Check::Bytes(slot, max) => {
                 let too_long = |value: &Datum| matches!(value, Datum::Bytes(raw) if raw.len() > *max as usize);
                 let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);

@@ -69,6 +69,10 @@ pub struct Trip {
 pub enum Check {
     /// The value has the form of a field of this kind. An empty value always passes.
     Kind(Slot, Kind),
+    /// No duration where a whole number stands, and no number where a duration
+    /// stands, also in a list: it would be read as microseconds. Only in a
+    /// catalog that has a duration field.
+    Unmixed(Slot, Kind),
     /// A bytes value, or each one of a list, is at most this long.
     Bytes(Slot, u32),
     /// A search text within the limits of [`crate::search`]. An empty value passes.
