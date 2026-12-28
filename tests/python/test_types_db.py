@@ -125,8 +125,8 @@ class Slots:
         return add(Slot(day="x", at=NINE, spent=number, tags=tags, waits=waits)).id
 
     @db
-    def number_of(self, spent: timedelta) -> None:
-        change(Slot, where=[], id=spent)
+    def number_of(self, spent: timedelta) -> list[Slot]:
+        return find(Slot, where=Slot.id == spent)
 
     @query(public=True, path="/among/{first}/{second}")
     async def picked(self, first: int, second: int) -> list[Slot]:
