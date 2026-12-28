@@ -77,8 +77,8 @@ impl CookieSession {
             return Ok(());
         }
         Err(PyRuntimeError::new_err(
-            "a @query only reads the CookieSession: a GET must not change anything, and another website can \
-             make a browser send it. Save or clear in a @command.",
+            "a GET or a @query only reads the CookieSession: it must not change anything, and another website \
+             can make a browser send it. Save or clear in a @command.",
         ))
     }
 

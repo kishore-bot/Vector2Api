@@ -78,19 +78,37 @@ impl<'py> Tools<'py> {
     /// are those of Python, whatever `json_names=` says.
     pub(crate) fn cookie_shape(&self, hint: &Bound<'py, PyAny>, here: &str) -> PyResult<Arc<CookieShape>> {
         let args = self.args(hint)?;
-        let [class] = args.as_slice() else {
+        let [said] = args.as_slice() else {
             stop!("{here}: write CookieSession[TheClass], such as CookieSession[Cart]");
         };
-        if let Some(found) = self.cookies.borrow().iter().find(|one| one.class.bind(self.py).is(class)) {
-            return Ok(found.clone());
+        // `type Basket = Cart` and `Annotated[Cart, ...]` are `Cart`.
+        let mut hint = said.clone();
+        loop {
+            if let Some(value) = self.aliased(&hint)? {
+                hint = value;
+            } else if self.is_origin(&hint, &self.annotated)? {
+                hint = self.args(&hint)?.remove(0);
+            } else {
+                break;
+            }
         }
-        let shape = self.shape(class, here)?;
-        if shape.nullable || !matches!(shape.ty, Type::Object(_)) {
-            stop!("{here}: CookieSession takes one class of values, such as a dataclass, as a body does");
-        }
+        let shape = self.shape(said, here)?;
+        let nullable = shape.nullable;
         let (ty, builder) = shape.checked();
+        let class = match &builder {
+            Builder::Object(class, ..) if !nullable && self.is_dataclass(class.bind(self.py))? => {
+                class.clone_ref(self.py).into_any()
+            }
+            _ => stop!("{here}: CookieSession takes one dataclass, as a body does"),
+        };
         if builder.has_secret() {
             stop!("{here}: a Secret cannot be kept in a cookie. Keep an id and leave the secret on the server.");
+        }
+        let class = class.bind(self.py);
+        let found = self.cookies.borrow().iter().find(|one| one.class.bind(self.py).is(class)).cloned();
+        // The same class of other values, such as `Page[int]` and `Page[str]`, is another cookie.
+        if let Some(found) = found.filter(|one| format!("{:?}", one.ty) == format!("{ty:?}")) {
+            return Ok(found);
         }
         let text = kebab(&type_name(class));
         let token = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
@@ -106,7 +124,7 @@ impl<'py> Tools<'py> {
             class: class.clone().unbind(),
             ty,
             builder,
-            promise: Promise::of(self, class, here)?,
+            promise: Promise::of(self, &hint, here)?,
             keys: OnceLock::new(),
         });
         self.cookies.borrow_mut().push(made.clone());

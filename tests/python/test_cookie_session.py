@@ -1,21 +1,24 @@
 """`CookieSession[T]`: values that the browser keeps in a sealed cookie."""
 
 import asyncio
+import http.client
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, make_dataclass
-from typing import Annotated
+from typing import Annotated, Protocol
 
 import pytest
 
-from conftest import TCP, Reply as Answer, file_app
+from conftest import _TLS, TCP, Reply as Answer, file_app, make_tables
 from vector2 import (
-    App, Caller, Cookie, CookieSession, Created, File, Forbidden, MaxLen, Redirect, Reply, Request, Secret, SetCookie,
-    StartupError, command, on_error, query, raw, service, session, stream, unit,
+    App, Caller, Cookie, CookieSession, Created, File, Forbidden, Form, MaxLen, NoContent, Redirect, Reply, Request,
+    Secret, SetCookie, StartupError, Wrapped, command, contract, on_error, on_success, query, raw, service, session,
+    settings, stream, unit,
 )
 
 KEY = "0123456789abcdef0123456789abcdef"
@@ -169,14 +172,14 @@ class Browser:
         self.origin = origin or f"https://127.0.0.1:{client.port}"
 
     def send(self, method, path, body, headers) -> Answer:
-        """As `Client.send`, but every `Set-Cookie` line stays: `set-cookie` joins them."""
+        """As `Client.send`, but every `Set-Cookie` line stays: `set-cookie` joins them.
+        A `str` body goes out as it is."""
         sent = {**self.client.headers, "origin": self.origin, **(headers or {})}
         if self.jar:
             sent["cookie"] = "; ".join(f"{name}={value}" for name, value in self.jar.items())
-        connection = self.client.open(method, path, None, sent) if body is None else None
-        if connection is None:
-            connection = self.client.open(method, path, body, {"content-type": "application/json", **sent})
+        connection = http.client.HTTPSConnection("127.0.0.1", self.client.port, context=_TLS, timeout=10)
         try:
+            connection.request(method, path, body, sent)
             response = connection.getresponse()
             found = {name.lower(): value for name, value in response.getheaders()}
             lines = response.msg.get_all("set-cookie") or []
@@ -322,7 +325,7 @@ async def test_save_checks_what_it_takes(serving):
         found = await browser.call("POST", "/s/wrong/type")
         assert "set-cookie" not in found.headers, found.text
         said = (await browser.call("GET", "/s/write")).json
-        assert said.count("a @query only reads") == 2, said
+        assert said.count("a GET or a @query only reads") == 2, said
 
 
 async def test_a_write_with_the_cookie_needs_a_website_that_may(serving):
@@ -368,7 +371,7 @@ async def test_logging_in_loses_nothing(serving):
         assert (await browser.call("POST", "/l/closed/4", headers=ann)).json == {"items": [1, 2, 3, 4]}
 
 
-async def test_a_file_and_a_module_around_the_answer_keep_the_cookie(serving, tmp_path):
+async def test_a_file_answer_keeps_the_cookie(serving, tmp_path):
     (tmp_path / "a.txt").write_bytes(b"hello")
 
     @unit(path="/f")
@@ -397,6 +400,191 @@ def test_other_methods_cannot_take_it():
 
     with pytest.raises(StartupError, match="CookieSession"):
         App(Caught, config=config())
+
+
+type Basket = Annotated[Cart, "the basket"]
+
+
+async def test_an_alias_and_a_generic_class_are_the_class(serving):
+    @dataclass
+    class Page[T]:
+        first: T
+
+    @unit(path="/a")
+    class Aliased:
+        @command(path="/y", public=True)
+        async def y(self, cart: CookieSession[Basket], page: CookieSession[Page[int]]) -> int:
+            cart.save(Cart(items=[*(cart.data.items if cart.data else []), 1]))
+            page.save(Page(first=2))
+            return len(cart.data.items)
+
+    @unit(path="/b")
+    class Plain:
+        @query(path="/y", public=True)
+        async def y(self, cart: CookieSession[Cart]) -> list[int]:
+            return cart.data.items if cart.data else []
+
+    async with serving(App(Aliased, Plain, config=config())) as (client, _):
+        browser = Browser(client)
+        assert (await browser.call("POST", "/a/y")).json == 1
+        assert set(browser.jar) == {CART, "__Host-s-page"}
+        assert (await browser.call("POST", "/a/y")).json == 2
+        assert (await browser.call("GET", "/b/y")).json == [1, 1]
+
+
+async def test_forms_wrappers_and_no_content(serving):
+    @dataclass
+    class New:
+        item: int
+
+    @unit(path="/w")
+    class Shapes:
+        @command(path="/form", public=True)
+        async def form(self, new: Annotated[New, Form()], cart: CookieSession[Cart]) -> list[int]:
+            cart.save(Cart(items=[*(cart.data.items if cart.data else []), new.item]))
+            return cart.data.items
+
+        @command(path="/none", public=True, success=NoContent())
+        async def none(self, cart: CookieSession[Cart]) -> None:
+            cart.save(Cart(items=[4]))
+
+        @command(path="/wrapped", public=True, answer=Wrapped)
+        async def wrapped(self, cart: CookieSession[Cart]) -> int:
+            cart.save(Cart(items=[5]))
+            return 1
+
+        @raw("GET", "/raw-read", public=True)
+        async def raw_read(self, cart: CookieSession[Cart]) -> Reply[bytes]:
+            try:
+                cart.clear()
+            except RuntimeError:
+                return Reply(str(cart.data.items).encode(), media="text/plain")
+            return Reply(b"cleared", media="text/plain")
+
+    async with serving(App(Shapes, config=config())) as (client, _):
+        browser = Browser(client)
+        kind = {"content-type": "application/x-www-form-urlencoded"}
+        for item, wanted in [(1, [1]), (2, [1, 2])]:
+            found = await browser.call("POST", "/w/form", f"item={item}", kind)
+            assert found.json == wanted and CART in found.headers["set-cookie"], (found.status, found.text)
+        assert found.headers["cache-control"] == "private, no-store"
+        sent = {"cookie": f"{CART}={browser.jar[CART]}", "origin": "https://evil.example", **kind}
+        assert (await client.call("POST", "/w/form", "item=3", sent)).status == 403
+        assert (await browser.call("GET", "/w/raw-read")).text == "[1, 2]"
+        empty = await browser.call("POST", "/w/none")
+        assert empty.status == 204 and CART in empty.headers["set-cookie"], (empty.status, empty.headers)
+        wrapped = await browser.call("POST", "/w/wrapped")
+        assert wrapped.json["data"] == 1 and CART in wrapped.headers["set-cookie"], wrapped.text
+        assert (await browser.call("GET", "/w/raw-read")).text == "[5]"
+
+
+async def test_a_command_of_the_database_writes_the_cookie_after_its_commit(serving, tmp_path):
+    if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
+        pytest.skip("VECTOR2_TEST_ONLY_DB is not set")
+    from vector2.db import Model, add, db, find, key
+
+    class Line(Model, table="cookie_line"):
+        id: int = key()
+        text: str
+
+    @unit(path="/d")
+    class Lines:
+        @db
+        def put(self, text: str) -> Line:
+            return add(Line(text=text))
+
+        @db
+        def held(self) -> list[Line]:
+            return find(Line, order=Line.id, limit=100)
+
+        @command(path="/{text}", public=True)
+        async def write(self, text: str, cart: CookieSession[Cart]) -> int:
+            await self.put(text)
+            cart.save(Cart(items=[len(text)]))
+            if text == "fail":
+                raise Forbidden("no")
+            return 1
+
+        @query(path="/all", public=True)
+        async def all(self) -> list[str]:
+            return [line.text for line in await self.held()]
+
+    text = config(
+        f'[modules]\nuse = ["db", "sqlite"]\n[db]\nkind = "sqlite"\nname = "{tmp_path.as_posix()}/cookie.db"\n'
+    )
+    await make_tables(App(Lines, config=text), tmp_path)
+    async with serving(App(Lines, config=text)) as (client, _):
+        good = await client.call("POST", "/d/good")
+        assert good.status == 200 and CART in good.headers["set-cookie"], good.text
+        failed = await client.call("POST", "/d/fail")
+        assert failed.status == 403 and "set-cookie" not in failed.headers, failed.headers
+        assert (await client.call("GET", "/d/all")).json == ["good"]
+
+
+ONLY = "stands only on a parameter"
+
+
+def test_work_after_an_answer_cannot_take_it():
+    @unit(path="/x")
+    class Told:
+        @command(path="/y", public=True)
+        async def y(self) -> None: ...
+
+        @on_success(y)
+        async def told(self, answer: None, cart: CookieSession[Cart]) -> None: ...
+
+    with pytest.raises(StartupError, match=ONLY):
+        App(Told, config=config())
+
+
+def test_a_job_cannot_take_it(tmp_path):
+    if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
+        pytest.skip("VECTOR2_TEST_ONLY_DB is not set")
+    jobs = pytest.importorskip("vector2.jobs")
+
+    @service
+    class Later:
+        @jobs.job
+        async def work(self, cart: CookieSession[Cart]) -> None: ...
+
+    @unit(path="/x")
+    class Desk:
+        later: Later
+
+    text = f'{TCP}[modules]\nuse = ["db", "sqlite", "jobs"]\n[db]\nkind = "sqlite"\nname = "{tmp_path.as_posix()}/j.db"\n'
+    with pytest.raises(StartupError, match=ONLY):
+        App(Desk, provide=[Later], config=text)
+
+
+def test_a_step_of_a_module_cannot_stand_with_it():
+    payments = pytest.importorskip("vector2.payments")
+
+    @unit(path="/x")
+    class Paid:
+        @payments.paid("0.01")
+        @command(path="/y")
+        async def y(self, cart: CookieSession[Cart]) -> None: ...
+
+    with pytest.raises(StartupError, match="takes no CookieSession"):
+        App(Paid, config=config('[modules]\nuse = ["payments"]\n'), tokens={"a": Caller("acme", "ann")})
+
+
+def test_a_settings_class_of_the_same_section_is_refused():
+    @settings("session")
+    class Prefs:
+        age: str = "1d"
+
+    # The key is written nowhere here: the section is refused before it is asked for.
+
+    @unit(path="/x")
+    class Reads:
+        prefs: Prefs
+
+        @command(path="/y", public=True)
+        async def y(self, cart: CookieSession[Cart]) -> None: ...
+
+    with pytest.raises(StartupError, match=r"both read \[session\]"):
+        App(Reads, config=TCP)
 
 
 def refused(words: str, *units, extra: str = "", text: str | None = None) -> None:
@@ -435,8 +623,8 @@ def test_what_cannot_keep_a_session_stops_the_start():
     refused("etag=True", one(takes, query, etag=True))
     refused("one CookieSession of each class", one(two))
     refused("stands only on a parameter", one(maybe))
-    refused("one class of values", one(listed))
-    refused("one class of values", one(number))
+    refused("takes one dataclass", one(listed))
+    refused("takes one dataclass", one(number))
     refused("write CookieSession\\[TheClass\\]", one(bare))
     refused("takes no default", one(default))
 
