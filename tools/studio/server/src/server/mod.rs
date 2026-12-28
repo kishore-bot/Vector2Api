@@ -4,6 +4,8 @@
 mod advice;
 mod ai;
 mod chat;
+#[cfg(test)]
+mod chat_tests;
 mod client;
 mod commands;
 mod format;

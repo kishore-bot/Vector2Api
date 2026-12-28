@@ -43,8 +43,20 @@ impl Chat {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn test_ask(&mut self, question: &str) -> u64 {
+        self.number += 1;
+        self.asked = Some((question.to_owned(), String::new()));
+        self.number
+    }
+
+    #[cfg(test)]
+    pub(super) fn turns(&self) -> &[(String, String)] {
+        &self.turns
+    }
+
     pub(super) fn running(&self) -> bool {
-        self.program.is_some()
+        self.asked.is_some()
     }
 }
 

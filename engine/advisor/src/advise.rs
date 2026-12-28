@@ -98,12 +98,27 @@ impl<'a> Context<'a> {
 
     pub fn open(args: &'a Args, out: &mut Advise) -> Result<Self, String> {
         let (settings, store) = Self::settings(args, out)?;
+        hide_vault(args);
         let engine = Engine { python: &args.python, target: &args.target, flavor: &args.flavor };
         let problems = engine.check(&args.folder, false)?;
         let app = settings.as_ref().and_then(|_| engine.explain(&args.folder));
         let globs = settings.as_ref().map_or(&[][..], |one| &one.files);
         let sent = files::allowed(&args.folder, globs, &mut out.notes);
         Ok(Self { args, settings, store, engine, problems, app, sent })
+    }
+}
+
+/// Every stored value of this flavor is taken out of every text that is sent.
+/// A vault that cannot be opened here hides nothing more.
+fn hide_vault(args: &Args) {
+    let Ok(vault) = Vault::open(&args.folder, &args.flavor) else {
+        return;
+    };
+    let names: Vec<String> = vault.names().map(str::to_owned).collect();
+    for name in names {
+        if let Ok(value) = vault.get(&name) {
+            redact::hide(&value);
+        }
     }
 }
 

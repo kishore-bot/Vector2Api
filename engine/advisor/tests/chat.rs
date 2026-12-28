@@ -104,3 +104,28 @@ fn a_change_in_a_talk_is_hidden_until_it_passed() {
     assert!(!parts.concat().contains("FIXED"));
     assert_eq!(std::fs::read_to_string(app.path().join("app.py")).unwrap(), "x = 1\n");
 }
+
+#[test]
+fn the_other_forms_stream_too() {
+    let anthropic = [
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 100}}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "one "}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "two"}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 20}}),
+        json!({"type": "message_stop"}),
+    ];
+    let part = |text: &str, stop: Option<&str>| {
+        json!({"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": stop}],
+               "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 20}})
+    };
+    let gemini = [part("one ", None), part("two", Some("STOP"))];
+    for (provider, events) in [("anthropic", &anthropic[..]), ("gemini", &gemini[..])] {
+        let body = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+        let (url, _) = serve(vec![(200, body, 0)]);
+        let app = App::new(provider, &url, "");
+        let (answer, parts) = ask(&app, &question("hi"));
+        assert_eq!((answer.error, answer.answer.as_str()), (None, "one two"), "{provider}");
+        assert_eq!(answer.status.used, 120, "{provider}");
+        assert!(parts.iter().filter(|part| !part.is_empty()).count() > 1, "{parts:?}");
+    }
+}

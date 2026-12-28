@@ -73,6 +73,11 @@ impl Server {
             self.project = self.project.as_ref().map(|p| Project::at(p.root.clone()));
             self.run_check();
             self.run_explain();
+            // An `[advisor]` that was just added turns the buttons on.
+            let settings = address.ends_with(".toml") && !self.ai.shown.is_empty();
+            if settings {
+                self.run_advise(Some("--status"), None);
+            }
         }
     }
 

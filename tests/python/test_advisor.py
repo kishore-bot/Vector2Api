@@ -86,3 +86,41 @@ def test_a_key_written_openly_stops_the_check(tmp_path):
     project(tmp_path, '[advisor]\nprovider = "openai"\nmodel = "m"\nkey = "sk-written-openly-123"\n')
     said = json.dumps(run(tmp_path, "check"))
     assert "advisor.key" in said and "written-openly" not in said, said
+
+
+class Changer(Model):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        type(self).seen.append((self.headers["authorization"], body))
+        change = {"n": 1, "title": "limit it", "edits": [
+            {"file": "app.py", "find": "public=True", "replace": 'public=True, rate="5/minute"'}]}
+        answer = {"summary": "s", "problems": [], "ideas": [], "changes": [change]}
+        reply = json.dumps({"choices": [{"message": {"content": json.dumps(answer)}, "finish_reason": "stop"}]}).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+
+def test_a_change_passes_with_a_vault_and_a_stored_value_is_never_sent(tmp_path):
+    Model.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Changer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    project(tmp_path, f'[advisor]\nprovider = "openai"\nmodel = "m"\nfiles = ["*.py"]\nkey = "advisor.key"\n'
+                      f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n')
+    stored = "fake-stored-value-for-this-test-5512"
+    (tmp_path / "app.py").write_text(APP + f"# {stored}\n", encoding="utf-8")
+    try:
+        for words, value in ((["secrets", "init"], None), (["secrets", "set", "advisor.key"], stored)):
+            done = subprocess.run([sys.executable, "-m", "vector2", *words], cwd=tmp_path, input=value,
+                                  capture_output=True, text=True, timeout=60)
+            assert done.returncode == 0, done
+        shown = run(tmp_path, "advise", "--show")
+        assert "public=True" in shown["sent"] and stored not in shown["sent"], shown["sent"]
+        answer = run(tmp_path, "advise")
+        assert answer["error"] is None and len(answer["changes"]) == 1, answer
+        ((_, body),) = Model.seen
+        assert stored not in json.dumps(body)
+        assert (tmp_path / "app.py").read_text(encoding="utf-8").startswith(APP), "never applied"
+    finally:
+        server.shutdown()

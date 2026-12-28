@@ -95,6 +95,12 @@ pub(crate) fn plan(
         for (from, to, new) in list.into_iter().rev() {
             text.replace_range(from..to, new);
         }
+        // Also each new line as a whole: two harmless pieces may make one that is not.
+        let old: BTreeSet<&str> = files.iter().filter(|one| one.0 == name).flat_map(|one| one.1.lines()).collect();
+        let mut new_lines = text.lines().filter(|line| !old.contains(line));
+        if !new_lines.all(|line| harmless(line) && !line.trim_end().ends_with('\\')) {
+            return Err("it holds code that could reach the computer, so it was not tried");
+        }
         texts.insert(name.to_owned(), text);
     }
     Ok((edits, texts))
@@ -116,7 +122,13 @@ fn kind(problem: &Problem) -> (String, String) {
 /// The target is gone, and nothing is wrong that was not wrong before.
 pub(crate) fn better(before: &[Problem], after: &[Problem], target: Option<&Problem>) -> bool {
     let old: BTreeSet<_> = before.iter().map(kind).collect();
-    let new = after.iter().filter(|one| one.level != Level::Info).any(|one| !old.contains(&kind(one)));
+    // The copy has no key of the vault, on purpose, so what the check says of
+    // secrets there is not from the change: it only touches `.py` files.
+    let sealed = |code: &str| code.starts_with("setting.secrets.") || code.starts_with("setting.keys.");
+    let new = after
+        .iter()
+        .filter(|one| one.level != Level::Info && !sealed(&one.code))
+        .any(|one| !old.contains(&kind(one)));
     let gone = target.is_none_or(|target| !after.iter().any(|one| kind(one) == kind(target)));
     !new && gone
 }
@@ -191,6 +203,15 @@ mod tests {
         let (edits, texts) = plan(&change("a.py", "y = 1"), &files).unwrap();
         assert_eq!((edits[0].line, edits[0].column, edits[0].end_column), (2, 1, 6));
         assert_eq!(texts["a.py"], "x = 1\n2\n");
+        // `ev` and `al` are each harmless.
+        let split = Proposed {
+            n: 0,
+            title: "t".into(),
+            edits: [("x = 1", "x = ev"), ("\ny", "al(z)\ny")]
+                .map(|(find, replace)| Replace { file: "a.py".into(), find: find.into(), replace: replace.into() })
+                .into(),
+        };
+        assert!(plan(&split, &files).is_err());
         for (file, find) in [("b.py", "y = 1"), ("../a.py", "y = 1"), ("a.py", "= 1"), ("a.py", "z"), ("a.py", "")] {
             assert!(plan(&change(file, find), &files).is_err(), "{file} {find}");
         }
