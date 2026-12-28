@@ -73,6 +73,15 @@ log = "json"
 `exception` (the traceback as one text). Nothing about the caller is added.
 The values of `secrets.toml` are taken out of every line.
 
+## In Vector Studio
+
+In the flavor `dev`, Vector Studio starts the app so that lines come as `json`
+and from `INFO` up, whatever `[server] log` says. It does this with the variable
+`VECTOR2_DEV_LOG=json-info`, which `uat` and `release` ignore. It applies while
+the app configures no logging: with your own logging, each line is shown as you
+write it, without a level. An app that calls `logging.basicConfig` without a
+level only after `App(...)` is made shows `INFO` lines then too.
+
 ## Your own logging
 
 An app that configures `logging` keeps its own format; `[server] log` then does

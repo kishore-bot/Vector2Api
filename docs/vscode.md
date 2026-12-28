@@ -25,6 +25,46 @@ they run; a click opens the steps. In the flavor `dev` it also lists which tools
 a coding agent asked of `vector2 context`, how long each took and whether it
 worked. What is needed and what is kept: [ai](ai.md#see-what-an-agent-does).
 
+## App
+
+The tab **App** of Vector Studio shows what runs (address, flavor, versions,
+workers, modules, last reload) with **Run**, **Stop** and **Restart**, six charts
+of the last 5 minutes (CPU, memory, requests and errors a second, p95 time,
+requests in flight) and the newest 200 requests that Pulse keeps. CPU 100 % is
+one core fully used. No value of `vector.toml` or `secrets.toml` is shown.
+
+The numbers need the module `pulse` and, in `vector.toml`:
+
+```toml
+[modules]
+use = ["pulse"]
+
+[flavors.dev.pulse]
+enabled = true
+sample_every = 1   # keep every request, not only errors and slow ones
+```
+
+`vector2 new` writes this for the flavor `dev` when the module can be had.
+
+## Logs
+
+The tab **Logs** holds the newest 2,000 lines of the app. It follows the end
+until you scroll up. **Pause**, **Clear**, **Copy**, **Wrap**, **Compact** and
+**Restart** are beside one query box:
+
+| Term | Shows |
+| --- | --- |
+| `level:warning` | this level and higher |
+| `logger:shop` `message:tea` `route:/shop` | lines that contain it |
+| `request:ID` | the lines of one request |
+| `age:5m` | the last 5 minutes (`s`, `m`, `h`, `d`) |
+| `is:error` `is:traceback` | errors; lines with a traceback |
+| `tea` | a word without a key searches the message |
+
+`-` in front means "not". The same key twice is "or", two keys are "and". There
+are no patterns and no brackets. A line with an error has **Ask the assistant**:
+it fills in the question of the tab Advisor and sends nothing.
+
 ## Format
 
 The button **Format** runs `vector2 format` on the project. **Format Document**

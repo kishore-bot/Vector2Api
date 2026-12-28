@@ -13,7 +13,7 @@ enabled = true
 ```
 
 It shows requests each second, 5xx and 4xx answers, slow ones, percentiles,
-requests in flight, memory, the routes (slowest p95 first) and the kept
+requests in flight, memory, the processor (100 % is one core), the routes (slowest p95 first) and the kept
 requests. Ctrl+C quits.
 
 ## Where the numbers come from
