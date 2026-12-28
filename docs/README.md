@@ -53,6 +53,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [flow.md](flow.md): `Send`, `Flow` and `@event`, events inside the app.
 - [events.md](events.md): stored events, listeners and live readers across workers.
 - [state.md](state.md): `@state`, live data that follows events.
+- [jobs.md](jobs.md): work that runs later, with retries, and on a schedule.
 - [batches.md](batches.md): many jobs at once, and one job when all have ended.
 - [sagas.md](sagas.md): work in steps that can be taken back.
 - [locks.md](locks.md): only one worker at a time does a thing.
