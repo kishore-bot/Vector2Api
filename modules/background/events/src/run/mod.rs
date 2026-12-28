@@ -12,7 +12,7 @@ use std::time::Duration;
 use v2_db_use::{Reason, reason};
 use v2_sdk::{AsyncHost, Call, Error, Reply, Work};
 
-pub(crate) use end::{End, claim, finish, release};
+pub(crate) use end::{End, Keyed, claim, finish, release};
 pub(crate) use judge::pause;
 pub(crate) use tick::move_on;
 

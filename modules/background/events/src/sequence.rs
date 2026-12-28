@@ -73,6 +73,8 @@ pub(crate) async fn place(core: &Core, registry: &Registry) -> Result<usize, Err
     if core.run(NEW, &[1.into()]).await?.rows()?.is_empty() {
         return Ok(0);
     }
+    // Before the connection: a process waits for the row with one at most.
+    let _row = core.ends.row.lock().await;
     let transaction = core.begin().await?;
     let mut last = lock(&transaction).await?;
     let events = transaction.run(NEW, None, &[BLOCK.into()]).await?.rows()?;

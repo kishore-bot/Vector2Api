@@ -8,7 +8,9 @@ use tokio::sync::{Notify, OnceCell};
 use v2_db_use::{Answer, Fun, Param, Store, Transaction};
 use v2_sdk::{Ask, Error, Host, Level};
 
+use crate::combine::Combiner;
 use crate::registry::Registry;
+use crate::run::Keyed;
 use crate::settings::EventSettings;
 use crate::store;
 
@@ -36,6 +38,8 @@ pub struct Core {
     /// The loops of this process were started.
     pub(crate) started: OnceCell<()>,
     warned: Mutex<HashMap<&'static str, Instant>>,
+    /// The keyed ends that wait, and the lock of the counter row in this process.
+    pub(crate) ends: Combiner<Keyed>,
 }
 
 impl Core {
@@ -55,6 +59,7 @@ impl Core {
             placed: Notify::new(),
             started: OnceCell::new(),
             warned: Mutex::default(),
+            ends: Combiner::default(),
         })
     }
 

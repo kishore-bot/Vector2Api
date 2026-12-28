@@ -6083,8 +6083,11 @@ dependencies = [
  "chrono",
  "getrandom 0.4.4",
  "serde_json",
+ "tempfile",
  "tokio",
+ "v2-abi",
  "v2-db-use",
+ "v2-loader",
  "v2-sdk",
 ]
 

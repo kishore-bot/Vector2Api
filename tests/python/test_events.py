@@ -190,3 +190,24 @@ async def test_an_equal_key_waits_until_the_one_before_is_done_or_dead(serving):
         # Tried twice, then dead, which freed the key for the second.
         assert DONE == ["try", "try", 2]
 
+
+
+@unit
+class Many:
+    step: Send[Step]
+
+    @command
+    async def send(self, keys: int) -> None:
+        # Two for each key, from 2 on: order 1 always fails.
+        for number in (2, 3):
+            for order in range(2, 2 + keys):
+                await self.step(Step(order, order * 10 + number))
+
+
+async def test_many_keyed_ends_at_once_keep_the_order_of_every_key(serving):
+    DONE.clear()
+    async with serving(App(Many, Steps, config=CONFIG, tokens=TOKENS)) as (client, _):
+        assert (await client.call("POST", "/many/send", {"keys": 50}, client.bearer("a"))).status in (200, 204)
+        await until(lambda: len(DONE) == 100)
+        for order in range(2, 52):
+            assert DONE.index(order * 10 + 2) < DONE.index(order * 10 + 3)

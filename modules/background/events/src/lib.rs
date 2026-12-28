@@ -22,6 +22,7 @@
 //! - the data of an event is never logged and never listed.
 
 mod cloud;
+mod combine;
 mod command;
 mod core;
 mod duration;
