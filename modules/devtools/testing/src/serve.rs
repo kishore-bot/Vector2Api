@@ -7,6 +7,7 @@ use v2_sdk::{Args, Ask, Call, Error, Host, Reply, Val, Work};
 
 use serde_json::json;
 
+use crate::fuzz_form;
 use crate::databases::{self, File};
 use crate::input;
 use crate::routes::Routes;
@@ -149,7 +150,8 @@ pub(crate) fn call(call: Call<State>) -> Work {
 
 /// `testing.request/1`: `[method, path with query, body or NULL, headers and
 /// cookies as JSON or NULL, asker or NULL, content type or NULL]`. With a content
-/// type the body is a form, else JSON. Answers `[status, body]`.
+/// type the body is a form, else JSON; a `@raw` route gets it as it is.
+/// Answers `[status, body]`.
 pub(crate) fn request(call: Call<State>) -> Work {
     Box::pin(async move {
         let args = call.args()?;
@@ -161,6 +163,24 @@ pub(crate) fn request(call: Call<State>) -> Work {
         let body = (!args.is_null(2)).then(|| args.bytes(2)).transpose()?;
         let sent = (!args.is_null(3)).then(|| args.bytes(3)).transpose()?;
         let schema = input::Schema::read(&route.input, &route.places)?;
+        if schema.raw() {
+            let input = input::of_path(&schema, values, "", None, None)?;
+            let kind = match args.is_null(5) {
+                false => args.text(5)?,
+                true if body.is_some() => "application/json",
+                true => "",
+            };
+            let raw = [
+                Val::Bool(true),
+                Val::from(kind),
+                Val::Bytes(body.unwrap_or_default().to_vec()),
+                Val::from(target),
+                Val::Bytes(sent.unwrap_or_default().to_vec()),
+            ];
+            let mut asked = vec![Val::Int(route.number), handle(&args, 4)?, Val::Bytes(input)];
+            asked.extend(raw);
+            return state.call.ask(Val::list(asked)).await;
+        }
         if args.is_null(5) {
             let input = input::of_path(&schema, values, query, body, sent)?;
             return state.run(route.number, handle(&args, 4)?, input, true).await;
@@ -187,7 +207,7 @@ pub(crate) fn fuzz_routes(call: Call<State>) -> Work {
                 json!({
                     "number": one.number, "name": one.name, "method": one.method, "path": one.path,
                     "stream": one.stream, "public": one.public, "allow": one.allow,
-                    "input": one.input, "output": one.output,
+                    "input": fuzz_form::input_of(&one.input, &one.places), "output": one.output,
                 })
             })
             .collect();
@@ -203,6 +223,26 @@ pub(crate) fn fuzz_run(call: Call<State>) -> Work {
         let args = call.args()?;
         let state = call.instance();
         state.fuzzing()?;
-        state.ask(args.int(0)?, handle(&args, 2)?, args.bytes(1)?.to_vec(), Val::from("fuzz")).await
+        let (number, handle) = (args.int(0)?, handle(&args, 2)?);
+        let mut input: serde_json::Value = serde_json::from_slice(args.bytes(1)?).unwrap_or_default();
+        // A form goes as its own body, made from the values under `$form`.
+        let given = input.as_object_mut().and_then(|input| input.remove(fuzz_form::FORM));
+        let Some(serde_json::Value::Object(given)) = given else {
+            return state.ask(number, handle, args.bytes(1)?.to_vec(), Val::from("fuzz")).await;
+        };
+        let routes = state.routes().await?;
+        let route = routes.all().iter().find(|route| route.number == number);
+        let places: serde_json::Value =
+            serde_json::from_str(route.map_or("{}", |route| &route.places)).unwrap_or_default();
+        let (kind, body) = fuzz_form::body(&given, &places[fuzz_form::FORM]);
+        let asked = [
+            Val::Int(number),
+            handle,
+            Val::Bytes(input.to_string().into_bytes()),
+            Val::from("fuzz"),
+            Val::from(kind.as_str()),
+            Val::Bytes(body),
+        ];
+        state.call.ask(Val::list(asked)).await
     })
 }

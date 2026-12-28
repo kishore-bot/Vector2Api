@@ -33,6 +33,12 @@ impl Schema {
         Ok(Self { input, places })
     }
 
+    /// A `@raw` route: its body and headers go as they are.
+    #[must_use]
+    pub fn raw(&self) -> bool {
+        self.places["$raw"] == true
+    }
+
     fn has(&self, name: &str) -> bool {
         self.input["properties"].get(name).is_some()
     }

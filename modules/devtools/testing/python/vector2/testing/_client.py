@@ -232,7 +232,8 @@ class Client:
         return returned(function, response.json)
 
     async def request(
-        self, method: str, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
+        self, method: str, path: str, *, json=None, form=None, files=None, content: bytes | None = None,
+        content_type: str = "application/octet-stream", caller: Caller | None = None,
         headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
         """One route by method and path, with its query. A refusal is a Response.
@@ -240,10 +241,16 @@ class Client:
         `form` is name -> text or list of texts; `files` is name -> (file name,
         bytes) or a list of them, and makes the form multipart. `headers` and
         `cookies` are those that the route declares with `Header()` and
-        `Cookie()`; a list sends a header once for each item."""
+        `Cookie()`; a list sends a header once for each item. A `@raw` route takes
+        `content` of the type `content_type`, and any header."""
         sent = None
         if headers or cookies:
             sent = _json({"headers": _texts(headers), "cookies": _texts(cookies)})
+        if content is not None:
+            if json is not None or form is not None or files is not None:
+                raise TypeError("a request has content=, json= or a form, only one of them")
+            values = (method, path, bytes(content), sent)
+            return await self._send("testing.request/1", values, caller, content_type)
         if form is None and files is None:
             values = (method, path, None if json is None else _json(json), sent)
             return await self._send("testing.request/1", values, caller, None)
@@ -259,27 +266,33 @@ class Client:
         return await self.request("GET", path, caller=caller, headers=headers, cookies=cookies)
 
     async def post(
-        self, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
+        self, path: str, *, json=None, form=None, files=None, content: bytes | None = None,
+        content_type: str = "application/octet-stream", caller: Caller | None = None,
         headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
         return await self.request(
-            "POST", path, json=json, form=form, files=files, caller=caller, headers=headers, cookies=cookies
+            "POST", path, json=json, form=form, files=files, content=content,
+            content_type=content_type, caller=caller, headers=headers, cookies=cookies
         )
 
     async def put(
-        self, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
+        self, path: str, *, json=None, form=None, files=None, content: bytes | None = None,
+        content_type: str = "application/octet-stream", caller: Caller | None = None,
         headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
         return await self.request(
-            "PUT", path, json=json, form=form, files=files, caller=caller, headers=headers, cookies=cookies
+            "PUT", path, json=json, form=form, files=files, content=content,
+            content_type=content_type, caller=caller, headers=headers, cookies=cookies
         )
 
     async def patch(
-        self, path: str, *, json=None, form=None, files=None, caller: Caller | None = None,
+        self, path: str, *, json=None, form=None, files=None, content: bytes | None = None,
+        content_type: str = "application/octet-stream", caller: Caller | None = None,
         headers: Mapping | None = None, cookies: Mapping | None = None,
     ) -> Response:
         return await self.request(
-            "PATCH", path, json=json, form=form, files=files, caller=caller, headers=headers, cookies=cookies
+            "PATCH", path, json=json, form=form, files=files, content=content,
+            content_type=content_type, caller=caller, headers=headers, cookies=cookies
         )
 
     async def delete(

@@ -419,6 +419,7 @@ pub(super) fn server<'py>(
     let mut rules = (*app_of.answers).clone();
     rules.login_cookie = login_cookie;
     made.rules = Arc::new(rules);
+    made.keys = app_of.keys.clone();
     Ok(made)
 }
 

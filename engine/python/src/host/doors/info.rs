@@ -10,7 +10,7 @@ use v2_abi::{Cell, Value};
 use v2_loader::Owned;
 use v2_schema::{Named, Slot, Type, input_schema, schema_of};
 
-use crate::declare::{Operation, Renames};
+use crate::declare::{Operation, Renames, Source};
 
 /// One route of the app, as a module sees it.
 pub(crate) struct Info {
@@ -39,6 +39,10 @@ pub(crate) struct Info {
     /// The route answers HTML, text, a file, bytes or a redirect: no module may
     /// call it as a tool, only an HTTP client gets such an answer.
     pub(super) raw: bool,
+    /// A `@raw` route: the body is bytes that the handler reads.
+    pub(super) takes_raw: bool,
+    /// The schema of the fields of a route with a form, as JSON.
+    form: Option<serde_json::Value>,
     /// `success=`, the wrapper and `errors=`, as JSON.
     answers: Option<String>,
     /// The JSON Schemas of the input and the answer, made at the first ask.
@@ -63,7 +67,12 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             output: operation.output.clone(),
             names: (operation.sent_names.clone(), operation.answer_names.clone()),
             raw: operation.out.as_ref().is_some_and(|out| !out.only_reply()),
+            takes_raw: operation.out.as_ref().is_some_and(|out| out.raw),
             answers: operation.answers.as_ref().map(|answers| answers.told()),
+            form: operation.sources.iter().find_map(|source| match source {
+                Source::Form(form) => Some(form.schema()["schema"].clone()),
+                _ => None,
+            }),
             schemas: OnceLock::new(),
         })
         .collect()
@@ -111,7 +120,7 @@ pub(super) fn list(infos: &[Info], [body, once, answers, placed]: [bool; 4]) -> 
                 row.push(info.answers.clone().map_or(Owned::Null, Owned::Text));
             }
             if placed {
-                row.push(Owned::Text(places(&info.params, &info.names)));
+                row.push(Owned::Text(places(&info.params, &info.names, info.takes_raw, info.form.as_ref())));
             }
             Owned::List(row)
         })
@@ -123,7 +132,7 @@ pub(super) fn list(infos: &[Info], [body, once, answers, placed]: [bool; 4]) -> 
 /// query would look like a body. A field of a filter class also says `of`, the
 /// parameter that holds it. `$names` has the renames of `json_names` and
 /// `Json()`, as `[Python name, name outside]`, for a test client.
-fn places(params: &[Named], (sent, answered): &(Renames, Renames)) -> String {
+fn places(params: &[Named], (sent, answered): &(Renames, Renames), raw: bool, form: Option<&Json>) -> String {
     let found = params.iter().filter_map(|param| {
         let found = match &param.slot {
             Slot::Query => json!({"in": "query", "name": param.name}),
@@ -135,6 +144,14 @@ fn places(params: &[Named], (sent, answered): &(Renames, Renames)) -> String {
         Some((param.name.clone(), found))
     });
     let mut found: serde_json::Map<String, Json> = found.collect();
+    // The test client sends such a route its body and headers as they are.
+    // The fuzz run of the testing module makes its forms from this.
+    if let Some(form) = form {
+        found.insert("$form".into(), form.clone());
+    }
+    if raw {
+        found.insert("$raw".into(), json!(true));
+    }
     if !sent.pairs.is_empty() || !answered.pairs.is_empty() {
         let pairs = |names: &Renames| names.pairs.iter().map(|one| json!([one.0, one.1])).collect::<Vec<_>>();
         found.insert("$names".into(), json!({"sent": pairs(sent), "answer": pairs(answered)}));

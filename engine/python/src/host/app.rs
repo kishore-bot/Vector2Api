@@ -73,6 +73,7 @@ pub(crate) struct App {
     /// `[cors]`, `[compression]` and the session cookie.
     pub(super) web: Web,
     pub(super) answers: Arc<super::out::Rules>,
+    pub(super) keys: Arc<super::once_kept::Keys>,
     pub(super) tokens: Vec<(String, Caller)>,
     pub(super) start: Arc<[Maker]>,
     /// The classes that may have `@db` functions, the units first.

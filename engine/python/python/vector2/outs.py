@@ -7,10 +7,14 @@ checks and writes them in Rust.
 """
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from vector2.answer import Header
 
-__all__ = ["File", "Html", "Media", "Redirect", "Reply", "SetCookie", "Text"]
+if TYPE_CHECKING:
+    from vector2.storage import FileRef, Storage
+
+__all__ = ["Download", "File", "Html", "Media", "Redirect", "Reply", "SetCookie", "Text"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +72,20 @@ class File:
 
 
 @dataclass(frozen=True, slots=True)
+class Download:
+    """A file of `Storage` as the answer. The engine asks the storage module for
+    it, with the rights of the caller as `storage.get` does, and sends it in pieces
+    while the client takes them: no byte passes through Python.
+
+    `storage`: the `Storage` it is in, when it is not the one of `[storage]`."""
+
+    ref: "FileRef"
+    name: str | None = None
+    inline: bool = False
+    storage: "Storage | None" = None
+
+
+@dataclass(frozen=True, slots=True)
 class SetCookie:
     """A cookie of a `Reply`. Secure, HttpOnly and SameSite=Lax unless said otherwise."""
 
@@ -85,9 +103,13 @@ class SetCookie:
 class Reply[T]:
     """The answer with things made at run time. The method says `-> Reply[TaskOut]`:
     `value` goes out as `TaskOut`, with these headers and cookies. `status` is 201
-    or 202 when it is not that of `success=`."""
+    or 202 when it is not that of `success=`.
+
+    A `@raw` route says `-> Reply[bytes]`: `value` is the body, `status` any of
+    200-299 and 400-599, and `media` its type."""
 
     value: T
     headers: tuple[Header, ...] | list[Header] = ()
     cookies: tuple[SetCookie, ...] | list[SetCookie] = ()
     status: int | None = None
+    media: str | None = None

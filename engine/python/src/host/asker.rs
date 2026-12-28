@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use v2_abi::Cell;
 use v2_loader::Holder;
 use v2_security::Verified;
 
@@ -97,4 +98,39 @@ impl Drop for Asker {
     fn drop(&mut self) {
         self.end();
     }
+}
+
+/// `[entry, [handle, tenant, user, permissions, limited] or NULL, rest...]`: the
+/// arguments of a service of a module that the engine calls for a caller.
+///
+/// # Errors
+/// A text or a list is too long for a cell.
+pub(crate) fn with_asker_args<R>(
+    entry: &str,
+    asker: Option<(u64, &str, &str, &[&str], bool)>,
+    rest: &[Cell<'_>],
+    call: impl FnOnce(&Cell<'_>) -> R,
+) -> Result<R, ()> {
+    let text = |text| Cell::text(text).map_err(drop);
+    let permissions: Vec<Cell<'_>> = match asker {
+        Some((.., permissions, _)) => permissions.iter().map(|one| text(one)).collect::<Result<_, _>>()?,
+        None => Vec::new(),
+    };
+    let parts = match asker {
+        Some((handle, tenant, user, _, limited)) => Some([
+            Cell::int(handle as i64),
+            text(tenant)?,
+            text(user)?,
+            Cell::list(&permissions).map_err(drop)?,
+            Cell::bool(limited),
+        ]),
+        None => None,
+    };
+    let asker = match &parts {
+        Some(parts) => Cell::list(parts).map_err(drop)?,
+        None => Cell::NULL,
+    };
+    let mut args = vec![text(entry)?, asker];
+    args.extend_from_slice(rest);
+    Ok(call(&Cell::list(&args).map_err(drop)?))
 }

@@ -63,6 +63,8 @@ pub(crate) struct OperationMark<'py> {
     pub adaptive: Option<Bound<'py, PyAny>>,
     pub share: bool,
     pub session: bool,
+    /// `@raw`: the request as it came.
+    pub raw: bool,
     pub once: bool,
     /// `Ok()`, `Created()`, `Accepted()` or `NoContent()`.
     pub success: Option<Bound<'py, PyAny>>,

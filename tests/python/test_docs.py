@@ -41,8 +41,9 @@ def with_tcp(text):
 def examples():
     found = []
     for page in sorted(DOCS.glob("*.md")):
-        # test_login_guide.py runs these as written, with real servers.
-        if page.name in ("login.md", "oidc.md"):
+        # test_login_guide.py and test_jobs_guide.py run these as written: they need
+        # `vector2 migrate` first.
+        if page.name in ("login.md", "oidc.md", "jobs.md"):
             continue
         blocks = list(FENCE.finditer(page.read_text(encoding="utf-8")))
         for index, block in enumerate(blocks):

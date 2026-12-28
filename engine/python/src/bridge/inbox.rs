@@ -13,7 +13,7 @@ use bytes::Bytes;
 use tokio::sync::{Notify, oneshot};
 use v2_core::pulse::Trace;
 use v2_core::{Error, Response};
-use v2_runtime::{Call, Languages, Reply, SessionLink};
+use v2_runtime::{Call, Languages, Reply, SessionLink, RawRequest};
 use v2_schema::{Data, Value};
 use v2_security::Verified;
 
@@ -21,7 +21,7 @@ use super::pipe::{self, Pipe};
 use super::wake::{Fd, Wake};
 use super::work_queue::WorkJob;
 use crate::flows::{self, Taken};
-use crate::host::{FileAsk, FileOut, Filled, Sent, refusal, verified};
+use crate::host::{DownloadOut, FileAsk, FileOut, Filled, Sent, refusal, verified};
 
 /// One request for a Python handler.
 pub(crate) struct Job {
@@ -45,6 +45,8 @@ pub(crate) struct Job {
     pub once: Option<Box<Sent>>,
     /// The checked form of a route that takes one.
     pub form: Option<Box<Filled>>,
+    /// The request of a `@raw` route, as it came.
+    pub raw: Option<Box<RawRequest>>,
     /// How many module calls lead to it.
     pub depth: u8,
     /// Set for a module call: the end of the request that asked.
@@ -64,6 +66,8 @@ pub(crate) enum Answer {
     Flow(Box<Taken>, bool),
     /// A file that the network side opens and sends.
     File(Box<FileOut>),
+    /// A file of `Storage` that the network side asks the module for.
+    Download(Box<DownloadOut>),
 }
 
 // A `Job` stays in place: a box would be one more allocation for each request.
@@ -203,6 +207,7 @@ impl Inbox {
         once: Option<Box<Sent>>,
         language: Option<Arc<str>>,
         form: Option<Box<Filled>>,
+        raw: Option<Box<RawRequest>>,
     ) -> Option<(u64, oneshot::Receiver<Answer>)> {
         let (reply, answer) = oneshot::channel();
         let mut state = self.lock();
@@ -231,6 +236,7 @@ impl Inbox {
             session: call.session,
             once,
             form,
+            raw,
             depth: call.depth,
             until: call.until,
             trace: call.trace,
@@ -403,7 +409,18 @@ pub(crate) fn localized_operation(
     handler: usize,
     languages: Option<Arc<Languages>>,
 ) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
-    move |call, body| submit(&inbox, handler, languages.as_ref(), call, body, None)
+    move |call, body| submit(&inbox, handler, languages.as_ref(), call, body, None, None)
+}
+
+/// The operation behind a `@raw` route: the handler gets the request as it came.
+pub(crate) fn raw_operation(
+    inbox: Arc<Inbox>,
+    handler: usize,
+) -> impl Fn(Call, Bytes) -> Reply + Send + Sync + 'static {
+    move |mut call, body| {
+        let request = call.request.take();
+        submit(&inbox, handler, None, call, body, None, request)
+    }
 }
 
 /// Puts a checked request into the queue for Python, and waits for its answer.
@@ -414,6 +431,7 @@ pub(crate) fn submit(
     call: Call,
     body: Bytes,
     form: Option<Box<Filled>>,
+    raw: Option<Box<RawRequest>>,
 ) -> Reply {
     let once = call.key.as_ref().map(|key| Sent::of(key, &body));
     let spoken = languages.map(|languages| {
@@ -423,7 +441,7 @@ pub(crate) fn submit(
     let tag = spoken.as_ref().map(|(languages, language)| languages.tag(*language));
     // Only a route with a File asks for its headers.
     let file_ask = call.request.as_deref().and_then(FileAsk::of);
-    let Some((id, answer)) = inbox.call(handler, call, once, tag, form) else {
+    let Some((id, answer)) = inbox.call(handler, call, once, tag, form, raw) else {
         return Reply::Now(Error::Busy.into());
     };
     let mut ticket = Ticket {
@@ -448,6 +466,10 @@ pub(crate) fn submit(
                 response
             }
             Ok(Answer::File(file)) => {
+                ticket.finish();
+                file.serve(file_ask.unwrap_or_default()).await
+            }
+            Ok(Answer::Download(file)) => {
                 ticket.finish();
                 file.serve(file_ask.unwrap_or_default()).await
             }

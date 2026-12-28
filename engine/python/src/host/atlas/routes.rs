@@ -100,7 +100,9 @@ fn notes(operation: &Operation, graph: &Graph<'_>) -> Vec<String> {
     if let Some(door) = &operation.door {
         notes.push(format!("a step of the module {} before and after", door.module));
     }
-    if let Some(out) = &operation.out {
+    if operation.out.as_ref().is_some_and(|out| out.raw) {
+        notes.push("raw: the request as it came, and bytes out".into());
+    } else if let Some(out) = &operation.out {
         let mut kinds = out.content();
         if out.redirect {
             kinds.push("a redirect".into());

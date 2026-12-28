@@ -4,11 +4,13 @@
 //! (`vector2/db/once.py`).
 
 use bytes::Bytes;
+use http::{HeaderName, HeaderValue, StatusCode};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use v2_runtime::Keyed;
 use v2_runtime::idempotency::{claim_id, claim_token, request_digests};
+use v2_core::Response;
 use v2_security::Verified;
 
 use crate::declare::Operation;
@@ -67,6 +69,11 @@ impl Claim {
         })
     }
 
+    /// The id of the row.
+    pub(super) fn row(&self) -> &str {
+        &self.id
+    }
+
     /// `(route number, row id, user, route, digest, token, hours)`.
     pub(super) fn parts(&self) -> (usize, &str, &str, &str, &str, &str, u32) {
         let Self { number, id, user, route, digest, token, keeping } = self;
@@ -74,18 +81,40 @@ impl Claim {
     }
 }
 
+/// The status, headers and body of a `Reply`. A `Response` itself cannot be
+/// held by a Python object.
+pub(super) type Kept = (StatusCode, Vec<(HeaderName, HeaderValue)>, Bytes);
+
+pub(super) fn kept(response: Response) -> Kept {
+    (response.status, response.headers, response.body)
+}
+
 /// An answer that is encoded already: the one that is stored before the commit,
 /// or the stored one of the first run. It goes to the client as it is.
 #[pyclass(frozen, module = "vector2._engine")]
 pub(crate) struct Stored {
+    /// What is kept in the row.
     pub(super) body: Bytes,
+    /// The answer of a `Reply`; None: the row is the JSON of the answer.
+    pub(super) reply: Option<Kept>,
     /// What the method returned, on its first run and when `@on_success` asks.
     pub(super) first: Option<Py<PyAny>>,
 }
 
 impl Stored {
     pub(super) fn new(body: Bytes) -> Self {
-        Self { body, first: None }
+        Self { body, reply: None, first: None }
+    }
+
+    /// The answer that goes to the client.
+    pub(super) fn answer(&self) -> Response {
+        let Some(kept) = &self.reply else {
+            return Response::json(self.body.to_vec());
+        };
+        let (status, headers, body) = kept;
+        let mut response = Response::empty(*status).body(body.clone());
+        response.headers.clone_from(headers);
+        response
     }
 }
 

@@ -106,9 +106,10 @@ def classes() -> tuple[type, ...]:
 type Keep = Callable[[bytes], Awaitable[None]]
 
 
-async def claim(once: tuple[Any, ...]) -> tuple[bytes | None, Keep]:
+async def claim(once: tuple[Any, ...]) -> tuple[bytes | None, Keep, str]:
     """Claims the key inside the running command. Gives the stored answer, when the
-    command has run before, else None and the way to store the answer."""
+    command has run before, else None, the way to store the answer and the
+    database entry."""
     number, row_id, user, route, digest, token, hours = once
     if not user:
         raise Invalid("an Idempotency-Key needs a caller with a user id, and this caller has none")
@@ -131,13 +132,13 @@ async def claim(once: tuple[Any, ...]) -> tuple[bytes | None, Keep]:
         await rows.keep(row_id, answer)
 
     if row.token == token:
-        return None, keep
+        return None, keep, entry
     if row.made < Clock().now() - timedelta(hours=hours):
         await rows.renew(row_id, digest, token)
-        return None, keep
+        return None, keep, entry
     if row.digest != digest:
         raise KeyReused("this Idempotency-Key was used for another request. Send a new key for a new request")
-    return row.answer, keep
+    return row.answer, keep, entry
 
 
 def start_sweeping() -> None:

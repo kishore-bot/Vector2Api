@@ -60,6 +60,8 @@ pub(crate) enum Source {
     Injected(From),
     /// The object of a form class.
     Form(Arc<FormBody>),
+    /// The `Request` of a `@raw` route.
+    Request,
 }
 
 /// One handler, ready to be served.
@@ -374,8 +376,10 @@ impl<'py> Handler<'_, 'py> {
         let names = placeholders(&path);
         let hints = tools.hints(function, place)?;
         // What is not JSON leaves the type here, so the rest of this sees only JSON.
+        let raw = mark.raw;
         let out = match streams || mark.session {
             true => None,
+            false if raw => Some(Arc::new(super::raw::answer(tools, &hints, place)?)),
             false => super::out::split(tools, &hints, place)?.map(Arc::new),
         };
         if let Some(out) = &out {
@@ -451,6 +455,16 @@ impl<'py> Handler<'_, 'py> {
                 continue;
             }
             refuse_provided(tools, graph, &hint, &parameter.name, &here)?;
+            if super::raw::is_request(&hint)? {
+                if !raw {
+                    stop!("{here}: only a @raw route takes the Request. Mark the method @raw, or take typed values.");
+                }
+                if sources.iter().any(|one| matches!(one, Source::Request)) {
+                    stop!("{here}: there is one request. Remove the second Request.");
+                }
+                sources.push(Source::Request);
+                continue;
+            }
             if is_class::<Caller>(&hint) {
                 if mark.public {
                     stop!("{here}: a public handler has no caller");
@@ -467,6 +481,9 @@ impl<'py> Handler<'_, 'py> {
                 continue;
             }
             if language_type(&hint)? {
+                if raw {
+                    stop!("{here}: a @raw route takes no Language. Read Accept-Language from the Request.");
+                }
                 if mark.share {
                     stop!("{place}: a Language can differ between requests. Remove share=True.");
                 }
@@ -475,6 +492,12 @@ impl<'py> Handler<'_, 'py> {
                 }
                 sources.push(Source::Language(hint.unbind()));
                 continue;
+            }
+            if raw && !names.contains(&parameter.name) && !is_class::<LastEventId>(&hint) {
+                stop!(
+                    "{here}: a @raw route takes the Request, the Caller, the values of its path and what is \
+                     injected. Read the query, the headers and the body from the Request."
+                );
             }
             if let Some(form) = tools.edge(|| super::form_in::read(tools, &hint, &here))? {
                 if mark.session || streams || mark.share || mark.once {
@@ -613,6 +636,9 @@ impl<'py> Handler<'_, 'py> {
                  route (such as @paid) or a stream is not inside that transaction. Remove once=True."
             );
         }
+        if let (true, Some(door)) = (raw, &door) {
+            stop!("{place}: a route with a step of the module {} cannot be @raw.", door.module);
+        }
         self.check_door_rows(door.as_ref(), said.permission.as_deref())?;
         let answers = match streams || mark.session {
             true => None,
@@ -712,7 +738,8 @@ impl<'py> Handler<'_, 'py> {
         form: Option<&FormBody>,
     ) -> PyResult<Option<Arc<Answers>>> {
         let (tools, place, mark) = (self.tools, &self.place, &self.mark);
-        let wrapper = mark.answer.as_ref().or(self.unit.answer.as_ref()).or(self.wrapper);
+        // The bytes of a @raw route are not put into anything.
+        let wrapper = mark.answer.as_ref().or(self.unit.answer.as_ref()).or(self.wrapper).filter(|_| !mark.raw);
         let wrapper = match wrapper {
             Some(class) => wrapper::read(tools, class, place)?,
             None => None,

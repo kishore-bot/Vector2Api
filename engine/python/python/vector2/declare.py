@@ -67,6 +67,7 @@ class OperationMark:
     errors: tuple[type, ...] = ()
     answer: type | None = None
     fresh: str | None = None
+    raw: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,6 +242,28 @@ def command(fn=None, /, *, method="POST", path=None, public=False, allow=None, e
         success=success, errors=tuple(errors), answer=answer, fresh=fresh,
     )
     return _marking("__vector_operation__", mark, fn)
+
+
+def raw[F: Callable](
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"], path: str | None = None, /, *, public: bool = False,
+    allow: str | None = None, essential: bool = False, rate: Rate | None = None,
+    adaptive: AdaptiveLimit | None = None, fresh: str | None = None,
+) -> Callable[[F], F]:
+    """Marks a method that gets the request as it came and writes the body itself:
+
+        @raw("POST", "/echo", allow="echo:send")
+        async def echo(self, request: Request) -> Reply[bytes]:
+            return Reply(request.body, media="application/octet-stream")
+
+    Who may enter is said as everywhere, and the limits of the body and of the
+    caller hold. The `Request` never shows the login: take `caller: Caller`. A
+    GET only reads; any other method is one transaction, as a command. A module
+    cannot call such a route.
+    """
+    mark = OperationMark(
+        method, path, public, allow, essential=essential, rate=rate, adaptive=adaptive, fresh=fresh, raw=True,
+    )
+    return _marking("__vector_operation__", mark, None)
 
 
 @overload

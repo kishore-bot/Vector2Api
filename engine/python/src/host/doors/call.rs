@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
-use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use v2_abi::{Answer, Cell, FAILED, OK, REFUSED, Value};
 use v2_core::error::error_response;
 use v2_core::limits::Permit;
@@ -37,6 +37,8 @@ struct Ask {
     fuzz: bool,
     /// The content type and the body of a form, from the test client.
     form: Option<(String, Bytes)>,
+    /// The path with its query and the headers, for a `@raw` route.
+    raw: Option<(String, Vec<u8>)>,
 }
 
 fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
@@ -49,9 +51,13 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
     let client = more.first().is_some_and(|one| matches!(one.get(), Value::Bool(true)));
     let fuzz = more.first().is_some_and(|one| matches!(one.get(), Value::Text("fuzz")));
     let form = match (more.get(1).map(|one| one.get()), more.get(2).map(|one| one.get())) {
-        (Some(Value::Text(kind)), Some(Value::Bytes(body))) if client => {
+        (Some(Value::Text(kind)), Some(Value::Bytes(body))) if client || fuzz => {
             Some((kind.to_owned(), Bytes::copy_from_slice(body)))
         }
+        _ => None,
+    };
+    let raw = match (more.get(3).map(|one| one.get()), more.get(4).map(|one| one.get())) {
+        (Some(Value::Text(target)), Some(Value::Bytes(sent))) if client => Some((target.to_owned(), sent.to_vec())),
         _ => None,
     };
     let Value::Int(number) = number.get() else {
@@ -66,7 +72,7 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
     let Value::Bytes(input) = input.get() else {
         return Err("the input must be BYTES: one JSON object");
     };
-    Ok(Ask { number, handle, input: input.to_vec(), client, fuzz, form })
+    Ok(Ask { number, handle, input: input.to_vec(), client, fuzz, form, raw })
 }
 
 /// The answer for a response of the app: `[status, body]`, in the error form of the app.
@@ -94,6 +100,7 @@ pub(super) struct Target {
     /// The answer goes as to an HTTP client.
     pub client: bool,
     pub form: Option<(String, Bytes)>,
+    pub raw: Option<(String, Vec<u8>)>,
 }
 
 impl Target {
@@ -141,13 +148,17 @@ impl Engine {
         };
         // As an HTTP client gets it (the test client) it may be called.
         if !ask.client && !ask.fuzz && infos[index].raw {
-            let message = "this route answers HTML, text, bytes, a file or a redirect, which only an HTTP \
-                           client takes. It cannot be a tool or be called by a module: return a DTO.";
+            let message = match infos[index].takes_raw {
+                true => "this route is @raw: only an HTTP client sends it a body and takes its bytes. It \
+                         cannot be a tool or be called by a module: use @query or @command for that.",
+                false => "this route answers HTML, text, bytes, a file or a redirect, which only an HTTP \
+                          client takes. It cannot be a tool or be called by a module: return a DTO.",
+            };
             let refused = error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[]);
             return Err(Stop::App(refused));
         }
-        let form = ask.form;
-        let target = Target { index, infos, input: ask.input, handle: ask.handle, holder, client: ask.client, form };
+        let (form, raw, input) = (ask.form, ask.raw, ask.input);
+        let target = Target { index, infos, input, handle: ask.handle, holder, client: ask.client, form, raw };
         if target.depth() >= MAX_DEPTH {
             let message = "8 module calls already lead to this one. A route calls itself through a module.";
             let refused = error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[]);
@@ -179,7 +190,9 @@ impl Engine {
         {
             return done.answer(ended());
         }
-        let form = target.form.take();
+        let (mut form, raw) = (target.form.take(), target.raw.take());
+        // A `@raw` route gets the body as it is, not as a form in pieces.
+        let sent = raw.and_then(|raw| Some((raw, form.take()?)));
         let admitted = app.admit_inner(target.index, target.identity(), || target.parts());
         let (mut call, body) = match admitted {
             Ok(admitted) => admitted,
@@ -190,6 +203,19 @@ impl Engine {
                 return done.answer(answer_of(&app, response));
             }
         };
+        let mut body = body;
+        if let Some(((target_path, headers), (kind, bytes))) = sent {
+            let Some(request) = call.request.as_deref_mut() else {
+                return done.answer(failure(FAILED, "args", "this route takes no raw body"));
+            };
+            if bytes.len() > call.max_body {
+                let mut response = Response::from(Error::BodyTooLarge);
+                app.dress(target.index, &[], &mut response);
+                return done.answer(answer_of(&app, response));
+            }
+            as_sent(request, &target_path, &kind, &headers);
+            body = bytes;
+        }
         if let Some((kind, body)) = form {
             if body.len() > call.max_body {
                 let mut response = Response::from(Error::BodyTooLarge);
@@ -217,6 +243,8 @@ impl Engine {
                 let work = async move {
                     let mut response = work.await;
                     if let Some((index, path)) = dressed {
+                        // A file that is sent in pieces: the test client gets it whole.
+                        gather(&mut response).await;
                         // The app is held by the task that runs this.
                         app_of.dress(index, &path, &mut response);
                     }
@@ -224,6 +252,62 @@ impl Engine {
                 };
                 drive(&runtime, app, work, until, held, done, switch);
             }
+        }
+    }
+}
+
+/// The most bytes of a file that the test client takes.
+const MOST_GATHERED: usize = 64 << 20;
+
+/// The pieces of an answer as its body, as a client would have them at the end.
+/// A file that broke off or is too large is a failure, never a short answer.
+async fn gather(response: &mut Response) {
+    let Some(mut parts) = response.parts.take() else { return };
+    let mut body = response.body.to_vec();
+    loop {
+        match parts.next().await {
+            None => break,
+            Some(Ok(part)) if body.len() + part.len() <= MOST_GATHERED => body.extend_from_slice(&part),
+            Some(Ok(_)) => {
+                let message = "the answer is over 64 MiB. Test it against a served app.";
+                *response = error_response(StatusCode::PAYLOAD_TOO_LARGE, "E_TOO_LARGE", message, &[]);
+                return;
+            }
+            Some(Err(_)) => {
+                *response = Response::from(Error::Internal);
+                return;
+            }
+        }
+    }
+    response.body = body.into();
+}
+
+/// Puts what the test sent in place of what a module call has: the path, the
+/// query and every header.
+fn as_sent(request: &mut RawRequest, target: &str, kind: &str, sent: &[u8]) {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    request.path = path.into();
+    request.query = query.into();
+    request.headers = HeaderMap::new();
+    let sent: serde_json::Value = serde_json::from_slice(sent).unwrap_or_default();
+    let pairs = |place: &str| {
+        let list = sent[place].as_array().cloned().unwrap_or_default();
+        list.into_iter()
+            .filter_map(|one| Some((one[0].as_str()?.to_owned(), one[1].as_str()?.to_owned())))
+            .collect::<Vec<_>>()
+    };
+    let cookies: Vec<String> = pairs("cookies").iter().map(|(name, value)| format!("{name}={value}")).collect();
+    let mut headers = pairs("headers");
+    if !cookies.is_empty() {
+        headers.push(("cookie".into(), cookies.join("; ")));
+    }
+    if !kind.is_empty() {
+        headers.push(("content-type".into(), kind.into()));
+    }
+    for (name, value) in headers {
+        let read = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value));
+        if let (Ok(name), Ok(value)) = read {
+            request.headers.append(name, value);
         }
     }
 }

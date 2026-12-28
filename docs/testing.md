@@ -97,7 +97,8 @@ With `fresh=True`, the default, each client starts with empty databases:
 
 `fresh=False` keeps the files and uses the database of your settings.
 
-A form is sent with `form=` and `files=`, see [forms](forms.md#trying-and-testing).
+A form is sent with `form=` and `files=`, see [forms](forms.md#trying-and-testing), and a body of
+any type to a [`@raw` route](raw.md) with `content=` and `content_type=`.
 
 ## What was sent
 

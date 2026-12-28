@@ -474,6 +474,12 @@ pub(super) fn app<'py>(
         session_cookie: security.session_cookie.clone(),
         login_cookie: None,
     });
+    // Only a `once=True` route with a Reply seals what it stores.
+    let replies = compiled.iter().any(|(one, _)| one.once && one.out.is_some());
+    let keys = match replies {
+        true => Arc::new(super::once_kept::Keys::read(&mut config).map_err(from_core)?),
+        false => Arc::default(),
+    };
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     if checking::active() {
         answers_tables(py, &units, compiled.iter().map(|(one, _)| &**one), apart)?;
@@ -501,6 +507,16 @@ pub(super) fn app<'py>(
                 );
             }
         }
+    }
+    let stored = modules.as_ref().is_some_and(|plan| plan.gives("storage.open/1"));
+    let downloads = compiled.iter().find(|(operation, _)| operation.out.as_ref().is_some_and(|out| out.download));
+    if let Some((operation, _)) = downloads
+        && !stored
+    {
+        stop!(
+            "{} returns a Download, which needs a storage module. Add one to [modules] use, such as \"local\".",
+            operation.name
+        );
     }
     let closed = compiled.iter().find(|(operation, _)| !operation.public);
     if let Some((closed, _)) = closed
@@ -549,6 +565,7 @@ pub(super) fn app<'py>(
         dpop,
         web,
         answers,
+        keys,
         tokens,
         start,
         classes,
