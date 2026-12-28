@@ -29,7 +29,7 @@ goes out as it is.
 | 429 | `E_RATE_LIMIT` | Too many requests. `RateLimited`. |
 | 500 | `E_INTERNAL` | A fault of the app. The reason is in the log, never in the answer; `X-Request-Id` names the line. |
 | 502 | `E_UNCERTAIN` | Nobody knows whether it was done. `Uncertain`. |
-| 503 | `E_OVERLOAD`, `E_UNAVAILABLE`, `E_POOL_TIMEOUT`, `E_DATABASE_DOWN`, `E_ROLES_UNKNOWN` | Try again later. `Unavailable`. |
+| 503 | `E_OVERLOAD`, `E_UNAVAILABLE`, `E_POOL_TIMEOUT`, `E_DATABASE_DOWN`, `E_ROLES_UNKNOWN` | Try again later: `Retry-After: 1`, unless your `Unavailable` says another time in `headers=`. |
 | 504 | `E_DEADLINE` | The answer took too long. `DeadlineExceeded`. |
 
 A module may add codes of its own, such as `E_PAYMENT_INVALID`. Its page lists

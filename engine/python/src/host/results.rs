@@ -1,5 +1,6 @@
 //! Ends a call: its answer or stream, and its errors.
 
+use http::header::RETRY_AFTER;
 use http::{HeaderName, HeaderValue, StatusCode};
 use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
 use pyo3::intern;
@@ -255,6 +256,10 @@ pub(super) fn public(error: &PyErr, py: Python<'_>, encoder: &Encoder) -> PyResu
             let wrong = |_| PyValueError::new_err(format!("the header {name:?} cannot be sent"));
             let name = HeaderName::from_bytes(name.as_bytes()).map_err(|e| wrong(e.to_string()))?;
             let value = HeaderValue::from_str(&value).map_err(|e| wrong(e.to_string()))?;
+            if name == RETRY_AFTER {
+                // The error knows better than the default of a 503.
+                response.headers.retain(|(one, _)| *one != RETRY_AFTER);
+            }
             response = response.header(name, value);
         }
     }

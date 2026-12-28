@@ -5,9 +5,11 @@ stop PostgreSQL for a while in the middle, check the data and write `report.md`.
 
 Settings (environment): LOAD (the built load client), V2_HEAVY_WORK, RATE (requests a
 second of a quiet tenant, 100), CLIENTS (connections of a quiet tenant, 4), OUTAGE (20),
-SEED (1), POOL (10), PG_MAX (300), PG_IMAGE, PORT (a free one).
+SEED (1), POOL (10), PG_MAX (300), PG_ARGS (settings of PostgreSQL, such as
+"log_autovacuum_min_duration=0 shared_buffers=1GB"), PG_IMAGE, PORT (a free one).
 """
 
+import contextlib
 import fcntl
 import json
 import os
@@ -208,6 +210,8 @@ class Run:
                     child.wait(timeout=30)
                 except subprocess.TimeoutExpired:
                     child.kill()
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            (self.folder / "database.log").write_text(self.database.log(), encoding="utf-8")
         self.database.remove()
 
     def go(self) -> None:

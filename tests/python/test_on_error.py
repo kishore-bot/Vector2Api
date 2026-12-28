@@ -138,11 +138,16 @@ async def test_the_method_answers_with_what_it_is_given(serving):
             reply = await client.call("GET", path)
             assert (reply.status, reply.error) == (503, "E_UNAVAILABLE"), reply.text
             assert reply.headers["retry-after"] == "30"
+        # Its own time stands alone, without the default of a 503.
+        conn = await asyncio.to_thread(client.open, "GET", "/shop/pay")
+        response = await asyncio.to_thread(conn.getresponse)
+        assert response.headers.get_all("retry-after") == ["30"]
+        conn.close()
         reply = await client.call("GET", "/shop/mine", headers=client.bearer("ann"))
         assert reply.status == 503
         # The same words about who may enter as before: the method is not reached.
         assert (await client.call("GET", "/shop/mine")).status == 401
-        assert (await client.call("GET", "/shop/told")).json == 3
+        assert (await client.call("GET", "/shop/told")).json == 4
 
 
 async def test_the_most_special_class_wins_and_details_go_out(serving):

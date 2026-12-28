@@ -31,7 +31,8 @@ class Database:
         podman("run", "-d", "--name", self.name, "--pull", "never", "--network", "none",
                "-v", f"{self.sock}:/var/run/postgresql", "-e", "POSTGRES_USER=vector",
                "-e", "POSTGRES_DB=vector", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
-               IMAGE, "-c", f"max_connections={self.most}")
+               IMAGE, "-c", f"max_connections={self.most}",
+               *(part for one in os.environ.get("PG_ARGS", "").split() for part in ("-c", one)))
         self.wait()
 
     def wait(self) -> None:
@@ -64,9 +65,13 @@ class Database:
             raise RuntimeError(f"psql: {out.stderr.strip()}")
         return [line.split("\t") for line in out.stdout.splitlines() if line]
 
+    def log(self) -> str:
+        done = subprocess.run(["podman", "logs", self.name], capture_output=True, text=True, errors="replace",
+                              timeout=120)
+        return done.stdout + done.stderr
+
     def too_many_clients(self) -> int:
-        done = subprocess.run(["podman", "logs", self.name], capture_output=True, text=True, timeout=120)
-        return (done.stdout + done.stderr).count("too many clients")
+        return self.log().count("too many clients")
 
 
 def seed_sql(manifest: dict) -> str:

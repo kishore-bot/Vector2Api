@@ -86,8 +86,8 @@ most a quarter of the run).
 **The results** are in `V2_HEAVY_WORK/run-*/` (default `$HOME/vector2/heavy`):
 `report.md`, `load.jsonl` (a line of counts each second, p50, p99 and errors
 each 10 s), `samples.jsonl` (memory and CPU of each worker and the connections
-each 10 s), `events.jsonl`, `server.log`. Other settings: `SEED`, `POOL` (10),
-`PG_MAX` (300), `PORT`.
+each 10 s), `events.jsonl`, `server.log`, `database.log`. Other settings: `SEED`,
+`POOL` (10), `PG_MAX` (300), `PG_ARGS` (settings of PostgreSQL), `PORT`.
 
 Memory growth needs 5 minutes of samples in the last two thirds: run 8 minutes
 or more, else it says "not judged". With the default pool of a database entry

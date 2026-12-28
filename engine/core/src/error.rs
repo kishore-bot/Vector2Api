@@ -135,14 +135,9 @@ impl From<Error> for Response {
     fn from(error: Error) -> Self {
         let (status, code, message) = error.parts();
         let response = error_response(status, code, message, &[]);
-        let extra: Option<(HeaderName, &str)> = match error {
-            Error::UnknownCaller => Some((WWW_AUTHENTICATE, "Bearer")),
-            Error::Busy | Error::PoolTimeout | Error::DatabaseDown => Some((RETRY_AFTER, "1")),
-            _ => None,
-        };
-        match extra {
-            Some((name, value)) => response.header(name, HeaderValue::from_static(value)),
-            None => response,
+        match error {
+            Error::UnknownCaller => response.header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer")),
+            _ => response,
         }
     }
 }
@@ -211,7 +206,8 @@ pub fn fault_response() -> (String, Response) {
     (id, response)
 }
 
-/// [`error_response`] with the object `details`, which is JSON already.
+/// [`error_response`] with the object `details`, which is JSON already. A 503 says
+/// when to come back, so that clients pause instead of asking again at once.
 pub fn detailed_response(
     status: StatusCode,
     code: &str,
@@ -247,9 +243,13 @@ pub fn detailed_response(
         out.extend_from_slice(details);
     }
     out.extend_from_slice(b"}}");
-    Response::empty(status)
+    let response = Response::empty(status)
         .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-        .body(out)
+        .body(out);
+    match status {
+        StatusCode::SERVICE_UNAVAILABLE => response.header(RETRY_AFTER, HeaderValue::from_static("1")),
+        _ => response,
+    }
 }
 
 /// Format a Vector HTTP error as RFC 9457 problem details at the HTTP boundary.
@@ -300,6 +300,20 @@ pub fn problem_details(mut response: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_503_says_once_when_to_come_back() {
+        let all = || {
+            let own = error_response(StatusCode::SERVICE_UNAVAILABLE, "E_UNAVAILABLE", "try again", &[]);
+            [own, Error::Busy.into(), Error::CallerUnchecked.into(), Error::RolesUnknown.into()]
+        };
+        for response in all().into_iter().chain(all().map(problem_details)) {
+            let found = response.headers.iter().filter(|(name, _)| *name == RETRY_AFTER);
+            assert_eq!(found.map(|(_, value)| value.as_bytes()).collect::<Vec<_>>(), [b"1"]);
+        }
+        let other = Response::from(Error::Conflict);
+        assert!(other.headers.iter().all(|(name, _)| *name != RETRY_AFTER));
+    }
 
     #[test]
     fn problem_details_preserve_auth_headers_and_status() {

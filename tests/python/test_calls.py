@@ -134,6 +134,8 @@ async def test_domain_errors_become_answers_with_their_status_and_code(serving):
             reply = await client.call("GET", f"/calls/{name}")
             assert reply.status == status, name
             assert reply.json["error"] == {"code": code, "message": message}
+            # Clients pause before they ask again.
+            assert reply.headers.get("retry-after") == ("1" if status == 503 else None), name
 
 
 async def test_not_found_error_message_reaches_the_client(serving):
