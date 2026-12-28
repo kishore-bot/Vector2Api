@@ -4,7 +4,6 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -95,8 +94,12 @@ impl App {
             secret = secret.to_string().replace('\'', "'\\''"),
         );
         let write = |name: &str, text: &str| std::fs::write(folder.path().join(name), text).unwrap();
-        write("python", &script);
-        std::fs::set_permissions(folder.path().join("python"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Another process writes the program: a file that this one has open for writing goes
+        // along when another test starts a program, and Linux then says "Text file busy".
+        write("python.sh", &script);
+        let mut copy = std::process::Command::new("sh");
+        copy.args(["-c", "cp python.sh python && chmod 755 python"]).current_dir(folder.path());
+        assert!(copy.status().unwrap().success());
         write("app.py", "x = 1\n");
         write("vector.toml", &format!(
             "[advisor]\nprovider = \"{provider}\"\nmodel = \"test-model\"\nbase_url = \"{base_url}\"\ntimeout = 1\n{more}"
