@@ -1,5 +1,7 @@
 # Inbound mail from a signed gateway
 
+To send mail see [mail.md](mail.md).
+
 Enable the webhooks module with its job database and data sealing key. Give the gateway its own sender subclass and vault secret, as for other HMAC webhooks.
 
 ~~~python

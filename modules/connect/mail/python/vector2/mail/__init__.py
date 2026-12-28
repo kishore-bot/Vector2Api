@@ -3,7 +3,7 @@
     await Mailer().send(Message(to=["ann@example.com"], subject="Hello", text="Hi Ann"))
 
 The settings are the `[mail]` section of vector.toml; the password comes from the
-vault (`vector secrets set mail.password`). A refused message sends nothing. The
+vault (`vector2 secrets set mail.password`). A refused message sends nothing. The
 error text starts with the code, which says whether the relay may already have the mail:
 
 - a bad message or setting (E_VALIDATION): nothing was sent; the text names the field to fix.

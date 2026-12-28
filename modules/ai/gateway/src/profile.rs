@@ -21,7 +21,7 @@ const KNOWN: &[&str] = &[
 const LATER: &[(&str, &str)] = &[
     ("budget_warning", "spend warnings are not in this module yet; remove budget_warning"),
     ("spike_factor", "spend warnings are not in this module yet; remove spike_factor"),
-    ("sources", "RAG sources are not in this module yet; remove sources"),
+    ("sources", "RAG sources belong to the module rag, see [rag] sources; remove sources"),
     ("embedding_dimensions", "dimensions belong to the RAG and memory modules; remove embedding_dimensions"),
 ];
 
@@ -106,8 +106,9 @@ fn chat_route(p: &Pairs<'_>) -> Result<Route, String> {
     let key = secret_key(p.get("api_key"));
     if key.is_none() && (base_url.is_empty() || !kind.takes_base_url()) {
         return Err(format!(
-            "{} needs the secret api_key. Use `vector2 secrets set api_key --flavor FLAVOR`",
-            p.here
+            "{} needs the secret api_key. Use `vector2 secrets set {}.api_key --flavor FLAVOR`",
+            p.here,
+            p.here.trim_matches(['[', ']'])
         ));
     }
     Ok(Route {
@@ -201,8 +202,9 @@ fn redact_key(p: &Pairs<'_>, redacting: bool) -> Result<Option<Secret>, String> 
     let key = p.get("redact_key").filter(|text| text.len() >= 32).map(Secret::text);
     if redacting && key.is_none() {
         return Err(format!(
-            "{}: redact needs the secret redact_key (at least 32 characters). Use `vector2 secrets set redact_key --flavor FLAVOR`",
-            p.here
+            "{}: redact needs the secret redact_key (at least 32 characters). Use `vector2 secrets set {}.redact_key --flavor FLAVOR`",
+            p.here,
+            p.here.trim_matches(['[', ']'])
         ));
     }
     Ok(key)

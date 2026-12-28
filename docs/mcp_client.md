@@ -1,5 +1,7 @@
 # Tools of other MCP servers
 
+To offer your own routes as tools, see [mcp.md](mcp.md).
+
 Agents can use tools of other MCP servers (revision 2026-07-28, Streamable HTTP).
 
 ```toml
@@ -28,7 +30,7 @@ Read each description and its arguments. Put the printed `agreed line` of every 
 A tool whose name, description, arguments or hints change later is not used until you agree again.
 A tool that its server marks as changing things is used only from `writes`.
 
-An agent names a tool as `mcp:tracker.search`:
+An [agent](ai.md) names a tool as `mcp:tracker.search`:
 
 ```python
 @agent("Help with tickets.", tools=["mcp:tracker.search", "mcp:tracker.create_issue"])

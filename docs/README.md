@@ -34,6 +34,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 
 ## 🗄️ Data
 
+- [storage.md](storage.md): keep files on this computer or with a cloud provider.
 - [replicas.md](replicas.md): reads from a copy of PostgreSQL.
 - [row-security.md](row-security.md): the database itself keeps tenants apart.
 - [audit.md](audit.md): `audit=True`, the hash chain, `vector2 db audit`.
@@ -63,9 +64,12 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 
 ## 🤖 AI
 
+- [ai.md](ai.md): ask a model, and `@agent`: agents that use your routes, with approvals and limits.
 - [agent-memory.md](agent-memory.md): agents that remember notes about their user.
 - [sandbox.md](sandbox.md): run Python that nobody has checked, isolated (also as a tool of an agent).
 - [evals.md](evals.md): `vector2 eval`, cases that an agent must pass, for CI.
+- [rag.md](rag.md): answers from your own documents, with their sources.
+- [mcp.md](mcp.md): your routes as tools of the AI agents of others (MCP).
 - [a2a.md](a2a.md): your agents for other agents (A2A), and asking theirs.
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
 - [experimental-protocols.md](experimental-protocols.md): AG-UI, A2UI, UTCP, OASF and NLWeb, small and off by default.
@@ -75,6 +79,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [http.md](http.md): calls to other services, with typed answers.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [notify.md](notify.md): tell a user by site, mail, webhook, SMS or push.
+- [mail.md](mail.md): send mail over SMTP.
 - [mail-in.md](mail-in.md): receive mail as a typed class.
 - [payments.md](payments.md): agents pay for a call (x402 and AP2).
 - [brokers.md](brokers.md): messages from and to Kafka, NATS, RabbitMQ and others.

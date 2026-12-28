@@ -178,7 +178,7 @@ pub(crate) async fn commit(mut pending: Pending, place: OwnedSemaphorePermit) ->
 /// The signing key of an entry. Without it, links cannot be made or read.
 pub(crate) fn signing(settings: &Settings) -> Result<&[u8], Error> {
     settings.signing_key.as_deref().ok_or_else(|| {
-        failed("storage signing_key is not set, so links cannot be signed. Store it in the vault as signing_key")
+        failed("storage signing_key is not set, so links cannot be signed. Use `vector2 secrets set storage.signing_key --flavor FLAVOR`")
     })
 }
 
