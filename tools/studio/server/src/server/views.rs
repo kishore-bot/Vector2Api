@@ -42,6 +42,12 @@ enum ViewEvent {
     InspectLine {
         number: String,
     },
+    InspectDb {
+        #[serde(rename = "do")]
+        what: String,
+        #[serde(default)]
+        value: String,
+    },
     InspectJob {
         #[serde(rename = "do")]
         what: String,
@@ -88,6 +94,7 @@ impl Server {
                     self.inspect_line(number);
                 }
             }
+            ViewEvent::InspectDb { what, value } => self.inspect_db(&what, &value),
             ViewEvent::InspectJob { what, id } => self.inspect_job(&what, &id),
         }
         true

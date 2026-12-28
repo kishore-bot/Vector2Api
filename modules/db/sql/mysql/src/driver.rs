@@ -44,6 +44,10 @@ impl Driver for MyDriver {
     type Rows = MyRows;
     type Tx = MyTx;
 
+    fn browses(&self) -> bool {
+        true
+    }
+
     fn statement(&self) -> Duration {
         self.statement
     }

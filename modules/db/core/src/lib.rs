@@ -59,6 +59,7 @@ mod glue_load;
 mod owners;
 pub mod json;
 pub mod lock;
+pub mod look;
 pub mod model;
 pub mod names;
 pub mod needed;

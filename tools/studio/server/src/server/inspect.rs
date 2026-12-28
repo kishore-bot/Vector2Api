@@ -1,24 +1,54 @@
 //! The tab "Inspect": what it holds. It sends nothing while it is closed.
 
+pub mod database;
 pub mod jobs;
 mod requests;
 pub mod slow;
+
+use std::collections::BTreeMap;
 
 use super::Server;
 use crate::project::argv;
 use crate::studio::inspect::ONLY_DEV;
 
+/// The part that is chosen.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    #[default]
+    Requests,
+    Database,
+    Jobs,
+    Slow,
+}
+
+impl Part {
+    /// Its name in the page.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Requests => "requests",
+            Self::Database => "database",
+            Self::Jobs => "jobs",
+            Self::Slow => "slow",
+        }
+    }
+}
+
+/// What the page holds. Empty: nothing is known, so everything is sent.
+#[derive(Default)]
+pub(super) struct Shown {
+    /// The page was told which part it shows.
+    part: bool,
+    regions: BTreeMap<&'static str, String>,
+}
+
 #[derive(Default)]
 pub(super) struct InspectTab {
     pub requests: requests::State,
+    pub database: database::State,
     pub jobs: jobs::State,
     pub slow: slow::State,
-    /// The part "Jobs" is chosen, not "Requests".
-    on_jobs: bool,
-    /// The part "Slow code" is chosen.
-    on_slow: bool,
-    /// What the page holds, one for each region. `None`: it is not known.
-    pub shown: [Option<String>; 4],
+    part: Part,
+    pub shown: Shown,
 }
 
 impl Server {
@@ -32,45 +62,62 @@ impl Server {
         if !self.tabs.is("inspect") {
             return;
         }
-        // The page holds nothing yet: say which part it shows, and read the jobs anew.
-        if self.inspect.shown[2].is_none() {
-            let view = match (self.inspect.on_jobs, self.inspect.on_slow) {
-                (true, _) => "jobs",
-                (_, true) => "slow",
-                _ => "requests",
-            };
-            self.notify("v2/studio/patch", serde_json::json!({"view": view}));
-            self.inspect.jobs.open();
+        let part = self.inspect.part;
+        if !std::mem::replace(&mut self.inspect.shown.part, true) {
+            self.notify("v2/studio/patch", serde_json::json!({"view": part.name()}));
+            match part {
+                Part::Database => self.inspect.database.open(),
+                Part::Jobs => self.inspect.jobs.open(),
+                Part::Requests | Part::Slow => {}
+            }
         }
-        let dev = self.is_dev();
-        let [listed, one] = match (dev, self.inspect.on_jobs || self.inspect.on_slow) {
-            (true, false) => self.inspect_requests(),
-            (true, true) => [("inspectlist", None), ("inspectone", None)],
-            (false, _) => [("inspectlist", Some(only_dev())), ("inspectone", Some(String::new()))],
-        };
-        let jobs = match (dev, self.inspect.on_jobs) {
-            (true, true) => self.inspect_jobs(),
-            (true, false) => String::new(),
-            (false, _) => only_dev(),
-        };
-        let slow = match (dev, self.inspect.on_slow) {
-            (true, true) => self.inspect_slow(),
-            (true, false) => String::new(),
-            (false, _) => only_dev(),
-        };
-        let regions = [listed, one, ("inspectjobs", Some(jobs)), ("inspectslow", Some(slow))];
-        for (at, (region, html)) in regions.into_iter().enumerate() {
-            let Some(html) = html.filter(|html| self.inspect.shown[at].as_ref() != Some(html)) else {
-                continue;
+        if !self.is_dev() {
+            // Nothing that was read from the database stays for another flavor.
+            self.inspect.database.forget();
+            let region = match part {
+                Part::Requests => {
+                    self.put("inspectone", Some(String::new()));
+                    "inspectlist"
+                }
+                Part::Database => "inspectdb",
+                Part::Jobs => "inspectjobs",
+                Part::Slow => "inspectslow",
             };
-            self.notify("v2/studio/patch", serde_json::json!({"region": region, "html": html}));
-            self.inspect.shown[at] = Some(html);
+            return self.put(region, Some(only_dev()));
+        }
+        match part {
+            Part::Requests => {
+                for (region, html) in self.inspect_requests() {
+                    self.put(region, html);
+                }
+            }
+            Part::Database => {
+                let html = self.inspect_database();
+                self.put("inspectdb", Some(html));
+            }
+            Part::Jobs => {
+                let html = self.inspect_jobs();
+                self.put("inspectjobs", Some(html));
+            }
+            Part::Slow => {
+                let html = self.inspect_slow();
+                self.put("inspectslow", Some(html));
+            }
         }
     }
 
+    /// Sends a region when it is not what the page holds. `None`: it stays.
+    fn put(&mut self, region: &'static str, html: Option<String>) {
+        let Some(html) = html.filter(|html| self.inspect.shown.regions.get(region) != Some(html)) else {
+            return;
+        };
+        self.notify("v2/studio/patch", serde_json::json!({"region": region, "html": html}));
+        self.inspect.shown.regions.insert(region, html);
+    }
+
     pub(super) fn inspect_part(&mut self, part: &str) {
-        self.inspect.on_jobs = part == "jobs";
-        self.inspect.on_slow = part == "slow";
+        let all = [Part::Requests, Part::Database, Part::Jobs, Part::Slow];
+        self.inspect.part = all.into_iter().find(|one| one.name() == part).unwrap_or_default();
         self.inspect.shown = Default::default();
         self.show_inspect();
     }

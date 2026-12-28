@@ -19,7 +19,7 @@ impl Server {
     pub(super) fn inspect_requests(&self) -> [(&'static str, Option<String>); 2] {
         let state = &self.inspect.requests;
         let chosen = state.chosen.as_ref();
-        let held = state.paused && self.inspect.shown[0].is_some();
+        let held = state.paused && self.inspect.shown.regions.contains_key("inspectlist");
         let listed = (!held).then(|| list(&self.app_tab.data, state.range, chosen.map(|one| one.0)).finish());
         // Only the exact id: a line of another request is never shown.
         let id = chosen.and_then(|one| one.1.request_id.as_deref());
@@ -31,7 +31,7 @@ impl Server {
     pub(in crate::server) fn inspect_range(&mut self, word: &str) {
         if let Some(range) = Range::read(word) {
             self.inspect.requests.range = range;
-            self.inspect.shown[0] = None;
+            self.inspect.shown.regions.remove("inspectlist");
             self.show_inspect();
         }
     }
@@ -41,7 +41,7 @@ impl Server {
         if let Some(kept) = kept.cloned() {
             self.inspect.requests.chosen = Some(kept);
             // The list marks the chosen one, also while it is paused.
-            self.inspect.shown[0] = None;
+            self.inspect.shown.regions.remove("inspectlist");
             self.show_inspect();
         }
     }

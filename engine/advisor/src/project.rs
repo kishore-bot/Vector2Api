@@ -86,6 +86,7 @@ impl Scratch {
             .map_or(0, |since| since.as_nanos());
         let name = format!("vector2-advise-{}-{made}", std::process::id());
         let path = std::env::temp_dir().join(name);
+        #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix has the mode"))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

@@ -87,6 +87,13 @@ is open (not while **Pause** is pressed); each read loads the app. **Run again**
 and **Remove** stand on failed jobs only, and **Remove** asks first. Scheduled
 runs are not listed apart.
 
+**Database** shows the tables of the app, their columns and indexes, and the
+newest rows, as `vector2 db rows` gives them ([Database](database.md)). It reads
+when you choose a table and on **Refresh**, and writes nothing. A table with a
+tenant asks for one first; personal data shows only after **Show personal
+data**, off again with each table. It reads the database `[db]`,
+and no other `[db.NAME]`.
+
 ## Format
 
 The button **Format** runs `vector2 format` on the project. **Format Document**

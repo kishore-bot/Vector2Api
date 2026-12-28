@@ -120,6 +120,10 @@ impl Driver for PgDriver {
     type Rows = PgRows;
     type Tx = PgTx;
 
+    fn browses(&self) -> bool {
+        true
+    }
+
     fn tenant_scoped(&self) -> bool {
         self.row_security
     }

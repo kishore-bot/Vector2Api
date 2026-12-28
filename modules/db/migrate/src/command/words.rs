@@ -18,6 +18,7 @@ vector2 db WORD [options]   the details, for one database
   turn-key          seal the Encrypted() fields again with the current encryption_key
   audit verify      check the hash chains of the audit log
   audit list        the newest entries; --tenant, --model, --key, --since, --until, --limit
+  rows [TABLE] --json  the tables, or 50 rows of one (dev only, read only); --tenant=, --after=, --personal
 
   --approve DIGEST  accept exactly the plan that was shown
   --rename OLD=NEW  a column (table.old=new) or a table (old=new) got a new name; repeat as needed
