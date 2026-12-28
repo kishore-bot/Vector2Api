@@ -272,7 +272,7 @@ def test_an_upload_comes_back(release, shop):
     assert release.get("/shop/notes/one.bin")[0] == 401
     for _ in range(2):  # The second time it takes the place of a file.
         status, body = release.get("/shop/notes", *signed, "-F", "name=one.bin", "-F", f'file=@"{where}"')
-        assert status in (200, 201), body
+        assert status in (200, 201), (body, release.text()[-3000:])
     status, body = release.get("/shop/notes/one.bin", *signed)
     assert (status, body) == (200, (shop / "up.bin").read_bytes())
     assert release.get("/shop/notes/none.bin", *signed)[0] == 404

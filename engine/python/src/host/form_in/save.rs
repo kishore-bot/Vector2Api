@@ -114,9 +114,16 @@ fn read_at(file: &std::fs::File, into: &mut [u8], at: u64) -> std::io::Result<()
     std::os::unix::fs::FileExt::read_exact_at(file, into, at)
 }
 
-#[cfg(not(unix))]
-fn read_at(_: &std::fs::File, _: &mut [u8], _: u64) -> std::io::Result<()> {
-    Err(std::io::Error::other("large files of forms need Linux"))
+/// Windows moves the place of the file with each read, and the file object of the
+/// handler shares that place: it is put back.
+#[cfg(windows)]
+fn read_at(mut file: &std::fs::File, into: &mut [u8], at: u64) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+
+    let place = file.stream_position()?;
+    let read = v2_beneath::read_at(file, into, at);
+    file.seek(SeekFrom::Start(place))?;
+    read
 }
 
 /// The future of `Upload.save` on the loop that runs.

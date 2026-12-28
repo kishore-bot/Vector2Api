@@ -54,7 +54,7 @@ fn upload<'py>(py: Python<'py>, file: &Received) -> PyResult<Bound<'py, PyAny>> 
     let io = py.import("io")?;
     let body = match &file.body {
         Body::Memory(bytes) => io.getattr("BytesIO")?.call1((PyBytes::new(py, bytes),))?,
-        Body::Disk(disk) => io.getattr("open")?.call1((descriptor(disk)?, "rb"))?,
+        Body::Disk(disk) => io.getattr("open")?.call1((descriptor(py, disk)?, "rb"))?,
     };
     let class = py.import("vector2.forms")?.getattr("Upload")?;
     let content = match &file.body {
@@ -67,14 +67,23 @@ fn upload<'py>(py: Python<'py>, file: &Received) -> PyResult<Bound<'py, PyAny>> 
 
 /// A descriptor of its own for Python, which closes it.
 #[cfg(unix)]
-fn descriptor(file: &File) -> PyResult<i32> {
+fn descriptor(_: Python<'_>, file: &File) -> PyResult<i32> {
     use std::os::fd::IntoRawFd;
 
     let own = file.try_clone().map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(own.into_raw_fd())
 }
 
-#[cfg(not(unix))]
-fn descriptor(_: &File) -> PyResult<i32> {
-    Err(PyValueError::new_err("large files of forms need Linux"))
+/// The same on Windows. Python itself makes the number, as each C runtime counts its own.
+#[cfg(windows)]
+fn descriptor(py: Python<'_>, file: &File) -> PyResult<i32> {
+    use std::os::windows::io::{AsRawHandle, IntoRawHandle};
+
+    let own = file.try_clone().map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let handle = own.as_raw_handle() as isize;
+    let read_binary = 0x8000; // O_RDONLY | O_BINARY
+    let number = py.import("msvcrt")?.getattr("open_osfhandle")?.call1((handle, read_binary))?.extract()?;
+    // The number owns the handle now.
+    let _ = own.into_raw_handle();
+    Ok(number)
 }
