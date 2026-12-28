@@ -1,9 +1,8 @@
 //! `vector2 advise`: the problems of `check`, and what a model says about them.
 
-use std::path::Path;
-
 use v2_config::{AdvisorSettings, Config, Vault, redact};
-use v2_studio_format::{Advise, Advised, AiStatus, Change, FORMAT, Place, Problem};
+use v2_llm::plan::Role;
+use v2_studio_format::{Advise, Advised, AiStatus, Change, Explain, FORMAT, Place, Problem};
 
 use crate::answer::{self, Answer};
 use crate::ask::{Request, build, send};
@@ -26,7 +25,7 @@ fn status(settings: Option<&AdvisorSettings>, store: &Store) -> AiStatus {
 }
 
 /// The key: the one given on standard input, else the secret of the vault.
-fn key(args: &Args, settings: &AdvisorSettings, given: Option<String>) -> Result<Option<String>, String> {
+pub(crate) fn key(args: &Args, settings: &AdvisorSettings, given: Option<String>) -> Result<Option<String>, String> {
     let given = given.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
     let key = match (given, &settings.key) {
         (Some(key), _) => Some(key),
@@ -74,20 +73,47 @@ fn ask(store: &Store, settings: &AdvisorSettings, request: &Request, asked: usiz
     Ok(answer)
 }
 
+/// What a question needs to know: the settings, the problems and what may be sent.
+pub(crate) struct Context<'a> {
+    pub args: &'a Args,
+    pub settings: Option<AdvisorSettings>,
+    pub store: Store,
+    engine: Engine<'a>,
+    pub problems: Vec<Problem>,
+    pub app: Option<Explain>,
+    pub sent: Vec<(String, String)>,
+}
+
+impl<'a> Context<'a> {
+    fn settings(args: &'a Args, out: &mut Advise) -> Result<(Option<AdvisorSettings>, Store), String> {
+        if args.flavor == "release" {
+            return Err("the advisor is never used in the flavor release. Use dev or uat".into());
+        }
+        let config = Config::open(&args.folder, &args.flavor, true).map_err(|error| error.to_string())?;
+        let settings = config.advisor().map_err(|error| error.to_string())?;
+        let store = Store::open(&args.folder)?;
+        out.status = status(settings.as_ref(), &store);
+        Ok((settings, store))
+    }
+
+    pub fn open(args: &'a Args, out: &mut Advise) -> Result<Self, String> {
+        let (settings, store) = Self::settings(args, out)?;
+        let engine = Engine { python: &args.python, target: &args.target, flavor: &args.flavor };
+        let problems = engine.check(&args.folder, false)?;
+        let app = settings.as_ref().and_then(|_| engine.explain(&args.folder));
+        let globs = settings.as_ref().map_or(&[][..], |one| &one.files);
+        let sent = files::allowed(&args.folder, globs, &mut out.notes);
+        Ok(Self { args, settings, store, engine, problems, app, sent })
+    }
+}
+
 /// Only the changes that `check` accepts in a copy.
-fn changes(
-    args: &Args,
-    engine: &Engine<'_>,
-    answer: &Answer,
-    sent: &[(String, String)],
-    problems: &[Problem],
-    notes: &mut Vec<String>,
-) -> Vec<Change> {
+pub(crate) fn changes(context: &Context<'_>, answer: &Answer, notes: &mut Vec<String>) -> Vec<Change> {
     let mut kept = Vec::new();
     for proposed in &answer.changes {
-        let target = proposed.n.checked_sub(1).and_then(|at| problems.get(at));
-        let tried = change::plan(proposed, sent).map_err(str::to_owned).and_then(|(edits, texts)| {
-            change::passes(&args.folder, engine, &texts, problems, target)?;
+        let target = proposed.n.checked_sub(1).and_then(|at| context.problems.get(at));
+        let tried = change::plan(proposed, &context.sent).map_err(str::to_owned).and_then(|(edits, texts)| {
+            change::passes(&context.args.folder, &context.engine, &texts, &context.problems, target)?;
             Ok(edits)
         });
         match tried {
@@ -115,49 +141,41 @@ pub fn advise(args: &Args, given: Option<String>) -> Advise {
 }
 
 fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), String> {
-    if args.flavor == "release" {
-        return Err("the advisor is never used in the flavor release. Use dev or uat".into());
-    }
-    let root: &Path = &args.folder;
-    let config = Config::open(root, &args.flavor, true).map_err(|error| error.to_string())?;
-    let settings = config.advisor().map_err(|error| error.to_string())?;
-    let store = Store::open(root)?;
-    out.status = status(settings.as_ref(), &store);
     if args.status {
-        return Ok(());
+        return Context::settings(args, out).map(|_| ());
     }
-    let engine = Engine { python: &args.python, target: &args.target, flavor: &args.flavor };
-    let problems = engine.check(root, false)?;
+    let context = Context::open(args, out)?;
+    let problems = &context.problems;
     out.problems = problems
         .iter()
         .map(|problem| Advised { problem: problem.clone(), why: String::new(), ideas: Vec::new() })
         .collect();
-    let Some(settings) = settings else {
+    let Some(settings) = &context.settings else {
         if args.show {
             return Err("no AI is set up, so nothing would be sent. Add [advisor] to vector.toml".into());
         }
         out.notes.push("No AI is set up. These are the words of the engine; add [advisor] to vector.toml for more.".into());
         return Ok(());
     };
-    let app = engine.explain(root);
-    let sent = files::allowed(root, &settings.files, &mut out.notes);
     let asked = problems.len().min(prompt::MOST_PROBLEMS);
-    let question = prompt::question(root, &problems, app.as_ref(), &sent);
+    let form = prompt::schema().to_string();
+    let question = prompt::question(&args.folder, problems, context.app.as_ref(), &context.sent);
+    let turns = vec![(Role::System, format!("{}{form}", prompt::SYSTEM)), (Role::User, question)];
     if args.show {
-        let request = build(&settings, Some("not-sent"), question)?;
+        let request = build(settings, Some("not-sent"), turns, Some(form), false)?;
         let body = String::from_utf8_lossy(&request.body);
         out.sent = Some(format!("POST {}\n{body}", request.url));
         return Ok(());
     }
-    let key = key(args, &settings, given)?;
-    let request = build(&settings, key.as_deref(), question)?;
+    let key = key(args, settings, given)?;
+    let request = build(settings, key.as_deref(), turns, Some(form), false)?;
     // The last look before it leaves: no stored secret is in the text.
     let body = String::from_utf8_lossy(&request.body);
     if redact::redact(&body) != body {
         return Err("the text to send holds a secret, so nothing was sent. Look with --show".into());
     }
-    let answer = ask(&store, &settings, &request, asked, &mut out.notes);
-    out.status.used = store.used();
+    let answer = ask(&context.store, settings, &request, asked, &mut out.notes);
+    out.status.used = context.store.used();
     let answer = answer?;
     for said in &answer.problems {
         if let Some(one) = out.problems.get_mut(said.n - 1) {
@@ -165,7 +183,7 @@ fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), Stri
             one.ideas.clone_from(&said.ideas);
         }
     }
-    out.changes = changes(args, &engine, &answer, &sent, &problems, &mut out.notes);
+    out.changes = changes(&context, &answer, &mut out.notes);
     out.summary = answer.summary;
     out.ideas = answer.ideas;
     Ok(())

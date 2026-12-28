@@ -8,8 +8,8 @@ use v2_llm::kind::Kind;
 use v2_llm::plan::{Item, Plan, Role};
 use v2_llm::{Built, Endpoint, build_chat, read_chat};
 
-use crate::http::{Failure, Response, post};
-use crate::prompt;
+use crate::http::{Failure, Piece, Response, post, stream};
+use crate::reader::Reader;
 
 /// What is sent: the address and the body. The key is in the headers only.
 pub(crate) struct Request {
@@ -32,18 +32,27 @@ pub(crate) struct Refused {
     pub charge: bool,
 }
 
-/// `key` empty: only for showing, or for a server on this computer.
-pub(crate) fn build(settings: &AdvisorSettings, key: Option<&str>, question: String) -> Result<Request, String> {
-    let kind = Kind::parse(&settings.provider).ok_or("the provider is not known")?;
+fn kind_of(settings: &AdvisorSettings) -> Result<Kind, String> {
+    Kind::parse(&settings.provider).ok_or_else(|| "the provider is not known".to_owned())
+}
+
+/// The messages as `(role, text)`, the system first. `form`: the schema that the
+/// answer must have. `key` empty: only for showing, or a server on this computer.
+pub(crate) fn build(
+    settings: &AdvisorSettings,
+    key: Option<&str>,
+    messages: Vec<(Role, String)>,
+    form: Option<String>,
+    streamed: bool,
+) -> Result<Request, String> {
+    let kind = kind_of(settings)?;
     // Servers other than the first of that form know only its basic words.
     let plain = kind == Kind::OpenAi && !settings.base_url.starts_with("https://api.openai.com/");
-    let form = prompt::schema().to_string();
-    let system = format!("{}{form}", prompt::SYSTEM);
-    let text = |role, text| Item::Text { role, text, cache: false };
+    let text = |(role, text)| Item::Text { role, text, cache: false };
     let plan = Plan {
-        items: vec![text(Role::System, system), text(Role::User, question)],
+        items: messages.into_iter().map(text).collect(),
         // The third takes no schema here; the form is in the words and is checked here.
-        schema: (kind != Kind::Anthropic).then_some(form),
+        schema: form.filter(|_| kind != Kind::Anthropic),
         temperature: None,
         ..Plan::default()
     };
@@ -56,7 +65,7 @@ pub(crate) fn build(settings: &AdvisorSettings, key: Option<&str>, question: Str
         effort: settings.effort.as_deref(),
     };
     let Built { path, body, auth } =
-        build_chat(&endpoint, &plan, settings.max_answer, false).map_err(|error| error.to_string())?;
+        build_chat(&endpoint, &plan, settings.max_answer, streamed).map_err(|error| error.to_string())?;
     Ok(Request {
         url: format!("{}{path}", settings.base_url),
         body,
@@ -79,34 +88,75 @@ fn refusal(status: u16) -> String {
     format!("the AI answered with status {status}: {why}")
 }
 
-pub(crate) fn send(request: &Request) -> Result<Answered, Refused> {
-    let once = || post(&request.url, &request.headers, &request.body, request.time);
-    let mut result = once();
-    // Again only when the server did nothing: it was busy, or nothing went out.
-    let again = match &result {
-        Ok(Response { status, .. }) => matches!(status, 429 | 503),
-        Err(failure) => matches!(failure, Failure::Connect(_)),
-    };
-    if again {
-        std::thread::sleep(Duration::from_millis(500));
-        result = once();
-    }
-    let response = result.map_err(|failure| match failure {
+fn failed(failure: Failure) -> Refused {
+    match failure {
         Failure::Connect(why) => Refused { text: format!("the AI cannot be asked: {why}"), charge: false },
         Failure::Timeout => Refused { text: "the AI did not answer in time. Raise timeout in [advisor]".into(), charge: true },
         Failure::Broken => Refused { text: "the connection to the AI broke".into(), charge: true },
-    })?;
-    if response.status != 200 {
-        return Err(Refused { text: refusal(response.status), charge: false });
     }
-    let reply = read_chat(request.kind, &response.body)
+}
+
+/// Again only when the server did nothing: it was busy, or nothing went out.
+fn twice<T>(once: &mut dyn FnMut() -> Result<T, Failure>, status: fn(&T) -> u16) -> Result<T, Failure> {
+    let result = once();
+    let again = match &result {
+        Ok(answer) => matches!(status(answer), 429 | 503),
+        Err(failure) => matches!(failure, Failure::Connect(_)),
+    };
+    if !again {
+        return result;
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    once()
+}
+
+fn whole(kind: Kind, body: &[u8]) -> Result<Answered, Refused> {
+    let reply = read_chat(kind, body)
         .map_err(|_| Refused { text: "the answer of the AI cannot be read".into(), charge: true })?;
-    if ["length", "max_tokens", "MAX_TOKENS"].contains(&reply.stop.as_str()) {
-        return Err(Refused {
-            text: "the answer was cut at its limit. Raise max_answer in [advisor], or set effort = \"low\"".into(),
-            charge: true,
-        });
+    if cut(&reply.stop) {
+        return Err(Refused { text: CUT.into(), charge: true });
     }
     let used = reply.usage.input.saturating_add(reply.usage.output);
     Ok(Answered { text: reply.text, used })
+}
+
+const CUT: &str = "the answer was cut at its limit. Raise max_answer in [advisor], or set effort = \"low\"";
+
+fn cut(stop: &str) -> bool {
+    ["length", "max_tokens", "MAX_TOKENS"].contains(&stop)
+}
+
+pub(crate) fn send(request: &Request) -> Result<Answered, Refused> {
+    let mut once = || post(&request.url, &request.headers, &request.body, request.time);
+    let response: Response = twice(&mut once, |answer| answer.status).map_err(failed)?;
+    if response.status != 200 {
+        return Err(Refused { text: refusal(response.status), charge: false });
+    }
+    whole(request.kind, &response.body)
+}
+
+/// As `send`, but each part of the text goes to `told` as it comes. A server that
+/// does not stream answers in one part.
+pub(crate) fn send_streamed(request: &Request, told: &mut dyn FnMut(&str)) -> Result<Answered, Refused> {
+    let mut reader = Reader::new(request.kind);
+    let mut raw = Vec::new();
+    let mut once = || {
+        let piece: &mut Piece<'_> = &mut |bytes| {
+            if raw.len() < 1 << 20 {
+                raw.extend_from_slice(bytes);
+            }
+            reader.feed(bytes, told)
+        };
+        stream(&request.url, &request.headers, &request.body, request.time, piece)
+    };
+    let (status, events) = twice(&mut once, |answer| answer.0).map_err(failed)?;
+    if status != 200 {
+        return Err(Refused { text: refusal(status), charge: false });
+    }
+    if !events {
+        let answered = whole(request.kind, &raw)?;
+        told(&answered.text);
+        return Ok(answered);
+    }
+    reader.end()
 }

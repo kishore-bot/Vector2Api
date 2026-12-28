@@ -22,7 +22,7 @@ pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) ->
     if let Some(effort) = route.effort.filter(|_| route.plain) {
         request["reasoning_effort"] = json!(effort);
     }
-    if stream {
+    if stream && !route.plain {
         request["stream_options"] = json!({"include_usage": true});
     }
     if let Some(temperature) = plan.temperature {

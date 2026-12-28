@@ -34,6 +34,8 @@ pub(super) fn advise_command(py: Python<'_>, asked: Advise) -> i32 {
         show: asked.show,
         status: asked.status,
         key_stdin: asked.key_stdin,
+        ask: asked.ask,
+        talk_stdin: asked.talk_stdin,
     };
     // A model may take a minute: other threads of Python go on.
     py.detach(|| v2_advisor::run(&args))

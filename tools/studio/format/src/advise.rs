@@ -24,6 +24,9 @@ pub struct Advise {
     pub problems: Vec<Advised>,
     #[serde(default)]
     pub summary: String,
+    /// What the assistant said to the question of `--ask`.
+    #[serde(default)]
+    pub answer: String,
     /// Ideas for the app as a whole.
     #[serde(default)]
     pub ideas: Vec<String>,

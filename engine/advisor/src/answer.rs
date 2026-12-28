@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 const MOST_ANSWER: usize = 64 * 1024;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Answer {
     pub summary: String,
@@ -24,6 +24,7 @@ pub(crate) struct Said {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Proposed {
+    #[serde(default)]
     pub n: usize,
     pub title: String,
     pub edits: Vec<Replace>,

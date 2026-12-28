@@ -6,18 +6,22 @@ mod advise;
 mod answer;
 mod ask;
 mod change;
+mod chat;
+mod filter;
 mod files;
 mod http;
 mod known;
 mod project;
 mod prompt;
+mod reader;
 mod store;
 mod text;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 pub use advise::advise;
+pub use chat::{Talk, chat};
 pub use known::complete;
 
 /// The words of `vector2 advise`.
@@ -37,16 +41,69 @@ pub struct Args {
     pub status: bool,
     /// The key comes on standard input, for an editor that keeps it.
     pub key_stdin: bool,
+    /// One question to the assistant.
+    pub ask: Option<String>,
+    /// A talk as JSON comes on standard input, for an editor.
+    pub talk_stdin: bool,
+}
+
+fn input(most: u64) -> Option<String> {
+    let mut text = String::new();
+    std::io::stdin().take(most).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+/// A question to the assistant: the answer as it comes. With `--json` each part is
+/// one line `{"piece": "..."}` and the last line is the whole answer.
+fn talk(args: &Args) -> i32 {
+    let talk = match args.talk_stdin {
+        true => input(128 * 1024).and_then(|text| serde_json::from_str(&text).ok()),
+        false => {
+            let key = args.key_stdin.then(|| input(4096)).flatten();
+            Some(Talk { key, question: args.ask.clone().unwrap_or_default(), talk: Vec::new() })
+        }
+    };
+    let Some(talk) = talk else {
+        eprintln!("error: the talk on standard input cannot be read");
+        return 1;
+    };
+    let mut told = |piece: &str| {
+        if piece.is_empty() {
+            return;
+        }
+        let mut out = std::io::stdout().lock();
+        // A reader that left is not an error: the answer just stops.
+        let _ = match args.json {
+            true => writeln!(out, "{}", serde_json::json!({ "piece": piece })),
+            false => write!(out, "{piece}"),
+        };
+        let _ = out.flush();
+    };
+    let mut answer = chat(args, &talk, &mut told);
+    if args.json {
+        println!("\n{}", serde_json::to_string(&answer).unwrap_or_default());
+    } else {
+        println!();
+        answer.answer.clear();
+        println!("{}", text::told(&answer));
+        if let Some(error) = &answer.error {
+            eprintln!("error: {error}");
+        }
+    }
+    i32::from(answer.error.is_some())
 }
 
 /// Prints the answer. 0: fine, 1: it could not be done.
 pub fn run(args: &Args) -> i32 {
-    let mut key = String::new();
-    if args.key_stdin && std::io::stdin().take(4096).read_to_string(&mut key).is_err() {
+    if args.ask.is_some() || args.talk_stdin {
+        return talk(args);
+    }
+    let key = args.key_stdin.then(|| input(4096)).flatten();
+    if args.key_stdin && key.is_none() {
         eprintln!("error: the key on standard input cannot be read");
         return 1;
     }
-    let answer = advise(args, args.key_stdin.then_some(key));
+    let answer = advise(args, key);
     if args.json {
         println!("\n{}", serde_json::to_string(&answer).unwrap_or_default());
     } else {

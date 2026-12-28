@@ -41,7 +41,7 @@ pub(crate) fn told(answer: &Advise) -> String {
                 out.push(format!("  {}:{} becomes:\n{}", edit.file, edit.line, plain(&edit.new_text)));
             }
         }
-        if answer.problems.is_empty() && answer.summary.is_empty() && answer.error.is_none() {
+        if answer.problems.is_empty() && answer.summary.is_empty() && answer.error.is_none() && answer.answer.is_empty() {
             out.push("No problem found.".into());
         }
     }

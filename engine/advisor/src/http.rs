@@ -55,10 +55,9 @@ async fn connect(uri: &hyper::Uri) -> Result<(TcpStream, String, bool), Failure>
     Ok((tcp, name, secure))
 }
 
-async fn exchange<S>(
-    stream: S,
-    request: hyper::Request<Full<Bytes>>,
-) -> Result<Response, Failure>
+type Answering = (hyper::Response<hyper::body::Incoming>, tokio::task::JoinHandle<Result<(), hyper::Error>>);
+
+async fn exchange<S>(stream: S, request: hyper::Request<Full<Bytes>>) -> Result<Answering, Failure>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -67,22 +66,10 @@ where
         .map_err(|_| Failure::Connect("the server does not speak HTTP"))?;
     let driver = tokio::spawn(connection);
     let answer = sender.send_request(request).await.map_err(|_| Failure::Broken)?;
-    let status = answer.status().as_u16();
-    let body = Limited::new(answer.into_body(), MOST_ANSWER)
-        .collect()
-        .await
-        .map_err(|_| Failure::Broken)?
-        .to_bytes()
-        .to_vec();
-    driver.abort();
-    Ok(Response { status, body })
+    Ok((answer, driver))
 }
 
-async fn send(
-    url: &str,
-    headers: &[(&'static str, String)],
-    body: &[u8],
-) -> Result<Response, Failure> {
+async fn send(url: &str, headers: &[(&'static str, String)], body: &[u8]) -> Result<Answering, Failure> {
     let uri: hyper::Uri = url.parse().map_err(|_| Failure::Connect("the address is not valid"))?;
     let (tcp, name, secure) = connect(&uri).await?;
     let authority = uri.authority().map_or("", |one| one.as_str());
@@ -90,7 +77,7 @@ async fn send(
     let mut request = hyper::Request::post(path)
         .header("host", authority)
         .header("content-type", "application/json")
-        .header("accept", "application/json")
+        .header("accept", "application/json, text/event-stream")
         .header("user-agent", "vector2-advise")
         .header("content-length", body.len());
     for (header, value) in headers {
@@ -111,21 +98,78 @@ async fn send(
     exchange(stream, request).await
 }
 
+fn run<T>(work: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Failure::Connect("no runtime can be made"))?;
+    let found = runtime.block_on(work);
+    // A name lookup that hangs must not hold the command.
+    runtime.shutdown_background();
+    found
+}
+
+/// Takes each piece of a streamed answer. `false`: enough, stop reading.
+pub(crate) type Piece<'a> = dyn FnMut(&[u8]) -> bool + 'a;
+
+/// As `post`, but the pieces of an answer of status 200 go to `piece` as they
+/// come. `time` is the longest wait for each, and ten times it for all. Gives the
+/// status, and whether the answer is a stream of events.
+pub(crate) fn stream(
+    url: &str,
+    headers: &[(&'static str, String)],
+    body: &[u8],
+    time: Duration,
+    piece: &mut Piece<'_>,
+) -> Result<(u16, bool), Failure> {
+    run(async {
+        let end = tokio::time::Instant::now() + time * 10;
+        let sent = tokio::time::timeout(time, send(url, headers, body));
+        let (answer, driver) = sent.await.unwrap_or(Err(Failure::Timeout))?;
+        let status = answer.status().as_u16();
+        let events = answer
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream"));
+        if status == 200 {
+            let mut body = Limited::new(answer.into_body(), MOST_ANSWER);
+            loop {
+                let until = end.min(tokio::time::Instant::now() + time);
+                let frame = tokio::time::timeout_at(until, body.frame()).await.map_err(|_| Failure::Timeout)?;
+                let Some(frame) = frame else { break };
+                let frame = frame.map_err(|_| Failure::Broken)?;
+                if let Some(data) = frame.data_ref()
+                    && !piece(data)
+                {
+                    break;
+                }
+            }
+        }
+        driver.abort();
+        Ok((status, events))
+    })
+}
+
 pub(crate) fn post(
     url: &str,
     headers: &[(&'static str, String)],
     body: &[u8],
     time: Duration,
 ) -> Result<Response, Failure> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| Failure::Connect("no runtime can be made"))?;
-    let found = runtime.block_on(async {
-        let sent = tokio::time::timeout(time, send(url, headers, body));
-        sent.await.unwrap_or(Err(Failure::Timeout))
-    });
-    // A name lookup that hangs must not hold the command.
-    runtime.shutdown_background();
-    found
+    run(async {
+        let whole = async {
+            let (answer, driver) = send(url, headers, body).await?;
+            let status = answer.status().as_u16();
+            let body = Limited::new(answer.into_body(), MOST_ANSWER)
+                .collect()
+                .await
+                .map_err(|_| Failure::Broken)?
+                .to_bytes()
+                .to_vec();
+            driver.abort();
+            Ok(Response { status, body })
+        };
+        tokio::time::timeout(time, whole).await.unwrap_or(Err(Failure::Timeout))
+    })
 }

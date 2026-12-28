@@ -5,7 +5,8 @@ use v2_config::FLAVORS;
 use crate::target::Target;
 use crate::texts;
 
-/// `advise [TARGET] [--flavor F] [--json] [--show] [--status] [--key-stdin]`.
+/// `advise [TARGET] [--flavor F] [--json] [--show] [--status] [--key-stdin]`,
+/// and `[--ask QUESTION | --talk-stdin]` for the assistant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Advise {
     pub target: Target,
@@ -14,12 +15,15 @@ pub struct Advise {
     pub show: bool,
     pub status: bool,
     pub key_stdin: bool,
+    pub ask: Option<String>,
+    pub talk_stdin: bool,
 }
 
 pub(crate) fn parse_advise(rest: &[String]) -> Result<Advise, String> {
     let mut target = None;
     let mut flavor = None;
-    let [mut json, mut show, mut status, mut key_stdin] = [false; 4];
+    let [mut json, mut show, mut status, mut key_stdin, mut talk_stdin] = [false; 5];
+    let mut ask = None;
     let mut words = rest.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
@@ -27,6 +31,8 @@ pub(crate) fn parse_advise(rest: &[String]) -> Result<Advise, String> {
             "--show" => show = true,
             "--status" => status = true,
             "--key-stdin" => key_stdin = true,
+            "--talk-stdin" => talk_stdin = true,
+            "--ask" => ask = Some(words.next().cloned().ok_or_else(|| texts::needs_value("--ask"))?),
             "--flavor" => flavor = Some(words.next().cloned().ok_or_else(|| texts::needs_value("--flavor"))?),
             word if word.starts_with("--flavor=") => flavor = word.strip_prefix("--flavor=").map(str::to_owned),
             word if word.starts_with('-') => return Err(texts::unknown_option(word, "advise")),
@@ -39,7 +45,7 @@ pub(crate) fn parse_advise(rest: &[String]) -> Result<Advise, String> {
         return Err(texts::bad_flavor(&flavor));
     }
     let target = Target::parse(target.as_deref().unwrap_or("app.py"));
-    Ok(Advise { target, flavor, json, show, status, key_stdin })
+    Ok(Advise { target, flavor, json, show, status, key_stdin, ask, talk_stdin })
 }
 
 #[cfg(test)]
@@ -51,7 +57,7 @@ mod tests {
         let words = |text: &str| text.split_whitespace().map(String::from).collect::<Vec<_>>();
         let asked = parse_advise(&words("shop.py --show --flavor=uat --key-stdin")).unwrap();
         assert!(asked.show && asked.key_stdin && !asked.json && asked.flavor == "uat");
-        for wrong in ["a.py b.py", "--key abc", "--flavor prod", "--flavor"] {
+        for wrong in ["a.py b.py", "--key abc", "--ask", "--flavor prod", "--flavor"] {
             assert!(parse_advise(&words(wrong)).is_err(), "{wrong}");
         }
     }
