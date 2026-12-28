@@ -16,6 +16,7 @@ use crate::errors::stop;
 use super::super::answers::Answers;
 use super::super::argument::Argument;
 use super::super::build::Builder;
+use super::super::cookie_session::CookieShape;
 use super::super::form_in::FormBody;
 use super::super::naming::Renames;
 use super::super::out::Out;
@@ -41,6 +42,8 @@ pub(crate) enum Source {
     Form(Arc<FormBody>),
     /// The `Request` of a `@raw` route.
     Request,
+    /// A `CookieSession`, and its place among those of the route.
+    CookieSession(usize, Arc<CookieShape>),
 }
 
 /// One handler, ready to be served.
@@ -142,6 +145,14 @@ pub(crate) struct Chained {
 impl Operation {
     pub fn takes_language(&self) -> bool {
         self.sources.iter().any(|source| matches!(source, Source::Language(_)))
+    }
+
+    /// The classes of its `CookieSession` parameters, in their order.
+    pub fn cookies(&self) -> impl Iterator<Item = &Arc<CookieShape>> {
+        self.sources.iter().filter_map(|source| match source {
+            Source::CookieSession(_, shape) => Some(shape),
+            _ => None,
+        })
     }
 
     /// A stream or a session: it lasts as long as its client, so it has no

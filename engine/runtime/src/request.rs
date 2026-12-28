@@ -15,6 +15,7 @@ use v2_schema::{Data, Value};
 use v2_security::{Access, AdaptivePermit, Caller, Identity};
 
 use crate::idempotency::Keyed;
+use crate::jar::Jar;
 use crate::session::SessionLink;
 
 /// Request line and headers, before any body is read.
@@ -101,6 +102,8 @@ pub struct Call {
     pub max_body: usize,
     /// The 422 of a route that words refused requests itself.
     pub(crate) refusal: Option<Box<Response>>,
+    /// The session cookies, for a route that takes them.
+    pub jar: Option<Arc<Jar>>,
     /// Set by the transport that opened a session: the handler talks through it.
     pub session: Option<Arc<SessionLink>>,
     /// The thumbprint of the key that the request proved (DPoP, RFC 9449), for

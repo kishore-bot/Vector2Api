@@ -1,10 +1,14 @@
 //! The functions and classes of Python that reading type hints needs, looked
 //! up once for an application.
 
+use std::cell::RefCell;
+use std::sync::Arc;
+
 use pyo3::exceptions::PyNameError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple, PyType};
 
+use super::cookie_session::CookieShape;
 use super::naming::Names;
 use crate::errors::stop;
 
@@ -45,6 +49,8 @@ pub(crate) struct Tools<'py> {
     pub declare: Bound<'py, PyModule>,
     /// How the handler that is read now names its JSON.
     pub names: Names,
+    /// The classes of `CookieSession` that were read.
+    pub(super) cookies: RefCell<Vec<Arc<CookieShape>>>,
 }
 
 pub(crate) struct Parameter<'py> {
@@ -72,6 +78,7 @@ impl<'py> Tools<'py> {
         Ok(Self {
             py,
             names: Names::default(),
+            cookies: RefCell::default(),
             get_type_hints: typing.getattr("get_type_hints")?,
             get_origin: typing.getattr("get_origin")?,
             get_args: typing.getattr("get_args")?,

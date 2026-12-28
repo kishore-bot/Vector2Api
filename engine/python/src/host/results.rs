@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use v2_core::error::{detailed_response, fault_response};
 use v2_schema::{Fault, MAX_PROBLEMS, Place, Problem};
 use v2_core::Response;
+use v2_runtime::Jar;
 use v2_security::Verified;
 
 use crate::bridge::encode::Encoder;
@@ -30,7 +31,7 @@ impl Server {
         };
         let result = task.call_method0(intern!(py, "result"));
         let handler = &self.handlers[waiting.handler];
-        self.end(py, handler, result, waiting.output, waiting.who.as_ref())
+        self.end(py, handler, result, waiting.output, waiting.who.as_ref(), waiting.jar.as_deref())
     }
 
     /// The answer. One of `once` is encoded already.
@@ -64,10 +65,21 @@ impl Server {
         output: Output,
         // Kept only for a route with `@on_error` or `@on_success`.
         who: Option<&Verified>,
+        jar: Option<&Jar>,
     ) -> PyResult<()> {
+        // A failure writes no cookie, also not the answer of an `@on_error` method.
+        if result.is_err()
+            && let Some(jar) = jar
+        {
+            jar.end(false);
+        }
         match (result, output) {
             (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value, who) {
                 Ok(answer) => {
+                    // After the commit: what the method saved goes out with the answer.
+                    if let Some(jar) = jar {
+                        jar.end(true);
+                    }
                     // Fails when the client has left in the meantime.
                     let _ = reply.send(answer);
                     if handler.after.is_empty() {
@@ -82,7 +94,12 @@ impl Server {
                         },
                     }
                 }
-                Err(error) => self.fail(py, handler, error, reply, who),
+                Err(error) => {
+                    if let Some(jar) = jar {
+                        jar.end(false);
+                    }
+                    self.fail(py, handler, error, reply, who)
+                }
             },
             (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply, who),
             (Ok(_), Output::Stream(sink)) => {

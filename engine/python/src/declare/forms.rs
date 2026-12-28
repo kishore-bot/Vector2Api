@@ -54,6 +54,7 @@ pub(crate) fn inputs(tools: &Tools<'_>, operation: &Operation) -> PyResult<Optio
                 | Source::LastEventId
                 | Source::Language(_)
                 | Source::Session
+                | Source::CookieSession(..)
                 | Source::Request
                 | Source::Injected(_) => return Ok(None),
         };

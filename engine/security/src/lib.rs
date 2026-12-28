@@ -12,6 +12,7 @@ mod identity;
 mod origin;
 mod proxies;
 mod rate;
+pub mod seal;
 mod set_cookie;
 mod vary;
 mod writes;

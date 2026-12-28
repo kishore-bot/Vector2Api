@@ -1,7 +1,7 @@
 """Vector2API: write typed classes in Python, and a Rust engine serves them."""
 
 from vector2._engine import (
-    App, Caller, ClientAddress, Feature, Flow, LastEventId, Request, Secret, Send, Server, Session, Stats, contract,
+    App, Caller, ClientAddress, CookieSession, Feature, Flow, LastEventId, Request, Secret, Send, Server, Session, Stats, contract,
 )
 from vector2._scopes import together
 from vector2.after import on_success
@@ -21,7 +21,8 @@ from vector2.fields import (
 )
 
 __all__ = [
-    "Accepted", "AdaptiveLimit", "App", "Call", "Caller", "ClientAddress", "Conflict", "Cookie", "Created",
+    "Accepted", "AdaptiveLimit", "App", "Call", "Caller", "ClientAddress", "Conflict", "Cookie", "CookieSession",
+    "Created",
     "DeadlineExceeded", "Download", "Email", "Feature", "File", "Flow", "Forbidden", "Form", "Header", "Html", "Inject",
     "Invalid", "IsSuccess", "Json", "LastEventId", "MaxLen", "MaxSize", "Media", "MessageText", "MinLen", "Named",
     "NoContent", "NotFound", "Ok", "Pattern", "Plain", "Problem", "Query", "Range", "Rate", "RateLimited",

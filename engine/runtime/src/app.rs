@@ -374,6 +374,7 @@ impl Service for App {
             _ => Vec::new(),
         };
         let check = call.rate_check.take();
+        let jar = call.jar.clone();
         let reply = match &route.version {
             Some(version) if version.retired() => after(check, Reply::Now(gone_version())),
             _ => match (call.refusal.take(), &route.refused) {
@@ -391,6 +392,7 @@ impl Service for App {
             && version.is_none()
             && form.is_none()
             && vary.is_none()
+            && jar.is_none()
         {
             return reply;
         }
@@ -412,6 +414,9 @@ impl Service for App {
                 Some(wanted) => etag::apply(response, wanted),
                 None => response,
             };
+            if let Some(jar) = &jar {
+                jar.finish(&mut response);
+            }
             // Also on a 304, which a cache matches in the same way.
             if let Some(vary) = &vary {
                 response.headers.push((VARY, vary.clone()));

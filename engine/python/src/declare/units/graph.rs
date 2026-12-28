@@ -34,6 +34,9 @@ pub(in crate::declare) fn refuse_provided<'py>(
         false => PyResult::Ok(hint),
     };
     let mut wanted = strip(hint.clone())?;
+    if super::super::cookie_session::is_cookie_session(tools, &wanted)? {
+        stop!("{here}: CookieSession[...] stands only on a parameter of a @query, @command or @raw method");
+    }
     let many = tools.is_list(&wanted)?;
     if many {
         wanted = strip(tools.args(&wanted)?.remove(0))?;

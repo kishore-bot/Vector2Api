@@ -21,6 +21,7 @@ pub use version::Version;
 pub(crate) use version::gone as gone_version;
 
 use crate::app::App;
+use crate::route::Route;
 
 /// The methods a browser may use when `[cors] methods` is not set, as in 1.0.0.
 const METHODS: [&str; 7] = ["GET", "HEAD", "QUERY", "POST", "PUT", "PATCH", "DELETE"];
@@ -124,15 +125,12 @@ impl App {
     }
 
     /// The 403 of 1.0.0 for a write from a website that may not.
-    pub(crate) fn check_write(&self, method: &Method, headers: &HeaderMap) -> Result<(), Response> {
-        match &self.writes {
-            Some(rule) if rule.refuses(method, headers) => Err(error_response(
-                StatusCode::FORBIDDEN,
-                FORBIDDEN,
-                "this website may not do that",
-                &[],
-            )),
-            _ => Ok(()),
+    pub(crate) fn check_write(&self, route: &Route, method: &Method, headers: &HeaderMap) -> Result<(), Response> {
+        let of_app = self.writes.as_ref().is_some_and(|rule| rule.refuses(method, headers));
+        let of_route = route.jar.as_ref().is_some_and(|names| names.refuses(method, headers));
+        match of_app || of_route {
+            true => Err(error_response(StatusCode::FORBIDDEN, FORBIDDEN, "this website may not do that", &[])),
+            false => Ok(()),
         }
     }
 

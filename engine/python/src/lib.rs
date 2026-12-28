@@ -48,6 +48,8 @@ mod _engine {
     #[pymodule_export]
     use crate::bridge::session::Session;
     #[pymodule_export]
+    use crate::bridge::cookie_session::CookieSession;
+    #[pymodule_export]
     use crate::bridge::typed::{TypedJson, typed_json};
     #[pymodule_export]
     use crate::declare::error_extras;

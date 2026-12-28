@@ -71,12 +71,15 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     }
     let logins = [modules.and_then(|plan| plan.auth_cookie()), security.session_cookie.as_deref()];
     refuse_login_cookies(compiled, logins)?;
+    // Before the unused sections are refused.
+    let session_names = super::session_cookies::read(&mut config, compiled, &limits, logins)?;
     let answered = config.answers().map_err(from_core)?;
     let answers = Arc::new(super::super::out::Rules {
         folders: answered.folders,
         redirects: answered.redirects,
         session_cookie: security.session_cookie.clone(),
         login_cookie: None,
+        session_names,
     });
     // Only a `once=True` route with a Reply seals what it stores.
     let replies = compiled.iter().any(|(one, _)| one.once && one.out.is_some());

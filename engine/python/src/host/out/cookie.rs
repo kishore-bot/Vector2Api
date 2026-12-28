@@ -46,6 +46,9 @@ fn written(cookie: &Parts, rules: &Rules) -> Result<HeaderValue, String> {
     if rules.login_cookie(name) {
         return Err(format!("SetCookie: {name} is the cookie of the login. Use another name."));
     }
+    if rules.sealed_cookie(name) {
+        return Err(format!("SetCookie: {name} is the cookie of a CookieSession. Write it with save and clear."));
+    }
     // cookie-octet of RFC 6265: no space, quote, comma, semicolon or backslash.
     let octet = |b: u8| b.is_ascii_graphic() && !b"\",;\\".contains(&b);
     if value.len() > MOST_VALUE || !value.bytes().all(octet) {
@@ -116,6 +119,7 @@ mod tests {
         let rules = Rules {
             session_cookie: Some("__Host-session".into()),
             login_cookie: Some("__Host-own".into()),
+            session_names: vec!["__Host-s-cart".into()],
             ..Rules::default()
         };
         let line = written(&parts("theme", "dark"), &rules).unwrap();
@@ -123,7 +127,7 @@ mod tests {
         for (name, value) in [
             ("a", "x; Domain=evil.example"), ("a", "x\r\nSet-Cookie: b=1"), ("a", "x y"), ("a", "x\0"),
             ("a;b", "x"), ("a=b", "x"), ("", "x"), ("__Host-access", "x"), ("__host-REFRESH", "x"),
-            ("__Host-session", "x"), ("__Host-oidc", "x"), ("__Host-own", "x"),
+            ("__Host-session", "x"), ("__Host-oidc", "x"), ("__Host-own", "x"), ("__host-S-Cart", "x"),
         ] {
             assert!(written(&parts(name, value), &rules).is_err(), "{name:?} {value:?}");
         }

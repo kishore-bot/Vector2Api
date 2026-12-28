@@ -38,6 +38,10 @@ impl<'py> Handler<'_, 'py> {
             into.sources.push(Source::Session);
             return Ok(true);
         }
+        if super::super::cookie_session::is_cookie_session(tools, hint)? {
+            self.cookie(parameter, hint, here, into)?;
+            return Ok(true);
+        }
         if let Some(wanted) = tools.injected(hint)? {
             let mut want = graph.world().want(&parameter.name, &wanted, here)?;
             want.optional = parameter.default.is_some();
@@ -92,6 +96,41 @@ impl<'py> Handler<'_, 'py> {
             );
         }
         Ok(false)
+    }
+
+    /// A `CookieSession[T]` parameter.
+    fn cookie(
+        &self,
+        parameter: &Parameter<'py>,
+        hint: &Bound<'py, PyAny>,
+        here: &str,
+        into: &mut Inputs<'py>,
+    ) -> PyResult<()> {
+        let mark = &self.mark;
+        if mark.session || mark.streams {
+            stop!("{here}: a @stream and a @session have no answer that could set a cookie. Use @command.");
+        }
+        if mark.once {
+            stop!("{here}: once=True keeps the answer, and a repeat would send an old session again. Remove once=True.");
+        }
+        if mark.share || mark.etag {
+            stop!("{here}: an answer with a CookieSession is of one browser. Remove share=True and etag=True.");
+        }
+        if parameter.default.is_some() {
+            stop!("{here}: a CookieSession takes no default. Read its .data, which is None without a session.");
+        }
+        let shape = self.tools.cookie_shape(hint, here)?;
+        let mut at = 0;
+        for source in &into.sources {
+            if let Source::CookieSession(_, one) = source {
+                if one.name == shape.name {
+                    stop!("{here}: take one CookieSession of each class");
+                }
+                at += 1;
+            }
+        }
+        into.sources.push(Source::CookieSession(at, shape));
+        Ok(())
     }
 
     /// True when the parameter is a form class.

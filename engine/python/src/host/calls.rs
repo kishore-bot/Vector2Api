@@ -13,7 +13,7 @@ use v2_inject::From;
 use v2_router::Origin;
 use v2_schema::{Data, Value};
 use v2_core::pulse::Trace;
-use v2_runtime::RawRequest;
+use v2_runtime::{Jar, RawRequest};
 use v2_security::Verified;
 
 use super::form_in::Filled;
@@ -23,6 +23,7 @@ use super::once::{Claim, Sent};
 use super::server::{Handler, Output, Server, Waiting};
 use super::steps::{Once, Scopes, Steps};
 use super::who::caller_object;
+use crate::bridge::cookie_session::CookieSession;
 use crate::bridge::inbox::{Answer, Job, Message};
 use crate::bridge::invoke;
 use crate::bridge::pipe::Sink;
@@ -51,6 +52,7 @@ struct Input {
     once: Option<Box<Sent>>,
     form: Option<Box<Filled>>,
     raw: Option<Box<RawRequest>>,
+    jar: Option<Arc<Jar>>,
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
     trace: Option<Arc<Trace>>,
@@ -83,6 +85,7 @@ impl Server {
             once: job.once,
             form: job.form,
             raw: job.raw,
+            jar: job.jar,
             trace: job.trace,
             // A stream has no end of its own.
             lineage: (
@@ -118,8 +121,8 @@ impl Server {
         let downloads = handler.operation.out.as_ref().is_some_and(|out| out.download);
         let who = input.who.filter(|_| downloads || handler.catches.is_some() || !handler.after.is_empty());
         match launched {
-            Err(error) => this.end(py, handler, Err(error), output, who.as_ref()),
-            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref()),
+            Err(error) => this.end(py, handler, Err(error), output, who.as_ref(), input.jar.as_deref()),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref(), input.jar.as_deref()),
             Ok(Started::Task(task)) => {
                 let waiting = Waiting {
                     task: task.clone().unbind(),
@@ -127,6 +130,7 @@ impl Server {
                     output,
                     who,
                     session: input.session,
+                    jar: input.jar,
                 };
                 this.waiting().insert(id, waiting);
                 let done = Done {
@@ -271,6 +275,14 @@ impl Server {
                 Some(session) => Ok(session.bind(py).clone().into_any()),
                 None => Err(PyRuntimeError::new_err("this route has no session")),
             },
+            Source::CookieSession(at, shape) => {
+                let Some(jar) = &input.jar else {
+                    return Err(PyRuntimeError::new_err("this route has no cookies"));
+                };
+                let writable = !matches!(handler.operation.method.as_str(), "GET" | "QUERY");
+                let made = CookieSession::new(shape.clone(), self.encoder.clone(), jar.clone(), *at, writable);
+                Ok(Bound::new(py, made)?.into_any())
+            }
             Source::LastEventId => {
                 let value = input.last_event_id.as_deref().map(str::to_owned);
                 Ok(Bound::new(py, LastEventId { value })?.into_any())

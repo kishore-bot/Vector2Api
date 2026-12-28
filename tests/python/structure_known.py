@@ -8,7 +8,6 @@ FILES = {
     "modules/db/core/src/check_plan.rs": 525,
     "engine/transport/src/tcp/requests.rs": 523,
     "engine/python/src/declare/contract.rs": 520,
-    "engine/python/src/host/server.rs": 506,
 }
 
 FUNCTIONS = {

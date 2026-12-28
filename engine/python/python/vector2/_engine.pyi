@@ -377,6 +377,22 @@ class Session[In, Out]:
         ends with the session, so the method must still be running."""
 
 
+class CookieSession[T]:
+    """A parameter of a `@query`, `@command` or `@raw` method: an object of the
+    class `T` that the browser keeps, sealed, in a cookie of its own."""
+
+    @property
+    def data(self) -> T | None:
+        """None: no session, too old, forged, or the class has changed."""
+
+    def save(self, data: T, /) -> None:
+        """Kept once the command succeeds. The last `save` or `clear` counts.
+        Not in a `@query`."""
+
+    def clear(self) -> None:
+        """Removes the cookie once the command succeeds."""
+
+
 def redact(text: str) -> str:
     """`text` without the values of `secrets.toml`, for logs."""
 

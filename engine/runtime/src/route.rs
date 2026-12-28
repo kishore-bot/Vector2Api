@@ -11,10 +11,11 @@ use v2_router::{Origin, Param, QuerySchema};
 use v2_schema::Type;
 use v2_security::{
     Access, AccessTable, Adaptive, AdaptiveLimit, Authenticator, CallerRate, CookieLogin,
-    Identity, IdentityAuthenticator, RateStore, RouteRate,
+    Identity, IdentityAuthenticator, Origins, RateStore, RouteRate,
 };
 
 use crate::form::AnswerForm;
+use crate::jar::CookieNames;
 use crate::native::ListQuery;
 use crate::request::{BodyRule, Call};
 use crate::service::Reply;
@@ -39,6 +40,8 @@ pub struct Route {
     pub(crate) path: Arc<str>,
     pub(crate) auth: Option<Bearer>,
     pub(crate) cookie: Option<Arc<CookieLogin>>,
+    /// The session cookies that the handler may read and write.
+    pub(crate) jar: Option<Arc<CookieNames>>,
     pub(crate) permission: Option<Box<str>>,
     /// Seconds: the login of the caller is at most this old.
     pub(crate) login_age: Option<u32>,
@@ -91,6 +94,13 @@ impl Route {
         self
     }
 
+    /// The route reads and writes these cookies. A write that carries one needs
+    /// an `Origin` of this server or of `origins`.
+    pub fn cookie_jar(mut self, names: &[String], origins: Arc<Origins>) -> Self {
+        self.jar = Some(Arc::new(CookieNames::new(names, origins)));
+        self
+    }
+
     /// A route that answers with a Rust closure.
     pub fn new<F>(method: Method, path: &str, operation: F) -> Self
     where
@@ -107,6 +117,7 @@ impl Route {
             path: path.into(),
             auth: None,
             cookie: None,
+            jar: None,
             permission: None,
             login_age: None,
             access: None,

@@ -93,6 +93,12 @@ impl<'py> Handler<'_, 'py> {
         };
         let hooks = self.chained(graph, &mut inputs.asked)?;
         let door = self.door()?;
+        if door.is_some() && inputs.sources.iter().any(|one| matches!(one, Source::CookieSession(..))) {
+            stop!(
+                "{place}: a step of a module around the route may keep its answer and give it again, so the \
+                 route takes no CookieSession"
+            );
+        }
         let form = inputs.sources.iter().find_map(|one| match one {
             Source::Form(form) => Some(form.clone()),
             _ => None,

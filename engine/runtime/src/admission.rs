@@ -20,6 +20,7 @@ use v2_security::{Access, AdaptivePermit, Caller, Identity, RateCheck, RateRefus
 
 use crate::app::App;
 use crate::grant::Grant;
+use crate::jar::Jar;
 use crate::idempotency::{Keyed, idempotency_key};
 use crate::media::{accept_query, is_json, wants_events};
 use crate::request::{Call, Head, RawRequest, Waiting};
@@ -188,6 +189,7 @@ impl App {
         call.path = values.path;
         call.args = values.args;
         call.key = values.key;
+        call.jar = values.jar;
         call.request = raw_request(route, head, values.raw_params);
         Ok(call)
     }
@@ -212,6 +214,7 @@ pub(crate) struct Values {
     pub(crate) args: Vec<Data>,
     pub(crate) key: Option<Keyed>,
     pub(crate) raw_params: Vec<Box<str>>,
+    pub(crate) jar: Option<Arc<Jar>>,
 }
 
 /// The places of the tenant, of the group of routes and of the route. A refusal
@@ -316,6 +319,7 @@ pub(crate) fn values_of(
         args,
         key,
         raw_params,
+        jar: route.jar.as_ref().map(|names| names.jar(head.headers)),
     })
 }
 
@@ -447,6 +451,7 @@ pub(crate) fn assemble(
         until: None,
         max_body: route.max_body,
         refusal: None,
+        jar: values.jar,
         session: None,
         proven: holds.proven,
     }
