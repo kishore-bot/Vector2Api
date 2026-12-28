@@ -2,13 +2,11 @@
 the app runs them, in the order of the injection."""
 
 import asyncio
-import contextlib
-import logging
+from typing import Protocol
 
 import pytest
 
-from vector2 import App, StartupError, on_start, on_stop, query, repo, service, unit
-from vector2 import _loop
+from vector2 import App, StartupError, contract, on_start, on_stop, query, repo, service, unit
 from conftest import TCP
 
 
@@ -164,3 +162,29 @@ def test_a_hook_of_a_service_must_be_async():
 
     with pytest.raises(StartupError, match="Wrong.up: a start or stop hook is an `async def` method"):
         App(Shop, provide=[Wrong], config=TCP)
+
+
+async def test_a_service_behind_a_contract_starts_once(serving):
+    events: list[str] = []
+
+    class Stock(Protocol):
+        @query
+        async def left(self) -> int: ...
+
+    contract(Stock)
+
+    @service
+    class Shelf(Stock):
+        @on_start
+        async def up(self):
+            events.append("up")
+
+        async def left(self) -> int:
+            return 1
+
+    @unit
+    class Shop:
+        stock: Stock
+
+    async with serving(App(Shop, provide=[Shelf], config=TCP)):
+        assert events == ["up"]
