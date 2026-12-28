@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from vector2 import _rights
-from vector2.db import decorator, encode, rules, steps, trace
+from vector2.db import build, decorator, encode, rules, steps, trace
 from vector2.db.decorator import DIRECT_ATTR, Declared, hint_of
 from vector2.errors import StartupError
 
@@ -83,6 +83,7 @@ def _load_entry(entry: str, group: list[Declared]) -> bool:
         raise StartupError(f"vector2: the engine gave {len(numbers)} plan numbers for {len(group)} @db functions")
     for item, number, needs_tenant in zip(group, numbers, tenanted, strict=True):
         item.number = number
+        item.made = build.maker(item.plan.answer, item.hint)
         item.needs_tenant = needs_tenant
         item.writer = item.function.__qualname__ if item.plan.writes else None
         item.audited = bool(audited) and item.plan.writes

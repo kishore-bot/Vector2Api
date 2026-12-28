@@ -87,9 +87,9 @@ def sent(held: Rights | None) -> tuple[Any, ...]:
     return ((held.sets, held.user, held.permissions),)
 
 
-async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
+async def ask(service: str, args: tuple[Any, ...], entry: str, returns: Any = None) -> Any:
     """Calls a service and waits for its answer (the engine may answer at once or later)."""
-    reply = _engine.module_ask(service, args, None, entry)
+    reply = _engine.module_ask(service, args, returns, entry)
     if inspect.isawaitable(reply):
         reply = await reply
     return reply

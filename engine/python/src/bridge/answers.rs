@@ -145,7 +145,7 @@ fn substitute<'py>(py: Python<'py>, ty: &Bound<'py, PyAny>, env: &Env<'py>) -> P
     py.import("builtins")?.getattr("list")?.get_item(element)
 }
 
-fn untyped<'py>(py: Python<'py>, value: Value<'_>) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn untyped<'py>(py: Python<'py>, value: Value<'_>) -> PyResult<Bound<'py, PyAny>> {
     Ok(match value {
         Value::Null => py.None().into_bound(py),
         Value::Bool(flag) => flag.into_pyobject(py)?.to_owned().into_any(),

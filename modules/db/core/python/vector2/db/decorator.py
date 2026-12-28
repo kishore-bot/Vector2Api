@@ -33,6 +33,8 @@ class Declared:
     wrapper: Any = None
     plan: Any = None
     hint: Any = None
+    # What makes the value of an answer (`build.maker`), made when it is loaded.
+    made: Any = None
     number: int | None = None
     needs_tenant: bool = False
     # The name of the function when its plan writes, else None.
@@ -94,7 +96,7 @@ def _declare(function: Callable[..., Any], database: str | None, replica: bool) 
             bound.apply_defaults()
             values = list(bound.arguments.values())[1:]
         return await call.run(
-            database or "", declared.number, declared.needs_tenant, declared.plan.answer, declared.hint, values,
+            database or "", declared.number, declared.needs_tenant, declared.made, values,
             declared.writer, declared.audited, declared.replica,
         )
 

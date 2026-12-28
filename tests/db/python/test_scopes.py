@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 from vector2 import _engine, together
-from vector2.db import call, context, steps
+from vector2.db import build, call, context, steps
 from vector2.errors import VectorError
 
 
@@ -102,7 +102,7 @@ def test_one_writer_under_a_caller_is_refused_with_what_to_do(engine) -> None:
 
 
 async def writing_call() -> None:
-    await call.run("", 1, False, steps.Nothing(), None, [], "Tasks.add")
+    await call.run("", 1, False, build.maker(steps.Nothing(), None), [], "Tasks.add")
 
 
 def test_a_query_refuses_a_function_that_writes_before_anything_is_sent(engine) -> None:
@@ -156,7 +156,7 @@ def test_a_query_inside_a_command_may_not_call_a_command(engine) -> None:
 
 def test_a_write_inside_together_is_refused_and_ends_nothing(engine) -> None:
     async def write() -> None:
-        await call.run("", 1, False, steps.Nothing(), None, [], "Orders.add")
+        await call.run("", 1, False, build.maker(steps.Nothing(), None), [], "Orders.add")
 
     async def main() -> None:
         async with context.around("a", True, None):

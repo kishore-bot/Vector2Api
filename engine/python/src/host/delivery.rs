@@ -11,6 +11,7 @@ use pyo3::wrap_pyfunction;
 use v2_abi::Answer;
 
 use crate::bridge::answers::{module_error, to_python};
+use crate::bridge::made::{Held, Maker};
 use crate::bridge::wake::Wake;
 
 /// Answers and log lines come on other threads; the loop reads them on its own
@@ -181,6 +182,10 @@ fn signal() -> PyResult<&'static Wake> {
 
 fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
     let answer = v2_loader::into_result(answer).map_err(|error| module_error(py, error))?;
+    // A `Maker` as the type: the cells wait for it, and are not made into values here.
+    if answer.shape == v2_abi::shape::CELL && hint.is_some_and(|hint| hint.cast::<Maker>().is_ok()) {
+        return Ok(Py::new(py, Held(answer))?.into_bound(py).into_any());
+    }
     answer_value(py, &answer, hint)
 }
 

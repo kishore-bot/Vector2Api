@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 from vector2 import _engine
-from vector2.db import call, context, steps
+from vector2.db import build, call, context, steps
 from vector2.errors import VectorError
 
 
@@ -47,7 +47,7 @@ def engine(monkeypatch) -> Engine:
 
 
 async def write() -> None:
-    await call.run("", 1, False, steps.Nothing(), None, [])
+    await call.run("", 1, False, build.maker(steps.Nothing(), None), [])
 
 
 def test_two_calls_share_one_transaction_that_commits(engine) -> None:

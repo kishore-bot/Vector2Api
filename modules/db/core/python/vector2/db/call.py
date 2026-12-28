@@ -12,12 +12,12 @@ from typing import Any
 from vector2 import _engine, _rights
 from vector2._engine import ModuleError
 from vector2._scopes import gathering
-from vector2.db import build, cells, context
+from vector2.db import cells, context
 from vector2.errors import Forbidden, VectorError
 
 
 async def run(
-    entry: str, number: int, needs_tenant: bool, answer: Any, hint: Any, values: list[Any], writer: str | None = None,
+    entry: str, number: int, needs_tenant: bool, made: Any, values: list[Any], writer: str | None = None,
     audited: bool = False, replica: bool = False,
 ) -> Any:
     """`writer` is the name of the `@db` function when its plan writes, else None."""
@@ -32,7 +32,7 @@ async def run(
     tenant = context.tenant.get()
     if needs_tenant and tenant is None:
         raise Forbidden("this request has no tenant, so the database cannot be used for it")
-    arguments = tuple(map(cells.argument, values))
+    arguments = _engine.handed(values, cells.argument)
     held = scope.rights if scope is not None else _rights.held()
     # The rule sets and the caller: the database never runs a ruled plan without them.
     ruled = context.sent(held)
@@ -44,7 +44,7 @@ async def run(
             ruled = (*ruled, True)
         try:
             # `context.ask` written out: one coroutine less for each read.
-            reply = _engine.module_ask("db.run/1", (number, None, tenant, now, arguments, False, False, *ruled), None, entry)
+            reply = _engine.module_ask("db.run/1", (number, None, tenant, now, arguments, False, False, *ruled), made, entry)
             if inspect.isawaitable(reply):
                 reply = await reply
         except ModuleError as error:
@@ -60,8 +60,11 @@ async def run(
                 raise RuntimeError(context.AFTER_END)
             try:
                 transaction = await scope.begin(entry)
-                reply = await context.ask("db.run/1", (number, transaction, tenant, now, arguments, False, False, *ruled), entry)
+                reply = await context.ask(
+                    "db.run/1", (number, transaction, tenant, now, arguments, False, False, *ruled), entry, made
+                )
             except BaseException:
                 scope.failed = True
                 raise
-    return build.result(answer, reply, hint)
+    # Made here, in the task of the caller, so that `__post_init__` sees its context.
+    return made.make(reply)

@@ -184,5 +184,5 @@ def test_a_wrong_load_view_says_what_to_change() -> None:
 def test_the_answer_builds_the_view() -> None:
     plan = trace.trace(full, {})
     cells = [1, "a", None, ["x"], [["red"]], 2]
-    made = build.result(plan.answer, cells, TaskFull)
+    made = build.maker(plan.answer, TaskFull).make(cells)
     assert made == TaskFull(1, "a", None, ["x"], [TagView("red")], 2)
