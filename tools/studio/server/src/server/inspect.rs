@@ -9,8 +9,8 @@ use crate::studio::inspect::ONLY_DEV;
 #[derive(Default)]
 pub(super) struct InspectTab {
     pub requests: requests::State,
-    /// What the page holds, one for each region.
-    pub shown: [String; 2],
+    /// What the page holds, one for each region. `None`: it is not known.
+    pub shown: [Option<String>; 2],
 }
 
 impl Server {
@@ -32,11 +32,11 @@ impl Server {
             [("inspectlist", Some(note.finish())), ("inspectone", Some(String::new()))]
         };
         for (at, (region, html)) in parts.into_iter().enumerate() {
-            let Some(html) = html.filter(|html| *html != self.inspect.shown[at]) else {
+            let Some(html) = html.filter(|html| self.inspect.shown[at].as_ref() != Some(html)) else {
                 continue;
             };
             self.notify("v2/studio/patch", serde_json::json!({"region": region, "html": html}));
-            self.inspect.shown[at] = html;
+            self.inspect.shown[at] = Some(html);
         }
     }
 }

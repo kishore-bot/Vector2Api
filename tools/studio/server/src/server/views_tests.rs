@@ -154,4 +154,5 @@ fn inspect_shows_only_exact_lines_only_while_open_and_not_for_release() {
     server.studio_event(&json!({"type": "tab", "name": "inspect"}));
     let refused = said();
     assert!(refused.contains("only with the flavor dev") && !refused.contains("/a"), "{refused}");
+    assert!(refused.contains("\"region\":\"inspectone\""), "the chosen request is taken off the page");
 }
