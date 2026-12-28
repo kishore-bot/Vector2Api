@@ -21,6 +21,7 @@ fn list(item: Type, max_len: usize) -> Type {
         item,
         min_len,
         max_len,
+        unique: false,
     }
 }
 

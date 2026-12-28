@@ -58,8 +58,8 @@ impl Config {
             optional("frame_options", choice(["DENY", "SAMEORIGIN"]), "\"DENY\""),
             optional("content_security_policy", TEXT, "null"),
             optional("session_cookie", TEXT, "null"),
-            optional("fresh", Type::List { item: Box::new(TEXT), min_len: 0, max_len: 64 }, "[]"),
-            optional("dpop_origins", Type::List { item: Box::new(TEXT), min_len: 0, max_len: 16 }, "[]"),
+            optional("fresh", Type::List { item: Box::new(TEXT), min_len: 0, max_len: 64, unique: false }, "[]"),
+            optional("dpop_origins", Type::List { item: Box::new(TEXT), min_len: 0, max_len: 16, unique: false }, "[]"),
             optional("dpop_nonce", Type::Bool, "false"),
         ];
         let mut values = self.fields("security", "SecuritySettings", fields)?;

@@ -5,6 +5,7 @@ use std::fmt::{Display, Write};
 use std::sync::Arc;
 
 use crate::formats::{is_date, is_date_time, is_decimal, is_uuid, parse_int};
+use crate::times::{NOT_A_DURATION, NOT_A_TIME, duration_text, parse_duration, time_of_day, time_text};
 use crate::{TextRule, Value};
 
 /// Problems reported for one request.
@@ -39,6 +40,13 @@ pub enum Type {
     Date,
     /// RFC 3339 with an offset: `2026-12-20T10:00:00Z`
     DateTime,
+    /// A time of day without a zone: `14:30:00`
+    Time,
+    /// `PT1H30M`, in microseconds from `min` to `max`.
+    Duration {
+        min: i64,
+        max: i64,
+    },
     Uuid,
     /// A decimal number written as text, so no digit is lost: `"12.50"`
     Decimal,
@@ -50,6 +58,8 @@ pub enum Type {
         item: Box<Type>,
         min_len: usize,
         max_len: usize,
+        /// A `set[T]`: no value twice, and in order.
+        unique: bool,
     },
     Object(Vec<Field>),
     /// A list of exactly these, each in its own place: `tuple[int, str]`.
@@ -171,7 +181,7 @@ impl Type {
             Self::Choice(_) | Self::Text { .. } | Self::Date | Self::DateTime | Self::Uuid => {
                 "text"
             }
-            Self::Decimal | Self::Bytes { .. } => "text",
+            Self::Time | Self::Duration { .. } | Self::Decimal | Self::Bytes { .. } => "text",
             Self::List { .. } | Self::Tuple(_) => "list",
             Self::Object(_) => "object",
             Self::Union(_) => "union",
@@ -192,6 +202,8 @@ impl Type {
             Self::Choice(_) => "one_of",
             Self::Date => "date",
             Self::DateTime => "datetime",
+            Self::Time => "time",
+            Self::Duration { .. } => "duration",
             Self::Uuid => "uuid",
             Self::Decimal => "decimal",
             Self::Bytes { .. } => "base64",
@@ -209,6 +221,8 @@ impl Type {
             Self::Choice(values) => return one_of(values).message,
             Self::Date => "must be a date like 2026-12-20",
             Self::DateTime => "must be a time with an offset, like 2026-12-20T10:00:00Z",
+            Self::Time => NOT_A_TIME,
+            Self::Duration { .. } => NOT_A_DURATION,
             Self::Uuid => "must be a UUID",
             Self::Decimal => "must be a decimal number in quotes, like \"12.50\"",
             Self::Bytes { .. } => "must be bytes written as base64url text",
@@ -287,6 +301,12 @@ impl Type {
             }
             Self::Date => is_date(text.as_bytes()),
             Self::DateTime => is_date_time(text.as_bytes()),
+            // What goes on is the one spelling, whatever the client wrote.
+            Self::Time => {
+                let written = time_of_day(text).map(|micros| Value::Text(time_text(micros).into()));
+                return written.ok_or_else(|| self.expected());
+            }
+            Self::Duration { min, max } => return duration_within(text, *min, *max),
             Self::Uuid => is_uuid(text.as_bytes()),
             Self::Decimal => is_decimal(text.as_bytes()),
             Self::Bytes { max_len } => match crate::base64url::decoded_len(text) {
@@ -303,6 +323,23 @@ impl Type {
         } else {
             Err(self.expected())
         }
+    }
+}
+
+/// The canonical text of a duration from `min` to `max` microseconds.
+fn duration_within(text: &str, min: i64, max: i64) -> Checked {
+    let micros = parse_duration(text).map_err(|why| Fault::new("duration", why))?;
+    // The limit is JSON, so its text is quoted.
+    let fault = |rule, limit, word| {
+        let limit = duration_text(limit);
+        Fault::with(rule, format!("\"{limit}\""), format!("must be at {word} {limit}"))
+    };
+    if micros < min {
+        Err(fault("min", min, "least"))
+    } else if micros > max {
+        Err(fault("max", max, "most"))
+    } else {
+        Ok(Value::Text(duration_text(micros).into()))
     }
 }
 

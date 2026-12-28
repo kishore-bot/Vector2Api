@@ -56,6 +56,7 @@ fn names(most: usize) -> Type {
         item: Box::new(TEXT),
         min_len: 0,
         max_len: most,
+        unique: false,
     }
 }
 

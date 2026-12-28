@@ -4,6 +4,7 @@
 use serde_json::{Map, Value as Json, json};
 
 use crate::call_json::Named;
+use crate::times::{DURATION_PATTERN, TIME_PATTERN, duration_text};
 use crate::{Field, Type, Value};
 
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -68,14 +69,34 @@ fn node(ty: &Type) -> Json {
         Type::Choice(values) => json!({"enum": values.iter().map(value_json).collect::<Vec<_>>()}),
         Type::Date => json!({"type": "string", "format": "date"}),
         Type::DateTime => json!({"type": "string", "format": "date-time"}),
+        // `time` of JSON Schema wants an offset; `time-local` is the one without.
+        Type::Time => json!({"type": "string", "format": "time-local", "pattern": TIME_PATTERN}),
+        // `duration` of JSON Schema has no sign and no fraction.
+        Type::Duration { min, max } => {
+            let mut schema = json!({"type": "string", "format": "iso8601-duration", "pattern": DURATION_PATTERN});
+            let limits = [(*min, i64::MIN, "Least"), (*max, i64::MAX, "Most")];
+            let said: Vec<String> = limits
+                .iter()
+                .filter(|(limit, none, _)| limit != none)
+                .map(|(limit, _, word)| format!("{word} {}.", duration_text(*limit)))
+                .collect();
+            if !said.is_empty() {
+                schema["description"] = said.join(" ").into();
+            }
+            schema
+        }
         Type::Uuid => json!({"type": "string", "format": "uuid"}),
         Type::Decimal => json!({"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]+)?$"}),
         Type::Bytes { max_len } => {
             // The longest text: the padding may be there.
             json!({"type": "string", "contentEncoding": "base64url", "maxLength": max_len.div_ceil(3) * 4})
         }
-        Type::List { item, min_len, max_len } => {
-            json!({"type": "array", "items": node(item), "minItems": min_len, "maxItems": max_len})
+        Type::List { item, min_len, max_len, unique } => {
+            let mut schema = json!({"type": "array", "items": node(item), "minItems": min_len, "maxItems": max_len});
+            if *unique {
+                schema["uniqueItems"] = true.into();
+            }
+            schema
         }
         Type::Object(fields) => fields_node(fields),
         Type::Tuple(types) => {
