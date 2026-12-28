@@ -169,6 +169,7 @@ macro_rules! export_db {
                 $crate::sdk::Service::now("db.cache_counts/1", $crate::services::cache_counts::<$backend>),
                 $crate::sdk::Service::later("db.run/1", $crate::services::run::<$backend>),
                 $crate::sdk::Service::later("db.begin/1", $crate::services::begin::<$backend>),
+                $crate::sdk::Service::later("db.first/1", $crate::services::first::<$backend>),
                 $($crate::sdk::Service::later($begin_locked, $crate::services::begin_locked::<$backend>),
                     $crate::sdk::Service::later($run_locked, $crate::services::run_locked::<$backend>),)?
                 $crate::sdk::Service::later("db.end/1", $crate::services::end::<$backend>),

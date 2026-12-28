@@ -3,7 +3,7 @@ name = "postgres"
 about = "PostgreSQL"
 state = "trial"
 needs = ["db"]
-gives = ["db.load/1", "db.cache/1", "db.cache_counts/1", "db.fixed/1", "db.run/1", "db.begin/1", "db.begin_locked/1", "db.run_locked/1", "db.end/1", "db.alive/1", "db.command/1", "db.person_export/1", "db.person_erase/1", "db.person_notes/1", "db.postgres_ready/1", "db.test_database/1"]
+gives = ["db.load/1", "db.cache/1", "db.cache_counts/1", "db.fixed/1", "db.run/1", "db.begin/1", "db.first/1", "db.begin_locked/1", "db.run_locked/1", "db.end/1", "db.alive/1", "db.command/1", "db.person_export/1", "db.person_erase/1", "db.person_notes/1", "db.postgres_ready/1", "db.test_database/1"]
 # For modules only: an app has no word for fixed SQL.
 private = ["db.cache/1", "db.cache_counts/1", "db.fixed/1", "db.person_export/1", "db.person_erase/1", "db.person_notes/1", "db.postgres_ready/1", "db.test_database/1"]
 ready = "db.postgres_ready/1"

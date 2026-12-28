@@ -87,9 +87,9 @@ def sent(held: Rights | None) -> tuple[Any, ...]:
     return ((held.sets, held.user, held.permissions),)
 
 
-async def ask(service: str, args: tuple[Any, ...], entry: str) -> Any:
+async def ask(service: str, args: tuple[Any, ...], entry: str, returns: Any = None) -> Any:
     """Calls a service and waits for its answer (the engine may answer at once or later)."""
-    reply = _engine.module_ask(service, args, None, entry)
+    reply = _engine.module_ask(service, args, returns, entry)
     if inspect.isawaitable(reply):
         reply = await reply
     return reply
@@ -151,13 +151,14 @@ class Scope:
     open: bool = True
     failed: bool = False
     transactions: dict[str, int] = dataclasses.field(default_factory=dict)
+    unproven: set[str] = dataclasses.field(default_factory=set)
     # The database that holds the claim of a command with once=True.
     once: str | None = None
     # The name of `lock=` of the command that runs here.
     lock_name: str | None = None
 
     async def begin(self, entry: str) -> int:
-        """The transaction of `entry` for this handler. The caller holds `lock`."""
+        """The transaction of `entry` for a module that stores a row. The caller holds `lock`."""
         if self.once is not None and entry != self.once:
             raise VectorError(ONE_DATABASE)
         if entry not in self.transactions:
@@ -212,8 +213,8 @@ class Scope:
                     if self.lock_name is not None:
                         await self._rollback_heard()
                     raise VectorError("a @db call of this request failed, so its writes cannot be committed")
-                for entry in list(self.transactions):
-                    await ask("db.end/1", (self.transactions.pop(entry), True), entry)
+                for entry, transaction in list(self.transactions.items()):
+                    await self._end_heard(entry, transaction, True)
         except BaseException:
             self._rollback_all()
             raise
@@ -224,12 +225,21 @@ class Scope:
         self._rollback_all()
         self.failed = False
 
+    async def _end_heard(self, entry: str, transaction: int, commit: bool) -> None:
+        """Forgets the transaction only when the module has answered, also with an
+        error: a cancel may stop the end before the module runs it."""
+        try:
+            await ask("db.end/1", (transaction, commit), entry)
+        except Exception:
+            del self.transactions[entry]
+            raise
+        del self.transactions[entry]
+
     async def _rollback_heard(self) -> None:
         """For a command with `lock=` that answers an error: the error may rest on a row
         that is not on the disk yet, so the database module answers after the disk."""
         for entry, transaction in list(self.transactions.items()):
-            self.transactions.pop(entry)
-            await ask("db.end/1", (transaction, False), entry)
+            await self._end_heard(entry, transaction, False)
 
     def _rollback_all(self) -> None:
         for entry, transaction in list(self.transactions.items()):

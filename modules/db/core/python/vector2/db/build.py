@@ -1,6 +1,10 @@
 """The way back for an `await self.name(...)` call: the cells that `db.run/1`
 gives (json false) become the declared result type. A route that the engine
-answers without Python never comes here."""
+answers without Python never comes here.
+
+What each answer is made of is worked out once, when the function is loaded, into
+a description that the engine reads (`vector2._engine.Maker`). A call then makes
+the objects in Rust, straight from the cells."""
 
 import dataclasses
 import datetime
@@ -9,7 +13,6 @@ import enum
 import functools
 import typing
 import uuid
-from collections.abc import Callable
 from typing import Any
 
 from vector2.db import steps as s
@@ -17,100 +20,82 @@ from vector2.db.cells import _EPOCH, _MICRO
 from vector2.db.kinds import unwrap_hint
 from vector2.db.results import Page
 
+# Lazy: the engine module is loaded on the first call, not at import.
+lazy from vector2 import _engine
 
-def result(answer: s.Answer, cell: Any, hint: Any) -> Any:
-    """The value of the function, made from its answer and its cell."""
+
+def maker(answer: s.Answer, hint: Any) -> Any:
+    """What makes the value of the function from its answer: `maker.make(reply)`."""
+    return _engine.Maker(_answer(answer, hint))
+
+
+def _answer(answer: s.Answer, hint: Any) -> Any:
     if isinstance(answer, s.Nothing):
-        return None
-    if isinstance(answer, s.Scalar):
-        return value_of(cell, hint)
+        return ("nothing",)
+    if isinstance(answer, s.Scalar | s.Column):
+        return _value(hint)
     if isinstance(answer, s.Rows):
-        if answer.single:
-            return _build(answer.into or answer.model, answer.fields, cell)
-        return _all(answer.into or answer.model, answer.fields, cell)
+        row = _object(answer.into or answer.model, answer.fields)
+        return row if answer.single else ("list", row)
     if isinstance(answer, s.Paged):
         paged = answer.into
-        items = _all(answer.model if paged is None else paged.view, answer.fields, cell[0])
+        items = ("list", _object(answer.model if paged is None else paged.view, answer.fields))
         if paged is None:
-            return Page(items=items, next=cell[1])
-        return paged.cls(**{paged.items: items, paged.next: cell[1]})
-    if isinstance(answer, s.Column):
-        return value_of(cell, hint)
+            return ("object", Page, ("items", "next"), (items, None))
+        return ("object", paged.cls, (paged.items, paged.next), (items, None))
     if isinstance(answer, s.Grouped):
         cls = typing.get_args(hint)[0] if typing.get_origin(hint) is list else hint
-        return _all(cls, answer.names, cell)
+        return ("list", _object(cls, answer.names))
     if isinstance(answer, s.Object):
         hints = _hints(answer.cls)
-        values = {name: result(part, item, hints[name]) for (name, part), item in zip(answer.parts, cell)}
-        return answer.cls(**values)
+        names = tuple(name for name, _ in answer.parts)
+        return ("object", answer.cls, names, tuple(_answer(part, hints[name]) for name, part in answer.parts))
     if isinstance(answer, s.ListOf):
         element = typing.get_args(unwrap_hint(hint)[0])[0]
-        return [result(part, item, element) for part, item in zip(answer.items, cell, strict=True)]
+        return ("each", tuple(_answer(part, element) for part in answer.items))
     raise TypeError(f"{type(answer).__name__} is not an answer")
 
 
-type Maker = Callable[[Any], Any]
-
-
-def value_of(cell: Any, hint: Any) -> Any:
-    """One cell made into the type `hint` says."""
-    make = _maker(hint)
-    return cell if make is None or cell is None else make(cell)
-
-
-def _maker(hint: Any) -> Maker | None:
-    """What turns a cell that is not NULL into `hint`. None: the cell is the value."""
+def _value(hint: Any, above: tuple[type, ...] = ()) -> Any:
+    """One cell made into the type `hint` says. None: the cell is the value. `above`
+    are the dataclasses that hold this one."""
     # Unwrapped first: a mark inside `Annotated` may have no hash.
-    return _maker_of(unwrap_hint(hint)[0])
-
-
-@functools.cache
-def _maker_of(base: Any) -> Maker | None:
-    """Worked out once per type, because a call may give thousands of rows."""
+    base = unwrap_hint(hint)[0]
     if typing.get_origin(base) is list:
-        element = _maker(typing.get_args(base)[0])
-        if element is None:
-            return list
-        return lambda cell: [None if item is None else element(item) for item in cell]
+        return ("list", _value(typing.get_args(base)[0], above))
     if base is datetime.datetime:
-        return lambda cell: _EPOCH + _MICRO * cell[1]
+        return ("time", _EPOCH, _MICRO)
     if base is datetime.date:
-        return datetime.date.fromisoformat
-    if base is decimal.Decimal:
-        return decimal.Decimal
-    if base is uuid.UUID:
-        return uuid.UUID
+        return ("call", datetime.date.fromisoformat)
+    if base is decimal.Decimal or base is uuid.UUID:
+        return ("call", base)
     if isinstance(base, type):
         if dataclasses.is_dataclass(base):
+            # A class that holds itself has no end: its inner ones are made on the way.
+            if base in above:
+                return ("call", functools.partial(_again, base))
             names = tuple(found.name for found in dataclasses.fields(base))
-            return lambda cell: _build(base, names, cell)
+            return _object(base, names, above)
         if issubclass(base, enum.Enum):
-            return base
+            return ("call", base)
     return None
 
 
-@functools.cache
-def _fields(cls: type, names: tuple[str, ...]) -> tuple[tuple[str, Maker | None], ...]:
+def _object(cls: type, names: tuple[str, ...], above: tuple[type, ...] = ()) -> Any:
+    """A dataclass from its cells, in the order of `names`."""
     hints = _hints(cls)
-    return tuple((name, _maker(hints[name])) for name in names)
+    return ("object", cls, names, tuple(_value(hints[name], (*above, cls)) for name in names))
+
+
+def _again(cls: type, cell: Any) -> Any:
+    return _inner(cls).make(cell)
+
+
+@functools.cache
+def _inner(cls: type) -> Any:
+    return _engine.Maker(_value(cls))
 
 
 @functools.cache
 def _hints(cls: type) -> dict[str, Any]:
     return typing.get_type_hints(cls, include_extras=True)
-
-
-def _all(cls: type, names: tuple[str, ...], rows: Any) -> list[Any]:
-    """One dataclass for each row. What no column needs to change is handed over as it is."""
-    if any(make is not None for _, make in _fields(cls, names)):
-        return [_build(cls, names, item) for item in rows]
-    return [cls(**dict(zip(names, item, strict=True))) for item in rows]
-
-
-def _build(cls: type, names: tuple[str, ...], cell: Any) -> Any:
-    """A dataclass from its cells, in the order of `names`."""
-    values = {
-        name: item if make is None or item is None else make(item)
-        for (name, make), item in zip(_fields(cls, names), cell, strict=True)
-    }
-    return cls(**values)

@@ -38,8 +38,22 @@ impl<B: Backend> Glue<B> {
         self.begin_as(text(&f[0], AT)?, true, parent, Some(key)).await
     }
 
-    /// The database of an entry, for a begin.
+    /// Begins a transaction of the entry and answers its number, or NULL as `db.begin/1` does.
     pub(crate) async fn begin_as(&self, name: &str, writes: bool, parent: Option<u64>, lock: Option<i64>) -> Result<Reply, Error> {
+        let number = self.open_tx(name, writes, parent, lock, None).await?;
+        Ok(Reply::Value(number.map_or(Val::Null, |id| Val::Int(i64::try_from(id).unwrap_or(i64::MAX)))))
+    }
+
+    /// Begins a transaction, under the number `chosen` or the next of the module.
+    /// None: the database has one writer and the transaction `parent` holds it.
+    pub(crate) async fn open_tx(
+        &self,
+        name: &str,
+        writes: bool,
+        parent: Option<u64>,
+        lock: Option<i64>,
+        chosen: Option<u64>,
+    ) -> Result<Option<u64>, Error> {
         self.ensure_sweeper();
         let (index, db) = {
             let state = self.lock();
@@ -53,16 +67,18 @@ impl<B: Backend> Glue<B> {
         db.sweep().await;
         // A second writer would wait for its own caller, which waits for it.
         if writes && parent.is_some_and(|parent| self.holds_the_writer(parent, &db)) {
-            return Ok(Reply::Value(Val::Null));
+            return Ok(None);
         }
         let local = match lock {
             Some(key) => db.begin_locked(key).await?,
             None => db.begin(writes).await?,
         };
         let mut state = self.lock();
-        state.next_tx += 1;
-        let id = state.next_tx;
+        let id = chosen.unwrap_or_else(|| {
+            state.next_tx += 1;
+            state.next_tx
+        });
         state.txs.insert(id, (index, local));
-        Ok(Reply::Value(Val::Int(i64::try_from(id).unwrap_or(i64::MAX))))
+        Ok(Some(id))
     }
 }

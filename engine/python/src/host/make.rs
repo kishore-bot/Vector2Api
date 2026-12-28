@@ -139,6 +139,11 @@ pub(crate) fn makers(
 }
 
 impl Maker {
+    /// Whether the source returns its value: nothing to wait for, nothing to close.
+    pub(super) fn returns(&self) -> bool {
+        !matches!(self.source, Origin::Function(_, how, _) if how != How::Returns)
+    }
+
     /// Calls the source. Unless it returns its value, the result has to be
     /// awaited or entered first.
     pub(super) fn begin<'py>(

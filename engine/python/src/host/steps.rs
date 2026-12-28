@@ -276,6 +276,18 @@ impl Steps {
         self.target.as_ref().is_some_and(|target| target.wraps)
     }
 
+    /// Whether there is nothing to stack around the handler but the scope of the
+    /// modules: no value that is waited for or closed, no guard or around, no
+    /// `once`, no `lock=`, no events. Then `vector2._loop` only enters the scope,
+    /// runs and leaves.
+    #[getter]
+    fn plain(&self) -> bool {
+        let Some(target) = &self.target else { return false };
+        let locked = matches!(&target.runs, Runs::Route(operation, ..) if operation.lock.is_some());
+        let stacked = target.early || target.hooks.is_some() || self.once.is_some() || self.flows || locked;
+        target.wraps && !stacked && self.makers.iter().all(Maker::returns)
+    }
+
     /// Whether the scope is entered before the providers of the request.
     #[getter]
     fn early(&self) -> bool {
