@@ -152,14 +152,19 @@ fn excused(class: &Bound<'_, PyAny>, made: &Bound<'_, PyAny>, flavor: &str) -> P
     Ok(false)
 }
 
-/// What is marked in the code of the app and never runs: a method of a class
-/// that no app of this process makes, or a function outside a class. Asked when
-/// the app starts and by `check`, after every `App(...)` of the module is read.
-/// Without `classes`, only functions outside a class are told: a class may then
-/// be left out on purpose.
-pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) -> PyResult<Vec<String>> {
-    let declare = py.import("vector2.declare")?;
-    let (hooked, made) = (declare.getattr("_hooked")?, declare.getattr("_made")?);
+/// A method of a class of the app with a start or stop mark, or a marked function
+/// outside a class.
+struct Marked<'py> {
+    /// `Orders.warm_up`
+    name: String,
+    when: String,
+    /// `Orders` and the class; None outside a class.
+    owner: Option<(String, Bound<'py, PyAny>)>,
+}
+
+/// Every marked function in the code of the app.
+fn marked_in<'py>(py: Python<'py>, folder: &Path) -> PyResult<Vec<Marked<'py>>> {
+    let hooked = py.import("vector2.declare")?.getattr("_hooked")?;
     let loaded = py.import("sys")?.getattr("modules")?;
     let mut found = Vec::new();
     for function in hooked.call_method0("copy")?.try_iter()? {
@@ -180,15 +185,9 @@ pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) 
         let Some(mark) = function.getattr_opt(HOOK)? else { continue };
         let when = mark.extract::<HookMark>()?.when;
         let Some((owners, _)) = name.rsplit_once('.') else {
-            found.push(format!(
-                "{name} is marked @on_{when}, but is not a method of a class, so it never runs. \
-                 Move it into a @unit or a @service."
-            ));
+            found.push(Marked { name, when, owner: None });
             continue;
         };
-        if !classes {
-            continue;
-        }
         let mut owner = Some(module);
         for part in owners.split('.') {
             owner = match owner {
@@ -196,8 +195,30 @@ pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) 
                 None => None,
             };
         }
-        let Some(owner) = owner.filter(|one| one.is_instance_of::<PyType>()) else { continue };
-        if !excused(&owner, &made, flavor)? {
+        let Some(class) = owner.filter(|one| one.is_instance_of::<PyType>()) else { continue };
+        let owners = owners.to_owned();
+        found.push(Marked { name, when, owner: Some((owners, class)) });
+    }
+    Ok(found)
+}
+
+/// What is marked in the code of the app and never runs: a method of a class
+/// that no app of this process makes, or a function outside a class. Asked when
+/// the app starts and by `check`, after every `App(...)` of the module is read.
+/// Without `classes`, only functions outside a class are told: a class may then
+/// be left out on purpose.
+pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) -> PyResult<Vec<String>> {
+    let made = py.import("vector2.declare")?.getattr("_made")?;
+    let mut found = Vec::new();
+    for Marked { name, when, owner } in marked_in(py, folder)? {
+        let Some((owners, class)) = owner else {
+            found.push(format!(
+                "{name} is marked @on_{when}, but is not a method of a class, so it never runs. \
+                 Move it into a @unit or a @service."
+            ));
+            continue;
+        };
+        if classes && !excused(&class, &made, flavor)? {
             found.push(format!(
                 "{name} is marked @on_{when}, but the app never makes {owners}, so it never runs. \
                  Ask for {owners} in a unit or a service, list it in App(..., provide=[{owners}]) \
@@ -209,4 +230,35 @@ pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) 
     // The same message at every run.
     found.sort_unstable();
     Ok(found)
+}
+
+/// Marks of a `@unit` that no `App(...)` lists. A unit may be left out on
+/// purpose, so the start goes on; `check` warns.
+pub(crate) fn unlisted(py: Python<'_>, folder: &Path) -> PyResult<Vec<String>> {
+    let made = py.import("vector2.declare")?.getattr("_made")?;
+    let mut found = Vec::new();
+    for Marked { name, when, owner } in marked_in(py, folder)? {
+        let Some((owners, class)) = owner else { continue };
+        if own(&class, UNIT)?.is_some() && !made_or_below(&class, &made)? {
+            found.push(format!(
+                "{name} is marked @on_{when}, but no App(...) lists the unit {owners}, so it never runs. \
+                 List {owners} in App(...) or in its Feature, or remove the mark."
+            ));
+        }
+    }
+    found.sort_unstable();
+    Ok(found)
+}
+
+/// Whether an app makes the class or a class below it.
+fn made_or_below(class: &Bound<'_, PyAny>, made: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if made.contains(class)? {
+        return Ok(true);
+    }
+    for below in class.call_method0("__subclasses__")?.try_iter()? {
+        if made_or_below(&below?, made)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

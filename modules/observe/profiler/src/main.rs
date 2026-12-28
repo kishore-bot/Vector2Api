@@ -3,6 +3,11 @@
 //! a user of this computer starts it, and only for a process of their own. Its
 //! files are readable by that user only; nothing goes into an answer of the app.
 
+// Printing does not panic when the reader is gone.
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
+
 mod args;
 mod private;
 mod report;

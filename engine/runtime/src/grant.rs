@@ -81,7 +81,11 @@ impl App {
                     Err(error) => return Err(offered(error.into())),
                 };
                 if let Some(identity) = &identity {
-                    grant.access = permitted(route, identity, self.clock)?;
+                    // A proof was made only for a token of the scheme `DPoP`: a
+                    // refusal of that token names the same scheme.
+                    let proven = grant.proven.is_some();
+                    grant.access = permitted(route, identity, self.clock)
+                        .map_err(|response| if proven { Dpop::asks_again(response) } else { response })?;
                 }
                 grant.identity = identity;
             }

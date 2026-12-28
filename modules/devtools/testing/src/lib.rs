@@ -6,6 +6,11 @@
 //! with the variable [`settings::RUN`]; then every database of the app must be
 //! marked for tests, or the module does not open.
 
+// Printing does not panic when the reader is gone.
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
+
 mod databases;
 pub mod fuzz;
 mod fuzz_form;

@@ -150,6 +150,22 @@ impl Dpop {
         })
     }
 
+    /// A challenge that was written for `Bearer`, for a request that sent its
+    /// token as `DPoP` (RFC 9449, section 7.1).
+    pub(crate) fn asks_again(mut response: Response) -> Response {
+        for (name, value) in &mut response.headers {
+            if *name != WWW_AUTHENTICATE {
+                continue;
+            }
+            let rest = value.to_str().ok().and_then(|text| text.strip_prefix("Bearer "));
+            let other = rest.and_then(|rest| HeaderValue::from_str(&format!("DPoP {rest}, algs=\"ES256\"")).ok());
+            if let Some(other) = other {
+                *value = other;
+            }
+        }
+        response
+    }
+
     /// The 401 of a request without a usable token also names this scheme.
     pub(crate) fn also_offered(mut response: Response) -> Response {
         for (name, value) in &mut response.headers {

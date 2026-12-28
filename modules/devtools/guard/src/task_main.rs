@@ -1,6 +1,11 @@
 //! `vector2 task`: what a coding agent may change now. A person starts and ends
 //! it at a terminal; while it runs, `vector2 guard` refuses other files.
 
+// Printing does not panic when the reader is gone.
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
+
 use std::io;
 use std::process::ExitCode;
 

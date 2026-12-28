@@ -8,6 +8,7 @@ use pyo3::types::{PyDict, PyTuple};
 use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
 use v2_security::AccessTable;
 
+use crate::cli::commands::at_start_runs;
 use crate::declare::{StateMethod, StoredCode};
 
 use super::doors::infos_of;
@@ -24,7 +25,7 @@ use crate::declare::Takes;
 use super::dpop;
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
-use crate::declare::{Hook, Operation, unrun};
+use crate::declare::{Hook, Operation, unlisted, unrun};
 use crate::errors::{from_core, stop};
 use crate::flows::Events;
 use crate::values::Caller;
@@ -154,8 +155,16 @@ impl App {
         host: Option<&str>,
         port: Option<u16>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let glue = slf.py().import("vector2._loop")?;
-        glue.call_method1("serving", (slf, host, port))
+        let py = slf.py();
+        let app = slf.get();
+        // `vector2 run` does this before it calls `run`; `serve` has nobody before it.
+        let runs = at_start_runs(py, &mut app.config.lock().unwrap_or_else(PoisonError::into_inner))?;
+        if runs.is_empty() {
+            return py.import("vector2._loop")?.call_method1("serving", (slf, host, port));
+        }
+        let (folder, flavor, _) = &app.unrun_in;
+        let args = (slf, host, port, folder.display().to_string(), flavor, runs);
+        py.import("vector2._at_start")?.call_method1("serving", args)
     }
 
     /// Serves until SIGTERM or Ctrl+C, then finishes running requests. A second
@@ -400,6 +409,14 @@ impl App {
 
 impl App {
     /// What is marked `@on_start` or `@on_stop` and never runs.
+    pub(crate) fn unlisted(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        let (folder, _, classes) = &self.unrun_in;
+        match classes {
+            true => unlisted(py, folder),
+            false => Ok(Vec::new()),
+        }
+    }
+
     pub(crate) fn unrun(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         let (folder, flavor, classes) = &self.unrun_in;
         unrun(py, folder, flavor, *classes)

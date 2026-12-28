@@ -1,6 +1,11 @@
 //! `vector2 dashboard`: Pulse in the terminal. It loads no app: it runs
 //! `vector2 pulse` and draws what that measured, and nothing else.
 
+// Printing does not panic when the reader is gone.
+#[path = "../../../../engine/cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
+
 mod args;
 mod clean;
 mod draw;

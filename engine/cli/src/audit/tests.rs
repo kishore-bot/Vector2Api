@@ -256,3 +256,19 @@ fn requirements_and_the_environment_are_read() {
     let found = packages::read(folder.path()).expect("requirements");
     assert!(found.public.is_empty() && !found.unclear.concat().contains("pw@"));
 }
+
+#[test]
+fn a_reader_that_is_gone_keeps_the_exit_code() {
+    struct Gone;
+    impl std::io::Write for Gone {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    let folder = project(LOCK);
+    let (server, _, _hears) = server(vec![("200 OK", CLEAN.to_owned())]);
+    assert_eq!(run(&asked(folder.path()), || Ok(server), &mut Gone), 0);
+}

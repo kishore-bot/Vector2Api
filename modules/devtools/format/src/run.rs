@@ -33,7 +33,11 @@ struct Session<'a> {
 }
 
 fn say(text: &str) -> Result<(), String> {
-    std::io::stdout().write_all(text.as_bytes()).map_err(|error| error.to_string())
+    match std::io::stdout().write_all(text.as_bytes()) {
+        // The reader is gone: go on, so that the exit code stays the real one.
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error.to_string()),
+        _ => Ok(()),
+    }
 }
 
 fn limited(from: impl Read) -> Result<Vec<u8>, String> {

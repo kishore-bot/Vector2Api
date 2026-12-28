@@ -42,7 +42,7 @@ fn check(asked: &Audit, server: impl FnOnce() -> Result<Server, String>, out: &m
     }
     let folder = asked.target.folder();
     let project = packages::read(&folder)?;
-    let say = |out: &mut dyn Write, line: String| writeln!(out, "{line}").map_err(|error| error.to_string());
+    let say = |out: &mut dyn Write, line: String| read_or_gone(writeln!(out, "{line}"));
     if !project.private.is_empty() {
         let names: Vec<&str> = project.private.iter().map(String::as_str).collect();
         say(out, format!("NOT checked, not from the public index: {}", names.join(", ")))?;
@@ -64,7 +64,7 @@ fn check(asked: &Audit, server: impl FnOnce() -> Result<Server, String>, out: &m
                 "Sending the names and versions of {count} packages from {} to api.osv.dev over TLS. Nothing else is sent.",
                 project.from
             ))?;
-            out.flush().map_err(|error| error.to_string())?;
+            read_or_gone(out.flush())?;
             let faults = osv::ask(&server()?, &project.public)?;
             if let Some(file) = &asked.save {
                 saved::save(file, &faults)?;
@@ -94,6 +94,15 @@ fn check(asked: &Audit, server: impl FnOnce() -> Result<Server, String>, out: &m
     } else {
         CLEAN
     })
+}
+
+/// A reader that is gone does not stop the check: the exit code still says what
+/// was found.
+fn read_or_gone(written: std::io::Result<()>) -> Result<(), String> {
+    match written {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error.to_string()),
+        _ => Ok(()),
+    }
 }
 
 /// What the saved answer says of the packages of now, and those it does not hold.

@@ -204,7 +204,14 @@ pub(crate) fn command(call: Call<Arc<Core>>) -> Work {
     Box::pin(async move {
         let (words, flavor) = asked?;
         let (exit, text) = match parse(&words, &flavor) {
-            Ok(order) => carry_out(core, host, order).await?,
+            Ok(order) => match carry_out(core.clone(), host, order).await {
+                Ok(done) => done,
+                // Without the tables, say what to run, as the start does.
+                Err(error) => {
+                    crate::start::tables(&core).await?;
+                    return Err(error);
+                }
+            },
             Err(usage) => (2, usage),
         };
         Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(text)])))

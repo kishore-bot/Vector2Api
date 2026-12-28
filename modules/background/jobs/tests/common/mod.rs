@@ -53,6 +53,19 @@ fn install(root: &Path, name: &str, manifest: &str, library: bool) {
 
 /// An app whose database is `jobs.db` in `data`, so it can be opened again.
 pub fn open(data: &Path, options: Options) -> App {
+    let app = unmade(data, options);
+    // A database in a file has no tables yet: they are made as `vector2 db create` does.
+    let words = [text("create")];
+    let folder = data.display().to_string();
+    let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
+    app.call("db.command/1", &args).expect("makes the tables");
+    app.call("jobs.ready/1", &[]).expect("ready");
+    app
+}
+
+/// The app before its tables are made and before `ready`, as a command finds it
+/// that runs before `vector2 migrate`.
+pub fn unmade(data: &Path, options: Options) -> App {
     let root = TempDir::new().expect("temp");
     let db = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\n";
     install(root.path(), "db", db, false);
@@ -80,13 +93,7 @@ pub fn open(data: &Path, options: Options) -> App {
     let stall = Arc::new(Mutex::new(None));
     set.bind_doors(Arc::new(FakeEngine { jobs: options.jobs, runs: send, stall: Arc::clone(&stall) }));
     let app = App { runs, stall, set, _root: root };
-    // A database in a file has no tables yet: they are made as `vector2 db create` does.
     app.call("jobs.load/1", &[]).expect("loads the tables");
-    let words = [text("create")];
-    let folder = data.display().to_string();
-    let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
-    app.call("db.command/1", &args).expect("makes the tables");
-    app.call("jobs.ready/1", &[]).expect("ready");
     app
 }
 

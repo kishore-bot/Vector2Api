@@ -4,6 +4,11 @@
 //! limits. A section or key that nothing uses is an error, because it is
 //! mostly a typo.
 
+// Printing does not panic when the reader is gone.
+#[path = "../../cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
+
 mod answers;
 mod file;
 mod modules;

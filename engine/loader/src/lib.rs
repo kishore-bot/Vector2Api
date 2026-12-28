@@ -9,6 +9,11 @@
 //! A service that gives many items is read as a flow: [`Set::open_flow`], or
 //! [`Set::flow_in`] for one inside the answer of a call.
 
+// Printing does not panic when the reader is gone.
+#[path = "../../cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
+
 mod answer;
 mod call;
 mod doors;

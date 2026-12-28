@@ -454,6 +454,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 }
             }
         }
+        self.reached();
         Ok(Done { slots, results })
     }
 }

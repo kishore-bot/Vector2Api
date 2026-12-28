@@ -45,6 +45,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         };
         match opened {
             Ok(tx) => {
+                self.reached();
                 let written = self.cache.untouched();
                 reserved.opened(writes, Open { tx, writes: written, turn });
                 Ok(id)

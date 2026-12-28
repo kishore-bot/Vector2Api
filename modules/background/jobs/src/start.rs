@@ -37,18 +37,23 @@ async fn peek(core: &Core) -> Result<(), Error> {
     core.run(SAGA_GET, &none).await.map(drop)
 }
 
-/// Checks the options of every job and starts the runner of this process.
-async fn start(call: &Call<Arc<Core>>) -> Result<(), Error> {
-    let core = Arc::clone(call.instance());
-    core.store.load().await?;
-    // One cheap read, so that missing tables stop the start with what to run.
-    peek(&core).await.map_err(|error| {
+/// One cheap read. The `Err` says what to do about tables that cannot be read.
+pub(crate) async fn tables(core: &Core) -> Result<(), Error> {
+    peek(core).await.map_err(|error| {
         let what = match reason(&error) {
             Reason::Busy => "the database cannot be reached; check that it runs and the [db] settings",
             _ => "the tables cannot be read; run `vector2 migrate` to make them",
         };
         Error::failed("not_ready", format!("jobs: {what} ({})", error.code()))
-    })?;
+    })
+}
+
+/// Checks the options of every job and starts the runner of this process.
+async fn start(call: &Call<Arc<Core>>) -> Result<(), Error> {
+    let core = Arc::clone(call.instance());
+    core.store.load().await?;
+    // Missing tables stop the start with what to run.
+    tables(&core).await?;
     let jobs = Arc::clone(core.registry().await?);
     // In a test the jobs wait for `run_jobs`.
     if v2_sdk::test::on() {
