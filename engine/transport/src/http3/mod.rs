@@ -26,7 +26,6 @@ use v2_runtime::Service;
 
 use self::connection::connection;
 pub(crate) use self::quic::{BidiStream, ClientGone};
-pub use self::shared::resident_memory;
 use self::shared::{Shared, watch_memory};
 use crate::addresses::OpenAddresses;
 use crate::group::{Seat, SeatIds};

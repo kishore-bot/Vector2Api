@@ -3,7 +3,8 @@
 //!
 //! `[after INT, limit INT]` answers `[last, lost, records, about, now]`, with `now`
 //! as `[in_flight INT, memory_bytes INT or NULL]`, and last the calls of shared rates
-//! that went on without their server, or NULL. A third argument `true` asks
+//! that went on without their server, or NULL, and then the processor time of the
+//! process in nanoseconds, or NULL. A third argument `true` asks
 //! only for the database entries of the app, `[entry TEXT, ...]`, which answers
 //! also when nothing is recorded: `/readyz` looks at them. A record is
 //! `[sequence, method, route, status, outcome, ended_ns, duration_ns, tenant,
@@ -220,6 +221,7 @@ pub(super) fn answer(app: Option<Arc<Routes>>, args: &Cell<'_>, done: Completer)
         unsigned(u64::try_from(pulse.in_flight()).unwrap_or(u64::MAX)),
         v2_transport::resident_memory().map_or(Owned::Null, unsigned),
     ]);
+    let cpu = v2_transport::cpu_ns().map_or(Owned::Null, unsigned);
     done.answer(cell_answer(
         OK,
         Owned::List(vec![
@@ -229,6 +231,7 @@ pub(super) fn answer(app: Option<Arc<Routes>>, args: &Cell<'_>, done: Completer)
             about(pulse),
             now,
             v2_transport::redis_rates::fallbacks().map_or(Owned::Null, unsigned),
+            cpu,
         ]),
     ));
 }

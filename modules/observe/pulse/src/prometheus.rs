@@ -26,6 +26,7 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
     let mut lost = String::from("# TYPE vector2_pulse_lost_records_total counter\n");
     let mut running = String::from("# TYPE vector2_requests_in_flight gauge\n");
     let mut memory = String::from("# TYPE vector2_process_resident_memory_bytes gauge\n");
+    let mut cpu = String::from("# TYPE vector2_process_cpu_seconds_total counter\n");
     let mut cache = String::new();
     for (place, name) in ["hits", "misses", "fallbacks"].iter().enumerate() {
         for (worker, counts) in workers.iter().filter_map(|one| Some((one, one.cache?))) {
@@ -48,6 +49,9 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
         }
         if let Some(bytes) = worker.memory_bytes {
             let _ = writeln!(memory, "vector2_process_resident_memory_bytes{{worker=\"{pid}\"}} {bytes}");
+        }
+        if let Some(used) = worker.cpu_ns {
+            let _ = writeln!(cpu, "vector2_process_cpu_seconds_total{{worker=\"{pid}\"}} {}", used as f64 / 1e9);
         }
         let _ = writeln!(lost, "vector2_pulse_lost_records_total{{worker=\"{pid}\"}} {}", worker.lost);
         // One series for each route: the statuses are joined into classes.
@@ -72,5 +76,5 @@ pub(crate) fn text(workers: &[Snapshot]) -> String {
             let _ = writeln!(times, "vector2_request_duration_seconds_count{{{names}}} {all}");
         }
     }
-    requests + &times + &slow + &lost + &running + &memory + &cache
+    requests + &times + &slow + &lost + &running + &memory + &cpu + &cache
 }

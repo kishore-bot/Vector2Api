@@ -59,6 +59,9 @@ fn text(pulse: &Pulse) -> Option<String> {
     if let Some(bytes) = second.memory_bytes {
         text.push_str(&format!("  {} MB", bytes >> 20));
     }
+    if let Some(percent) = second.cpu_percent {
+        text.push_str(&format!("  CPU {percent:.0}%"));
+    }
     if second.lost > 0 {
         text.push_str(&format!("  {} records lost", second.lost));
     }

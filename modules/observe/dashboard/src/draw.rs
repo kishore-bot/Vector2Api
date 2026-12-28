@@ -63,6 +63,11 @@ fn memory(bytes: Option<u64>) -> String {
     bytes.map_or_else(|| "not there".to_owned(), |bytes| format!("{} MB", bytes >> 20))
 }
 
+/// 100% is one core.
+fn cpu(percent: Option<f64>) -> String {
+    percent.map_or_else(|| "not there".to_owned(), |percent| format!("{percent:.0}% of a core"))
+}
+
 fn count(value: Option<u64>) -> String {
     value.map_or_else(|| "not there".to_owned(), |value| value.to_string())
 }
@@ -112,10 +117,11 @@ fn numbers(screen: &mut Screen, model: &Model, second: &SecondLine) {
     screen.add(
         Tone::Plain,
         &format!(
-            "now      {:.1} requests/s   in flight {}   memory {}",
+            "now      {:.1} requests/s   in flight {}   memory {}   CPU {}",
             second.per_second,
             count(second.in_flight),
-            memory(second.memory_bytes)
+            memory(second.memory_bytes),
+            cpu(second.cpu_percent)
         ),
     );
     let tone = if second.errors > 0 { Tone::Bad } else { Tone::Plain };
@@ -260,7 +266,7 @@ pub(crate) fn plain_second(second: &SecondLine, dropped: u64) -> String {
         return "no running app found".to_owned();
     }
     format!(
-        "-- {:.1}/s requests {} 5xx {} slow {} p95 {} ms in flight {} memory {} lost {} not shown {} dropped here {dropped}",
+        "-- {:.1}/s requests {} 5xx {} slow {} p95 {} ms in flight {} memory {} CPU {} lost {} not shown {} dropped here {dropped}",
         second.per_second,
         second.requests,
         second.errors,
@@ -268,6 +274,7 @@ pub(crate) fn plain_second(second: &SecondLine, dropped: u64) -> String {
         ms(second.p95_ms),
         count(second.in_flight),
         memory(second.memory_bytes),
+        cpu(second.cpu_percent),
         second.lost,
         second.missed
     )

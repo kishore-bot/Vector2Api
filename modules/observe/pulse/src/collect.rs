@@ -31,6 +31,8 @@ pub(crate) struct Collected {
     history: History,
     pub(crate) cache: Option<[u64; 3]>,
     recent: VecDeque<Brief>,
+    /// `[written_ms, cpu_ns]` of the last file.
+    pub(crate) cpu_written: Option<[u64; 2]>,
 }
 
 impl Collected {
@@ -46,6 +48,7 @@ impl Collected {
             history: History::default(),
             cache: None,
             recent: VecDeque::new(),
+            cpu_written: None,
         }
     }
 
@@ -86,6 +89,8 @@ impl Collected {
             lost: self.lost + about.dropped,
             in_flight: self.latest.in_flight,
             memory_bytes: self.latest.memory_bytes,
+            cpu_ns: self.latest.cpu_ns,
+            cpu_before: self.cpu_written,
             cache: self.cache,
             rate_fallbacks: self.latest.rate_fallbacks,
             bounds_ns: about.bounds_ns.clone(),
@@ -153,7 +158,10 @@ pub(crate) async fn run(state: &State, call: &AsyncHost) {
         let snapshot = state.collected().snapshot(now);
         let file = file.get_or_insert_with(|| store::Own::new(&state.config.folder, snapshot.pid));
         match file.write(&snapshot) {
-            Ok(()) => written = now,
+            Ok(()) => {
+                written = now;
+                state.collected().cpu_written = snapshot.cpu_ns.map(|cpu| [now, cpu]);
+            }
             Err(error) if !told => {
                 told = true;
                 let why = format!("pulse: cannot write .vector/pulse ({error}), so vector2 pulse sees nothing of this worker. Make the app folder writable for this user.");

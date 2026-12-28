@@ -1,7 +1,11 @@
+//! What the engine asks the system itself, outside the usual library.
+//!
 //! A file below a folder, for systems without `openat2` of Linux. Each folder is
 //! opened inside the one before it, and a link is refused at every step, so no name
 //! leads out of the folder, also when a link is put there while a request runs.
 
+mod process;
+pub use process::{cpu_ns, memory_bytes};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

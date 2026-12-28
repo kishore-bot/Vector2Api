@@ -24,6 +24,13 @@ pub(crate) struct Snapshot {
     pub in_flight: Option<u64>,
     #[serde(default)]
     pub memory_bytes: Option<u64>,
+    /// Processor time of the worker since it started, when the engine says.
+    #[serde(default)]
+    pub cpu_ns: Option<u64>,
+    /// `[written_ms, cpu_ns]` of the file before this one, so that one reading
+    /// of the file gives a share of the processor.
+    #[serde(default)]
+    pub cpu_before: Option<[u64; 2]>,
     /// The shared cache of this worker: hits, misses, and calls that went on
     /// without its server. `None` without `[cache]`.
     #[serde(default)]
@@ -60,6 +67,9 @@ pub(crate) struct Brief {
     pub outcome: String,
     pub ms: f64,
     pub slow: bool,
+    /// The trace id in hex: what the log lines of the request call their id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 impl Brief {
@@ -71,10 +81,19 @@ impl Brief {
             route: record.route,
             status: record.status,
             outcome: record.outcome,
+            request_id: record.trace_id.map(|id| id.iter().map(|byte| format!("{byte:02x}")).collect()),
             ms: record.duration_ns as f64 / 1e6,
             slow: record.events.iter().any(|event| event.kind == "slow"),
         }
     }
+}
+
+/// The share of one core, in percent, that a process used between two readings.
+/// `None` for no time between them, or a counter that went back: a new process.
+pub(crate) fn percent(before: [u64; 2], after: [u64; 2]) -> Option<f64> {
+    let time_ms = after[0].checked_sub(before[0]).filter(|time| *time > 0)?;
+    let used_ns = after[1].checked_sub(before[1])?;
+    Some(used_ns as f64 / (time_ms as f64 * 1e6) * 100.0)
 }
 
 pub(crate) fn now_ms() -> u64 {

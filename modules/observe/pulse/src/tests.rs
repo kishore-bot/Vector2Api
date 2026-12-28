@@ -200,3 +200,35 @@ fn only_the_end_of_a_look_lets_the_next_one_start() {
     drop(look);
     assert_eq!(ask(), Known::Look);
 }
+
+#[test]
+fn the_processor_is_summed_over_workers_and_a_new_count_is_a_gap() {
+    use crate::command::frame;
+    use v2_studio_format::Pulse;
+
+    let at = |worker: &mut Collected, cpu_ms: u64, now: u64| {
+        let mut read = batch(1, 1, 0);
+        read.cpu_ns = Some(cpu_ms * 1_000_000);
+        worker.take(read, now);
+        worker.snapshot(now)
+    };
+    let second = |lines: Vec<String>| {
+        let pulse: Pulse = serde_json::from_str(lines.last().expect("a line")).expect("json");
+        pulse.second.expect("a second")
+    };
+    let (mut one, mut two) = (Collected::new(1), Collected::new(2));
+    let mut seen = std::collections::BTreeMap::new();
+    let first = second(frame(&mut seen, &[at(&mut one, 0, 1_000), at(&mut two, 0, 1_000)], true));
+    assert_eq!(first.cpu_percent, None, "one reading says nothing");
+    // 250 ms and 500 ms of processor in one second.
+    let workers = [at(&mut one, 250, 2_000), at(&mut two, 500, 2_000)];
+    let next = second(frame(&mut seen, &workers, true));
+    assert_eq!(next.cpu_percent, Some(75.0));
+    assert_eq!(next.per_worker.len(), 2);
+    // A file that did not change keeps its share, so the sum does not jump.
+    let held = second(frame(&mut seen, &[workers[0].clone(), at(&mut two, 600, 3_000)], true));
+    assert_eq!(held.cpu_percent, Some(35.0));
+    // A smaller count is a new process: no share, never a spike.
+    let reset = second(frame(&mut seen, &[at(&mut one, 10, 4_000)], true));
+    assert_eq!((reset.cpu_percent, reset.per_worker[0].cpu_percent), (None, None));
+}
