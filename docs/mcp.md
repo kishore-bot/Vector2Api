@@ -107,10 +107,10 @@ list marks a tool of `tools` with `readOnlyHint`.
 | 400, `-32022` | a protocol version that is not served |
 | 200, `-32602` | an unknown tool, also one the caller may not use |
 | 200, `"isError":true` | the route answered an error; a 4xx body is given to the model |
-| 500 | a name in `tools` or `writes` cannot be a tool |
 
-The last one does not stop the start. It comes at the first request: an unknown
-name, a stream, a public route or a route in the wrong list. The log says which.
+A name in `tools` or `writes` that cannot be a tool stops the start: an unknown
+name, a stream, a public route or a route in the wrong list. `vector2 check` says
+the same with the line of `vector.toml`, as `mcp.route`.
 A route with a form or a file answers `"isError":true`.
 
 ## Versions
@@ -122,7 +122,19 @@ version in `_meta` and in headers, with `mcp-method` and, for a call,
 ## Test it
 No agent is needed: run `vector2 dev` and send the commands above, or send the
 same requests from a test to `app.serve(port=0)` with `tokens=`.
-`vector2.testing` cannot call `/mcp`, because it sends no headers of its own.
+Without a port, `vector2.testing` calls it too (`use = ["mcp", "testing"]`):
+
+```python
+HEADERS = {"accept": "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25"}
+LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+
+
+async def test_the_tools_of_a_customer():
+    async with Client(app) as client:
+        ann = caller("ann", tenant="shop", allow=["orders"])
+        listed = await client.post("/mcp", json=LIST, headers=HEADERS, caller=ann)
+        assert [one["name"] for one in listed.json["result"]["tools"]] == ["Orders.cancel", "Orders.get"]
+```
 
 ## Limits
 

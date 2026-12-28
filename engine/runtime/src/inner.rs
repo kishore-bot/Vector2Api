@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
-use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use v2_core::error::{error_response, too_many};
 use v2_core::{Error, Response};
 use v2_security::Identity;
@@ -139,6 +139,16 @@ impl App {
         let mut call = assemble(index, route, &head, None, holds, values);
         call.refusal = refusal;
         Ok((call, Bytes::from(parts.body)))
+    }
+}
+
+impl App {
+    /// The number of the route that a request of `method` and `path` would reach.
+    #[must_use]
+    pub fn number_of(&self, method: &str, path: &str) -> Option<usize> {
+        let method = Method::from_bytes(method.as_bytes()).ok()?;
+        let (methods, _) = self.router.find(path)?;
+        methods.find(&method)
     }
 }
 

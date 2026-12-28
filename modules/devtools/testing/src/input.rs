@@ -213,6 +213,39 @@ struct Sent {
     cookies: Vec<(String, String)>,
 }
 
+/// The headers that every route gets, also one that does not declare them.
+const ALWAYS: [&str; 2] = ["cookie", "origin"];
+
+/// A test says who asks with `caller=`, never with a token.
+///
+/// # Errors
+/// `headers=` has `authorization`, in any letter case.
+pub fn refuse_authorization(sent: Option<&[u8]>) -> Result<(), Error> {
+    let sent: Sent = sent.and_then(|sent| serde_json::from_slice(sent).ok()).unwrap_or_default();
+    match sent.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("authorization")) {
+        true => Err(invalid("headers= takes no authorization. Say who asks with caller=.")),
+        false => Ok(()),
+    }
+}
+
+impl Schema {
+    /// The `cookie` and `origin` headers of `sent` that the route does not
+    /// declare, in the form of `sent`. None without any.
+    ///
+    /// # Errors
+    /// `sent` holds something else than texts.
+    pub fn added(&self, sent: Option<&[u8]>) -> Result<Option<Vec<u8>>, Error> {
+        let Some(sent) = sent else { return Ok(None) };
+        let sent: Sent = serde_json::from_slice(sent).map_err(|_| invalid("headers and cookies are texts"))?;
+        let added: Vec<_> = sent.headers.into_iter().filter(|(name, _)| self.undeclared(name)).collect();
+        Ok((!added.is_empty()).then(|| serde_json::json!({"headers": added, "cookies": []}).to_string().into_bytes()))
+    }
+
+    fn undeclared(&self, header: &str) -> bool {
+        self.at("header", header).is_none() && ALWAYS.iter().any(|one| header.eq_ignore_ascii_case(one))
+    }
+}
+
 /// The input of a call by path: the path values, the query, the headers and
 /// cookies, and the body under the name of the one parameter that can be the body.
 ///
@@ -242,6 +275,9 @@ pub fn of_path(
     };
     for (place, values) in [("header", sent.headers), ("cookie", sent.cookies)] {
         for (wire, text) in values {
+            if place == "header" && schema.undeclared(&wire) {
+                continue;
+            }
             let name = schema.at(place, &wire).ok_or_else(|| {
                 invalid(format!("the route reads no {place} named {wire}. Declare it, or leave it out"))
             })?;

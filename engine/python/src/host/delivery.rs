@@ -6,13 +6,14 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict};
 use pyo3::wrap_pyfunction;
 use v2_abi::Answer;
 
 use crate::bridge::answers::{module_error, to_python};
 use crate::bridge::made::{Held, Maker};
 use crate::bridge::wake::Wake;
+use super::log_line;
 
 /// Answers and log lines come on other threads; the loop reads them on its own
 /// thread through a descriptor. Registered once per loop, and removed on close.
@@ -26,7 +27,10 @@ pub(crate) fn listen(running: &Bound<'_, PyAny>) -> PyResult<()> {
     // Not locked while Python runs.
     drop(known);
     let drain = wrap_pyfunction!(module_drain, py)?;
-    running.call_method1("add_reader", (wake.fd(), drain))?;
+    // In an empty context: a reader keeps the one it was added in, and the first
+    // call may come from a request, whose id every line of a module would get.
+    let apart = py.import("contextvars")?.call_method0("Context")?;
+    apart.call_method1("run", (running.getattr("add_reader")?, wake.fd(), drain))?;
     *READER.lock().unwrap_or_else(PoisonError::into_inner) = Some(running.clone().unbind());
     Ok(())
 }
@@ -48,7 +52,17 @@ pub(super) fn log_line(level: u32, line: &str) {
         }
     }
     // A line can hold a value of `secrets.toml`, such as a password in an address.
-    eprintln!("{}", v2_config::redact::redact(line));
+    let line = v2_config::redact::redact(line);
+    match log_line::JSON.load(Relaxed) {
+        true => eprintln!("{}", log_line::unhandled(level, &line)),
+        false => eprintln!("{line}"),
+    }
+}
+
+/// The id in `..., request 0123456789abcdef`.
+fn named(line: &str) -> Option<&str> {
+    let (_, id) = line.rsplit_once(", request ")?;
+    (matches!(id.len(), 16 | 32) && id.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(id)
 }
 
 /// Gives the lines to the logging of Python, which hides secrets too.
@@ -65,7 +79,14 @@ fn write_lines(py: Python<'_>) -> PyResult<()> {
             v2_abi::level::INFO => 20,
             _ => 10,
         };
-        log.call_method1("log", (level, "%s", line))?;
+        // A line of a refused call names its request at its end.
+        let given = PyDict::new(py);
+        if let Some(id) = named(&line) {
+            let extra = PyDict::new(py);
+            extra.set_item("request_id", id)?;
+            given.set_item("extra", extra)?;
+        }
+        log.call_method("log", (level, "%s", line), Some(&given))?;
     }
     Ok(())
 }

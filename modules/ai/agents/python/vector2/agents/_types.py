@@ -2,9 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Literal
-
-from vector2 import MaxLen
+from typing import Literal
 
 __all__ = ["Agent", "AgentQuestion", "Memory", "Note", "State", "Step", "Usage", "Waiting"]
 
@@ -72,4 +70,5 @@ class Note:
 class AgentQuestion:
     """The request body of an `@agent` route."""
 
-    question: Annotated[str, MaxLen(8192)]
+    # 1 to 16384 bytes, checked in Rust (`decide.rs`), the one place that says it.
+    question: str

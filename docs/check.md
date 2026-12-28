@@ -26,6 +26,14 @@ forgotten `public=True` is seen. A route or work that reaches a model with a rul
 of `only` without that permission in `allow=` is the warning `access.only`
 ([roles](roles.md)). The whole list is in [`vector2 explain`](tools.md).
 
+## Warnings and errors of one code
+
+| Code | Said when |
+| --- | --- |
+| `db.version` | a `@db` function compares the `version()` field of a row it read without `lock=True`, then writes. Only the plain form `row = get(...)`, `check(row.version == ...)`, later write |
+| `cost.public` | a route with `public=True` and no `rate=` sends mail or asks `AI`: anybody can run up the bill. Told for a call on an annotated attribute or parameter, also through your own services |
+| `mcp.route` | `[mcp]` names a route that does not exist, is public, streams or is in the wrong list (an error: the start stops too) |
+
 ## --json
 
 One line, the last one on standard output, for editors and coding agents:

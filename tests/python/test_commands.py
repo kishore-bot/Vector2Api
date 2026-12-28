@@ -27,6 +27,9 @@ class FakeApp:
     def _locked(self):
         return []
 
+    def _lock_refusal(self, entry):
+        return None
+
     def _use_rules(self):
         self.events.append("rules")
 

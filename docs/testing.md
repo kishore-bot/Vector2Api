@@ -54,10 +54,25 @@ async with Client(app) as client:
 
 A call does not go over HTTP. `headers=` and `cookies=` of `client.get` and the
 others send those that the route declares with `Header()` and `Cookie()`, checked
-as from outside; another name is refused. There are no other headers, no CORS,
-client address or idempotency keys, and no token is verified. Test those against a server:
-`async with app.serve(port=0)`. Streams and sessions cannot be called. The app
-starts as always: with closed routes it needs its auth module or `tokens=`.
+as from outside; another name is refused, except `cookie` and `origin`, which
+every route gets. A web path of a module, such as `/mcp`, gets every header.
+`authorization` is refused: say who asks with `caller=`.
+
+The answer has the headers too: `response.header("set-cookie")` gives each value.
+The client keeps no cookies, so send one back yourself:
+
+```python
+async def test_the_cart_keeps_an_item():
+    async with Client(app) as client:
+        first = await client.post("/shop/add/7")
+        cookie = first.header("set-cookie")[0].split(";")[0]
+        assert (await client.get("/shop/see", headers={"cookie": cookie})).json == [7]
+```
+
+There is no CORS, `Origin` check of a cookie, client address or idempotency key,
+and no token is verified. Test those against a server: `async with
+app.serve(port=0)`. Streams and sessions cannot be called. The app starts as
+always: with closed routes it needs its auth module or `tokens=`.
 
 ## Fakes
 

@@ -18,6 +18,7 @@ use v2_transport::Stats as Counters;
 
 use super::out;
 use super::stats::Stats;
+use super::tag::{self, Of, Tag};
 use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
@@ -357,7 +358,9 @@ impl Server {
             let outcome = match message {
                 Message::Call(job) => Self::begin(slf, job),
                 Message::Refused(refused) => {
-                    let Refusal { handler, who, response, reply } = *refused;
+                    let Refusal { handler, who, response, reply, request } = *refused;
+                    let of = Of::Route(this.handlers[handler].operation.clone());
+                    let _tagged = tag::enter(py, Tag::new(request, "request", of))?;
                     this.refused(py, handler, who.as_ref(), response, reply)
                 }
                 Message::Cancel(id) => this.cancel(py, id),

@@ -7,6 +7,7 @@ mod givers;
 mod graph;
 mod layout;
 mod loaded;
+mod mcp;
 mod refuse;
 mod routes;
 mod session_cookies;

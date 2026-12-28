@@ -2,6 +2,7 @@
 //! when the developer runs it, never in a served app. Exit code 0: asked about
 //! everything from the public index, nothing known. 1: a fault. 2: could not check.
 
+mod one_id;
 mod osv;
 mod packages;
 mod saved;

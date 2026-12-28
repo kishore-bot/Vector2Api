@@ -174,7 +174,8 @@ impl MailSettings {
             "max_attachment_bytes",
             1,
             MAX_MESSAGE,
-            30 * 1024,
+            // Base64 makes a third more, so this still fits `max_message_bytes` with a body.
+            28 * 1024,
         )?;
         if max_attachment_bytes > max_message_bytes {
             return Err(setting(
@@ -230,7 +231,6 @@ const KNOWN: &[&str] = &[
     "max_recipients",
     "max_message_bytes",
     "max_attachment_bytes",
-    "secrets",
 ];
 
 fn setting(text: &str) -> Error {

@@ -54,7 +54,11 @@ mod _engine {
     #[pymodule_export]
     use crate::declare::error_extras;
     #[pymodule_export]
+    use crate::declare::put_mark;
+    #[pymodule_export]
     use crate::host::RawIn;
+    #[pymodule_export]
+    use crate::host::{Tag, json_line};
     #[pymodule_export]
     use crate::values::{Caller, ClientAddress, LastEventId, Secret, redact};
 }

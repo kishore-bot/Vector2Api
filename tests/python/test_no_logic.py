@@ -14,6 +14,8 @@ PACKAGE = Path(vector2.__file__).parent
 GLUE = {"_loop.py", "_logs.py", "_scopes.py", "_flows.py", "_remote.py", "_rights.py", "_session.py", "_state.py", "_upload.py"}
 # Read once at the start, before any request: it looks at the app's own functions.
 GLUE |= {"_at_start.py", "_forward.py"}
+# Run by `vector2 check` only: it reads the source of the app, as `_at_start.py` does.
+GLUE |= {"_costs.py"}
 ALLOWED_IMPORTS = {"vector2", "uvloop"} | set(sys.stdlib_module_names)
 # A declaration may build small values, but never decide anything at run time.
 FORBIDDEN = (

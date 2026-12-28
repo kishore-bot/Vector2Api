@@ -1,10 +1,10 @@
 //! The tools: the named routes, checked against the app's routes once, with the
 //! JSON of each tool made once.
 
-mod near;
 mod row;
 
 use serde_json::value::RawValue;
+use v2_sdk::tool_route::{self, ToolRoute};
 
 pub(crate) use row::{Row, rows};
 
@@ -83,28 +83,16 @@ impl Catalogue {
 }
 
 fn tool(name: &str, writes: bool, routes: &[Row<'_>]) -> Result<Tool, String> {
-    let Some(route) = routes.iter().find(|route| route.name == name) else {
-        let near = near::names(name, routes.iter().map(|route| route.name));
-        let hint = match near.is_empty() {
-            true => "Write Unit.method of a route.".to_owned(),
-            false => format!("Did you mean {}?", near.join(" or ")),
-        };
-        return Err(format!("[mcp] names {name}, but the app has no route of that name. {hint}"));
+    // The engine asks the same rule at the start; this is for a table it did not see.
+    let found = routes.iter().find(|route| route.name == name);
+    let known = routes.iter().map(|route| route.name);
+    let rule = found.map(|route| ToolRoute { read: route.read, stream: route.stream, public: route.public });
+    if let Some(why) = tool_route::refusal(name, writes, rule, known) {
+        return Err(why);
+    }
+    let Some(route) = found else {
+        return Err(format!("[mcp] names {name}, but the app has no route of that name."));
     };
-    if route.stream {
-        return Err(format!("[mcp] {name} is a stream, which cannot be a tool. Remove it."));
-    }
-    if route.public {
-        return Err(format!(
-            "[mcp] {name} is public. A tool needs a known caller: set allow= on the route, or remove it."
-        ));
-    }
-    if writes && route.read {
-        return Err(format!("[mcp] {name} only reads. Move it from writes to tools."));
-    }
-    if !writes && !route.read {
-        return Err(format!("[mcp] {name} changes data. Move it from tools to writes."));
-    }
     let input = schema(name, route.input)?;
     let output = route.output.map(|output| schema(name, output)).transpose()?;
     let output_object = output.as_deref().is_some_and(is_object_schema);

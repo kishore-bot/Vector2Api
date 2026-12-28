@@ -68,6 +68,7 @@ Run `vector2 migrate` once, then `vector2 dev` (`tokens=` works in `dev` only).
 `POST /help/ask` with `{"question": "Cancel order 7"}`: `cancel` changes data,
 so the answer has `"state":"waiting"` and the `approval` for exactly these
 arguments. `POST /help/approve?run=...&approval=...` then runs the call.
+A question is 1 to 16384 bytes of text; a longer one gets 422.
 
 `AI` asks a model directly: `ai.ask(profile, messages)` gives an `Answer`, with
 `answer=SomeDataclass` that class; also `stream` and `embed`. `profile` is `""`

@@ -106,9 +106,9 @@ These stop the start: `@stream`, `@session`, jobs, events and other work,
 
 A module cannot call such a route (MCP tools, agents, GraphQL and
 `client.call` of the test client): what it saves would be lost. The call is
-refused with 422. In a test use `client.get` and `client.post`; the test client
-keeps no cookies. To test what is kept, serve the app and send the cookie back
-with an `Origin` header.
+refused with 422. In a test use `client.get` and `client.post`: the answer has
+`response.header("set-cookie")`, and `headers={"cookie": ...}` sends it back
+([testing](testing.md)).
 
 A `CookieSession` can be passed to a service in the same process. It cannot
 cross to another service of a split app.

@@ -122,12 +122,15 @@ def test_the_faults_after_the_door(tmp_path):
     ('tools = ["Orders.get"]        # routes that only read\nwrites = ["Orders.cancel"]',
      'tools = ["Orders.get", "Orders.cancel"]', "changes data"),
 ])
-def test_a_wrong_name_comes_at_the_first_request(tmp_path, old, new, why):
-    with Server(tmp_path, changed(blocks("toml")[0], old, new)) as server:
-        status, out = server.curl(body=rpc("tools/list"))
-        assert status == 500, out
-        assert why not in out
-    assert why in server.log.read_text()
+def test_a_wrong_name_stops_the_start_and_check_says_the_line(tmp_path, old, new, why):
+    config = changed(blocks("toml")[0], old, new)
+    Server(tmp_path, config)
+    line = next(at for at, text in enumerate(config.splitlines(), 1) if text.startswith("tools ="))
+    for words, place in ((["run", "--flavor", "dev", "--port", "0"], ""), (["check"], f"vector.toml:{line}: error: ")):
+        done = subprocess.run([sys.executable, "-m", "vector2", *words], cwd=tmp_path, capture_output=True,
+                              text=True, timeout=60)
+        said = done.stdout + done.stderr
+        assert done.returncode != 0 and why in said and place in said, said
 
 
 def test_a_guard_of_the_unit_holds_for_a_tool(tmp_path):

@@ -111,3 +111,15 @@ fn a_command_that_may_have_run_is_not_run_again() {
         assert!(world.fake.ran.borrow().is_empty());
     });
 }
+
+#[test]
+fn a_question_is_up_to_16384_bytes_and_this_is_the_one_rule() {
+    block_on(async {
+        let world = World::new([answer("yes")]);
+        for (bytes, taken) in [(16 * 1024 + 1, false), (16 * 1024, true)] {
+            let question = "q".repeat(bytes);
+            let run = world.run().start(&ann(), &agent(), &question, "t").await;
+            assert_eq!(run.is_ok(), taken, "{bytes}");
+        }
+    });
+}

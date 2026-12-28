@@ -272,3 +272,21 @@ fn a_reader_that_is_gone_keeps_the_exit_code() {
     let (server, _, _hears) = server(vec![("200 OK", CLEAN.to_owned())]);
     assert_eq!(run(&asked(folder.path()), || Ok(server), &mut Gone), 0);
 }
+
+#[test]
+fn one_fault_with_two_names_has_one_line() {
+    let folder = project(LOCK);
+    let batch = r#"{"results":[{"vulns":[{"id":"GHSA-aaaa-bbbb"},{"id":"PYSEC-2026-1"},{"id":"PYSEC-2026-2"}]}]}"#;
+    let records = r#"{"vulns":[{"id":"PYSEC-2026-1","aliases":["CVE-2026-1","GHSA-aaaa-bbbb"]},
+        {"id":"GHSA-aaaa-bbbb","aliases":["CVE-2026-1"]},{"id":"PYSEC-2026-2"}]}"#;
+    let (server, _, hears) = server(vec![("200 OK", batch.into()), ("200 OK", records.into())]);
+    let (code, out) = ran(&asked(folder.path()), server);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("GHSA-aaaa-bbbb") && out.contains("PYSEC-2026-2"), "{out}");
+    assert!(!out.contains("PYSEC-2026-1") && out.contains("2 known faults"), "{out}");
+    assert!(hears.recv().is_ok());
+    let second = hears.recv().expect("second");
+    assert!(second.starts_with("POST /v1/query "), "{second}");
+    let body = second.split_once("\r\n\r\n").expect("body").1;
+    assert_eq!(body, r#"{"package":{"ecosystem":"PyPI","name":"some-pkg"},"version":"1.2.3"}"#);
+}
