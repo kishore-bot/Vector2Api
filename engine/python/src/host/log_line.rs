@@ -2,6 +2,7 @@
 //! OpenTelemetry and structlog fields. No value of the request is in it.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use pyo3::prelude::*;
 use v2_core::stamp::rfc3339;
@@ -30,6 +31,23 @@ pub(super) fn object(fields: &[(&str, Option<&str>)]) -> String {
     }
     out.push(b'}');
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A line of a module that Python does not take.
+pub(super) fn unhandled(level: u32, message: &str) -> String {
+    let level = match level {
+        v2_abi::level::ERROR => "ERROR",
+        v2_abi::level::WARN => "WARNING",
+        v2_abi::level::INFO => "INFO",
+        _ => "DEBUG",
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64());
+    object(&[
+        ("timestamp", Some(&rfc3339(now))),
+        ("level", Some(level)),
+        ("logger", Some("vector2")),
+        ("message", Some(message)),
+    ])
 }
 
 #[pyfunction]

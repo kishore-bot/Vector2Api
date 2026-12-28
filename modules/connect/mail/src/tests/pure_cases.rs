@@ -170,6 +170,12 @@ fn an_inbound_key_and_an_unknown_key_are_refused_and_null_counts_as_missing() {
         ("colour", text("red")),
     ];
     assert!(crate::settings::MailSettings::from_pairs(pairs(&unknown)).is_err());
+    let read_by_nothing = [
+        ("host", text("127.0.0.1")),
+        ("sender", text("noreply@example.com")),
+        ("secrets", text("password")),
+    ];
+    assert!(crate::settings::MailSettings::from_pairs(pairs(&read_by_nothing)).is_err());
     let with_null = [
         ("host", text("127.0.0.1")),
         ("sender", text("noreply@example.com")),

@@ -92,7 +92,7 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     let (headers, fresh) = (security.headers, security.fresh);
     let web = Web::read(&mut config, modules, security.session_cookie)?;
     if modules.is_some_and(|plan| plan.uses("mcp")) {
-        mcp::check(&mut config, compiled)?;
+        mcp::check(&mut config, compiled, alone)?;
     }
     if checking::active() {
         answers_tables(py, units, compiled.iter().map(|(one, _)| &**one), apart)?;

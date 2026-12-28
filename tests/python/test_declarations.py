@@ -238,3 +238,14 @@ def test_a_path_as_the_first_word_says_to_write_path(name):
         getattr(vector2, name)("/cart/{item}")
     assert f"test_declarations.py:" in str(refused.value)
     assert f"Write @{name}(path='/cart/{{item}}')" in str(refused.value)
+
+
+def test_a_path_as_the_method_of_raw_says_to_write_the_method():
+    from vector2 import raw
+
+    with pytest.raises(StartupError) as refused:
+        @raw("/cart/{item}")
+        async def cart(self) -> None: ...
+
+    assert "test_declarations.py:" in str(refused.value)
+    assert 'Write @raw("POST", "/cart/{item}")' in str(refused.value)

@@ -77,13 +77,24 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
 
 /// The answer for a response of the app: `[status, body]`, in the error form of the app.
 fn answer_of(app: &Routes, response: Response) -> Answer {
+    answer_with(app, response, false)
+}
+
+/// `[status, body]`, and for the test client the headers as a third value.
+fn answer_with(app: &Routes, response: Response, headers: bool) -> Answer {
     let response = if response.status.is_client_error() || response.status.is_server_error() {
         app.format_error(response)
     } else {
         response
     };
     let status = i64::from(response.status.as_u16());
-    cell_answer(OK, Owned::List(vec![Owned::Int(status), Owned::Bytes(response.body)]))
+    let text = |bytes: &[u8]| Owned::Text(String::from_utf8_lossy(bytes).into_owned());
+    let pair = |(name, value): &(HeaderName, HeaderValue)| Owned::List(vec![text(name.as_str().as_bytes()), text(value.as_bytes())]);
+    let mut answer = vec![Owned::Int(status), Owned::Bytes(response.body)];
+    if headers {
+        answer.push(Owned::List(response.headers.iter().map(pair).collect()));
+    }
+    cell_answer(OK, Owned::List(answer))
 }
 
 /// The permits that a call holds until its answer.
@@ -101,6 +112,8 @@ pub(super) struct Target {
     pub client: bool,
     pub form: Option<(String, Bytes)>,
     pub raw: Option<(String, Vec<u8>)>,
+    /// A web path of a module, which only the test client reaches, by its path.
+    pub web: bool,
 }
 
 impl Target {
@@ -114,6 +127,9 @@ impl Target {
 
     /// The request parts of the input, by the parameters of the route.
     pub(super) fn parts(&self) -> Result<InnerParts, String> {
+        if self.web {
+            return Ok(InnerParts { path: Vec::new(), query: String::new(), body: Vec::new(), headers: Vec::new() });
+        }
         let parts = split_input(&self.input, &self.infos[self.index].params)?;
         Ok(InnerParts { path: parts.path, query: parts.query, body: parts.body, headers: parts.headers })
     }
@@ -142,13 +158,25 @@ impl Engine {
         };
         let infos = read(&self.infos).clone();
         // Only the listed routes: the web paths of modules come after them.
-        let index = usize::try_from(ask.number).ok().filter(|&index| infos.get(index).is_some_and(|info| !info.hidden));
+        // -1 from the test client: `raw` says `METHOD /path` of a web path of a module.
+        let web = ask.client && ask.number == -1;
+        let mut ask = ask;
+        let index = match (web, &mut ask.raw, self.app()) {
+            (false, ..) => usize::try_from(ask.number).ok().filter(|&index| infos.get(index).is_some_and(|info| !info.hidden)),
+            (true, Some((target, _)), Some(app)) => target.split_once(' ').map(|(method, rest)| (method.to_owned(), rest.to_owned())).and_then(|(method, rest)| {
+                let path = rest.split_once('?').map_or(&*rest, |(path, _)| path);
+                let found = app.number_of(&method, path).filter(|&index| index >= infos.len());
+                *target = rest;
+                found
+            }),
+            (true, ..) => None,
+        };
         let Some(index) = index else {
             return Err(Stop::Call(failure(REFUSED, "E_NOT_FOUND", "no route has this number")));
         };
         // As an HTTP client gets it (the test client) it may be called.
-        if !ask.client && !ask.fuzz && infos[index].raw {
-            let message = match infos[index].takes_raw {
+        if !ask.client && !ask.fuzz && infos.get(index).is_some_and(|info| info.raw) {
+            let message = match infos.get(index).is_some_and(|info| info.takes_raw) {
                 true => "this route is @raw: only an HTTP client sends it a body and takes its bytes. It \
                          cannot be a tool or be called by a module: use @query or @command for that.",
                 false => "this route answers HTML, text, bytes, a file or a redirect, which only an HTTP \
@@ -158,8 +186,8 @@ impl Engine {
             return Err(Stop::App(refused));
         }
         let (form, raw, input) = (ask.form, ask.raw, ask.input);
-        let target = Target { index, infos, input, handle: ask.handle, holder, client: ask.client, form, raw };
-        if !ask.client && !ask.fuzz && target.infos[index].cookie {
+        let target = Target { index, infos, input, handle: ask.handle, holder, client: ask.client, form, raw, web };
+        if !ask.client && !ask.fuzz && target.infos.get(index).is_some_and(|info| info.cookie) {
             let message = "this route keeps a CookieSession in the browser, so only an HTTP client can use it: \
                            it cannot be a tool or be called by a module, which would lose what it saves. In a \
                            test, use client.get or client.post.";
@@ -198,9 +226,16 @@ impl Engine {
             return done.answer(ended());
         }
         let (mut form, raw) = (target.form.take(), target.raw.take());
-        // A `@raw` route gets the body as it is, not as a form in pieces.
-        let sent = raw.and_then(|raw| Some((raw, form.take()?)));
-        let admitted = app.admit_inner(target.index, target.identity(), || target.parts());
+        // A `@raw` route and a web path get the request as it is, not as a form in
+        // pieces. Any other route gets the headers that the test client adds.
+        let whole = target.web || target.infos.get(target.index).is_some_and(|info| info.takes_raw);
+        let added = raw.as_ref().filter(|_| !whole).map(|(_, sent)| headers_of(sent));
+        let sent = raw.filter(|_| whole).and_then(|raw| Some((raw, form.take()?)));
+        let admitted = app.admit_inner(target.index, target.identity(), || {
+            let mut parts = target.parts()?;
+            parts.headers.extend(added.into_iter().flatten());
+            Ok(parts)
+        });
         let (mut call, body) = match admitted {
             Ok(admitted) => admitted,
             Err(mut response) => {
@@ -231,7 +266,8 @@ impl Engine {
             }
             call.request = Some(sent_form(&runtime, &kind, body));
         }
-        let dressed = target.client.then(|| (target.index, call.path.clone()));
+        let client = target.client;
+        let dressed = client.then(|| (target.index, call.path.clone()));
         call.depth = target.depth() + 1;
         call.until = Some(until);
         // The places of the route stay with the call until its answer, as for a request.
@@ -244,7 +280,7 @@ impl Engine {
                 if let Some((index, path)) = dressed {
                     app.dress(index, &path, &mut response);
                 }
-                done.answer(answer_of(&app, response));
+                done.answer(answer_with(&app, response, client));
             }
             Reply::Later(work) => {
                 let work = async move {
@@ -257,7 +293,7 @@ impl Engine {
                     }
                     response
                 };
-                drive(&runtime, app, work, until, held, done, switch);
+                drive(&runtime, (app, client), work, until, held, done, switch);
             }
         }
     }
@@ -289,6 +325,17 @@ async fn gather(response: &mut Response) {
     response.body = body.into();
 }
 
+fn pairs_of(sent: &serde_json::Value, place: &str) -> Vec<(String, String)> {
+    let list = sent[place].as_array().cloned().unwrap_or_default();
+    let pair = |one: serde_json::Value| Some((one[0].as_str()?.to_owned(), one[1].as_str()?.to_owned()));
+    list.into_iter().filter_map(pair).collect()
+}
+
+/// The headers of `sent`, which the test client adds to a route.
+fn headers_of(sent: &[u8]) -> Vec<(String, String)> {
+    pairs_of(&serde_json::from_slice(sent).unwrap_or_default(), "headers")
+}
+
 /// Puts what the test sent in place of what a module call has: the path, the
 /// query and every header.
 fn as_sent(request: &mut RawRequest, target: &str, kind: &str, sent: &[u8]) {
@@ -297,12 +344,7 @@ fn as_sent(request: &mut RawRequest, target: &str, kind: &str, sent: &[u8]) {
     request.query = query.into();
     request.headers = HeaderMap::new();
     let sent: serde_json::Value = serde_json::from_slice(sent).unwrap_or_default();
-    let pairs = |place: &str| {
-        let list = sent[place].as_array().cloned().unwrap_or_default();
-        list.into_iter()
-            .filter_map(|one| Some((one[0].as_str()?.to_owned(), one[1].as_str()?.to_owned())))
-            .collect::<Vec<_>>()
-    };
+    let pairs = |place: &str| pairs_of(&sent, place);
     let cookies: Vec<String> = pairs("cookies").iter().map(|(name, value)| format!("{name}={value}")).collect();
     let mut headers = pairs("headers");
     if !cookies.is_empty() {
@@ -349,7 +391,7 @@ fn sent_form(runtime: &tokio::runtime::Handle, kind: &str, body: Bytes) -> Box<R
 /// answers `CANCELLED`.
 fn drive(
     runtime: &tokio::runtime::Handle,
-    app: Arc<Routes>,
+    (app, client): (Arc<Routes>, bool),
     work: impl Future<Output = Response> + Send + 'static,
     until: Instant,
     held: Held,
@@ -360,7 +402,7 @@ fn drive(
         let ran = tokio::time::timeout_at(until.into(), work).await;
         drop(held);
         let response = ran.unwrap_or_else(|_| Response::from(Error::Deadline));
-        done.answer(answer_of(&app, response));
+        done.answer(answer_with(&app, response, client));
     });
     switch.arm(move || task.abort());
 }

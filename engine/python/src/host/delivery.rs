@@ -54,7 +54,7 @@ pub(super) fn log_line(level: u32, line: &str) {
     // A line can hold a value of `secrets.toml`, such as a password in an address.
     let line = v2_config::redact::redact(line);
     match log_line::JSON.load(Relaxed) {
-        true => eprintln!("{}", log_line::object(&[("logger", Some("vector2")), ("message", Some(&line))])),
+        true => eprintln!("{}", log_line::unhandled(level, &line)),
         false => eprintln!("{line}"),
     }
 }

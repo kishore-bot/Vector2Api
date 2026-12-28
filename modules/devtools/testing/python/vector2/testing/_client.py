@@ -38,6 +38,12 @@ class Response:
 
     status: int
     body: bytes
+    headers: tuple[tuple[str, str], ...] = ()
+    """The headers of the answer of `get`, `post` and the like, names in lower case."""
+
+    def header(self, name: str) -> list[str]:
+        """Every value of one header, such as each `set-cookie`."""
+        return [value for found, value in self.headers if found == name.lower()]
 
     @property
     def json(self):
@@ -211,11 +217,11 @@ class Client:
             # The handle that the engine gives to a module for a verified caller.
             asker = _engine.remote_asker(caller.tenant, caller.user_id, list(caller.permissions), -1.0, 0)
         try:
-            status, body = await _engine.module_ask(service, (*values, asker, *more), None, "")
+            status, body, *headers = await _engine.module_ask(service, (*values, asker, *more), None, "")
         finally:
             if asker is not None:
                 _engine.remote_asker_end(asker)
-        return Response(status, bytes(body))
+        return Response(status, bytes(body), tuple((name, value) for name, value in (headers[0] if headers else ())))
 
     async def call(self, method: Callable, /, *args, caller: Caller | None = None, **kwargs):
         """Calls the route of `Unit.method` with the values its parameters take.

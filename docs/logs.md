@@ -67,7 +67,8 @@ log = "json"
 `text`, the default, is the message with `request_id=` behind it. The keys of
 `json`: `timestamp`, `level`, `logger`, `message`, and when there is one
 `request_id`, `route` (the template, never the path that was asked for), `kind`
-(`request`, `stream`, `session` or `work`), `trace_id` (with Pulse) and
+(`request`, `stream`, `session`, or the module that runs the work, such as
+`jobs` or `events`), `trace_id` (with Pulse) and
 `exception` (the traceback as one text). Nothing about the caller is added.
 The values of `secrets.toml` are taken out of every line.
 

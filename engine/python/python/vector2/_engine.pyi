@@ -409,7 +409,7 @@ class Tag:
 
     @property
     def kind(self) -> str:
-        """`request`, `stream`, `session` or `work`."""
+        """`request`, `stream`, `session`, or the module that runs the work, such as `jobs`."""
 
     @property
     def route(self) -> str:

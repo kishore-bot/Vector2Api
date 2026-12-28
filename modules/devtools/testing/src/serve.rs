@@ -159,9 +159,30 @@ pub(crate) fn request(call: Call<State>) -> Work {
         let routes = state.routes().await?;
         let target = args.text(1)?;
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        let (route, values) = routes.found(args.text(0)?, path)?;
         let body = (!args.is_null(2)).then(|| args.bytes(2)).transpose()?;
         let sent = (!args.is_null(3)).then(|| args.bytes(3)).transpose()?;
+        input::refuse_authorization(sent)?;
+        let (route, values) = match routes.found(args.text(0)?, path) {
+            Ok(found) => found,
+            // Not a route of the app: a web path of a module, such as `/mcp`.
+            Err(unknown) => {
+                let kind = match args.is_null(5) {
+                    false => args.text(5)?,
+                    true => "application/json",
+                };
+                let asked = [
+                    Val::Int(-1),
+                    handle(&args, 4)?,
+                    Val::Bytes(b"{}".to_vec()),
+                    Val::Bool(true),
+                    Val::from(kind),
+                    Val::Bytes(body.unwrap_or_default().to_vec()),
+                    Val::from(format!("{} {target}", args.text(0)?).as_str()),
+                    Val::Bytes(sent.unwrap_or_default().to_vec()),
+                ];
+                return state.call.ask(Val::list(asked)).await.map_err(|_| unknown);
+            }
+        };
         let schema = input::Schema::read(&route.input, &route.places)?;
         if schema.raw() {
             let input = input::of_path(&schema, values, "", None, None)?;
@@ -181,14 +202,25 @@ pub(crate) fn request(call: Call<State>) -> Work {
             asked.extend(raw);
             return state.call.ask(Val::list(asked)).await;
         }
+        // `cookie` and `origin` that the route does not declare go as headers.
+        let added = schema.added(sent)?;
         if args.is_null(5) {
             let input = input::of_path(&schema, values, query, body, sent)?;
-            return state.run(route.number, handle(&args, 4)?, input, true).await;
+            let Some(added) = added else {
+                return state.run(route.number, handle(&args, 4)?, input, true).await;
+            };
+            let asked = [Val::Int(route.number), handle(&args, 4)?, Val::Bytes(input), Val::Bool(true)];
+            let mut asked = asked.to_vec();
+            asked.extend([Val::Null, Val::Null, Val::from(target), Val::Bytes(added)]);
+            return state.call.ask(Val::list(asked)).await;
         }
         let input = input::of_path(&schema, values, query, None, sent)?;
         let form = [Val::Bool(true), Val::from(args.text(5)?), Val::Bytes(body.unwrap_or_default().to_vec())];
         let mut asked = vec![Val::Int(route.number), handle(&args, 4)?, Val::Bytes(input)];
         asked.extend(form);
+        if let Some(added) = added {
+            asked.extend([Val::from(target), Val::Bytes(added)]);
+        }
         state.call.ask(Val::list(asked)).await
     })
 }

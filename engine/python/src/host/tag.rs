@@ -9,7 +9,7 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use v2_core::request_id::{self, Current, RequestId};
 
-use crate::declare::Operation;
+use crate::declare::{Operation, WorkInfo};
 
 #[pyclass(frozen, module = "vector2._engine")]
 pub(crate) struct Tag {
@@ -22,7 +22,7 @@ pub(crate) struct Tag {
 pub(crate) enum Of {
     Route(Arc<Operation>),
     /// The marked method that a module runs.
-    Work(String),
+    Work(Arc<WorkInfo>),
 }
 
 #[pymethods]
@@ -33,8 +33,12 @@ impl Tag {
     }
 
     #[getter]
-    fn kind(&self) -> &'static str {
-        self.kind
+    fn kind(&self) -> &str {
+        match &self.of {
+            Of::Route(_) => self.kind,
+            // `jobs`, `events` and so on: the module that runs the method.
+            Of::Work(info) => &info.module,
+        }
     }
 
     /// The template of the path, never the path that was asked for.
@@ -42,7 +46,7 @@ impl Tag {
     fn route(&self) -> &str {
         match &self.of {
             Of::Route(operation) => &operation.path,
-            Of::Work(name) => name,
+            Of::Work(info) => &info.name,
         }
     }
 
@@ -58,7 +62,7 @@ impl Tag {
     }
 
     pub(crate) fn sort(&self) -> &str {
-        self.kind
+        self.kind()
     }
 
     pub(crate) fn trace(&self) -> Option<String> {

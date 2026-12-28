@@ -52,8 +52,8 @@ impl Server {
         let WorkJob { id, work, who, input, seconds, name, reply } = job;
         let runnable = &this.works[work];
         let request = name.as_deref().map_or_else(RequestId::default, RequestId::named);
-        let of = Of::Work(runnable.method.info.name.clone());
-        let _tagged = tag::enter(py, Tag::new(Arc::new(request), "work", of))?;
+        let of = Of::Work(runnable.method.info.clone());
+        let _tagged = tag::enter(py, Tag::new(Arc::new(request), "", of))?;
         let start = || -> PyResult<Started<'_>> {
             let given = arguments(py, &runnable.method, &input)?;
             let caller = who.as_ref().map(|who| caller_object(py, who));

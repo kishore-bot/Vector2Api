@@ -14,7 +14,9 @@ use crate::checking;
 use crate::declare::Operation;
 use crate::errors::StartupError;
 
-pub(super) fn check(config: &mut Config, compiled: &[(Arc<Operation>, Arc<[Maker]>)]) -> PyResult<()> {
+/// `alone`: every route of the app is here. A service of a split app has only its
+/// own, so a name that it does not know may be one of another service.
+pub(super) fn check(config: &mut Config, compiled: &[(Arc<Operation>, Arc<[Maker]>)], alone: bool) -> PyResult<()> {
     let Some(section) = config.module_section("mcp") else { return Ok(()) };
     // A session is not listed to a module, so it is no route here either.
     let routes = || compiled.iter().map(|(one, _)| &**one).filter(|one| one.session.is_none());
@@ -28,6 +30,9 @@ pub(super) fn check(config: &mut Config, compiled: &[(Arc<Operation>, Arc<[Maker
                 stream: one.streams,
                 public: one.public,
             });
+            if found.is_none() && !alone {
+                continue;
+            }
             if let Some(why) = refusal(name, writes, found, routes().map(|one| one.name.as_str())) {
                 refused.push((key, why));
             }

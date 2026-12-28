@@ -133,7 +133,7 @@ async def test_the_app_sends_and_names_the_faults(tmp_path, monkeypatch, serving
 
 
 async def test_how_large_an_attachment_can_be(tmp_path, monkeypatch, serving):
-    """The page says 29 KB: the built message has 40960 bytes at most."""
+    """The page says 28672 bytes: what fits in a message of 40960 bytes."""
     with relay() as (_, port):
         monkeypatch.setenv("VECTOR_FLAVOR", "dev")
         config = changed(blocks("toml")[0], "port = 1025", f"port = {port}")
@@ -142,8 +142,8 @@ async def test_how_large_an_attachment_can_be(tmp_path, monkeypatch, serving):
         async with serving(app) as (client, _):
             ann = client.bearer("ann-token")
             path = "/invites/send?email=bob@example.com&number="
-            assert (await client.call("POST", path + "29000", headers=ann)).status == 200
-            over = await client.call("POST", path + "30000", headers=ann)
+            assert (await client.call("POST", path + "28672", headers=ann)).status == 200
+            over = await client.call("POST", path + "28673", headers=ann)
             assert (over.status, over.error) == (422, "E_VALIDATION"), over.text
 
 
