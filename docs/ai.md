@@ -140,8 +140,8 @@ With `[pulse] enabled = true`, Vector Studio has a tab **Agents**: each run, its
 state, its steps in order (model call, tool call, guard, approval), their times,
 tokens, the limit or the error code that ended it. `vector2 pulse --agents`
 (`--json`) prints the same; `pulse` must be in `[modules] use` for that. The
-newest 50 runs of 200 steps each are kept, in `.vector/pulse/agents/`. The cost
-shows as unknown: the answer of a model call carries no price.
+newest 50 runs of 200 steps each are kept, in `.vector/pulse/agents/`.
+Tokens are shown, not money: the answer of a model call carries no price.
 
 No question, answer or argument is written. To see them on your computer, set
 this; they are cut to 500 bytes and what looks like a secret is hidden, which
