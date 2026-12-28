@@ -25,6 +25,8 @@ SHARED = os.environ.get("VECTOR2_TEST_DB_CONFIG")
 ADDRESS = os.environ.get("VECTOR2_TEST_DB")
 BACKENDS = ["sqlite", *(["postgres"] if SHARED and ADDRESS else [])]
 OWN = "v2_types_test"
+# A plan reads a constant of its module, as it does for a date.
+MEETINGS = (time(9, 0), time(17, 30))
 
 
 class Slot(Model, table="types_slot"):
@@ -77,7 +79,7 @@ class Slots:
 
     @db
     def either(self) -> list[Slot]:
-        return find(Slot, where=Slot.at.in_([time(9, 0), time(17, 30)]), order=Slot.id)
+        return find(Slot, where=Slot.at.in_(MEETINGS), order=Slot.id)
 
     @db
     def totals(self) -> list[Total]:
