@@ -38,8 +38,6 @@ impl Range {
 }
 
 pub fn panel(html: &mut Html) {
-    html.raw("<div class=\"row\"><button type=\"button\" id=\"inspectpause\" class=\"quiet\" aria-pressed=\"false\"");
-    html.raw(" data-flip=\"1\" data-act=\"inspect_pause\">Pause</button></div>");
     html.raw("<main tabindex=\"-1\" aria-label=\"Requests\">");
     html.raw("<section id=\"inspectlist\" tabindex=\"-1\" aria-label=\"Requests of the range\"></section>");
     html.raw("<section id=\"inspectone\" tabindex=\"-1\" aria-label=\"One request\"></section></main>");

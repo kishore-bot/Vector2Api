@@ -105,6 +105,17 @@ pub fn pulse(target: &str, flavor: &str) -> Result<Vec<String>, String> {
     ]))
 }
 
+/// `what`: `list` or `dead`. Always the flavor dev: the tab works with no other.
+pub fn jobs(target: &str, what: &str) -> Result<Vec<String>, String> {
+    Ok(words(&["jobs", what, "--json", "--app", &value(target)?, "--flavor", "dev"]))
+}
+
+/// `what`: `retry` or `drop`.
+pub fn job(target: &str, what: &str, id: &str) -> Result<Vec<String>, String> {
+    let (id, target) = (value(id)?, value(target)?);
+    Ok(words(&["jobs", what, &id, "--app", &target, "--flavor", "dev"]))
+}
+
 /// The body goes on standard input and the token in the environment.
 pub fn call(
     method: &str,

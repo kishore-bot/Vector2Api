@@ -26,7 +26,7 @@ function sure(button) {
 // F6 goes to the next part of the page, Shift+F6 to the one before.
 function part(step) {
   const panel = document.querySelector(".panel:not([hidden])");
-  const parts = [document.querySelector("[role=tab][aria-selected=true]"), ...panel.children];
+  const parts = [document.querySelector("[role=tab][aria-selected=true]"), ...panel.querySelectorAll(":scope > :not([data-view]), :scope > [data-view]:not([hidden]) > *")];
   const open = parts.filter((one) => one.getClientRects().length && !one.classList.contains("reader") && one.innerHTML);
   const at = open.findIndex((one) => one.contains(document.activeElement));
   const next = open[(at + step + open.length) % open.length];
@@ -155,6 +155,10 @@ function put(region, html) {
 
 addEventListener("message", ({ data }) => {
   if (data.tab) select(data.tab);
+  if (data.view) {
+    for (const view of document.querySelectorAll("[data-view]")) view.hidden = view.dataset.view !== data.view;
+    for (const one of document.querySelectorAll("[data-part]")) one.setAttribute("aria-pressed", String(one.dataset.part === data.view));
+  }
   if (data.fill) byId(data.fill).value = data.value;
   if (data.fill === "question") byId("question").focus();
   if (data.focus_key) document.querySelector(`[data-key="${data.focus_key}"]`)?.focus();
