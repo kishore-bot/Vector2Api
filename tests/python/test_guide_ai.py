@@ -143,6 +143,15 @@ async def test_the_key_is_stored_as_the_page_says(tmp_path, monkeypatch, serving
     assert seen.asked[0]["authorization"] == "Bearer not-a-real-key"
 
 
+async def test_a_typed_answer_of_the_wrong_shape_is_a_500(tmp_path, monkeypatch, serving):
+    code = changed(blocks("python")[0], '"Say this in one line: " + text)])', '"Say: " + text)], answer=Order)')
+    code = changed(code, "return answer.text", "return answer.state")
+    with model() as (seen, url), app_of_the_page(tmp_path, monkeypatch, url, code=code) as app:
+        async with serving(app) as (client, _):
+            reply = await client.call("POST", "/help/shorten?text=a", headers=client.bearer("ann-token"))
+            assert (reply.status, reply.error) == (500, "E_INTERNAL"), reply.text
+
+
 def test_the_settings_of_the_page_are_those_of_the_code():
     root = Path(__file__).resolve().parents[2] / "modules" / "ai"
     profile = (root / "gateway/src/profile.rs").read_text(encoding="utf-8")

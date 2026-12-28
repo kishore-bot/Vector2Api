@@ -128,8 +128,10 @@ The database is real: there is no fake of pgvector.
 ## Limits
 
 - Each embedding call is charged as `[ai] embedding_max_input` (8192) against
-  `[ai] tokens`. With the default 32768 the second question of a minute already
-  gets 429. Raise `tokens`.
+  `[ai] tokens`. With the default 32768, after one upload the second question of
+  the same minute gets 429. Raise `tokens`.
+- A `put` makes one such call for every `embed_batch_bytes` (8000) of text. With
+  `tokens = 200000` a text of about 200 KB gets 429; with `jobs` it waits.
 - A document is at most 1 MiB and 128 chunks, about 230 KiB with the defaults;
   its name at most 128 bytes. A question of `@rag` has at most 2048 characters.
 - Text only: read a PDF or a web page to text yourself.

@@ -123,8 +123,7 @@ checking it. `share_link` needs the permission `files:share`.
 | 404 | `E_NOT_FOUND` | no such file |
 | 413 | `E_TOO_LARGE` | over `max_size`; nothing is stored |
 | 503 | `E_UNAVAILABLE` | a tenant has 8 uploads or 16 reads open |
-| 502 | `E_UNCERTAIN` | the provider may have done the change |
-| 500 | `E_INTERNAL` | a fault of disk or provider, or no `signing_key`: see the log |
+| 500 | `E_INTERNAL` | a fault of disk or provider (also when nobody knows if a change was done: check first), or no `signing_key` |
 
 ## Test it without a provider
 

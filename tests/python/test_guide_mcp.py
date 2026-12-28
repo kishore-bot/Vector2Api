@@ -32,13 +32,13 @@ def changed(text: str, old: str, new: str) -> str:
 class Server:
     """`vector2 dev` with the files of the page."""
 
-    def __init__(self, folder: Path, config: str):
+    def __init__(self, folder: Path, config: str, code: str = ""):
         with socket.socket() as found:
             found.bind(("127.0.0.1", 0))
             self.port = found.getsockname()[1]
         self.folder, self.log = folder, folder / "server.log"
         (folder / "vector.toml").write_text(config, encoding="utf-8")
-        (folder / "app.py").write_text(blocks("python")[0], encoding="utf-8")
+        (folder / "app.py").write_text(code or blocks("python")[0], encoding="utf-8")
 
     def __enter__(self):
         with self.log.open("w") as out:
@@ -128,6 +128,15 @@ def test_a_wrong_name_comes_at_the_first_request(tmp_path, old, new, why):
         assert status == 500, out
         assert why not in out
     assert why in server.log.read_text()
+
+
+def test_a_guard_of_the_unit_holds_for_a_tool(tmp_path):
+    guard = "@guard\nclass Closed:\n    def allow(self, call: Call) -> bool:\n        return False\n\n\n"
+    code = changed(blocks("python")[0], "@unit\nclass Orders:", guard + "@unit(guards=(Closed,))\nclass Orders:")
+    code = changed(code, "from vector2 import App, ", "from vector2 import App, Call, guard, ")
+    with Server(tmp_path, blocks("toml")[0], code) as server:
+        status, out = server.curl(body=rpc("tools/call", name="Orders.get", arguments={"order": 7}))
+        assert status == 200 and '"isError":true' in out and "E_FORBIDDEN" in out, (out, server.log.read_text())
 
 
 def test_the_settings_of_the_page_are_those_of_the_module():

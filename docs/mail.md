@@ -140,8 +140,8 @@ Add `"testing"` to `[modules] use` of the flavor `dev`.
 
 ## Limits
 
-- A message is small: at most 40 KiB, attachments included. Send a
-  [link to a file](storage.md) for more.
+- A message is at most 40 KiB as built, so attachments reach about 29 KB, under
+  `max_attachment_bytes`. Send a [link to a file](storage.md) for more.
 - A send may take up to four times `timeout`, longer than the 30 seconds of a
   request (`[limits] request_deadline`). Then the caller gets 504 and does not
   know whether the mail went.

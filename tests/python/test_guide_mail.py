@@ -93,11 +93,11 @@ def relay():
         server.server_close()
 
 
-def app_of_the_page(folder: Path, monkeypatch, config: str):
+def app_of_the_page(folder: Path, monkeypatch, config: str, code: str = ""):
     monkeypatch.setenv("VECTOR_FLAVOR", "dev")
     monkeypatch.chdir(folder)
     (folder / "vector.toml").write_text(config, encoding="utf-8")
-    (folder / "app.py").write_text(blocks("python")[0], encoding="utf-8")
+    (folder / "app.py").write_text(code or blocks("python")[0], encoding="utf-8")
     spec = importlib.util.spec_from_file_location("guide_mail_app", folder / "app.py")
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "guide_mail_app", module)
@@ -130,6 +130,21 @@ async def test_the_app_sends_and_names_the_faults(tmp_path, monkeypatch, serving
                 reply = await client.call("POST", SEND, headers=ann)
                 assert (reply.status, reply.error) == (status, code), reply.text
                 assert reply.json["error"]["message"].startswith(name), reply.text
+
+
+async def test_how_large_an_attachment_can_be(tmp_path, monkeypatch, serving):
+    """The page says 29 KB: the built message has 40960 bytes at most."""
+    with relay() as (_, port):
+        monkeypatch.setenv("VECTOR_FLAVOR", "dev")
+        config = changed(blocks("toml")[0], "port = 1025", f"port = {port}")
+        code = changed(blocks("python")[0], 'b"Friday at 8"', 'b"x" * number')
+        app = app_of_the_page(tmp_path, monkeypatch, config, code)
+        async with serving(app) as (client, _):
+            ann = client.bearer("ann-token")
+            path = "/invites/send?email=bob@example.com&number="
+            assert (await client.call("POST", path + "29000", headers=ann)).status == 200
+            over = await client.call("POST", path + "30000", headers=ann)
+            assert (over.status, over.error) == (422, "E_VALIDATION"), over.text
 
 
 def test_the_test_of_the_page_keeps_the_mail(tmp_path):
