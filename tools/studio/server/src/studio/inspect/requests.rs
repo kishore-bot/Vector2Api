@@ -60,7 +60,7 @@ fn time_line(html: &mut Html, shown: &[&(u64, RequestLine)], first: u64, end: u6
     let highest = shown.iter().map(|one| one.1.time_ms).fold(0.0_f64, f64::max);
     let span = end.saturating_sub(first).max(1) as f64;
     html.raw("<p class=\"hint\">").text(&format!(
-        "{} to {} UTC, highest {highest:.1} ms. Thin: good. Dashed: slow. Thick: error.",
+        "{} to {}, highest {highest:.1} ms. Thin: good. Dashed: slow. Thick: error.",
         clock(first),
         clock(end)
     ));
@@ -150,7 +150,7 @@ pub fn one<'a>(request: Option<&RequestLine>, lines: impl Iterator<Item = &'a En
     };
     html.raw("<h3>").text(&summary(request).1).raw("</h3><dl>");
     let status = request.status.map_or_else(|| "-".to_owned(), |status| status.to_string());
-    let ended = if request.ended_ms > 0 { format!("{} UTC", clock(request.ended_ms)) } else { "-".into() };
+    let ended = if request.ended_ms > 0 { clock(request.ended_ms) } else { "-".into() };
     let total = format!("{:.2} ms", request.time_ms);
     let worker = request.worker.to_string();
     for (what, value) in [
