@@ -10,16 +10,16 @@
 use serde_json::{Value, json};
 use v2_sdk::Error;
 
-use super::{Built, Event, Reply, Usage, auth, body, finite_vector, parse_answer, path_segment};
+use crate::{Built, Event, Reply, Usage, auth, body, finite_vector, parse_answer, path_segment};
 use crate::error::{refused, unavailable};
 use crate::plan::{Call, Item, Plan, Role};
-use crate::profile::Route;
+use crate::Endpoint;
 
 const SEPARATOR: char = '\u{1f}';
 const NO_ID: &str = "noid-";
 
-pub(crate) fn chat(route: &Route, plan: &Plan, max_output: u64, stream: bool) -> Result<Built, Error> {
-    let model = path_segment(&route.model);
+pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) -> Result<Built, Error> {
+    let model = path_segment(route.model);
     let verb = if stream { "streamGenerateContent?alt=sse" } else { "generateContent" };
     let mut config = json!({"maxOutputTokens": max_output, "candidateCount": 1});
     if let Some(temperature) = plan.temperature {
@@ -133,7 +133,7 @@ fn stored_id(provider_id: Option<&str>, index: usize, signature: Option<&str>) -
 }
 
 /// Reads a whole answer: the text (thoughts left out), the calls, usage and finish reason.
-pub(crate) fn read(bytes: &[u8]) -> Result<Reply, Error> {
+pub fn read(bytes: &[u8]) -> Result<Reply, Error> {
     let value = parse_answer(bytes)?;
     let candidate = value.pointer("/candidates/0").ok_or_else(unavailable)?;
     let mut text = String::new();
@@ -177,7 +177,7 @@ fn usage(value: Option<&Value>) -> Usage {
 }
 
 /// One stream event (a `GenerateContentResponse`). Returns `true` once a finish reason has come.
-pub(crate) fn event(value: &Value, out: &mut Vec<Event>) -> Result<bool, Error> {
+pub fn event(value: &Value, out: &mut Vec<Event>) -> Result<bool, Error> {
     if value.get("error").is_some() {
         return Err(unavailable());
     }
@@ -208,8 +208,8 @@ pub(crate) fn event(value: &Value, out: &mut Vec<Event>) -> Result<bool, Error> 
 }
 
 /// The embedding request for a batch of texts, in order.
-pub(crate) fn embed(route: &Route, texts: &[String]) -> Result<Built, Error> {
-    let resource = format!("models/{}", path_segment(&route.model));
+pub fn embed(route: &Endpoint<'_>, texts: &[String]) -> Result<Built, Error> {
+    let resource = format!("models/{}", path_segment(route.model));
     let requests: Vec<Value> = texts
         .iter()
         .map(|text| json!({"model": resource, "content": {"parts": [{"text": text}]}}))
@@ -222,7 +222,7 @@ pub(crate) fn embed(route: &Route, texts: &[String]) -> Result<Built, Error> {
 }
 
 /// The vectors of a batch answer, in order. Each vector must be finite.
-pub(crate) fn read_embed(bytes: &[u8], count: usize) -> Result<Vec<Vec<f32>>, Error> {
+pub fn read_embed(bytes: &[u8], count: usize) -> Result<Vec<Vec<f32>>, Error> {
     let value = parse_answer(bytes)?;
     let items = value.get("embeddings").and_then(Value::as_array).ok_or_else(unavailable)?;
     if items.len() != count {

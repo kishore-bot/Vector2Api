@@ -5,25 +5,25 @@ use crate::error::refused;
 use v2_sdk::Error;
 
 /// The most messages of one request, and the most of each tool-call list.
-pub(crate) const MAX_ITEMS: usize = 128;
+pub const MAX_ITEMS: usize = 128;
 /// The most bytes of text in one request (messages and tool results together).
-pub(crate) const MAX_TEXT: usize = 262_144;
+pub const MAX_TEXT: usize = 262_144;
 /// The most tools that one request offers.
-pub(crate) const MAX_TOOLS: usize = 32;
+pub const MAX_TOOLS: usize = 32;
 /// The largest JSON Schema text, for a tool or for the typed answer.
-pub(crate) const MAX_SCHEMA: usize = 16_384;
+pub const MAX_SCHEMA: usize = 16_384;
 /// The largest arguments text of a tool call.
-pub(crate) const MAX_ARGUMENTS: usize = 65_536;
+pub const MAX_ARGUMENTS: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Role {
+pub enum Role {
     System,
     User,
     Assistant,
 }
 
 impl Role {
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         match text {
             "system" => Some(Self::System),
             "user" => Some(Self::User),
@@ -35,32 +35,32 @@ impl Role {
 
 /// A tool call that the model proposed earlier, replayed before its results.
 #[derive(Clone, Debug)]
-pub(crate) struct Call {
-    pub(crate) id: String,
-    pub(crate) name: String,
+pub struct Call {
+    pub id: String,
+    pub name: String,
     /// JSON text of the arguments. Checked to be one JSON value.
-    pub(crate) arguments: String,
+    pub arguments: String,
 }
 
 /// The result of one tool call, sent back to the model.
 #[derive(Clone, Debug)]
-pub(crate) struct Answered {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) text: String,
+pub struct Answered {
+    pub id: String,
+    pub name: String,
+    pub text: String,
 }
 
 /// A tool the model may call. `schema` is JSON Schema text of an object.
 #[derive(Clone, Debug)]
-pub(crate) struct Tool {
-    pub(crate) name: String,
-    pub(crate) about: String,
-    pub(crate) schema: String,
+pub struct Tool {
+    pub name: String,
+    pub about: String,
+    pub schema: String,
 }
 
 /// One entry of the conversation, in order.
 #[derive(Clone, Debug)]
-pub(crate) enum Item {
+pub enum Item {
     Text { role: Role, text: String, cache: bool },
     Calls(Vec<Call>),
     Results(Vec<Answered>),
@@ -68,18 +68,18 @@ pub(crate) enum Item {
 
 /// The whole request, checked.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Plan {
-    pub(crate) items: Vec<Item>,
-    pub(crate) tools: Vec<Tool>,
+pub struct Plan {
+    pub items: Vec<Item>,
+    pub tools: Vec<Tool>,
     /// JSON Schema text for a typed answer.
-    pub(crate) schema: Option<String>,
-    pub(crate) max_output: Option<u64>,
-    pub(crate) temperature: Option<f64>,
+    pub schema: Option<String>,
+    pub max_output: Option<u64>,
+    pub temperature: Option<f64>,
 }
 
 impl Plan {
     /// Checks the counts and sizes that do not depend on the model.
-    pub(crate) fn check(&self) -> Result<(), Error> {
+    pub fn check(&self) -> Result<(), Error> {
         let text_items = self.items.iter().filter(|item| matches!(item, Item::Text { .. })).count();
         if text_items == 0 || self.items.len() > MAX_ITEMS {
             return Err(refused("E_VALIDATION", "give from 1 to 128 messages, with calls and results counted in"));

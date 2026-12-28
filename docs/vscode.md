@@ -15,6 +15,9 @@ The tab **Advisor** of Vector Studio shows one of them with why, the ideas, a
 drawing of a circle, the change as a diff with **Apply**, and **Copy for my AI
 agent**.
 
+The same tab has **Connect an AI**, **Show what is sent** and **Explain with AI**
+([advisor](advisor.md)).
+
 ## Format
 
 The button **Format** runs `vector2 format` on the project. **Format Document**

@@ -12,6 +12,7 @@ use v2_sdk::{Error, Out};
 use crate::error::{deadline, unavailable};
 use crate::prepare::Prepared;
 use crate::profile::Profile;
+use crate::wire::Cost;
 use crate::provider::build_chat;
 use crate::provider::sse::Lines;
 use crate::provider::stream::Parser;
@@ -44,7 +45,7 @@ enum Step {
 pub(crate) async fn open(client: &Client, prepared: Prepared) -> Result<Open, Error> {
     let Prepared { profile, plan, max_output, redaction, probe, seat, .. } = prepared;
     let route = &profile.chat;
-    let built = match build_chat(route, &plan, max_output, true) {
+    let built = match build_chat(&route.endpoint(), &plan, max_output, true) {
         Ok(built) => built,
         Err(error) => {
             probe.release();

@@ -158,6 +158,7 @@ pub(crate) fn check_engine(config: &mut Config) -> Result<Vec<Finding>, StartupE
     config.shape()?;
     config.services()?;
     config.module_names()?;
+    config.advisor()?;
     // The server, CORS and the vault are read by the rules themselves.
     check(config)
 }
@@ -235,7 +236,9 @@ fn check_vault(findings: &mut Findings<'_>, vault: &Vault) {
             format!("the key is {days} days old. Run `vector2 secrets rotate --flavor {flavor}`"),
         );
     }
-    for name in vault.names() {
+    // A served release app never opens the key of the advisor.
+    let release = flavor == "release";
+    for name in vault.names().filter(|name| !(release && name.starts_with("advisor."))) {
         match vault.get(name) {
             Err(error) => {
                 findings.add(SECRET_UNREADABLE, name, place.clone(), error.to_string());

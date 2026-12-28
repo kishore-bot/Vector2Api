@@ -1,0 +1,132 @@
+//! The part of the tab "Advisor" that speaks to an AI. Every text of the app and
+//! of the model goes in as text, never as markup.
+
+use v2_studio_format::{Advise, AiStatus};
+
+use super::html::Html;
+use crate::features::change::{Blocked, FileChange};
+
+/// A change that passed the check, and whether it may be made now.
+pub struct Offer<'a> {
+    pub title: &'a str,
+    pub files: Result<Vec<FileChange>, Blocked>,
+}
+
+#[derive(Default)]
+pub struct View<'a> {
+    pub status: Option<&'a AiStatus>,
+    pub answer: Option<&'a Advise>,
+    /// What the model says about the chosen problem.
+    pub chosen: Option<(&'a str, &'a [String])>,
+    pub offers: Vec<Offer<'a>>,
+    pub busy: bool,
+    pub note: Option<&'a str>,
+}
+
+fn button(html: &mut Html, act: &'static str, words: &'static str, off: bool) {
+    html.raw("<button type=\"button\"").attr("data-act", act).attr("data-key", act);
+    if off {
+        html.raw(" disabled");
+    }
+    html.raw(">").raw(words).raw("</button>");
+}
+
+fn list(html: &mut Html, ideas: &[String]) {
+    html.raw("<ol>");
+    for idea in ideas {
+        html.raw("<li>").text(idea).raw("</li>");
+    }
+    html.raw("</ol>");
+}
+
+pub fn part(view: &View<'_>) -> Html {
+    let mut html = Html::new();
+    let status = view.status.filter(|status| status.configured);
+    html.raw("<div class=\"row\">");
+    button(&mut html, "ai_connect", "Connect an AI", view.busy);
+    button(&mut html, "ai_show", "Show what is sent", view.busy || status.is_none());
+    button(&mut html, "ai_ask", "Explain with AI", view.busy || status.is_none());
+    html.raw("</div>");
+    match status {
+        Some(status) => {
+            html.raw("<p class=\"hint\">Model ").text(&status.model).raw(". Tokens of today: ");
+            html.number(status.used).raw(" of ").number(status.limit).raw(".</p>");
+        }
+        None => {
+            html.raw("<p class=\"hint\">No AI is set up. Add [advisor] to vector.toml. Everything else works without it.</p>");
+        }
+    }
+    if view.busy {
+        html.raw("<p>Working...</p>");
+    }
+    if let Some(note) = view.note {
+        html.raw("<p class=\"notice\">").text(note).raw("</p>");
+    }
+    if let Some((why, ideas)) = view.chosen {
+        html.raw("<h3>AI about the chosen suggestion</h3><p class=\"said\">").text(why).raw("</p>");
+        list(&mut html, ideas);
+    }
+    let Some(answer) = view.answer else {
+        return html;
+    };
+    if let Some(sent) = &answer.sent {
+        html.raw("<h3>What would be sent. Nothing was sent.</h3><pre>").text(sent).raw("</pre>");
+    }
+    if !answer.summary.is_empty() {
+        html.raw("<h3>AI</h3><p class=\"said\">").text(&answer.summary).raw("</p>");
+        list(&mut html, &answer.ideas);
+    }
+    for (number, offer) in view.offers.iter().enumerate() {
+        html.raw("<h4>").text(offer.title).raw("</h4>");
+        match &offer.files {
+            Ok(files) => {
+                for file in files {
+                    html.raw("<h4>").text(&file.name).raw("</h4><pre class=\"diff\">");
+                    for (sign, line) in &file.diff {
+                        let (class, mark) = match sign {
+                            '+' => ("good", "+ "),
+                            '-' => ("bad", "- "),
+                            _ => ("hint", "  "),
+                        };
+                        html.raw("<span").attr("class", class).raw(">").raw(mark).text(line).raw("</span>\n");
+                    }
+                    html.raw("</pre>");
+                }
+                html.raw("<p class=\"hint\">It passed the check in a copy. Undo of the editor takes it back.</p>");
+                html.raw("<button type=\"button\" data-act=\"ai_apply\"");
+                html.attr("data-id", &number.to_string()).attr("data-key", &format!("ai_apply:{number}"));
+                html.raw(">Apply</button>");
+            }
+            Err(blocked) => {
+                html.raw("<p class=\"hint\">").raw(blocked.text()).raw("</p>");
+            }
+        }
+    }
+    for note in &answer.notes {
+        html.raw("<p class=\"hint\">").text(note).raw("</p>");
+    }
+    html
+}
+
+#[cfg(test)]
+mod tests {
+    use v2_studio_format::{Advise, AiStatus};
+
+    use super::{View, part};
+
+    #[test]
+    fn the_model_is_text_and_buttons_wait_for_a_setup() {
+        let none = part(&View::default()).finish();
+        assert!(none.contains("Connect an AI") && none.contains("data-key=\"ai_ask\" disabled"), "{none}");
+        let status = AiStatus { configured: true, model: "<m>".into(), limit: 9, ..AiStatus::default() };
+        let answer = Advise {
+            summary: "<img src=x>".into(),
+            sent: Some("<script>".into()),
+            ..Advise::default()
+        };
+        let text = part(&View { status: Some(&status), answer: Some(&answer), ..View::default() }).finish();
+        for bad in ["<img", "<script", "<m>", "disabled"] {
+            assert!(!text.contains(bad), "{bad}: {text}");
+        }
+    }
+}

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use v2_sdk::Error;
 
-use super::{Event, Usage, anthropic, gemini, openai};
+use crate::{Event, Usage, anthropic, gemini, openai};
 use crate::error::unavailable;
 use crate::kind::Kind;
 use crate::plan::{Call, MAX_ARGUMENTS};
@@ -24,15 +24,15 @@ const MAX_CALLS: usize = 32;
 
 /// The tool calls of a stream, by their index. They are sent when the stream says it is done.
 #[derive(Default)]
-pub(crate) struct Partial {
+pub struct Partial {
     calls: BTreeMap<u64, Pending>,
     /// Usage that arrives in pieces (Anthropic), kept until the end.
-    pub(crate) usage: Usage,
+    pub usage: Usage,
 }
 
 impl Partial {
     /// An OpenAI delta: the first part has the id and the name, the rest add to the arguments.
-    pub(crate) fn open_call(&mut self, index: u64, part: &Value) -> Result<(), Error> {
+    pub fn open_call(&mut self, index: u64, part: &Value) -> Result<(), Error> {
         let pending = self.slot(index)?;
         if let Some(id) = part.get("id").and_then(Value::as_str) {
             pending.id = id.to_owned();
@@ -48,7 +48,7 @@ impl Partial {
     }
 
     /// An Anthropic block that starts a tool call: its id and name.
-    pub(crate) fn start(&mut self, index: u64, id: &str, name: &str) -> Result<(), Error> {
+    pub fn start(&mut self, index: u64, id: &str, name: &str) -> Result<(), Error> {
         let pending = self.slot(index)?;
         pending.id = id.to_owned();
         pending.name = name.to_owned();
@@ -56,7 +56,7 @@ impl Partial {
     }
 
     /// A piece of arguments text for the call at `index`.
-    pub(crate) fn add(&mut self, index: u64, text: &str) -> Result<(), Error> {
+    pub fn add(&mut self, index: u64, text: &str) -> Result<(), Error> {
         let pending = self.slot(index)?;
         append(pending, text)
     }
@@ -70,7 +70,7 @@ impl Partial {
     }
 
     /// Sends the calls that are complete, in index order. A call without a name is refused.
-    pub(crate) fn finish(&mut self, out: &mut Vec<Event>) {
+    pub fn finish(&mut self, out: &mut Vec<Event>) {
         for (index, pending) in std::mem::take(&mut self.calls) {
             let id = if pending.id.is_empty() { format!("call-{index}") } else { pending.id };
             let arguments = if pending.arguments.is_empty() { "{}".to_owned() } else { pending.arguments };
@@ -91,19 +91,19 @@ fn append(pending: &mut Pending, text: &str) -> Result<(), Error> {
 }
 
 /// The parser of one stream of one provider.
-pub(crate) struct Parser {
+pub struct Parser {
     kind: Kind,
     partial: Partial,
     stopped: bool,
 }
 
 impl Parser {
-    pub(crate) fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind) -> Self {
         Self { kind, partial: Partial::default(), stopped: false }
     }
 
     /// Reads one `data:` payload. Returns `true` when the stream has ended.
-    pub(crate) fn feed(&mut self, payload: &str, out: &mut Vec<Event>) -> Result<bool, Error> {
+    pub fn feed(&mut self, payload: &str, out: &mut Vec<Event>) -> Result<bool, Error> {
         if self.stopped {
             return Ok(true);
         }
@@ -130,7 +130,7 @@ impl Parser {
     }
 
     /// `true` once the provider said it is done. A stream that ends before this is broken.
-    pub(crate) const fn complete(&self) -> bool {
+    pub const fn complete(&self) -> bool {
         self.stopped
     }
 }

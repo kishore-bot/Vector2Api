@@ -93,6 +93,7 @@ impl Server {
     pub(super) fn advise(&mut self, id: String) {
         self.advised = Some(id);
         self.refresh_advisor();
+        self.refresh_ai();
     }
 
     /// The line of the problem, or of one step of its circle.

@@ -336,7 +336,7 @@ fn every_provider_gets_the_conversation_in_its_order() {
         let mut keys = base_pairs();
         keys[0].1 = name;
         let profile = Profile::parse("", &pairs(&keys)).expect("a good profile");
-        let built = provider::build_chat(&profile.chat, &second_question(), 100, false).expect("built");
+        let built = provider::build_chat(&profile.chat.endpoint(), &second_question(), 100, false).expect("built");
         let body: serde_json::Value = serde_json::from_slice(&built.body).expect("JSON");
         let sent = body[list].as_array().expect("a list");
         // The text beside the call and the call are one turn, for every provider.

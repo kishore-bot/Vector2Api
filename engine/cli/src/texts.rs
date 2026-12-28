@@ -21,6 +21,7 @@ Usage:
       --json answers in one line for editors and coding agents.
       --graph prints what needs what as a Mermaid graph, circles marked.
       Importing runs the app's code: check trusted code only.
+  vector2 advise [TARGET] [--flavor FLAVOR] [--show] [--json]
   vector2 explain [TARGET] [--flavor FLAVOR] [--json]
       What the app is made of, every way into it and who may enter. No port,
       no database.

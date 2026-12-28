@@ -15,12 +15,9 @@ mod call;
 mod cells;
 mod error;
 mod gateway;
-mod kind;
 mod pairs;
-mod plan;
 mod prepare;
 mod profile;
-mod provider;
 mod quota;
 mod redact;
 mod restore;
@@ -32,8 +29,12 @@ mod speech;
 mod stream_run;
 mod streams;
 mod upstream;
+mod wire;
 #[cfg(test)]
 mod tests;
+
+// The wire forms of the providers, shared with the advisor.
+pub(crate) use v2_llm::{self as provider, kind, plan};
 
 pub use gateway::Gateway;
 pub use settings::GatewaySettings;

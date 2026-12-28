@@ -12,7 +12,9 @@ body {
 [hidden] { display: none !important; }
 .panel { display: grid; flex: 1; min-height: 0; gap: 1rem; }
 .routes { grid-template-columns: minmax(12rem, 1fr) minmax(16rem, 2fr) minmax(16rem, 2fr); }
-.advisor { grid-template-columns: minmax(12rem, 1fr) minmax(20rem, 3fr); }
+.advisor { grid-template-columns: minmax(12rem, 1fr) minmax(20rem, 3fr); grid-template-rows: auto 1fr; }
+#ai { grid-column: 1 / -1; max-height: 45vh; overflow: auto; }
+#ai pre { white-space: pre-wrap; }
 nav, main, section { overflow: auto; min-width: 0; }
 @media (max-width: 50rem) {
   body { height: auto; }

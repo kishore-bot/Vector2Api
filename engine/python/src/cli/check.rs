@@ -99,6 +99,10 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     }
     let refused = |one: &Found| one.1.level == Level::Error;
     let errors = found.iter().filter(|one| refused(one)).count();
+    // Every problem says why and how to get out. The lines for the terminal are made already.
+    for (_, problem) in found.iter_mut().chain(&mut unprinted) {
+        v2_advisor::complete(problem);
+    }
     let answer = answer(found.iter().chain(&unprinted))?;
     keep(&folder, &answer);
     if check.graph {

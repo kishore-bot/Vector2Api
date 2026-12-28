@@ -2,6 +2,7 @@
 //! programs that run on. Only this thread writes to the editor.
 
 mod advice;
+mod ai;
 mod client;
 mod commands;
 mod format;
@@ -40,6 +41,7 @@ pub enum Event {
     Version(Done),
     Checked(Done),
     Explained(Done),
+    Advised(Done),
     Called(Done, Option<Token>),
     /// The number tells an old program from the current one.
     App(u64, Told),
@@ -98,6 +100,9 @@ pub struct Server {
     /// The form the page holds.
     shown_form: String,
     checker: Worker<Spec>,
+    ai: ai::Ai,
+    /// Runs `advise`; a model may take minutes.
+    advisor_program: Worker<Spec>,
     explainer: Worker<Spec>,
     caller: Worker<(Spec, Option<Token>)>,
 }
@@ -134,6 +139,9 @@ impl Server {
             formatter: format::formatter(events.clone()),
             checker: worker(events.clone(), 120, Event::Checked),
             explainer: worker(events.clone(), 120, Event::Explained),
+            ai: ai::Ai::default(),
+            // Longer than two tries of the longest time limit and the checks of its changes.
+            advisor_program: worker(events.clone(), 1800, Event::Advised),
             caller,
             out,
             events,
@@ -192,6 +200,7 @@ impl Server {
             Event::Version(done) => self.version_done(&done),
             Event::Checked(done) => self.checked(&done),
             Event::Explained(done) => self.explained(&done),
+            Event::Advised(done) => self.advise_done(&done),
             Event::Called(done, token) => self.called(&done, token.as_ref()),
             Event::App(number, told) => self.app_told(number, told),
             Event::Pulse(number, told) => self.pulse_told(number, told),

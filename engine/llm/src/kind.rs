@@ -2,7 +2,7 @@
 
 /// A model provider. Only these three; a new one is a new file, not a setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Kind {
+pub enum Kind {
     OpenAi,
     Anthropic,
     Gemini,
@@ -10,7 +10,7 @@ pub(crate) enum Kind {
 
 impl Kind {
     /// The name in the settings, such as `openai`.
-    pub(crate) fn parse(name: &str) -> Option<Self> {
+    pub fn parse(name: &str) -> Option<Self> {
         match name {
             "openai" => Some(Self::OpenAi),
             "anthropic" => Some(Self::Anthropic),
@@ -19,7 +19,7 @@ impl Kind {
         }
     }
 
-    pub(crate) const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
@@ -28,7 +28,7 @@ impl Kind {
     }
 
     /// The address of the hosted service. `base_url` replaces it for OpenAI only.
-    pub(crate) const fn default_base(self) -> &'static str {
+    pub const fn default_base(self) -> &'static str {
         match self {
             Self::OpenAi => "https://api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com/v1",
@@ -37,12 +37,12 @@ impl Kind {
     }
 
     /// Anthropic has no embedding API. The settings refuse it for embeddings.
-    pub(crate) const fn embeds(self) -> bool {
+    pub const fn embeds(self) -> bool {
         !matches!(self, Self::Anthropic)
     }
 
     /// Only an OpenAI-compatible server (such as vLLM) takes a `base_url`.
-    pub(crate) const fn takes_base_url(self) -> bool {
+    pub const fn takes_base_url(self) -> bool {
         matches!(self, Self::OpenAi)
     }
 }

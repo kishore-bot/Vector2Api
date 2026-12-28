@@ -47,6 +47,16 @@ pub fn check(target: &str, flavor: &str) -> Result<Vec<String>, String> {
     ]))
 }
 
+/// `what`: `--status` or `--show`. `key`: it is on standard input.
+pub fn advise(target: &str, flavor: &str, what: Option<&str>, key: bool) -> Result<Vec<String>, String> {
+    let mut args = words(&["advise", &value(target)?, "--flavor", self::flavor(flavor), "--json"]);
+    args.extend(what.map(str::to_owned));
+    if key {
+        args.push("--key-stdin".into());
+    }
+    Ok(args)
+}
+
 /// Answers only whether `format` is there.
 pub fn format_probe() -> Vec<String> {
     words(&["format", "--help"])

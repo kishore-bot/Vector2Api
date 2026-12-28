@@ -9,6 +9,7 @@
 #[macro_use]
 mod quiet;
 
+mod advisor;
 mod answers;
 mod file;
 mod modules;
@@ -26,6 +27,7 @@ mod shape;
 mod vault;
 mod web;
 
+pub use advisor::{AdvisorSettings, PROVIDERS, loopback};
 pub use answers::AnswerSettings;
 pub use file::{Config, FILE, SectionType, free_section};
 pub use modules::{EntryKind, SECTION as MODULES_SECTION};

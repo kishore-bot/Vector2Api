@@ -13,7 +13,8 @@ use crate::{FLAVORS, redact};
 
 pub const FILE: &str = "vector.toml";
 /// Read by the engine itself, never through a class of the application.
-pub(crate) const RESERVED: [&str; 10] = [
+pub(crate) const RESERVED: [&str; 11] = [
+    "advisor",
     "app",
     "compression",
     "cors",
@@ -296,6 +297,11 @@ impl Config {
             .keys()
             .chain(changed.into_iter().flat_map(Table::keys))
         {
+            if section == crate::advisor::SECTION {
+                // Read by `vector2 advise` only; a wrong word stops the start all the same.
+                self.advisor()?;
+                continue;
+            }
             let claimed = self.claimed.iter().any(|name| name == section);
             if !claimed && !self.used.iter().any(|(name, _)| name == section) {
                 refuse!(
@@ -324,6 +330,8 @@ impl Config {
             })
         };
         let names = self.vault.iter().flat_map(Vault::names);
+        // `vector2 advise` reads its own, outside of the app.
+        let names = names.filter(|name| !name.starts_with("advisor."));
         names.filter(|name| !read(name)).map(Into::into).collect()
     }
 }

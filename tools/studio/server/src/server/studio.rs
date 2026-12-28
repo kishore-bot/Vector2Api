@@ -52,6 +52,15 @@ enum PageEvent {
     Ai {
         id: String,
     },
+    AiShow,
+    AiAsk {
+        /// Added by the extension from the secret storage, never by the page.
+        #[serde(default)]
+        key: Option<String>,
+    },
+    AiApply {
+        id: String,
+    },
     Send {
         route: String,
         #[serde(default)]
@@ -110,7 +119,10 @@ impl Server {
         self.shown_form = form.clone().finish();
         let (list, detail) = self.advisor();
         self.shown_advice = (list.clone().finish(), detail.clone().finish());
-        json!({"html": page::page(nonce, &self.list(), &form, &list, &detail)})
+        let ai = self.opened_ai();
+        // The tokens of today and whether an AI is set up.
+        self.run_advise(Some("--status"), None);
+        json!({"html": page::page(nonce, &self.list(), &form, &list, &detail).replacen(page::AI_PLACE, &ai, 1)})
     }
 
     /// New knowledge of the app.
@@ -155,6 +167,13 @@ impl Server {
             }
             PageEvent::Ignore { id } => self.ask_reason(&id),
             PageEvent::Ai { id } => self.copy_for_agent(&id),
+            PageEvent::AiShow => self.run_advise(Some("--show"), None),
+            PageEvent::AiAsk { key } => self.run_advise(None, key.and_then(Token::new)),
+            PageEvent::AiApply { id } => {
+                if let Ok(number) = id.parse() {
+                    self.apply_ai(number);
+                }
+            }
             PageEvent::Send {
                 route,
                 fields,
