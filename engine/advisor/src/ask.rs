@@ -65,7 +65,7 @@ pub(crate) fn build(
         effort: settings.effort.as_deref(),
     };
     let Built { path, body, auth } =
-        build_chat(&endpoint, &plan, settings.max_answer, streamed).map_err(|error| error.to_string())?;
+        build_chat(&endpoint, &plan, settings.max_answer, streamed).map_err(|error| error.message().to_owned())?;
     Ok(Request {
         url: format!("{}{path}", settings.base_url),
         body,

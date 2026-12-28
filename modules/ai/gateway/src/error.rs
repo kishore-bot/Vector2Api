@@ -3,7 +3,7 @@
 
 use v2_sdk::Error;
 
-pub(crate) use v2_llm::{provider_refused, refused, unavailable};
+pub(crate) use v2_llm::{refused, unavailable};
 
 /// The time limit of the call ran out. The usage is charged as far as it may have run.
 pub(crate) fn deadline() -> Error {
