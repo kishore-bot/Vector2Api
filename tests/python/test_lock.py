@@ -5,15 +5,17 @@ SQLite needs the switch of the `only` tests, which says that `db` and `sqlite` a
 built; PostgreSQL needs VECTOR2_TEST_DB and runs the app in two processes."""
 
 import asyncio
+import atexit
 import contextlib
 import os
+import re
 import subprocess
 import sys
 import time
 
 import pytest
 
-from conftest import Client, file_app, make_tables, own_database
+from conftest import Client
 from vector2 import App, command, query, unit
 from vector2.errors import StartupError
 
@@ -22,7 +24,7 @@ if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
 
 APP = '''import asyncio
 
-from vector2 import App, Caller, command, unit
+from vector2 import App, Caller, command, repo, unit
 from vector2.db import Model, add, count, db, key
 
 
@@ -32,8 +34,17 @@ class LockTask(Model, tenant=True):
     number: int
 
 
+@repo
+class Marks:
+    @db
+    def mark(self) -> LockTask:
+        return add(LockTask(number=0))
+
+
 @unit(lock="tasks")
 class Tasks:
+    marks: Marks
+
     @db
     def taken(self) -> int:
         return count(LockTask)
@@ -41,10 +52,6 @@ class Tasks:
     @db
     def put(self, number: int) -> LockTask:
         return add(LockTask(number=number))
-
-    @db
-    def mark(self) -> LockTask:
-        return add(LockTask(number=0))
 
     @command(path="/", allow="tasks:write")
     async def write(self, wait: float = 0.01) -> LockTask:
@@ -54,11 +61,11 @@ class Tasks:
 
     @command(allow="tasks:write")
     async def direct(self) -> LockTask:
-        return await self.mark()
+        return await self.marks.mark()
 
     @command(allow="tasks:write", lock=None)
     async def free(self) -> LockTask:
-        return await self.mark()
+        return await self.marks.mark()
 
 
 TOKENS = {"one": Caller("acme", "u1", ("tasks:write",)), "far": Caller("globex", "u2", ("tasks:write",))}
@@ -115,7 +122,7 @@ def _process(folder):
 
 
 def _made(folder):
-    done = _run(folder, "-m", "vector2", "db", "create")
+    done = _run(folder, "-m", "vector2", "migrate")
     assert done.returncode == 0, done.stdout + done.stderr
 
 
@@ -125,10 +132,15 @@ def _write(client, token: str = "one", wait: float = 0.01, path: str = "/tasks")
 
 
 def _postgres(tmp_path) -> None:
-    address, lines = own_database("lock_test")
-    if address is None:
+    """A database of this test alone; its name says so, as `db create` wants."""
+    shared = os.environ.get("VECTOR2_TEST_DB")
+    if not shared:
         pytest.skip("VECTOR2_TEST_DB is not set")
-    _folder(tmp_path, lines)
+    name = f"v2_lock_{os.getpid()}_test"
+    psql = ["psql", shared, "-v", "ON_ERROR_STOP=1", "-qc"]
+    subprocess.run([*psql, f"create database {name}"], check=True, capture_output=True)
+    atexit.register(subprocess.run, [*psql, f"drop database if exists {name} with (force)"], capture_output=True)
+    _folder(tmp_path, re.sub(r'(?m)^name = "[^"]*"', f'name = "{name}"', os.environ["VECTOR2_TEST_DB_CONFIG"]))
     _made(tmp_path)
 
 
@@ -229,7 +241,7 @@ def test_without_a_database_the_start_and_check_refuse(tmp_path):
         "    async def write(self) -> None:\n        pass\n\n\napp = App(Bad)\n", encoding="utf-8"
     )
     (tmp_path / "vector.toml").write_text("[server]\nhttp_tcp = true\n", encoding="utf-8")
-    done = _run(tmp_path, "-m", "vector2", "check", "--app", "app.py:app", "--json")
+    done = _run(tmp_path, "-m", "vector2", "check", "app.py:app", "--json")
     assert done.returncode == 1 and "lock=" in done.stdout, done.stdout + done.stderr
     served = _run(tmp_path, "-c", "import asyncio\nfrom app import app\n\n\nasync def main():\n"
                   "    async with app.serve(port=0):\n        pass\n\n\nasyncio.run(main())\n")
@@ -239,7 +251,7 @@ def test_without_a_database_the_start_and_check_refuse(tmp_path):
 def _checked(tmp_path, settings: str, code: str) -> str:
     (tmp_path / "vector.toml").write_text(settings, encoding="utf-8")
     (tmp_path / "app.py").write_text(code, encoding="utf-8")
-    done = _run(tmp_path, "-m", "vector2", "check", "--app", "app.py:app", "--json")
+    done = _run(tmp_path, "-m", "vector2", "check", "app.py:app", "--json")
     assert done.returncode == 1, done.stdout + done.stderr
     return done.stdout
 
@@ -256,7 +268,7 @@ def test_two_databases_are_refused(tmp_path):
         '[modules]\nuse = ["db", "sqlite"]\n[db]\n' + SQLITE + '\n[db.logs]\nkind = "sqlite"\nname = "logs.db"\n'
     )
     code = APP.replace("    @db\n    def mark(self)", '    @db("logs")\n    def mark(self)').replace(
-        "        number = await self.taken()", "        await self.mark()\n        number = await self.taken()"
+        "        number = await self.taken()", "        await self.marks.mark()\n        number = await self.taken()"
     )
     assert "exactly one database" in _checked(tmp_path, settings, code)
 
