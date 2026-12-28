@@ -44,7 +44,7 @@ pub struct Vault {
 /// `section.field`, or `section.entry.field` for a named entry such as `[db.logs]`.
 /// The section and the field are names that a class may read, or `server` or `app`.
 pub(crate) fn secret_name(name: &str) -> bool {
-    let word = |text: &str| crate::file::free_section(text) || text == "server" || text == "app";
+    let word = |text: &str| crate::file::free_section(text) || ["server", "app", "advisor"].contains(&text);
     // The one secret of `[security]`: the key of the DPoP nonce.
     if name == "security.dpop_nonce_key" {
         return true;

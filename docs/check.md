@@ -45,8 +45,9 @@ One line, the last one on standard output, for editors and coding agents:
   "fix": {"text": "Put what orders needs into features.payments.api ...", "edits": []}}]}
 ```
 
-`at` and `fix` are `null` when there is no line or nothing to add. A problem may
-also have `why` and `ideas`, ways out with the best first ([circles](circles.md)).
+`at` and `fix` are `null` when there is no line or nothing to add. Every problem
+has `why` and `ideas`, ways out with the best first ([advisor](advisor.md),
+[circles](circles.md)).
 
 For an app that uses `userdata`, the check also names each field that is called
 like a person and has no mark: the warning `personal.unmarked`

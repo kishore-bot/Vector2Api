@@ -6,12 +6,12 @@ use v2_sdk::Error;
 use crate::error::unavailable;
 
 /// The largest answer of one stream, in bytes.
-pub(crate) const STREAM_BYTES: usize = 1024 * 1024;
+pub const STREAM_BYTES: usize = 1024 * 1024;
 /// The longest line that is kept while it waits for its end.
 const LINE_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
-pub(crate) struct Lines {
+pub struct Lines {
     buffer: Vec<u8>,
     total: usize,
 }
@@ -21,7 +21,7 @@ impl Lines {
     ///
     /// # Errors
     /// The stream is larger than 1 MiB, a line is larger than 64 KiB, or a payload is not text.
-    pub(crate) fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>, Error> {
+    pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>, Error> {
         self.total += bytes.len();
         if self.total > STREAM_BYTES {
             return Err(Error::refused("E_VALIDATION", "the model answer is larger than 1 MiB"));

@@ -7,13 +7,13 @@
 use serde_json::{Value, json};
 use v2_sdk::Error;
 
-use super::stream::Partial;
-use super::{Built, Event, Reply, Usage, auth, body, parse_answer};
+use crate::stream::Partial;
+use crate::{Built, Event, Reply, Usage, auth, body, parse_answer};
 use crate::error::{refused, unavailable};
 use crate::plan::{Call, Item, Plan, Role};
-use crate::profile::Route;
+use crate::Endpoint;
 
-pub(crate) fn chat(route: &Route, plan: &Plan, max_output: u64, stream: bool) -> Result<Built, Error> {
+pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) -> Result<Built, Error> {
     if plan.schema.is_some() {
         return Err(refused("E_VALIDATION", "typed answers need provider openai or gemini; anthropic does not take a schema here"));
     }
@@ -93,7 +93,7 @@ fn messages(plan: &Plan) -> Result<Vec<Value>, Error> {
 }
 
 /// Reads a whole answer: its text blocks, its tool_use blocks, usage and stop reason.
-pub(crate) fn read(bytes: &[u8]) -> Result<Reply, Error> {
+pub fn read(bytes: &[u8]) -> Result<Reply, Error> {
     let value = parse_answer(bytes)?;
     let mut text = String::new();
     let mut calls = Vec::new();
@@ -128,7 +128,7 @@ fn counts(usage: &Value, output_so_far: u64) -> Usage {
 }
 
 /// One stream event. Returns `true` at `message_stop`.
-pub(crate) fn event(state: &mut Partial, value: &Value, out: &mut Vec<Event>) -> Result<bool, Error> {
+pub fn event(state: &mut Partial, value: &Value, out: &mut Vec<Event>) -> Result<bool, Error> {
     match value.get("type").and_then(Value::as_str) {
         Some("message_start") => {
             if let Some(usage) = value.pointer("/message/usage") {

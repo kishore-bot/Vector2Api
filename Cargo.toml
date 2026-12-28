@@ -19,6 +19,8 @@ members = [
     "engine/valkey",
     "engine/server",
     "engine/cli",
+    "engine/llm",
+    "engine/advisor",
     "engine/python",
     "modules/ai/agents",
     "modules/ai/evals",

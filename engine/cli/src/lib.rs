@@ -8,6 +8,7 @@
 mod quiet;
 
 mod args;
+mod args_advise;
 mod args_checks;
 mod args_config;
 mod args_modules;
@@ -40,6 +41,7 @@ pub use args_checks::{Audit, Doctor};
 pub use audit::audit;
 pub use doctor::{Facts, doctor};
 pub use args_new::{NewApp, NewFeature, Reshape};
+pub use args_advise::Advise;
 pub use args_tools::{Asked, Call, Explain};
 pub use commands::take_entry;
 pub use dev::Plan;

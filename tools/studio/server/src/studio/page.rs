@@ -9,6 +9,8 @@ use crate::features::tree::features;
 
 const SCRIPT: &str = include_str!("page.js");
 const STYLE: &str = include_str!("page.css");
+/// Where the column of the assistant goes. It is no text of the app: that is escaped.
+pub const AI_PLACE: &str = "<!--ai-->";
 
 /// Every word of the filter must be in the method, path or handler.
 pub fn routes(explain: &Explain, filter: &str) -> Html {
@@ -105,7 +107,9 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
         .add(advice)
         .raw("</nav><main id=\"detail\" tabindex=\"-1\" aria-label=\"Advice\">")
         .add(detail)
-        .raw("</main></div>");
+        .raw("</main><aside id=\"assistant\" aria-label=\"Assistant\">")
+        .raw(AI_PLACE)
+        .raw("</aside></div>");
     super::agents::panel(&mut html);
     html.raw("<script")
         .attr("nonce", &nonce)

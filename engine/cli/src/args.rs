@@ -3,6 +3,7 @@
 
 use v2_config::FLAVORS;
 
+use crate::args_advise::{Advise, parse_advise};
 use crate::args_checks::{Audit, Doctor, parse_audit, parse_doctor};
 use crate::args_config::parse_config;
 use crate::args_modules::{parse_modules, parse_secrets};
@@ -94,6 +95,8 @@ pub enum Command {
     Config(ConfigAction),
     /// A command of a module in use, or one that the catalog has.
     Named(Named),
+    /// `advise`: the problems of `check`, and what a model says about them.
+    Advise(Advise),
 }
 
 #[derive(Default)]
@@ -160,6 +163,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "split" | "join" => Ok(Command::Reshape(parse_reshape(word, rest)?)),
         "explain" => Ok(Command::Explain(parse_explain(rest)?)),
         "call" => Ok(Command::Call(parse_call(rest)?)),
+        "advise" => Ok(Command::Advise(parse_advise(rest)?)),
         "audit" => Ok(Command::Audit(parse_audit(rest)?)),
         "doctor" => Ok(Command::Doctor(parse_doctor(rest)?)),
         other if other.starts_with('-') => Err(texts::unknown_command(other)),
@@ -386,7 +390,7 @@ mod tests {
 
     #[test]
     fn engine_words_never_become_named_commands() {
-        for word in ["_child", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
+        for word in ["_child", "advise", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
             assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
         }
     }

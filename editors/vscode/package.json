@@ -60,6 +60,11 @@
     },
     "commands": [
       {
+        "command": "vector2.connectAi",
+        "title": "Connect an AI",
+        "category": "Vector2API"
+      },
+      {
         "command": "vector2.studio",
         "title": "Open Vector Studio",
         "category": "Vector2API",

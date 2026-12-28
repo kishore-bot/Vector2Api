@@ -2,6 +2,7 @@
 //! or serves it as the child of `vector2 dev`. The arguments and the dev
 //! supervisor are in the `v2-cli` crate.
 
+mod advise;
 mod call;
 mod check;
 mod child;
@@ -23,6 +24,7 @@ use v2_cli::{Command, Serve, Target, texts};
 use v2_config::FLAVOR_VARIABLE;
 use v2_server::seats::SEAT;
 
+use self::advise::advise_command;
 use self::call::call_app;
 use self::check::check_app;
 use self::child::child_process;
@@ -82,6 +84,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Run(serve) => run(py, serve),
         Command::Check(check) => check_app(py, check),
         Command::Explain(asked) => explain_app(py, asked),
+        Command::Advise(asked) => return advise_command(py, asked),
         Command::Call(asked) => call_app(py, asked),
         // Its exit codes are its own: 2 is "could not check".
         Command::Audit(asked) => return v2_cli::audit(&asked),
@@ -233,6 +236,7 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         Command::Run(serve) | Command::Dev(serve) => Some(serve.target.folder()),
         Command::Check(check) => Some(check.target.folder()),
         Command::Explain(asked) => Some(asked.target.folder()),
+        Command::Advise(asked) => Some(asked.target.folder()),
         Command::Call(asked) => Some(asked.target.folder()),
         Command::Child(child) | Command::Template(child) => Some(child.target.folder()),
         Command::Named(named) => Some(named.target.folder()),

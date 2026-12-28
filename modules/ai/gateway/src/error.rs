@@ -3,20 +3,7 @@
 
 use v2_sdk::Error;
 
-/// What the caller sent is wrong. The text says what to change.
-pub(crate) fn refused(code: &'static str, text: impl Into<String>) -> Error {
-    Error::refused(code, text)
-}
-
-/// The model provider could not be used now. The caller may retry later.
-pub(crate) fn unavailable() -> Error {
-    Error::refused("E_UNAVAILABLE", "the model provider could not answer; check its settings and retry later")
-}
-
-/// The provider refused the request itself (an error of the key, the model or the request).
-pub(crate) fn provider_refused() -> Error {
-    Error::refused("E_UNAVAILABLE", "the model provider refused the call; check its key, model and settings")
-}
+pub(crate) use v2_llm::{refused, unavailable};
 
 /// The time limit of the call ran out. The usage is charged as far as it may have run.
 pub(crate) fn deadline() -> Error {

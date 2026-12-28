@@ -137,6 +137,22 @@ function activate(context) {
     return { target: config.get("target"), flavor: config.get("flavor"), url: config.get("url"), identities: identities() };
   };
 
+  // The key of the AI: in the secret storage, handed to the program on its
+  // standard input, never in a file, a setting or a command line.
+  const aiKey = () => `ai key ${vscode.workspace.workspaceFolders?.[0]?.uri}`;
+  async function connectAi() {
+    const key = await vscode.window.showInputBox({
+      title: "Connect an AI",
+      prompt: "The key of your AI. Empty removes it. Provider and model are in [advisor] of vector.toml.",
+      password: true,
+      ignoreFocusOut: true,
+    });
+    if (key === undefined) return;
+    if (key.trim()) await context.secrets.store(aiKey(), key.trim());
+    else await context.secrets.delete(aiKey());
+    vscode.window.showInformationMessage(key.trim() ? "The key is kept by VS Code." : "The key is removed.");
+  }
+
   async function openStudio() {
     if (panel) return panel.reveal();
     panel = vscode.window.createWebviewPanel("vector2.studio", "Vector Studio", vscode.ViewColumn.Active, {
@@ -149,7 +165,10 @@ function activate(context) {
       server?.notify("v2/studio/event", { type: "tab", name: "" });
     });
     panel.webview.onDidReceiveMessage(async (message) => {
-      const { token: _, identity, ...event } = message;
+      // Neither a token nor a key is ever taken from the page.
+      const { token: _, key: __, identity, ...event } = message;
+      if (event.type === "ai_connect") return connectAi();
+      if (event.type === "ai_ask" || event.type === "chat_ask") event.key = await context.secrets.get(aiKey());
       if (event.type === "send" && identities().includes(identity)) {
         event.token = await context.secrets.get(secretKey(identity));
       }
@@ -353,6 +372,7 @@ function activate(context) {
     vscode.commands.registerCommand("vector2.focusFilter", () => panel?.webview.postMessage({ focus: "filter" })),
     vscode.commands.registerCommand("vector2.setToken", setToken),
     vscode.commands.registerCommand("vector2.removeToken", removeToken),
+    vscode.commands.registerCommand("vector2.connectAi", connectAi),
     ...COMMANDS.map((name) =>
       vscode.commands.registerCommand(`vector2.${name}`, (argument) =>
         // From the tree the argument is its node, from a lens the value itself.

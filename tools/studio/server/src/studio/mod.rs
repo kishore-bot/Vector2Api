@@ -2,6 +2,8 @@
 //! events and puts finished HTML in.
 
 pub mod advisor;
+pub mod ai;
+pub mod chat;
 pub mod agents;
 pub mod answer;
 pub mod drawing;

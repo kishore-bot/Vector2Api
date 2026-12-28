@@ -5,20 +5,24 @@
 use serde_json::{Value, json};
 use v2_sdk::Error;
 
-use super::{Built, Event, Reply, Usage, auth, body, finite_vector, parse_answer};
+use crate::{Built, Event, Reply, Usage, auth, body, finite_vector, parse_answer};
 use crate::error::{refused, unavailable};
 use crate::plan::{Item, Plan, Role};
-use crate::profile::Route;
-use crate::provider::stream::Partial;
+use crate::Endpoint;
+use crate::stream::Partial;
 
-pub(crate) fn chat(route: &Route, plan: &Plan, max_output: u64, stream: bool) -> Result<Built, Error> {
+pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) -> Result<Built, Error> {
     let mut request = json!({
         "model": route.model,
         "messages": messages(plan),
-        "max_completion_tokens": max_output,
         "stream": stream,
     });
-    if stream {
+    let limit = if route.plain { "max_tokens" } else { "max_completion_tokens" };
+    request[limit] = json!(max_output);
+    if let Some(effort) = route.effort.filter(|_| route.plain) {
+        request["reasoning_effort"] = json!(effort);
+    }
+    if stream && !route.plain {
         request["stream_options"] = json!({"include_usage": true});
     }
     if let Some(temperature) = plan.temperature {
@@ -38,7 +42,7 @@ pub(crate) fn chat(route: &Route, plan: &Plan, max_output: u64, stream: bool) ->
             .collect::<Result<Vec<_>, Error>>()?
             .into();
     }
-    if let Some(text) = &plan.schema {
+    if let Some(text) = plan.schema.as_ref().filter(|_| !route.plain) {
         request["response_format"] = json!({"type": "json_schema", "json_schema": {
             "name": "answer",
             "schema": schema(text)?,
@@ -98,7 +102,7 @@ const fn role_name(role: Role) -> &'static str {
 }
 
 /// Reads a whole chat answer: the text, the proposed calls, the usage and the finish reason.
-pub(crate) fn read(bytes: &[u8]) -> Result<Reply, Error> {
+pub fn read(bytes: &[u8]) -> Result<Reply, Error> {
     let value = parse_answer(bytes)?;
     let choice = value.pointer("/choices/0").ok_or_else(unavailable)?;
     let message = choice.get("message").ok_or_else(unavailable)?;
@@ -124,7 +128,7 @@ fn usage(value: Option<&Value>) -> Usage {
 }
 
 /// One stream event: a JSON chunk, or the end marker. Returns `true` at the end marker.
-pub(crate) fn event(state: &mut Partial, value: &Value, out: &mut Vec<Event>) -> Result<(), Error> {
+pub fn event(state: &mut Partial, value: &Value, out: &mut Vec<Event>) -> Result<(), Error> {
     if value.get("error").is_some() {
         return Err(unavailable());
     }
@@ -149,7 +153,7 @@ pub(crate) fn event(state: &mut Partial, value: &Value, out: &mut Vec<Event>) ->
 }
 
 /// The embedding request: the texts, in order.
-pub(crate) fn embed(route: &Route, texts: &[String]) -> Result<Built, Error> {
+pub fn embed(route: &Endpoint<'_>, texts: &[String]) -> Result<Built, Error> {
     let request = json!({"model": route.model, "input": texts, "encoding_format": "float"});
     Ok(Built {
         path: "/embeddings".to_owned(),
@@ -159,7 +163,7 @@ pub(crate) fn embed(route: &Route, texts: &[String]) -> Result<Built, Error> {
 }
 
 /// The vectors of an embedding answer, in input order. Each must be finite.
-pub(crate) fn read_embed(bytes: &[u8], count: usize) -> Result<Vec<Vec<f32>>, Error> {
+pub fn read_embed(bytes: &[u8], count: usize) -> Result<Vec<Vec<f32>>, Error> {
     let value = parse_answer(bytes)?;
     let data = value.get("data").and_then(Value::as_array).ok_or_else(unavailable)?;
     let mut vectors: Vec<Option<Vec<f32>>> = vec![None; count];

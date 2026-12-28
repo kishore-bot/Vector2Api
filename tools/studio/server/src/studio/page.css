@@ -12,7 +12,10 @@ body {
 [hidden] { display: none !important; }
 .panel { display: grid; flex: 1; min-height: 0; gap: 1rem; }
 .routes { grid-template-columns: minmax(12rem, 1fr) minmax(16rem, 2fr) minmax(16rem, 2fr); }
-.advisor { grid-template-columns: minmax(12rem, 1fr) minmax(20rem, 3fr); }
+.advisor { grid-template-columns: minmax(10rem, 1fr) minmax(16rem, 2fr) minmax(16rem, 2fr); }
+#assistant { overflow: auto; min-width: 0; }
+#assistant pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#question { width: 100%; box-sizing: border-box; }
 nav, main, section { overflow: auto; min-width: 0; }
 @media (max-width: 50rem) {
   body { height: auto; }

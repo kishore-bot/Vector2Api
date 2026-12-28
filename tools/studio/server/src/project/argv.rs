@@ -47,6 +47,30 @@ pub fn check(target: &str, flavor: &str) -> Result<Vec<String>, String> {
     ]))
 }
 
+/// `what`: `--status` or `--show`. `key`: it is on standard input.
+pub fn advise(target: &str, flavor: &str, what: Option<&str>, key: bool) -> Result<Vec<String>, String> {
+    let mut args = words(&["advise", &value(target)?, "--flavor", self::flavor(flavor), "--json"]);
+    args.extend(what.map(str::to_owned));
+    if key {
+        args.push("--key-stdin".into());
+    }
+    Ok(args)
+}
+
+/// Try change `number` of the last answer in a copy. This runs its code.
+pub fn check_change(target: &str, flavor: &str, number: usize) -> Result<Vec<String>, String> {
+    let mut args = advise(target, flavor, None, false)?;
+    args.extend(["--check".into(), number.to_string()]);
+    Ok(args)
+}
+
+/// A question to the assistant; the talk is on standard input.
+pub fn talk(target: &str, flavor: &str, what: Option<&str>) -> Result<Vec<String>, String> {
+    let mut args = advise(target, flavor, what, false)?;
+    args.push("--talk-stdin".into());
+    Ok(args)
+}
+
 /// Answers only whether `format` is there.
 pub fn format_probe() -> Vec<String> {
     words(&["format", "--help"])

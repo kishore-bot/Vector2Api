@@ -50,7 +50,7 @@ The start is refused, with what to change, when:
 - a `Ref` to a marked model has neither `Person(...)` nor `on_delete="set_null"`;
 - rows would be deleted while rows that point to them stay;
 - `Person` references go in a circle, or one model has two different `erase=`;
-- a marked model has no tenant (`tenant=True`), as in 1.0.0: its rows of one
+- a marked model has no tenant (`tenant=True`): its rows of one
   user id could belong to any tenant.
 
 A field named like a person (`user_id`, `owner_id`, `customer_id`, `email`,
