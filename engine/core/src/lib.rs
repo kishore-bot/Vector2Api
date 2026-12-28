@@ -2,6 +2,7 @@
 //! trace of a request. No routes and no network.
 
 mod answer;
+pub mod cookies;
 pub mod error;
 pub mod etag;
 pub mod limits;
