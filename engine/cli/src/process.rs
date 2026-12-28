@@ -6,14 +6,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 pub use system::Forked;
 
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a template needs fork"))]
 /// The processes of one template that nobody needs any more.
 pub type Reaps = Arc<Mutex<Vec<u32>>>;
 
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a template needs fork"))]
 fn reap(reaps: &Reaps, pid: u32) {
     reaps.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
 }
 
 /// Takes the list, to tell it to the template.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a template needs fork"))]
 pub fn taken(reaps: &Reaps) -> Vec<u32> {
     std::mem::take(&mut *reaps.lock().unwrap_or_else(PoisonError::into_inner))
 }

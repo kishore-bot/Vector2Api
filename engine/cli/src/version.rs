@@ -18,8 +18,13 @@ const GRACE: Duration = Duration::from_secs(1);
 /// files they reach.
 pub const REACH_VARIABLE: &str = "VECTOR_DEV_REACH";
 
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(clippy::large_enum_variant, reason = "a forked process is an empty type there")
+)]
 enum Process {
     Child(Child),
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a template needs fork"))]
     Forked(Forked),
 }
 
@@ -74,6 +79,7 @@ impl Version {
     }
 
     /// A version that a template forked and that was told to go on.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a template needs fork"))]
     pub fn forked(process: Forked, peer: Peer) -> Self {
         Self {
             process: Process::Forked(process),

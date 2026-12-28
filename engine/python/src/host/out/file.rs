@@ -4,7 +4,6 @@
 
 use std::fs::File;
 use std::future::Future;
-use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -171,8 +170,8 @@ impl FileOut {
                 let Some((file, meta)) = open::file(folder, path) else {
                     return Error::NotFound.into();
                 };
-                let changed = meta.mtime().wrapping_mul(1_000_000_000).wrapping_add(meta.mtime_nsec());
-                let tag = format!("\"{changed:x}-{:x}-{:x}\"", meta.len(), meta.ino());
+                let (changed, number) = open::mark(&meta);
+                let tag = format!("\"{changed:x}-{:x}-{:x}\"", meta.len(), number);
                 (Content::Disk(file), meta.len(), tag)
             }
             Source::Data(data) => {
@@ -215,7 +214,7 @@ enum Content {
 /// Exactly `length` bytes at `start`. An error when the file became shorter.
 fn read(file: &File, start: u64, length: u64) -> Result<Vec<u8>, ()> {
     let mut body = vec![0; usize::try_from(length).map_err(|_| ())?];
-    file.read_exact_at(&mut body, start).map_err(|_| ())?;
+    open::read_at(file, &mut body, start).map_err(|_| ())?;
     Ok(body)
 }
 

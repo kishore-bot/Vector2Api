@@ -8,6 +8,7 @@ use crate::manifest::{self, Manifest};
 use crate::metadata::{self, Metadata};
 use crate::module::{self, State};
 use crate::platform;
+use crate::target::Target;
 use crate::record;
 use crate::version;
 use crate::wheel;
@@ -66,12 +67,13 @@ pub fn pack(req: &Request) -> Result<PathBuf, String> {
         ));
     }
     let library = if target.library { planned } else { None };
+    let system = Target::read()?;
     let tag = platform::compatibility_tag(library.is_some() || !target.programs.is_empty())?;
 
     if let Some(plan) = &library {
         build::build_library(&req.repo_root, &plan.package)?;
         let bytes = build::read_library(&req.repo_root, &plan.lib_name)?;
-        layout::add_library(&mut files, &req.name, bytes)?;
+        layout::add_library(&mut files, &req.name, &system.os, bytes)?;
     }
 
     if !target.programs.is_empty() {
@@ -80,7 +82,7 @@ pub fn pack(req: &Request) -> Result<PathBuf, String> {
         let scripts = format!("vector2api_{}-{version}.data/scripts", req.name.replace('-', "_"));
         for program in &target.programs {
             let bytes = build::build_program(&req.repo_root, &package, program)?;
-            let file = format!("{scripts}/{program}{}", std::env::consts::EXE_SUFFIX);
+            let file = format!("{scripts}/{program}{}", system.exe());
             layout::insert(&mut files, file, File { bytes, executable: true })?;
         }
     }

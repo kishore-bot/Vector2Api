@@ -13,6 +13,11 @@ v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 # Disk reads run on the blocking pool.
 tokio = { version = "1", default-features = false, features = ["rt"] }
 # `openat2`: the check that a file is inside its folder is made while it is opened.
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 # The entries `[static.NAME]` arrive as TOML text.
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+v2-beneath = { path = "../../../engine/beneath" }

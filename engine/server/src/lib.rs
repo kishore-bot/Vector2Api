@@ -9,9 +9,14 @@ mod quiet;
 mod dev_cert;
 mod service_certs;
 mod host;
+#[cfg(unix)]
+pub mod seats;
+#[cfg(not(unix))]
+#[path = "seats_none.rs"]
 pub mod seats;
 mod signals;
 mod site;
+#[cfg(unix)]
 pub mod workers;
 
 pub use host::{Host, OpenReader, StatsReader};

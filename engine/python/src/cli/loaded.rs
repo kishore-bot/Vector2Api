@@ -218,6 +218,7 @@ fn hands_over(file: &Path) -> bool {
 }
 
 /// The lines of the files of the app for the answer of a template.
+#[cfg(target_os = "linux")]
 pub(super) fn file_lines(files: &[Loaded]) -> impl Iterator<Item = String> {
     files.iter().map(|one| file_line(&one.module, &one.path))
 }

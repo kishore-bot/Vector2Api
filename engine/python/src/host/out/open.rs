@@ -52,8 +52,35 @@ pub(super) fn file(dir: &Path, name: &str) -> Option<(File, std::fs::Metadata)> 
     (meta.is_file() && shown).then_some((file, meta))
 }
 
+#[cfg(windows)]
+pub(super) fn file(dir: &Path, name: &str) -> Option<(File, std::fs::Metadata)> {
+    if fits(name) { v2_beneath::file(dir, name) } else { None }
+}
+
+/// The time of the last change in nanoseconds, and the number of the file.
+#[cfg(unix)]
+pub(super) fn mark(meta: &std::fs::Metadata) -> (i64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.mtime().wrapping_mul(1_000_000_000).wrapping_add(meta.mtime_nsec()), meta.ino())
+}
+
+/// As on Unix; the number of a file needs an unstable call here.
+#[cfg(not(unix))]
+pub(super) fn mark(meta: &std::fs::Metadata) -> (i64, u64) {
+    let since = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    (since.map_or(0, |since| i64::try_from(since.as_nanos()).unwrap_or(0)), 0)
+}
+
+#[cfg(unix)]
+pub(super) fn read_at(file: &File, bytes: &mut [u8], start: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, bytes, start)
+}
+
+#[cfg(windows)]
+pub(super) use v2_beneath::read_at;
+
 /// Without `openat2` the folder cannot be held, so nothing is sent.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub(super) fn file(_: &Path, _: &str) -> Option<(File, std::fs::Metadata)> {
     None
 }

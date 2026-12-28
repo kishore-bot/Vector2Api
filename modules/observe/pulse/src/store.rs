@@ -3,6 +3,7 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -20,14 +21,39 @@ fn folder(app: &Path) -> PathBuf {
 /// A real folder of this user that nobody else can write to.
 fn private(path: &Path) -> io::Result<()> {
     let found = fs::symlink_metadata(path)?;
-    let mine = fs::metadata("/proc/self")?.uid();
-    if !found.is_dir() || found.uid() != mine || found.mode() & 0o022 != 0 {
+    if !found.is_dir() || !of_this_user(&found)? {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             ".vector must be a folder of the user who runs the app, not writable by others",
         ));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn of_this_user(found: &fs::Metadata) -> io::Result<bool> {
+    Ok(found.uid() == fs::metadata("/proc/self")?.uid() && found.mode() & 0o022 == 0)
+}
+
+/// Windows gives a new folder the rights of the folder above it, the app folder.
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "Unix may fail")]
+fn of_this_user(_: &fs::Metadata) -> io::Result<bool> {
+    Ok(true)
+}
+
+fn new_folder(path: &Path) -> io::Result<()> {
+    let mut make = DirBuilder::new();
+    #[cfg(unix)]
+    make.mode(0o700);
+    make.recursive(true).create(path)
+}
+
+fn new_file(path: &Path) -> io::Result<File> {
+    let mut make = OpenOptions::new();
+    #[cfg(unix)]
+    make.mode(0o600);
+    make.write(true).create_new(true).open(path)
 }
 
 /// The file of this worker. It is removed when the worker stops.
@@ -44,21 +70,22 @@ impl Own {
     /// Writes beside and renames, so a reader sees a whole file.
     pub(crate) fn write(&self, snapshot: &Snapshot) -> io::Result<()> {
         let folder = folder(&self.app);
-        let mut make = DirBuilder::new();
-        make.recursive(true).mode(0o700).create(&folder)?;
+        new_folder(&folder)?;
         private(&self.app.join(".vector"))?;
         private(&folder)?;
         // Git must not take these files into the project.
         let ignore = self.app.join(".vector").join(".gitignore");
-        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(ignore) {
+        match new_file(&ignore) {
             Ok(mut file) => file.write_all(b"*\n")?,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
         let beside = folder.join(format!("{}.new", self.name));
         let _ = fs::remove_file(&beside);
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&beside)?;
+        let mut file = new_file(&beside)?;
         file.write_all(&serde_json::to_vec(snapshot)?)?;
+        // Windows does not rename a file that is open.
+        drop(file);
         fs::rename(&beside, folder.join(&self.name))
     }
 }

@@ -3,7 +3,6 @@
 //! `[status, headers, body]`.
 
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 
 use v2_sdk::{Args, Call, Error, Out, Reply, Val, Work};
 
@@ -86,7 +85,7 @@ async fn pieces(mut file: File, mut start: u64, mut length: u64, mut out: Out) -
         let size = usize::try_from(length.min(PIECE)).map_err(|_| failed())?;
         let (held, piece) = tokio::task::spawn_blocking(move || {
             let mut piece = vec![0; size];
-            let read = file.read_exact_at(&mut piece, start);
+            let read = crate::open::read_at(&file, &mut piece, start);
             (file, read.map(|()| piece))
         })
         .await

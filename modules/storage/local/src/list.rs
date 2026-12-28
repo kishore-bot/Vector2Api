@@ -4,12 +4,11 @@
 
 use std::path::Path;
 
-use rustix::fs::{AtFlags, FileType, statat};
 use v2_sdk::Error;
 use v2_storage::error::invalid;
 use v2_storage::Key;
 
-use crate::dirs::{self, disk};
+use crate::dirs::{self, Entry};
 
 /// How deep the walk goes below the folder.
 const MAX_DEPTH: usize = 32;
@@ -27,42 +26,30 @@ pub fn files(root: &Path, base: &Key, limit: usize) -> Result<Vec<(Key, u64)>, E
         let Some(dir) = dirs::folder(root, &refs, false)? else {
             continue;
         };
-        let entries = rustix::fs::Dir::read_from(&*dir).map_err(disk)?;
-        for entry in entries {
-            let entry = entry.map_err(disk)?;
-            let Ok(name) = entry.file_name().to_str() else {
+        for entry in dirs::entries(&dir)? {
+            let Some((name, kind)) = entry? else {
                 continue;
             };
-            if name == "." || name == ".." || name.starts_with('.') {
-                continue;
-            }
+            let name = name.as_str();
             seen += 1;
             if seen > limit.saturating_mul(4).saturating_add(1000) {
                 return Err(invalid("a folder holds too many entries. List it in parts"));
             }
-            let kind = match entry.file_type() {
-                FileType::Unknown => statat(&*dir, name, AtFlags::SYMLINK_NOFOLLOW)
-                    .map(|stat| FileType::from_raw_mode(stat.st_mode))
-                    .map_err(disk)?,
-                known => known,
-            };
-            if kind.is_dir() {
+            if kind == Entry::Folder {
                 if levels.len() < MAX_DEPTH {
                     let mut deeper = levels.clone();
                     deeper.push(name.to_owned());
                     stack.push(deeper);
                 }
-            } else if kind.is_file() {
+            } else if kind == Entry::File {
                 if found.len() >= limit {
                     return Err(invalid(format!("a folder holds more than {limit} files. List it in parts")));
                 }
                 let names: Vec<String> = levels[1..].iter().cloned().chain(std::iter::once(name.to_owned())).collect();
                 if let Some(key) = Key::listed(&levels[0], names) {
                     // A file removed since it was read has no size and is left out.
-                    match statat(&*dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-                        Ok(stat) => found.push((key, u64::try_from(stat.st_size).unwrap_or(0))),
-                        Err(rustix::io::Errno::NOENT) => {}
-                        Err(error) => return Err(disk(error)),
+                    if let Some(size) = dirs::file_size(&dir, name)? {
+                        found.push((key, size));
                     }
                 }
             }

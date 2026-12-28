@@ -36,6 +36,7 @@ pub(super) static SEALED: AtomicBool = AtomicBool::new(false);
 /// Set once an `App` exists. A template of `vector2 dev` must have none.
 static MADE: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "linux")]
 pub(crate) fn made() -> bool {
     MADE.load(Relaxed)
 }

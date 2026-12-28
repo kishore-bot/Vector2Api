@@ -63,6 +63,7 @@ pub fn hot(changes: &[Change], record: &Record) -> Vec<String> {
 /// Whether a template that holds these files can give a version for the changes.
 /// A new or a gone file can change what an import finds, and a `.toml` can
 /// change what was read, so then only a template without files of the app can.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a template needs fork"))]
 pub fn still_good(changes: &[Change], held: &HashSet<String>) -> bool {
     changes.iter().all(|one| {
         one.how == How::Modified && one.name.ends_with(".py") && !held.contains(&one.name)
@@ -71,6 +72,7 @@ pub fn still_good(changes: &[Change], held: &HashSet<String>) -> bool {
 
 /// A new file of the app that hides a library with the same name, so a process
 /// that has that library cannot be used.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "a template needs fork"))]
 pub fn shadows<'a>(changes: &'a [Change], libraries: &HashSet<String>) -> Option<&'a str> {
     changes.iter().filter(|one| one.how == How::Added).find_map(|one| {
         let top = one.name.split('/').next()?;

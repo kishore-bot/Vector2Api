@@ -13,5 +13,6 @@ pub mod pack;
 pub mod platform;
 pub mod record;
 pub mod repo;
+pub mod target;
 pub mod version;
 pub mod wheel;

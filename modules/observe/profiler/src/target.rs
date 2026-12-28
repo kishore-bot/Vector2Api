@@ -1,6 +1,7 @@
 //! Which process is sampled. Only one of this user.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -11,9 +12,16 @@ pub(crate) fn pid_of(name: &str) -> Option<u32> {
     name.strip_prefix("worker-")?.strip_suffix(".json")?.parse().ok()
 }
 
+#[cfg(unix)]
 fn mine(pid: u32) -> bool {
     let own = rustix::process::geteuid().as_raw();
     fs::metadata(format!("/proc/{pid}")).is_ok_and(|found| found.uid() == own)
+}
+
+/// The sampler asks Windows for the process and is refused for one of another user.
+#[cfg(not(unix))]
+fn mine(_: u32) -> bool {
+    true
 }
 
 /// The workers that run now, from the files of `pulse`.

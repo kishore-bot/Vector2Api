@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 libc = "0.2"
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
-rustix = { version = "1", features = ["process"] }
 tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
 v2-config = { path = "../config" }
 v2-core = { path = "../core" }
@@ -19,3 +18,6 @@ v2-transport = { path = "../transport" }
 http = "1"
 v2-router = { path = "../router" }
 v2-schema = { path = "../schema" }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
