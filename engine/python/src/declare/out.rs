@@ -19,6 +19,7 @@ pub(crate) struct Classes {
     pub text: Py<PyType>,
     pub redirect: Py<PyType>,
     pub file: Py<PyType>,
+    pub download: Py<PyType>,
     pub reply: Py<PyType>,
     pub cookie: Py<PyType>,
     pub header: Py<PyType>,
@@ -31,12 +32,48 @@ pub(crate) struct Out {
     pub redirect: bool,
     pub file: bool,
     pub reply: bool,
+    /// A file of `Storage`.
+    pub download: bool,
+    /// A `@raw` route: status, type and bytes are those of its `Reply`.
+    pub raw: bool,
     /// Set for `Annotated[bytes, Media(..)]`: the returned bytes go out as they are.
     pub media: Option<HeaderValue>,
     pub classes: Classes,
 }
 
+impl Classes {
+    pub(crate) fn read(py: Python<'_>) -> PyResult<Self> {
+        let module = py.import("vector2.outs")?;
+        let class = |name: &str| PyResult::Ok(module.getattr(name)?.cast_into::<PyType>()?.unbind());
+        Ok(Self {
+            html: class("Html")?,
+            text: class("Text")?,
+            redirect: class("Redirect")?,
+            file: class("File")?,
+            download: class("Download")?,
+            reply: class("Reply")?,
+            cookie: class("SetCookie")?,
+            header: py.import("vector2.answer")?.getattr("Header")?.cast_into()?.unbind(),
+        })
+    }
+}
+
 impl Out {
+    /// Nothing but JSON.
+    pub(crate) fn none(classes: Classes) -> Self {
+        Self {
+            html: false,
+            text: false,
+            redirect: false,
+            file: false,
+            download: false,
+            raw: false,
+            reply: false,
+            media: None,
+            classes,
+        }
+    }
+
     /// The media types of the answers, for the API description.
     pub fn content(&self) -> Vec<String> {
         let mut found = Vec::new();
@@ -46,8 +83,11 @@ impl Out {
         if self.text {
             found.push("text/plain; charset=utf-8".to_owned());
         }
-        if self.file {
+        if self.file || self.download {
             found.push("application/octet-stream".to_owned());
+        }
+        if self.raw {
+            found.push("*/*".to_owned());
         }
         if let Some(media) = &self.media {
             found.push(String::from_utf8_lossy(media.as_bytes()).into_owned());
@@ -57,25 +97,25 @@ impl Out {
 
     /// Every answer of the route is JSON, with headers or cookies beside it.
     pub fn only_reply(&self) -> bool {
-        !(self.html || self.text || self.redirect || self.file || self.media.is_some())
+        !(self.html || self.text || self.redirect || self.file || self.download || self.raw || self.media.is_some())
     }
 
     /// The words of a route that do not go with these answers.
     pub fn check(&self, place: &str, share: bool, once: bool, etag: bool) -> PyResult<()> {
-        if share && (self.reply || self.file) {
+        if share && (self.reply || self.file || self.download) {
             stop!(
-                "{place}: share=True gives one answer to many requests, and a Reply or a File can \
-                 hold a cookie or the file of one of them. Remove share=True."
+                "{place}: share=True gives one answer to many requests, and a Reply, a File or a \
+                 Download can hold a cookie or the file of one of them. Remove share=True."
             );
         }
-        if once {
+        if once && !self.only_reply() {
             stop!(
-                "{place}: once=True stores only the JSON of an answer, so a repeated request would \
-                 lose the headers, the cookies or the file. Remove once=True, or return a DTO."
+                "{place}: once=True stores the answer, and of these answers only JSON, also in a \
+                 Reply, can be stored. Remove once=True, or return a DTO or Reply[DTO]."
             );
         }
-        if etag && (self.file || self.redirect) {
-            stop!("{place}: a File has an ETag of its own and a Redirect none. Remove etag=True.");
+        if etag && (self.file || self.download || self.redirect) {
+            stop!("{place}: a File and a Download have an ETag of their own, a Redirect none. Remove etag=True.");
         }
         Ok(())
     }
@@ -103,25 +143,7 @@ pub(crate) fn split<'py>(tools: &Tools<'py>, hints: &Bound<'py, PyDict>, place: 
         hint = real;
     }
     let py = tools.py;
-    let module = py.import("vector2.outs")?;
-    let class = |name: &str| PyResult::Ok(module.getattr(name)?.cast_into::<PyType>()?.unbind());
-    let mut out = Out {
-        html: false,
-        text: false,
-        redirect: false,
-        file: false,
-        reply: false,
-        media: None,
-        classes: Classes {
-            html: class("Html")?,
-            text: class("Text")?,
-            redirect: class("Redirect")?,
-            file: class("File")?,
-            reply: class("Reply")?,
-            cookie: class("SetCookie")?,
-            header: py.import("vector2.answer")?.getattr("Header")?.cast_into()?.unbind(),
-        },
-    };
+    let mut out = Out::none(Classes::read(py)?);
     let mut members = vec![hint.clone()];
     if tools.origin(&hint)?.is_some_and(|origin| origin.is(&tools.union) || is_union_type(py, &origin)) {
         members = tools.args(&hint)?;
@@ -182,6 +204,8 @@ fn take<'py>(
         out.redirect = true;
     } else if member.is(classes.file.bind(py)) {
         out.file = true;
+    } else if member.is(classes.download.bind(py)) {
+        out.download = true;
     } else if member.is(classes.reply.bind(py)) {
         stop!("{place}: say what a Reply holds, such as -> Reply[TaskOut].");
     } else if member.is(classes.cookie.bind(py)) {
@@ -231,7 +255,7 @@ fn annotated<'py>(
 }
 
 /// `type/subtype`, with nothing else.
-fn media_type(text: &str) -> Option<HeaderValue> {
+pub(crate) fn media_type(text: &str) -> Option<HeaderValue> {
     let token = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
     };

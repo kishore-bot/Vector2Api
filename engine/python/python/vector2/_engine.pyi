@@ -5,6 +5,8 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 
+from vector2.answer import Header
+
 __all__ = [
     "App",
     "Caller",
@@ -223,6 +225,35 @@ class LastEventId:
     value: str | None
 
     def __init__(self, value: str | None = None) -> None: ...
+
+
+class Request:
+    """The request of a `@raw` route. The headers and cookies of the login are not
+    in it: take `caller: Caller`."""
+
+    method: str
+    path: str
+    """The path that was asked for, without the query."""
+    query: str
+    """The query as it was sent, without the `?`."""
+    headers: tuple[Header, ...]
+    """Names in lower case, in the order they came."""
+    body: bytes
+
+    def header(self, name: str) -> str | None:
+        """The first header of this name, or None."""
+
+    def header_all(self, name: str) -> list[str]:
+        """The value of every header of this name."""
+
+    def cookie(self, name: str) -> str | None:
+        """The first cookie of this name, as it was sent, or None."""
+
+    def query_pairs(self) -> list[tuple[str, str]]:
+        """The pairs of the query, decoded, in order."""
+
+    def query_value(self, name: str) -> str | None:
+        """The first value of `name` in the query, decoded, or None."""
 
 
 class ClientAddress:

@@ -112,7 +112,8 @@ own, set with `SetCookie`, is protected only by `SameSite=Lax`.
 step of a module such as `@paid` stop the start. A module cannot call the route
 (MCP, A2A, GraphQL, gRPC): it gets a 415 that says so. `once=True` would compare
 only the body that the engine has read whole, so it is not there for forms.
-`vector2 test --fuzz` sends such a route no form; it only sees the 415.
+`vector2 test --fuzz` sends such a route forms with made-up values and small files
+(with the first bytes of a type that `Types` names), from the same seed.
 
 ## Trying and testing
 

@@ -129,7 +129,9 @@ fn build(url: &str, request: &Request, nonce: Option<&str>) -> Result<http::Requ
     for (name, value) in &request.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
-    if !request.body.is_empty() {
+    // `--header Content-Type` says it itself, as for a `@raw` route.
+    let said = request.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    if !request.body.is_empty() && !said {
         builder = builder.header(CONTENT_TYPE, request.content_type.as_deref().unwrap_or("application/json"));
     }
     if let Some(token) = &request.token {

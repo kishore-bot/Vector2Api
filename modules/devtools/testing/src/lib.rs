@@ -8,6 +8,7 @@
 
 mod databases;
 pub mod fuzz;
+mod fuzz_form;
 mod input;
 pub mod judge;
 pub mod maker;

@@ -4,10 +4,12 @@ Needs the modules db and sqlite, which the switch of the `only` tests
 says are built; the database is a new file in the folder of the test."""
 
 import asyncio
+import base64
 import contextlib
 import importlib
 import os
 import sqlite3
+import subprocess
 import sys
 import types
 from collections.abc import AsyncIterator
@@ -17,7 +19,9 @@ from typing import Protocol
 import pytest
 
 from conftest import make_tables
-from vector2 import App, Caller, Inject, command, contract, provider, unit
+from vector2 import (
+    App, Caller, Created, Header, Inject, Reply, SetCookie, command, contract, provider, unit,
+)
 from vector2.errors import NotFound, StartupError
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
@@ -345,3 +349,83 @@ def test_once_without_a_caller_is_refused():
 
     with pytest.raises(StartupError, match="once=True"):
         App(Open, config='[server]\nhttp_tcp = true\n')
+
+
+@unit
+class Signed:
+    @db
+    def put(self, text: str) -> OnceNote:
+        return add(OnceNote(text=text))
+
+    @command(path="/", once=True, allow="notes:write", success=Created("/signed/{id}"))
+    async def write(self, new: NewNote, caller: Caller) -> Reply[OnceNote]:
+        made = await self.put(new.text)
+        session = f"secret-of-{caller.tenant}-{caller.user_id}-{made.id}"
+        return Reply(made, headers=[Header("X-Made", str(made.id))], cookies=[SetCookie("visit", session)])
+
+    @command(path="/plain", once=True, allow="notes:write")
+    async def plain(self, new: NewNote) -> Reply[OnceNote]:
+        made = await self.put(new.text)
+        return Reply(made, headers=[Header("X-Made", str(made.id))], status=202)
+
+
+def _secret(tmp_path, name: str, value: str) -> None:
+    keys = tmp_path / ".vector" / "keys"
+    keys.mkdir(parents=True, exist_ok=True)
+    master = base64.b64encode(b"m" * 32).decode()
+    (keys / "dev.key").write_text(f"vector-key-1:{master}\n", encoding="utf-8")
+    (keys / "dev.key").chmod(0o600)
+    subprocess.run([sys.executable, "-m", "vector2", "secrets", "set", name],
+                   check=True, cwd=tmp_path, text=True, input=value + "\n", capture_output=True)
+
+
+def _cookie(reply) -> str:
+    return reply.headers.get("set-cookie", "")
+
+
+def _rows(tmp_path) -> list[bytes]:
+    with contextlib.closing(sqlite3.connect(tmp_path / "once_test.db")) as database:
+        return [row[0] for row in database.execute("select answer from vector2_idempotency_keys")]
+
+
+async def test_a_repeat_of_a_reply_is_the_same_answer_and_never_goes_to_another(serving, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _secret(tmp_path, "db.encryption_key", base64.b64encode(b"k" * 32).decode())
+    async with serving(await _app(tmp_path, units=(Signed,))) as (client, _):
+        async def send(token: str, path: str = "/signed"):
+            return await client.call("POST", path, {"text": "a"}, _with(client, token, "k1"))
+
+        first, again = await send("one"), await send("one")
+        assert (first.status, again.status) == (201, 201), again.body
+        for name in ["set-cookie", "x-made", "location", "cache-control"]:
+            assert again.headers[name] == first.headers[name], name
+        assert again.body == first.body
+        # Another user, and the same user id of another tenant, run their own.
+        for token, who in [("two", "acme-u2"), ("far", "globex-u1")]:
+            other = await send(token)
+            assert other.status == 201 and f"secret-of-{who}-" in _cookie(other)
+            assert "secret-of-acme-u1-" not in _cookie(other)
+        refused = await client.call("POST", "/signed", {"text": "a"}, _with(client, "none", "k1"))
+        assert refused.status == 403 and not _cookie(refused)
+        # The cookie is nowhere in the table.
+        assert _rows(tmp_path) and not any(b"secret-of" in row for row in _rows(tmp_path))
+
+        first, again = await send("one", "/signed/plain"), await send("one", "/signed/plain")
+        assert (first.status, again.status) == (202, 202)
+        assert (again.body, again.headers["x-made"]) == (first.body, first.headers["x-made"])
+
+
+async def test_a_row_of_before_still_reads_and_no_key_saves_nothing(serving, tmp_path):
+    async with serving(await _app(tmp_path, units=(Signed,))) as (client, _):
+        # A cookie and no key: the command fails and keeps nothing.
+        failed = await client.call("POST", "/signed", {"text": "a"}, _with(client, "one", "k1"))
+        assert failed.status == 500 and not _cookie(failed) and _rows(tmp_path) == []
+        # Headers alone need no key.
+        first = await client.call("POST", "/signed/plain", {"text": "a"}, _with(client, "one", "k2"))
+        assert first.status == 202, first.body
+        # As the engine stored an answer before: the JSON alone.
+        with contextlib.closing(sqlite3.connect(tmp_path / "once_test.db")) as database:
+            database.execute("update vector2_idempotency_keys set answer = ?", (b'{"old":true}',))
+            database.commit()
+        again = await client.call("POST", "/signed/plain", {"text": "a"}, _with(client, "one", "k2"))
+        assert (again.status, again.body) == (200, b'{"old":true}')

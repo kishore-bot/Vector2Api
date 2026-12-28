@@ -33,13 +33,18 @@ impl Server {
     }
 
     /// The answer. One of `once` is encoded already.
-    fn answer_of(&self, handler: &Handler, value: &Bound<'_, PyAny>) -> PyResult<Answer> {
+    fn answer_of(
+        &self,
+        handler: &Handler,
+        value: &Bound<'_, PyAny>,
+        who: Option<&Verified>,
+    ) -> PyResult<Answer> {
         if let Ok(stored) = value.cast::<Stored>() {
-            return Ok(Answer::Full(Response::json(stored.get().body.to_vec())));
+            return Ok(Answer::Full(stored.get().answer()));
         }
         let promise = handler.operation.promise.as_deref();
         if let Some(spec) = &handler.operation.out
-            && let Some(answer) = out::answer(spec, &self.rules, &self.encoder, promise, value)?
+            && let Some(answer) = out::answer(spec, &self.rules, &self.encoder, promise, who, value)?
         {
             return Ok(answer);
         }
@@ -60,7 +65,7 @@ impl Server {
         who: Option<&Verified>,
     ) -> PyResult<()> {
         match (result, output) {
-            (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value) {
+            (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value, who) {
                 Ok(answer) => {
                     // Fails when the client has left in the meantime.
                     let _ = reply.send(answer);

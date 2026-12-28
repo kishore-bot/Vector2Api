@@ -13,7 +13,9 @@ use v2_core::pulse::Trace;
 use v2_security::Verified;
 
 use super::asker::Asker;
-use super::once::{Claim, Stored};
+use super::once::{Claim, Stored, kept};
+use super::once_kept;
+use super::out;
 use super::hooked::Hooks;
 use super::make::{Made, Maker, Parts};
 use super::remote::Carry;
@@ -58,6 +60,16 @@ pub(crate) struct Scopes {
     pub hooks: Option<Py<Hooks>>,
 }
 
+/// The claim of a `once=True` request, and what makes its stored answer.
+pub(super) struct Once {
+    pub claim: Claim,
+    pub encoder: Arc<Encoder>,
+    /// For a `Reply`: the rules of its headers and cookies, and the keys of the
+    /// databases.
+    pub rules: Arc<out::Rules>,
+    pub keys: Arc<once_kept::Keys>,
+}
+
 /// Values that are made one after the other. `vector2._loop` does the waiting.
 #[pyclass(frozen, module = "vector2._engine")]
 pub(crate) struct Steps {
@@ -75,9 +87,8 @@ pub(crate) struct Steps {
     /// How many module calls lead to this request, and its end.
     pub(crate) lineage: (u8, Option<Instant>),
     target: Option<Target>,
-    /// A request with an `Idempotency-Key` on a route with `once=True`, and
-    /// what encodes its answer before the commit.
-    pub(super) once: Option<(Box<Claim>, Arc<Encoder>)>,
+    /// A request with an `Idempotency-Key` on a route with `once=True`.
+    pub(super) once: Option<Box<Once>>,
     /// Set in a service of a split app.
     pub(super) carry: Option<Arc<Carry>>,
     /// The record of the request, for the trace of those calls.
@@ -296,25 +307,40 @@ impl Steps {
     /// The claim of `once`, for `vector2._loop`; None without a key.
     #[getter]
     fn once(&self) -> Option<(usize, &str, &str, &str, &str, &str, u32)> {
-        self.once.as_ref().map(|(claim, _)| claim.parts())
+        self.once.as_ref().map(|once| once.claim.parts())
     }
 
     /// The answer of a command with `once`, encoded now so that it is stored
-    /// before the commit. Too large: the command fails and nothing is saved.
-    fn stored(&self, py: Python<'_>, result: &Bound<'_, PyAny>) -> PyResult<Stored> {
-        let Some((claim, encoder)) = &self.once else {
+    /// before the commit, in the database `entry`. Too large, or a cookie and no
+    /// key to seal it: the command fails and nothing is saved.
+    fn stored(&self, py: Python<'_>, result: &Bound<'_, PyAny>, entry: &str) -> PyResult<Stored> {
+        let Some(once) = &self.once else {
             return Err(PyRuntimeError::new_err("this request has no key"));
         };
-        // The fields that the route promises, so no secret gets into the table.
-        let promise = self.target.as_ref().and_then(|target| match &target.runs {
-            Runs::Route(operation, ..) => operation.promise.as_ref(),
+        let operation = self.target.as_ref().and_then(|target| match &target.runs {
+            Runs::Route(operation, ..) => Some(operation),
             Runs::Work(..) => None,
         });
-        let body = match promise {
-            Some(promise) => encoder.encode_promised(result, promise)?,
-            None => encoder.encode(result)?,
+        // The fields that the route promises, so no secret gets into the table.
+        let promise = operation.and_then(|operation| operation.promise.as_deref());
+        let out = operation.and_then(|operation| operation.out.as_deref());
+        let out = out.filter(|out| result.get_type().is(out.classes.reply.bind(py)));
+        let (body, reply) = match out {
+            Some(out) => {
+                let response = out::reply(out, &once.rules, &once.encoder, promise, result)?;
+                let row = once_kept::write(&response, &once.keys, entry, once.claim.row())
+                    .map_err(PyRuntimeError::new_err)?;
+                (row, Some(kept(response)))
+            }
+            None => {
+                let json = match promise {
+                    Some(promise) => once.encoder.encode_promised(result, promise)?,
+                    None => once.encoder.encode(result)?,
+                };
+                (json, None)
+            }
         };
-        let most = claim.keeping.1;
+        let most = once.claim.keeping.1;
         if body.len() > most {
             let text = format!(
                 "the answer has {} bytes, and an Idempotency-Key keeps at most {most} \
@@ -325,18 +351,29 @@ impl Steps {
             return Err(PyErr::from_value(error));
         }
         let mut stored = Stored::new(body.into());
-        let heard = self.target.as_ref().is_some_and(|target| match &target.runs {
-            Runs::Route(operation, ..) => !operation.after.is_empty(),
-            Runs::Work(..) => false,
-        });
-        stored.first = heard.then(|| result.clone().unbind());
+        stored.reply = reply;
+        if let Some(operation) = operation.filter(|operation| !operation.after.is_empty()) {
+            let value = out::heard_of(operation.out.as_deref(), result.clone())?;
+            stored.first = Some(value.unbind());
+        }
         Ok(stored)
     }
 
     /// The stored answer of the first run, as it goes out again.
-    #[allow(clippy::unused_self)] // Asked on the steps of the request.
-    fn replay(&self, body: Vec<u8>) -> Stored {
-        Stored::new(body.into())
+    fn replay(&self, body: Vec<u8>, entry: &str) -> PyResult<Stored> {
+        if !once_kept::is_reply(&body) {
+            return Ok(Stored::new(body.into()));
+        }
+        let response = self.once.as_ref().and_then(|once| once_kept::read(&body, &once.keys, entry, once.claim.row()));
+        let Some(response) = response else {
+            return Err(PyRuntimeError::new_err(
+                "the stored answer of this Idempotency-Key cannot be opened. Was the encryption_key of the \
+                 database changed without old_encryption_keys? The command was not run again.",
+            ));
+        };
+        let mut stored = Stored::new(Default::default());
+        stored.reply = Some(kept(response));
+        Ok(stored)
     }
 
     /// What a `Call` says after the caller: the headers and the cookies.

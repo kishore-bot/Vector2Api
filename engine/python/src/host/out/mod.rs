@@ -2,8 +2,10 @@
 //! `Text`, bytes with a media type, `Redirect`, `File` and `Reply`.
 
 mod cookie;
+mod download;
 mod file;
 mod open;
+mod raw;
 mod redirect;
 
 use std::path::PathBuf;
@@ -15,7 +17,9 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use v2_core::Response;
+use v2_security::Verified;
 
+pub(crate) use download::{DownloadOut, needs_storage};
 pub(crate) use file::{FileAsk, FileOut};
 
 use super::server::Handler;
@@ -41,7 +45,13 @@ pub(crate) struct Rules {
 }
 
 impl Rules {
-    fn login_cookie(&self, name: &str) -> bool {
+    /// The names of the cookies that hold a login.
+    pub(crate) fn login_names(&self) -> Vec<String> {
+        let configured = [&self.session_cookie, &self.login_cookie].into_iter().flatten().cloned();
+        LOGIN_COOKIES.iter().map(|one| (*one).to_owned()).chain(configured).collect()
+    }
+
+    pub(crate) fn login_cookie(&self, name: &str) -> bool {
         let same = |one: &str| one.eq_ignore_ascii_case(name);
         let configured = [&self.session_cookie, &self.login_cookie];
         LOGIN_COOKIES.iter().any(|one| same(one)) || configured.into_iter().flatten().any(|one| same(one))
@@ -50,8 +60,13 @@ impl Rules {
 
 /// What the method returned as `@on_success` gets it: the value of a `Reply`.
 pub(super) fn heard<'py>(handler: &Handler, value: Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    match &handler.operation.out {
-        Some(out) if out.reply && value.get_type().is(out.classes.reply.bind(value.py())) => {
+    heard_of(handler.operation.out.as_deref(), value)
+}
+
+/// The same, by what the route says of its answers.
+pub(super) fn heard_of<'py>(out: Option<&Out>, value: Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    match out {
+        Some(out) if (out.reply || out.raw) && value.get_type().is(out.classes.reply.bind(value.py())) => {
             value.getattr(intern!(value.py(), "value"))
         }
         _ => Ok(value),
@@ -64,11 +79,16 @@ pub(super) fn answer(
     rules: &Rules,
     encoder: &Encoder,
     promise: Option<&Promise>,
+    // Kept for a route with a Download: the caller that the module is asked for.
+    who: Option<&Verified>,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<Option<Answer>> {
     let py = value.py();
     let class = value.get_type();
     let is = |one: &Py<pyo3::types::PyType>| class.is(one.bind(py));
+    if out.raw {
+        return Ok(Some(Answer::Full(raw::answer(out, rules, value)?)));
+    }
     if let Some(media) = &out.media {
         let Ok(body) = value.cast::<PyBytes>() else {
             return Err(PyTypeError::new_err("this route answers bytes, and the method returned another value"));
@@ -90,8 +110,11 @@ pub(super) fn answer(
     if out.file && is(&out.classes.file) {
         return Ok(Some(Answer::File(Box::new(FileOut::read(value, rules)?))));
     }
+    if out.download && is(&out.classes.download) {
+        return Ok(Some(Answer::Download(Box::new(DownloadOut::read(value, who)?))));
+    }
     if out.reply && is(&out.classes.reply) {
-        return reply(out, rules, encoder, promise, value).map(Some);
+        return Ok(Some(Answer::Full(reply(out, rules, encoder, promise, value)?)));
     }
     Ok(None)
 }
@@ -106,14 +129,17 @@ fn text(value: &Bound<'_, PyAny>, media: &'static str) -> PyResult<Option<Answer
     Ok(Some(full(HeaderValue::from_static(media), body.as_bytes().to_vec())))
 }
 
-fn reply(
+pub(super) fn reply(
     out: &Out,
     rules: &Rules,
     encoder: &Encoder,
     promise: Option<&Promise>,
     value: &Bound<'_, PyAny>,
-) -> PyResult<Answer> {
+) -> PyResult<Response> {
     let py = value.py();
+    if !value.getattr(intern!(py, "media"))?.is_none() {
+        return Err(PyValueError::new_err("Reply: media= is of a @raw route. This answer is JSON."));
+    }
     let data = value.getattr(intern!(py, "value"))?;
     let json = match promise {
         Some(promise) => encoder.encode_promised(&data, promise),
@@ -132,6 +158,13 @@ fn reply(
             }
         };
     }
+    add_parts(out, rules, value, &mut response)?;
+    Ok(response)
+}
+
+/// The headers and cookies of a `Reply`, checked, put on `response`.
+fn add_parts(out: &Out, rules: &Rules, value: &Bound<'_, PyAny>, response: &mut Response) -> PyResult<()> {
+    let py = value.py();
     for header in value.getattr(intern!(py, "headers"))?.try_iter()? {
         let header = header?;
         if !header.get_type().is(out.classes.header.bind(py)) {
@@ -156,5 +189,5 @@ fn reply(
     if cookies > 0 && !response.headers.iter().any(|(name, _)| *name == CACHE_CONTROL) {
         response.headers.push((CACHE_CONTROL, HeaderValue::from_static("private, no-store")));
     }
-    Ok(Answer::Full(response))
+    Ok(())
 }

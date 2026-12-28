@@ -336,6 +336,13 @@ impl Route {
         self
     }
 
+    /// The body is taken as bytes of any type, and not read as JSON. After
+    /// `json_body`.
+    pub fn raw_body(mut self) -> Self {
+        self.body = BodyRule::Allowed;
+        self
+    }
+
     /// Answers carry an `ETag`, and a request that has it gets 304.
     pub fn etag(mut self, etag: bool) -> Self {
         self.etag = etag;

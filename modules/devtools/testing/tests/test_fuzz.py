@@ -77,3 +77,42 @@ def test_a_database_that_is_there_is_refused_and_kept(tmp_path):
     done = fuzz(tmp_path, settings=settings)
     assert done.returncode == 2 and "there already" in done.stderr, done.stdout + done.stderr
     assert (tmp_path / "app_test.db").read_bytes() == b"real data"
+
+
+FORMS = '''
+from dataclasses import dataclass
+from typing import Annotated
+
+from vector2 import App, Form, MaxLen, Types, Upload, command, unit
+
+
+@dataclass
+class NewPhoto:
+    title: Annotated[str, MaxLen(20)]
+    photo: Annotated[Upload, Types("image/png")]
+    count: int = 1
+
+
+@unit(path="/")
+class Routes:
+    @command(path="/photo", public=True)
+    async def photo(self, new: Annotated[NewPhoto, Form()]) -> str:
+        data = await new.photo.read()
+        if data.startswith(b"\\x89PNG"):
+            raise RuntimeError("a made file reached the method")
+        return "ok"
+
+
+app = App(Routes)
+'''
+
+
+def test_a_form_is_fuzzed_with_values_and_files(tmp_path):
+    (tmp_path / "vector.toml").write_text('[modules]\nuse = ["testing"]\n', encoding="utf-8")
+    (tmp_path / "app.py").write_text(FORMS, encoding="utf-8")
+    program = Path(sys.executable).parent / "v2-test"
+    done = subprocess.run(
+        [program, "--fuzz", "--cases", "6", "--seed", "7"], cwd=tmp_path, capture_output=True, text=True, timeout=300
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "POST /photo" in done.stdout and "server error" in done.stdout, done.stdout

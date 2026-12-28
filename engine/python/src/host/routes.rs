@@ -19,7 +19,7 @@ use super::doors::Around;
 use super::direct::{self, Direct};
 use super::share::{self, Sharing};
 use super::form_in::{self, Takes};
-use crate::bridge::inbox::{Inbox, localized_operation, operation};
+use crate::bridge::inbox::{Inbox, localized_operation, operation, raw_operation};
 use crate::declare::{Operation, Source};
 use crate::errors::stop;
 
@@ -167,6 +167,8 @@ pub(super) fn routes<'a>(
             let answered = answered[number];
             let takes = Takes { inbox: inbox.clone(), number, layout, limit: max_body_bytes, answered, languages };
             at(method).route(&sharing, form_in::operation(takes), around).request(true).body_flow(true)
+        } else if from.out.as_ref().is_some_and(|out| out.raw) {
+            at(method).route(&sharing, raw_operation(inbox.clone(), number), around).request(true)
         } else if from.takes_language() {
             let Some(languages) = languages else {
                 stop!("{} takes a Language. Add \"languages\" to [modules] use in vector.toml.", from.name);
@@ -232,7 +234,14 @@ pub(super) fn routes<'a>(
             // who paid.
             route = door.guard(route).optional();
         }
-        if from.out.as_ref().is_some_and(|out| out.file) {
+        // Any content type, and a query that the handler reads itself.
+        if from.out.as_ref().is_some_and(|out| out.raw) {
+            route = route.raw_query(true);
+            if from.method != Method::GET {
+                route = route.raw_body();
+            }
+        }
+        if from.out.as_ref().is_some_and(|out| out.file || out.download) {
             // The file is opened by what the request asks for, and a large one stays open.
             route = route.request(true).live_body();
         }

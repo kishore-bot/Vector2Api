@@ -474,6 +474,12 @@ pub(super) fn app<'py>(
         session_cookie: security.session_cookie.clone(),
         login_cookie: None,
     });
+    // Only a `once=True` route with a Reply seals what it stores.
+    let replies = compiled.iter().any(|(one, _)| one.once && one.out.is_some());
+    let keys = match replies {
+        true => Arc::new(super::once_kept::Keys::read(&mut config).map_err(from_core)?),
+        false => Arc::default(),
+    };
     let web = Web::read(&mut config, modules.as_ref(), security.session_cookie)?;
     if checking::active() {
         answers_tables(py, &units, compiled.iter().map(|(one, _)| &**one), apart)?;
@@ -549,6 +555,7 @@ pub(super) fn app<'py>(
         dpop,
         web,
         answers,
+        keys,
         tokens,
         start,
         classes,

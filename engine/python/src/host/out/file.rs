@@ -39,9 +39,67 @@ enum Source {
 
 pub(crate) struct FileOut {
     source: Source,
-    /// The name the client saves it as.
+    shown: Shown,
+}
+
+/// The name a client saves a file as, and whether it may show it.
+pub(super) struct Shown {
     name: String,
     inline: bool,
+}
+
+impl Shown {
+    /// `name` may be a path: only its last part counts.
+    pub(super) fn new(name: &str, inline: bool) -> Self {
+        Self { name: plain_name(name), inline }
+    }
+}
+
+/// What the request and the file give: an answer that is whole (304, 416), or
+/// its headers with the part of the file that is its body.
+pub(super) enum Head {
+    Done(Response),
+    Body(Response, u64, u64),
+}
+
+/// The status and headers for a file of `size` bytes whose version is `tag`.
+pub(super) fn head(ask: &FileAsk, shown: &Shown, size: u64, tag: Option<String>) -> Head {
+    let tag_value = tag.as_deref().and_then(|tag| HeaderValue::from_str(tag).ok());
+    if let (Some(wanted), Some(tag), Some(value)) = (&ask.if_none_match, &tag, &tag_value)
+        && matches_tag(wanted, tag)
+    {
+        return Head::Done(Response::empty(StatusCode::NOT_MODIFIED).header(ETAG, value.clone()));
+    }
+    // A range of another version of the file would be mixed with what the client has.
+    let same = ask.if_range.as_deref().is_none_or(|wanted| Some(wanted) == tag.as_deref());
+    let wanted = ask.range.as_deref().filter(|_| same).map_or(Wanted::All, |range| range_of(range, size));
+    let (status, start, length) = match wanted {
+        Wanted::All => (StatusCode::OK, 0, size),
+        Wanted::Part(start, end) => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
+        Wanted::Outside => {
+            let all = format!("bytes */{size}");
+            let all = HeaderValue::from_str(&all).unwrap_or(HeaderValue::from_static("bytes */0"));
+            return Head::Done(Response::empty(StatusCode::RANGE_NOT_SATISFIABLE).header(CONTENT_RANGE, all));
+        }
+    };
+    let media = media_of(&shown.name);
+    let inline = shown.inline && may_show(media);
+    let mut response = Response::empty(status)
+        .header(CONTENT_TYPE, HeaderValue::from_static(media))
+        .header(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"))
+        .header(CONTENT_DISPOSITION, disposition(&shown.name, inline))
+        .header(ACCEPT_RANGES, HeaderValue::from_static("bytes"))
+        .header(CONTENT_LENGTH, HeaderValue::from(length));
+    if let Some(value) = tag_value {
+        response = response.header(ETAG, value);
+    }
+    if status == StatusCode::PARTIAL_CONTENT {
+        let part = format!("bytes {start}-{}/{size}", start + length - 1);
+        if let Ok(part) = HeaderValue::from_str(&part) {
+            response = response.header(CONTENT_RANGE, part);
+        }
+    }
+    Head::Body(response, start, length)
 }
 
 /// What the request says about a file.
@@ -54,6 +112,10 @@ pub(crate) struct FileAsk {
 }
 
 impl FileAsk {
+    pub(super) fn is_head(&self) -> bool {
+        self.head
+    }
+
     pub(crate) fn of(request: &RawRequest) -> Option<Box<Self>> {
         let text = |name| request.headers.get(name).and_then(|value| value.to_str().ok()).map(Box::from);
         let ask = Self {
@@ -92,7 +154,7 @@ impl FileOut {
             (None, Source::Disk { path, .. }) => path.clone(),
             (None, Source::Data(_)) => return Err(PyValueError::new_err("File.of needs a name")),
         };
-        Ok(Self { source, name: plain_name(&name), inline })
+        Ok(Self { source, shown: Shown::new(&name, inline) })
     }
 
     /// The answer to the request that `ask` describes.
@@ -123,37 +185,10 @@ impl FileOut {
                 (Content::Data(data.clone()), data.len() as u64, tag)
             }
         };
-        let tag_value = HeaderValue::from_str(&tag).unwrap_or(HeaderValue::from_static("\"\""));
-        if ask.if_none_match.as_deref().is_some_and(|wanted| matches_tag(wanted, &tag)) {
-            return Response::empty(StatusCode::NOT_MODIFIED).header(ETAG, tag_value);
-        }
-        // A range of another version of the file would be mixed with what the client has.
-        let same = ask.if_range.as_deref().is_none_or(|wanted| wanted == tag);
-        let wanted = ask.range.as_deref().filter(|_| same).map_or(Wanted::All, |range| range_of(range, size));
-        let (status, start, length) = match wanted {
-            Wanted::All => (StatusCode::OK, 0, size),
-            Wanted::Part(start, end) => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
-            Wanted::Outside => {
-                let all = format!("bytes */{size}");
-                let all = HeaderValue::from_str(&all).unwrap_or(HeaderValue::from_static("bytes */0"));
-                return Response::empty(StatusCode::RANGE_NOT_SATISFIABLE).header(CONTENT_RANGE, all);
-            }
+        let (response, start, length) = match head(ask, &self.shown, size, Some(tag)) {
+            Head::Done(response) => return response,
+            Head::Body(response, start, length) => (response, start, length),
         };
-        let media = media_of(&self.name);
-        let shown = self.inline && may_show(media);
-        let mut response = Response::empty(status)
-            .header(CONTENT_TYPE, HeaderValue::from_static(media))
-            .header(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"))
-            .header(CONTENT_DISPOSITION, disposition(&self.name, shown))
-            .header(ETAG, tag_value)
-            .header(ACCEPT_RANGES, HeaderValue::from_static("bytes"))
-            .header(CONTENT_LENGTH, HeaderValue::from(length));
-        if status == StatusCode::PARTIAL_CONTENT {
-            let part = format!("bytes {start}-{}/{size}", start + length - 1);
-            if let Ok(part) = HeaderValue::from_str(&part) {
-                response = response.header(CONTENT_RANGE, part);
-            }
-        }
         if ask.head {
             return response;
         }

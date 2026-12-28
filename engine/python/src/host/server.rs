@@ -195,6 +195,8 @@ pub(crate) struct Server {
     pub(super) encoder: Arc<Encoder>,
     /// What `[answers]` says, for the answers that are not JSON.
     pub(super) rules: Arc<out::Rules>,
+    /// The keys of the databases, for the stored answers of `once`.
+    pub(super) keys: Arc<super::once_kept::Keys>,
     waiting: Mutex<AllWaiting>,
     pub(super) works: Vec<Runnable>,
     pub(super) faults: Vec<Runnable>,
@@ -249,6 +251,7 @@ impl Server {
             slow_step,
             encoder: Arc::default(),
             rules: Arc::default(),
+            keys: Arc::default(),
             waiting: Mutex::default(),
             works: work.works,
             faults: work.faults,

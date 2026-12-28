@@ -11,7 +11,7 @@ use v2_abi::{Answer, Cell, Value};
 use v2_loader::Set;
 
 use super::collect::Body;
-use crate::host::{Asker, delivery, modules};
+use crate::host::{Asker, delivery, modules, with_asker_args};
 
 const PIECE: usize = 64 * 1024;
 
@@ -57,22 +57,15 @@ struct Target {
 impl Target {
     /// Calls `service` with `[entry, asker, rest...]` and waits for its answer.
     fn ask(&self, service: u32, rest: &[Cell<'_>]) -> Result<Answer, String> {
-        let permissions: Vec<Cell<'_>> = self.permissions.iter().map(|one| text(one)).collect::<Result<_, _>>()?;
-        let asker = [
-            Cell::int(self.handle as i64),
-            text(&self.tenant)?,
-            text(&self.user)?,
-            Cell::list(&permissions).map_err(|_| "too many permissions".to_owned())?,
-            Cell::bool(self.limited),
-        ];
-        let mut args = vec![text(&self.entry)?, Cell::list(&asker).map_err(|_| "too long".to_owned())?];
-        args.extend_from_slice(rest);
-        let args = Cell::list(&args).map_err(|_| "too long".to_owned())?;
+        let permissions: Vec<&str> = self.permissions.iter().map(String::as_str).collect();
+        let asker = Some((self.handle, &*self.tenant, &*self.user, &permissions[..], self.limited));
         let (answered, answer) = mpsc::channel();
         let done = Box::new(move |found| {
             let _ = answered.send(found);
         });
-        self.set.call_with_cancel(service, &args, done).map_err(|error| error.to_string())?;
+        with_asker_args(&self.entry, asker, rest, |args| self.set.call_with_cancel(service, args, done))
+            .map_err(|()| "too long".to_owned())?
+            .map_err(|error| error.to_string())?;
         answer.recv().map_err(|_| "the module gave no answer".to_owned())
     }
 }

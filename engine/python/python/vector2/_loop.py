@@ -120,7 +120,7 @@ async def scoped(steps, sink):
             if box is not None:
                 # Before the modules, so it ends after them and sees their commit.
                 stack.push(box)
-            kept = keep = None
+            kept = keep = entry = None
             if steps.wraps:
                 # Ends right after the modules. It only looks: None never stops an error.
                 stack.push(lambda kind, error, trace: None if error is None else lost.append(error))
@@ -128,14 +128,14 @@ async def scoped(steps, sink):
                 await _enter(stack, steps.tenant, steps.writes, rights)
                 if (once := steps.once) is not None:
                     # First in the transaction: a second request with the key waits here.
-                    kept, keep = await once_claim[0](once)
+                    kept, keep, entry = await once_claim[0](once)
                 # The rules of the route, in the scope and transaction of the handler. A
                 # request that ran before is not asked: its row may be gone by now.
                 if kept is None and (check := steps.rules()) is not None:
                     await check
             passes = False
             if kept is not None:
-                result = steps.replay(kept)
+                result = steps.replay(kept, entry)
             else:
                 if hooks is not None:
                     for method in hooks.arounds:
@@ -153,7 +153,7 @@ async def scoped(steps, sink):
                         result = await pump(result, sink)
                 if keep is not None:
                     # Encoded and stored before the commit; the same bytes go out.
-                    result = steps.stored(result)
+                    result = steps.stored(result, entry)
                     await keep(result.body)
             if box is not None:
                 box.returned()

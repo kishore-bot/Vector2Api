@@ -46,9 +46,15 @@ impl FormBody {
                 Holds::Many { item, min, max } => {
                     serde_json::json!({"type": "array", "items": of(item), "minItems": min, "maxItems": max})
                 }
-                Holds::Files { many: false, .. } => file.clone(),
-                Holds::Files { min, max, .. } => {
-                    serde_json::json!({"type": "array", "items": file, "minItems": min, "maxItems": max})
+                Holds::Files { many, kinds, min, max, .. } => {
+                    let mut file = file.clone();
+                    if let Some(kind) = kinds.first() {
+                        file["contentMediaType"] = serde_json::json!(kind);
+                    }
+                    match many {
+                        true => serde_json::json!({"type": "array", "items": file, "minItems": min, "maxItems": max}),
+                        false => file,
+                    }
                 }
             };
             properties.insert(slot.name.to_string(), one);
