@@ -19,7 +19,7 @@ use crate::checking::{self, at, problem};
 use crate::circles::import_circle;
 use crate::declare::shown;
 use crate::errors::StartupError;
-use crate::host::{seal, want_atlas};
+use crate::host::{App, seal, want_atlas};
 
 mod entries;
 
@@ -46,6 +46,9 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
             found.extend(app.get().findings().into_iter().map(of_finding));
             let unrun = app.get().unrun(py)?.into_iter();
             found.extend(unrun.map(|text| plain(problem("hook.unrun", text))));
+            let unlisted = app.get().unlisted(py)?.into_iter();
+            found.extend(unlisted.map(|text| plain(warning("hook.unlisted", text))));
+            found.extend(versions(&app, &folder)?.into_iter().map(plain));
             if let Err(error) = py.import("vector2._loop").and_then(|run| run.call_method1("check_locks", (&app,))) {
                 found.push(plain(problem("lock.database", redacted(&error.value(py).to_string()))));
             }
@@ -109,6 +112,32 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
         Some(failed) => Err(failed),
         None => Ok(i32::from(errors > 0)),
     }
+}
+
+fn warning(code: &str, text: String) -> Problem {
+    let mut one = problem(code, text);
+    one.level = Level::Warning;
+    one
+}
+
+/// The versions that a `@db` function compares without a lock before it writes.
+/// Nothing to look at without the database module.
+fn versions(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
+    let py = app.py();
+    let Ok(module) = py.import("vector2.db.version_check") else {
+        return Ok(Vec::new());
+    };
+    let locked: Vec<(usize, String, Py<PyAny>)> = app.call_method0("_locked")?.extract()?;
+    let names: Vec<String> = locked.into_iter().map(|(_, name, _)| name).collect();
+    let found: Vec<(PathBuf, u32, String)> =
+        module.call_method1("check", (app.call_method1("_units", ())?, names))?.extract()?;
+    Ok(found
+        .into_iter()
+        .map(|(file, line, text)| {
+            let file = file.strip_prefix(folder).unwrap_or(&file).display().to_string();
+            at(warning("db.version", text), file, line, 1)
+        })
+        .collect())
 }
 
 /// The error that only says that the problems are listed.

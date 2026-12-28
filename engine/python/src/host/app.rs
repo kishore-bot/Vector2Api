@@ -25,7 +25,7 @@ use crate::declare::Takes;
 use super::dpop;
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
-use crate::declare::{Hook, Operation, unrun};
+use crate::declare::{Hook, Operation, unlisted, unrun};
 use crate::errors::{from_core, stop};
 use crate::flows::Events;
 use crate::values::Caller;
@@ -409,6 +409,14 @@ impl App {
 
 impl App {
     /// What is marked `@on_start` or `@on_stop` and never runs.
+    pub(crate) fn unlisted(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        let (folder, _, classes) = &self.unrun_in;
+        match classes {
+            true => unlisted(py, folder),
+            false => Ok(Vec::new()),
+        }
+    }
+
     pub(crate) fn unrun(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         let (folder, flavor, classes) = &self.unrun_in;
         unrun(py, folder, flavor, *classes)
