@@ -22,8 +22,12 @@ addEventListener("click", (event) => {
   if (tab) return select(tab.dataset.tab);
   const found = event.target.closest("[data-act]");
   if (!found) return;
-  const { act, key, ...data } = found.dataset;
-  api.postMessage({ type: act, ...data });
+  const { act, key, toggle, ...data } = found.dataset;
+  if (toggle) {
+    const on = byId("loglines").classList.toggle(toggle);
+    found.setAttribute("aria-pressed", String(on));
+  }
+  if (act) api.postMessage({ type: act, ...data });
 });
 
 addEventListener("submit", (event) => {
@@ -43,6 +47,9 @@ addEventListener("submit", (event) => {
 });
 
 byId("filter").addEventListener("input", (event) => api.postMessage({ type: "filter", text: event.target.value }));
+byId("query").addEventListener("input", (event) => api.postMessage({ type: "log_query", text: event.target.value }));
+// Enter, or leaving the box: the query is one to offer again.
+byId("query").addEventListener("change", (event) => api.postMessage({ type: "log_query", text: event.target.value, keep: true }));
 
 function move(list, event, step) {
   const at = list.indexOf(document.activeElement);
@@ -79,6 +86,17 @@ addEventListener("keydown", (event) => {
   event.preventDefault();
 });
 
+const atEnd = (list) => list.scrollTop + list.clientHeight >= list.scrollHeight - 4;
+
+// New lines go to the end, so scroll, selection and focus stay. The list follows
+// only when it was at the end.
+function append(list, html, limit) {
+  const follow = atEnd(list);
+  list.insertAdjacentHTML("beforeend", html);
+  while (list.childElementCount > limit) list.firstElementChild.remove();
+  if (follow) list.scrollTop = list.scrollHeight;
+}
+
 // A changed region keeps the focus: on the same control, else on the region.
 function put(region, html) {
   const held = region.contains(document.activeElement) ? document.activeElement : null;
@@ -95,10 +113,15 @@ function put(region, html) {
 
 addEventListener("message", ({ data }) => {
   if (data.tab) select(data.tab);
+  if (data.fill) byId(data.fill).value = data.value;
+  if (data.fill === "question") byId("question").focus();
+  if (data.focus_key) document.querySelector(`[data-key="${data.focus_key}"]`)?.focus();
+  if (data.append) append(byId(data.append), data.html, data.limit);
   if (data.focus) {
     select("routes");
     byId(data.focus)?.focus();
   }
   const region = byId(data.region);
   if (region) put(region, data.html);
+  if (region && data.follow) region.scrollTop = region.scrollHeight;
 });

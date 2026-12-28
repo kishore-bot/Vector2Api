@@ -1,5 +1,7 @@
 //! The app that runs as a child: `dev` (or `run`), and its Pulse lines.
 
+use std::time::Instant;
+
 use serde_json::json;
 
 use super::pulse_line::{self, Shown};
@@ -9,6 +11,7 @@ use crate::read;
 use crate::run::clean;
 use crate::run::live::{Live, Told};
 use crate::safety::ask::{Action, question};
+use crate::studio::log_data;
 
 #[derive(Default)]
 pub struct Serving {
@@ -33,6 +36,10 @@ impl Serving {
 
     pub fn state(&self) -> serde_json::Value {
         json!({"running": self.app.is_some(), "url": self.url})
+    }
+
+    pub fn running(&self) -> bool {
+        self.app.is_some()
     }
 
     pub fn end(&mut self) {
@@ -89,9 +96,17 @@ impl Server {
             Ok(args) => self.spec(args),
             Err(why) => return self.show(&why),
         };
-        let Some(spec) = spec else {
+        let Some(mut spec) = spec else {
             return;
         };
+        // Lines with a level, from INFO up. Only the flavor dev listens.
+        if argv::flavor(&self.settings.flavor) == "dev" {
+            spec.env.push(("VECTOR2_DEV_LOG", "json-info".to_owned()));
+        }
+        // What was missing may be there now.
+        self.missing.remove("pulse");
+        self.app_tab.pulse_off = false;
+        self.app_tab.since = None;
         self.serving.number += 1;
         let number = self.serving.number;
         let events = self.events.clone();
@@ -100,6 +115,7 @@ impl Server {
         }) {
             Ok(live) => {
                 self.log("app", &format!("> vector2 {}", spec.args.join(" ")));
+                self.logs.log.mark("App starting".into());
                 self.serving.app = Some(live);
                 self.serving.url = None;
                 self.serving.flavor = argv::flavor(&self.settings.flavor);
@@ -128,10 +144,22 @@ impl Server {
         }
         match told {
             Told::Line { line, .. } => {
-                let line = clean::line(&line);
-                self.log("app", &line);
-                if let Some(url) = ready_url(&line) {
+                let entry = self.logs.log.add(log_data::read(&line), log_data::now_ms());
+                let (text, plain) = (entry.text(), entry.level.is_none());
+                let message = entry.message.clone();
+                self.log("app", &text);
+                if plain && (message.starts_with("reloaded ") || message.starts_with("restarted ")) {
+                    self.app_tab.reload = Some((message.clone(), log_data::now_ms()));
+                    // The new version may have `[pulse]` on.
+                    self.missing.remove("pulse");
+                    self.app_tab.pulse_off = false;
+                    if self.serving.url.is_some() {
+                        self.start_pulse();
+                    }
+                }
+                if let Some(url) = ready_url(&message) {
                     self.serving.url = Some(url);
+                    self.app_tab.since.get_or_insert_with(Instant::now);
                     self.start_pulse();
                     self.run_explain();
                     self.push_state();
@@ -140,6 +168,7 @@ impl Server {
             }
             Told::Ended(code) => {
                 self.log("app", &format!("stopped (code {code})"));
+                self.logs.log.mark(format!("App stopped (code {code})"));
                 self.serving.app = None;
                 self.serving.url = None;
                 self.serving.pulse = None;
@@ -168,6 +197,16 @@ impl Server {
     }
 
     pub(super) fn pulse_told(&mut self, number: u64, told: Told) {
+        if number == self.serving.number
+            && let Told::Line { line, .. } = &told
+        {
+            if line.contains("[pulse] enabled is not true") {
+                self.app_tab.pulse_off = true;
+                self.log("pulse", &clean::line(line));
+            } else {
+                self.keep_pulse(line);
+            }
+        }
         match told {
             Told::Line { line, error: false } if number == self.serving.number => {
                 match pulse_line::shown(&line) {
@@ -188,7 +227,7 @@ impl Server {
             Told::Ended(_) => {
                 let by_itself =
                     number == self.serving.number && self.serving.pulse.take().is_some();
-                if by_itself && !self.serving.pulse_answered {
+                if by_itself && !self.serving.pulse_answered && !self.app_tab.pulse_off {
                     let text = read::Refused::TooOld.text("pulse");
                     self.log("pulse", &text);
                     self.missing.insert("pulse", text);

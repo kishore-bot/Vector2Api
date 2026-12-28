@@ -92,6 +92,8 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
     tab(&mut html, "routes", "Routes", true);
     tab(&mut html, "advisor", "Advisor", false);
     tab(&mut html, "agents", "Agents", false);
+    tab(&mut html, "app", "App", false);
+    tab(&mut html, "logs", "Logs", false);
     html.raw("</div><div id=\"panel-routes\" class=\"panel routes\" role=\"tabpanel\" aria-labelledby=\"tab-routes\">");
     html.raw("<nav aria-label=\"Routes\"><input id=\"filter\" type=\"search\" aria-label=\"Filter routes\"");
     html.raw(" placeholder=\"Filter routes (Ctrl+K)\"><div id=\"routes\">")
@@ -111,6 +113,8 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
         .raw(AI_PLACE)
         .raw("</aside></div>");
     super::agents::panel(&mut html);
+    super::app_view::panel(&mut html);
+    super::log_view::panel(&mut html);
     html.raw("<script")
         .attr("nonce", &nonce)
         .raw(">")

@@ -1,50 +1,21 @@
 //! The tab "Agents", live: while it is chosen, the files of the runs are read
 //! twice a second and put in when they changed. Otherwise nothing runs.
 
-use std::sync::mpsc::{self, TrySendError};
-use std::thread;
-use std::time::Duration;
-
 use serde_json::json;
 
-use super::{Event, Server};
+use super::Server;
 use crate::project::argv;
 use crate::studio::agents;
 
-const EVERY: Duration = Duration::from_millis(500);
-
 #[derive(Default)]
 pub struct AgentsTab {
-    /// Dropping it ends the ticks.
-    ticking: Option<mpsc::Sender<()>>,
     /// The run whose steps are shown.
     open: Option<String>,
     /// What the page holds.
-    shown: String,
+    pub(super) shown: String,
 }
 
 impl Server {
-    /// The page chose a tab, or was closed.
-    pub(super) fn chose_tab(&mut self, name: &str) {
-        self.agents.ticking = None;
-        self.agents.shown.clear();
-        if name != "agents" {
-            return;
-        }
-        let (stop, stopped) = mpsc::channel::<()>();
-        let events = self.events.clone();
-        thread::spawn(move || {
-            while matches!(stopped.recv_timeout(EVERY), Err(mpsc::RecvTimeoutError::Timeout)) {
-                // A full queue only skips one look.
-                if matches!(events.try_send(Event::AgentsTick), Err(TrySendError::Disconnected(_))) {
-                    return;
-                }
-            }
-        });
-        self.agents.ticking = Some(stop);
-        self.show_agents();
-    }
-
     /// A click on a run opens it, a second click closes it.
     pub(super) fn open_run(&mut self, run: String) {
         self.agents.open = (self.agents.open.as_ref() != Some(&run)).then_some(run);
@@ -52,7 +23,7 @@ impl Server {
     }
 
     pub(super) fn show_agents(&mut self) {
-        if self.agents.ticking.is_none() {
+        if !self.tabs.is("agents") {
             return;
         }
         let dev = argv::flavor(&self.settings.flavor) == "dev";
