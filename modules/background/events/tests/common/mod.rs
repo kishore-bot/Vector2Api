@@ -146,7 +146,8 @@ pub fn open_on(data: &Path, kind: &str, entry: Section, made: bool) -> App {
     app.call("events.load/1", &[]).expect("loads the tables");
     // Once: two processes must not make the same tables at one time.
     if !made {
-        let words = [text("create")];
+        // PostgreSQL makes tables without a migration only in a database of its own.
+        let words = [text(if kind == "sqlite" { "create" } else { "migrate" })];
         let folder = data.display().to_string();
         let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
         app.call("db.command/1", &args).expect("makes the tables");

@@ -24,7 +24,7 @@ use crate::declare::Takes;
 use super::dpop;
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
-use crate::declare::{Hook, Operation};
+use crate::declare::{Hook, Operation, unrun};
 use crate::errors::{from_core, stop};
 use crate::flows::Events;
 use crate::values::Caller;
@@ -81,6 +81,9 @@ pub(crate) struct App {
     /// The step of the start that makes each unit.
     pub(super) units: Vec<usize>,
     pub(super) hooks: Vec<Hook>,
+    /// The folder and the flavor, to say which marks never run, and whether
+    /// classes are asked too: not when one may be left out on purpose.
+    pub(super) unrun_in: (std::path::PathBuf, String, bool),
     pub(super) operations: Vec<(Arc<Operation>, Arc<[Maker]>)>,
     /// The installed modules in use, checked; opened when the app starts.
     pub(super) modules: Option<modules::Plan>,
@@ -298,7 +301,11 @@ impl App {
     }
 
     /// Refuses to start when a rule of the flavor is broken. Gives the warnings.
-    fn _enforce(&self) -> PyResult<Vec<String>> {
+    fn _enforce(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        // Here too, so `run --migrate` changes nothing before it is refused.
+        if let Some(first) = self.unrun(py)?.into_iter().next() {
+            stop!("{first}");
+        }
         let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
         let mut warnings = warnings;
@@ -332,18 +339,21 @@ impl App {
         Steps::of_app(self.start.clone())
     }
 
-    /// The hooks as `(unit, name, starts, timeout, call)`.
+    /// The hooks as `(step, name, starts, timeout, call)`.
     #[allow(clippy::type_complexity)] // Read once, by `vector2._loop`.
     fn _hooks<'py>(
         &self,
         py: Python<'py>,
         steps: &Bound<'py, Steps>,
     ) -> PyResult<Vec<(usize, &str, bool, f64, Bound<'py, PyAny>)>> {
+        if let Some(first) = self.unrun(py)?.into_iter().next() {
+            stop!("{first}");
+        }
         let hooks = self.hooks.iter();
         let hooks = hooks.map(|hook| {
-            let unit = steps.get().made()[self.units[hook.unit]].clone_ref(py);
-            let call = unit.bind(py).getattr(&*hook.method)?;
-            Ok((hook.unit, &*hook.name, hook.starts, hook.timeout, call))
+            let made = steps.get().made()[hook.step].clone_ref(py);
+            let call = made.bind(py).getattr(&*hook.method)?;
+            Ok((hook.step, &*hook.name, hook.starts, hook.timeout, call))
         });
         hooks.collect()
     }
@@ -373,6 +383,12 @@ impl App {
 }
 
 impl App {
+    /// What is marked `@on_start` or `@on_stop` and never runs.
+    pub(crate) fn unrun(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        let (folder, flavor, classes) = &self.unrun_in;
+        unrun(py, folder, flavor, *classes)
+    }
+
     /// What `engine.routes/1`, `engine.works/1` and `engine.events/1` answer.
     fn bind_listed(&self) {
         let Some(engine) = modules::engine() else {

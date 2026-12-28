@@ -165,11 +165,45 @@ not start and says which flavor.
 
 ## Start and stop
 
-`@on_start` and `@on_stop` mark an `async def` method of a unit. `on_start` runs
-before the app serves; a start over `timeout` seconds (default 10) stops the app.
-`on_stop` runs when the app stops; a stop over `timeout` is cut off. In the
-example, `started` is logged before the first request and `stopped` before the
-providers close.
+`@on_start` and `@on_stop` mark an `async def` method. `on_start` runs before the
+app serves; a start over `timeout` seconds (default 10) stops the app. `on_stop`
+runs when the app stops; a stop over `timeout` is cut off. In the first example,
+`started` is logged before the first request and `stopped` before the providers
+close.
+
+They work on every class that is made once for the app: a unit, a service, a repo
+or a provider. What a class asks for starts before it and stops after it. A mark
+that could never run, such as on a class made for each request or on a class that
+nothing asks for, stops the start, and `vector2 check` says it too.
+
+```python
+from vector2 import App, on_start, query, service, unit
+
+
+@service
+class Prices:
+    tea: int = 0
+
+    @on_start
+    async def load(self) -> None:
+        self.tea = 3
+
+
+@unit
+class Menu:
+    prices: Prices
+
+    @query(public=True)
+    def tea(self) -> int:
+        return self.prices.tea
+
+
+app = App(Menu)
+```
+
+```http
+GET /menu/tea -> 200 3
+```
 
 ## Names
 

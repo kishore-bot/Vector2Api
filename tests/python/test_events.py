@@ -191,7 +191,6 @@ async def test_an_equal_key_waits_until_the_one_before_is_done_or_dead(serving):
         assert DONE == ["try", "try", 2]
 
 
-
 @unit
 class Many:
     step: Send[Step]

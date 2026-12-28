@@ -3,6 +3,7 @@ engine reads the marks once, when the app is made, and reports every mistake."""
 
 import dataclasses
 import functools
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
@@ -385,16 +386,36 @@ def versioned[T](
     return leave
 
 
+# Every function that is marked, and every class that an app makes, to say which
+# mark never runs.
+_hooked: "weakref.WeakSet" = weakref.WeakSet()
+_made: "weakref.WeakSet" = weakref.WeakSet()
+
+
+def _hook(mark: HookMark, fn):
+    def leave(target):
+        # The function of a `staticmethod` carries the mark too.
+        function = getattr(target, "__func__", target)
+        _hooked.add(function)
+        function.__vector_hook__ = mark
+        return target
+
+    return leave if fn is None else leave(fn)
+
+
 def on_start(fn=None, /, *, timeout: float = 10):
-    """Marks an `async def` method of a unit that runs when the app starts.
-    When it takes longer than `timeout` seconds, the app does not start."""
-    return _marking("__vector_hook__", HookMark("start", timeout), fn)
+    """Marks an `async def` method that runs when the app starts, on a unit, a
+    service, a repo or any class that is made once for the app. What a class
+    asks for has started before it. When it takes longer than `timeout`
+    seconds, the app does not start."""
+    return _hook(HookMark("start", timeout), fn)
 
 
 def on_stop(fn=None, /, *, timeout: float = 10):
-    """Marks an `async def` method of a unit that runs when the app stops. When
-    it takes longer than `timeout` seconds, it is cut off."""
-    return _marking("__vector_hook__", HookMark("stop", timeout), fn)
+    """Marks an `async def` method that runs when the app stops, where
+    `@on_start` works, in the reverse order. When it takes longer than
+    `timeout` seconds, it is cut off."""
+    return _hook(HookMark("stop", timeout), fn)
 
 
 @dataclass_transform(frozen_default=True)

@@ -478,10 +478,10 @@ async def _drain_work(server):
 @contextlib.asynccontextmanager
 async def _hooks(hooks):
     """Runs the start hooks in order, and the stop hooks in reverse. When a start
-    hook fails, only the units before it get their stop hooks."""
+    hook fails, only what was made before it gets its stop hooks."""
     ready = float("inf")
     try:
-        for unit, name, starts, timeout, call in hooks:
+        for step, name, starts, timeout, call in hooks:
             if not starts:
                 continue
             try:
@@ -489,16 +489,16 @@ async def _hooks(hooks):
                     with _rights.owned():
                         await call()
             except TimeoutError as error:
-                ready = unit
+                ready = step
                 raise StartupError(f"{name} did not finish starting within {timeout:g}s. "
                                    "Make it faster or raise its timeout in @on_start.") from error
             except Exception as error:
-                ready = unit
+                ready = step
                 raise StartupError(f"{name} failed while starting: {error}") from error
         yield
     finally:
-        for unit, name, starts, timeout, call in reversed(hooks):
-            if starts or unit >= ready:
+        for step, name, starts, timeout, call in reversed(hooks):
+            if starts or step >= ready:
                 continue
             try:
                 async with asyncio.timeout(timeout):
