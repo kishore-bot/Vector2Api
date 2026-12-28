@@ -121,8 +121,8 @@ class Slots:
         return find(Slot, where=Slot.spent > number)
 
     @db
-    def put_number(self, number: int) -> int:
-        return add(Slot(day="x", at=NINE, spent=number, tags=set(), waits=[])).id
+    def put_number(self, number: int, tags: set[str], waits: list[timedelta]) -> int:
+        return add(Slot(day="x", at=NINE, spent=number, tags=tags, waits=waits)).id
 
     @db
     def number_of(self, spent: timedelta) -> None:
@@ -139,7 +139,7 @@ class Slots:
         elif way == "where":
             await self.over_number(5)
         elif way == "put":
-            await self.put_number(5)
+            await self.put_number(5, set(), [])
         else:
             await self.number_of(timedelta(seconds=1))
 
