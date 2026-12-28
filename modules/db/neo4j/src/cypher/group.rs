@@ -94,7 +94,7 @@ fn aggregate(model: &Model, sum: Sum, field: Option<FieldId>) -> Result<(String,
     let prop = format!("n.{}", quote(&fd.name));
     Ok(match (sum, fd.kind) {
         (Sum::CountDistinct, _) => (format!("count(DISTINCT n.{})", compare_prop(fd)), Kind::Int),
-        (Sum::Sum, Kind::Int | Kind::Float) => {
+        (Sum::Sum, Kind::Int | Kind::Float | Kind::Duration) => {
             (format!("CASE WHEN count({prop}) = 0 THEN null ELSE sum({prop}) END"), fd.kind)
         }
         (Sum::Average, Kind::Int | Kind::Float) => (format!("avg({prop})"), Kind::Float),

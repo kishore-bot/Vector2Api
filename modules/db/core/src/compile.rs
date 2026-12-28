@@ -176,6 +176,11 @@ impl<'a> Build<'a> {
         self.sources.push(src.clone());
         self.kinds.push(kind);
         self.open.fills.push((slot, src));
+        if let Some(kind @ (Kind::Int | Kind::Duration)) = kind
+            && self.cat.has_durations()
+        {
+            self.open.checks.push(Check::Unmixed(slot, kind));
+        }
         slot
     }
 

@@ -81,7 +81,8 @@ pub(crate) fn prepare(
         };
         let number = matches!(found.kind, Kind::Int | Kind::Float | Kind::Decimal);
         let allowed = match sum {
-            Sum::Sum | Sum::Average => number,
+            Sum::Sum => number || found.kind == Kind::Duration,
+            Sum::Average => number,
             Sum::Least | Sum::Most => found.kind != Kind::Json && found.kind != Kind::Bool,
             Sum::Count => true,
             Sum::CountDistinct => found.kind != Kind::Json,

@@ -136,7 +136,7 @@ fn holds_no_object(tools: &Tools<'_>, class: &Bound<'_, PyType>) -> PyResult<boo
             return Ok(true);
         }
     }
-    let known = [&tools.date, &tools.datetime, &tools.uuid, &tools.decimal];
+    let known = [&tools.date, &tools.datetime, &tools.time, &tools.timedelta, &tools.uuid, &tools.decimal];
     Ok(known.iter().any(|one| class.is(*one)) || class.is_subclass(&tools.enum_class)?)
 }
 
@@ -221,8 +221,10 @@ fn kinds_of<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, env: &Env<'py>) -
         named(&["float", "int"])?
     } else if base.is(&builtins.getattr("list")?) || base.is(&builtins.getattr("tuple")?) {
         named(&["list", "tuple"])?
+    } else if base.is(&builtins.getattr("set")?) || base.is(&builtins.getattr("frozenset")?) {
+        named(&["set", "frozenset"])?
     } else if named(&["bool", "int", "str", "bytes"])?.iter().any(|one| one.is(&base))
-        || [&tools.date, &tools.datetime, &tools.uuid, &tools.decimal].iter().any(|one| base.is(*one))
+        || [&tools.date, &tools.datetime, &tools.time, &tools.timedelta, &tools.uuid, &tools.decimal].iter().any(|one| base.is(*one))
         || base.cast::<PyType>().is_ok_and(|one| one.is_subclass(&tools.enum_class).unwrap_or(false))
     {
         vec![base.clone()]

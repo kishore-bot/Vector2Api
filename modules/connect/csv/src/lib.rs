@@ -7,7 +7,7 @@
 //! - `csv.read/1` args: `LIST [BYTES data, LIST fields, LIST limits, TEXT delimiter]`.
 //!   - `fields`: one `LIST [TEXT name, TEXT kind, BOOL required, BOOL nullable]` per
 //!     column, in declaration order. `kind` is one of `bool int float str date
-//!     datetime uuid decimal choice`. The fourth item may be left out (not nullable).
+//!     datetime timeofday duration uuid decimal choice`. The fourth item may be left out (not nullable).
 //!   - `limits`: `LIST [INT max_bytes, INT max_rows, INT max_columns, INT max_cell,
 //!     INT max_errors]`, the fields of `CsvLimits` in order.
 //! - `csv.read/1` answer: `LIST [LIST good, LIST errors, INT bad_lines]`.

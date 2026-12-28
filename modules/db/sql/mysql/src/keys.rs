@@ -20,7 +20,7 @@ impl KeyOf {
     /// The value cannot be a key.
     pub fn of(datum: &Datum, kind: Kind) -> Result<Self, Fault> {
         match datum {
-            Datum::Int(number) => Ok(Self::Int(*number)),
+            Datum::Int(number) | Datum::Duration(number) => Ok(Self::Int(*number)),
             // The server pads a decimal with zeros; the value of the caller may not.
             Datum::Text(text) if kind == Kind::Decimal && text.contains('.') => {
                 Ok(Self::Text(text.trim_end_matches('0').trim_end_matches('.').into()))

@@ -129,7 +129,7 @@ pub fn eval<R: Rows>(
                 CallerPart::Permissions => caller.permissions.clone(),
             })
         }
-        Source::Prior { op, column } => {
+        Source::Prior { op, column, span } => {
             let rows = results
                 .get(*op)
                 .and_then(Option::as_ref)
@@ -137,7 +137,8 @@ pub fn eval<R: Rows>(
             if rows.is_empty() {
                 return Err(Fault::Broken("a value reads a row that is not there".into()));
             }
-            rows.get(0, usize::from(*column))
+            let value = rows.get(0, usize::from(*column))?;
+            Ok(if *span { as_span(value) } else { value })
         }
         Source::Math { op, left, right } => {
             let a = eval(left, ctx, slots, results)?;
@@ -232,6 +233,13 @@ fn math(op: Math, a: &Datum, b: &Datum) -> Result<Datum, Fault> {
                 .map(Datum::Int)
                 .ok_or_else(|| Fault::Form("a number is too big for an int".into()))
         }
+        (Datum::Duration(x), Datum::Duration(y)) if op != Math::Mul => {
+            let result = match op {
+                Math::Add => x.checked_add(*y),
+                _ => x.checked_sub(*y),
+            };
+            result.map(Datum::Duration).ok_or_else(too_long)
+        }
         _ => {
             let (Some(x), Some(y)) = (as_float(a), as_float(b)) else {
                 return Err(Fault::Form("arithmetic needs numbers".into()));
@@ -243,6 +251,18 @@ fn math(op: Math, a: &Datum, b: &Datum) -> Result<Datum, Fault> {
             }))
         }
     }
+}
+
+/// A whole number of a duration column, as the duration it is.
+pub(crate) fn as_span(value: Datum) -> Datum {
+    match value {
+        Datum::Int(micros) => Datum::Duration(micros),
+        other => other,
+    }
+}
+
+fn too_long() -> Fault {
+    Fault::Form("a duration is too long".into())
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -265,6 +285,19 @@ pub fn check(checks: &[Check], slots: &[Datum]) -> Result<(), Failure> {
             Check::Kind(slot, kind) => {
                 let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
                 if !kind_fits(*kind, value) {
+                    return Err(Failure::Fault(Fault::Form(format!(
+                        "a value does not have the form of a {} field",
+                        kind_name(*kind)
+                    ))));
+                }
+            }
+            Check::Unmixed(slot, kind) => {
+                let value = slots.get(usize::from(slot.0)).unwrap_or(&NULL);
+                let mixed = |value: &Datum| match kind {
+                    crate::model::Kind::Duration => matches!(value, Datum::Int(_) | Datum::Float(_)),
+                    _ => matches!(value, Datum::Duration(_)),
+                };
+                if mixed(value) || matches!(value, Datum::List(items) if items.iter().any(mixed)) {
                     return Err(Failure::Fault(Fault::Form(format!(
                         "a value does not have the form of a {} field",
                         kind_name(*kind)

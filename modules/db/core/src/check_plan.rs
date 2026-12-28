@@ -309,10 +309,10 @@ fn check_sum(ctx: &Ctx<'_>, model: ModelId, sum: Sum, field: Option<FieldId>) ->
         Sum::Count => Ok(()),
         Sum::Sum | Sum::Average => {
             plain(ctx, owner, "summed")?;
-            if matches!(owner.kind, Kind::Int | Kind::Float | Kind::Decimal) {
+            if matches!(owner.kind, Kind::Int | Kind::Float | Kind::Decimal) || (sum == Sum::Sum && owner.kind == Kind::Duration) {
                 Ok(())
             } else {
-                Err(ctx.fail(format!("field \"{}\" is {}; sum and average need int, float or decimal", owner.name, cv::kind_name(owner.kind))))
+                Err(ctx.fail(format!("field \"{}\" is {}; sum needs int, float, decimal or timedelta, and average int, float or decimal", owner.name, cv::kind_name(owner.kind))))
             }
         }
         Sum::CountDistinct | Sum::Least | Sum::Most => {

@@ -61,15 +61,80 @@ every request.
 
 | Rule | Type | Meaning |
 | --- | --- | --- |
-| `Range(min, max)` | `int`, `float` | Both limits are inclusive. Leave one out: `Range(min=1)`. |
-| `MinLen(n)` | `str`, list | At least `n` characters or items. |
-| `MaxLen(n)` | `str`, list | At most `n` characters or items. Without it a `str` may have 4096 characters and a list 1000 items. |
+| `Range(min, max)` | `int`, `float`, `timedelta` | Both limits are inclusive. Leave one out: `Range(min=1)`. |
+| `MinLen(n)` | `str`, list, set | At least `n` characters or items. |
+| `MaxLen(n)` | `str`, list, set | At most `n` characters or items. Without it a `str` may have 4096 characters and a list 1000 items. |
 | `Pattern(regex)` | `str` | The whole text must match the regular expression. No look-around. |
 | `Schemes("https")` | `str` | A URL with one of these schemes. |
 | `Email` | `str` | An e-mail address. |
 | `Url` | `str` | An `http` or `https` URL. |
 
 `Email` and `Url` are ready-made types: `email: Email`, `site: Url | None = None`.
+
+## Times, durations and sets
+
+```python
+from dataclasses import dataclass, field
+from datetime import time, timedelta
+from typing import Annotated
+
+from vector2 import App, Range, command, unit
+
+
+@dataclass
+class Shift:
+    start: time
+    length: Annotated[timedelta, Range(min=timedelta(0), max=timedelta(hours=12))]
+    days: set[str] = field(default_factory=set)
+
+
+@unit
+class Shifts:
+    @command(public=True)
+    def plan(self, new: Shift) -> Shift:
+        return new
+
+
+app = App(Shifts)
+```
+
+```http
+POST /shifts/plan {"start":"14:30","length":"PT5400S","days":["tue","mon"]} -> 200 {"start":"14:30:00","length":"PT1H30M","days":["mon","tue"]}
+POST /shifts/plan {"start":"14:30+01:00","length":"PT1H"} -> 422
+POST /shifts/plan {"start":"14:30","length":"P1M"} -> 422
+POST /shifts/plan {"start":"14:30","length":"-PT1H"} -> 422
+POST /shifts/plan {"start":"14:30","length":"PT1H","days":["mon","mon"]} -> 422
+```
+
+They work wherever `date` and `list` do: bodies, answers, path, query, header,
+cookie, forms, filter classes, `CookieSession` and the database.
+
+**`datetime.time`** is `"14:30:00"`, with up to 6 digits of a second. The
+seconds may be left out on the way in, never on the way out. There is no time
+zone: `Z` or `+01:00` is a 422, and a `time` with `tzinfo` is not written. In the
+API description it is `format: time-local` with a `pattern` (`format: time` of
+JSON Schema asks for an offset).
+
+**`datetime.timedelta`** is an ISO 8601 duration as in RFC 3339 appendix A:
+`PT1H30M`, `P2DT3S`, `PT0.5S`, `P2W`.
+
+- Days, hours, minutes, seconds; weeks alone are accepted. No years and no
+  months: they are not always as long.
+- A leading `-` makes it negative. `Range(min=timedelta(0))` refuses that.
+- On the way out there is one spelling: days, then `T`, hours, minutes,
+  seconds; nothing is `PT0S`.
+- At most 106751991 days (64 bits of microseconds). Larger is a 422.
+
+**`set[T]` and `frozenset[T]`** hold single values: `int`, `float`, `str`,
+`bool`, `UUID`, `Decimal`, `date`, `datetime`, `time`, `timedelta`, an `Enum` or
+a `Literal`. Not classes. In JSON it is an array.
+
+- The same value twice is a 422 that names its place (`days[1]`). "The same" is
+  as Python says: `1.5` and `1.50`, or one moment in two zones.
+- It is written in order, so the same set is always the same bytes (and the same
+  `ETag`). An `Enum` is ordered by its value.
+- `MinLen` and `MaxLen` count the items.
+- In the query or a header write `Annotated[set[int], Query()]`, as for a list.
 
 ## A check over several fields
 

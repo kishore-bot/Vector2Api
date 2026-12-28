@@ -69,6 +69,10 @@ pub struct Trip {
 pub enum Check {
     /// The value has the form of a field of this kind. An empty value always passes.
     Kind(Slot, Kind),
+    /// No duration where a whole number stands, and no number where a duration
+    /// stands, also in a list: it would be read as microseconds. Only in a
+    /// catalog that has a duration field.
+    Unmixed(Slot, Kind),
     /// A bytes value, or each one of a list, is at most this long.
     Bytes(Slot, u32),
     /// A search text within the limits of [`crate::search`]. An empty value passes.
@@ -132,6 +136,8 @@ pub enum Source {
     Prior {
         op: usize,
         column: u16,
+        /// The value is a duration, kept as a whole number of microseconds.
+        span: bool,
     },
     Math {
         op: Math,
@@ -243,6 +249,10 @@ pub struct Col {
     pub shape: Option<Arc<Shape>>,
     /// For an encrypted field: what is bound in, and the column of the row key.
     pub sealed: Option<(Arc<Column>, u16)>,
+    /// A duration: the database keeps microseconds in a whole number.
+    pub span: bool,
+    /// No shape, seal or duration: the value goes out as the database gives it.
+    pub plain: bool,
 }
 
 /// How the answer is written.

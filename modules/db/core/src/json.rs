@@ -46,6 +46,7 @@ pub fn datum(value: &Datum, out: &mut Vec<u8>) -> Result<(), Fault> {
         Datum::Text(text) => schema::write_str(out, text),
         Datum::Bytes(raw) => v2_schema::base64url::write_bytes(out, raw),
         Datum::Time(micros) => write_time(out, *micros)?,
+        Datum::Duration(micros) => schema::write_str(out, &v2_schema::duration_text(*micros)),
         Datum::List(items) => {
             out.push(b'[');
             for (index, item) in items.iter().enumerate() {

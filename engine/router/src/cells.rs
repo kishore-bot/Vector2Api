@@ -1,6 +1,6 @@
 //! What was read so far of one parameter.
 
-use v2_schema::{Data, Fault, Place, Problem, Type, Value};
+use v2_schema::{Data, Fault, Place, Problem, Type, Value, arrange};
 
 use crate::param::Param;
 
@@ -53,6 +53,13 @@ pub(crate) fn finish(
         problems.push(param.problem(place, "required", "is required"));
         return Data::Value(Value::Null);
     };
+    let mut data = data;
+    if let (Type::List { item, unique: true, .. }, Data::List(items)) = (param.ty.unwrapped(), &mut data) {
+        for at in arrange(item, items) {
+            let field = format!("{}[{at}]", param.name);
+            problems.push(Problem::new(place, field, Fault::new("duplicate", "is given twice")));
+        }
+    }
     if let (Type::List { min_len, max_len, .. }, Data::List(items)) = (param.ty.unwrapped(), &data) {
         let fault = if items.len() > *max_len {
             let message = format!("must have at most {max_len} items");

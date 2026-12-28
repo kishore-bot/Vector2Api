@@ -149,7 +149,7 @@ pub(crate) fn write_field(
             assign.add(&fd.name, now);
         }
         Put::Math { .. } => {
-            if !matches!(fd.kind, Kind::Int | Kind::Float) {
+            if !matches!(fd.kind, Kind::Int | Kind::Float | Kind::Duration) {
                 return Err(format!("arithmetic works on numbers only, and {} is not one", fd.name));
             }
             let expr = arithmetic(cx, model, fd.kind, put)?;
@@ -165,7 +165,7 @@ fn arithmetic(cx: &mut Ctx<'_>, model: &Model, kind: Kind, put: &Put) -> Result<
         Put::Clock(_) => return Err("the database clock is a whole value, not a part of a sum".into()),
         Put::Column(other) => {
             let from = field_at(model, *other)?;
-            if !matches!(from.kind, Kind::Int | Kind::Float) {
+            if !matches!(from.kind, Kind::Int | Kind::Float | Kind::Duration) {
                 return Err(format!("arithmetic works on numbers only, and {} is not one", from.name));
             }
             format!("n.{}", quote(&from.name))

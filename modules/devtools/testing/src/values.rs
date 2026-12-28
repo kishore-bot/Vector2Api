@@ -1,6 +1,7 @@
 //! The values of one place: one that fits the declared type, and the strange
 //! ones. The strange scalars are those of the fixture maker in `fuzz.rs`.
 
+use crate::distinct::distinct;
 use serde_json::{Value, json};
 
 use crate::fuzz::{self, Variant, length};
@@ -154,7 +155,7 @@ pub(crate) fn edge(schema: &Value, edge: Edge, rng: &mut Rng) -> Option<Value> {
             };
             // A whole item, so the handler sees a full list and not a refusal.
             let item = build(&schema["items"], None, true, 0, rng)?;
-            Some(Value::Array(vec![item; count.min(MAX_ITEMS)]))
+            Some(Value::Array(distinct(schema, vec![item; count.min(MAX_ITEMS)])))
         }
         _ => None,
     }
@@ -222,6 +223,8 @@ fn text(schema: &Value, rng: &mut Rng) -> Option<String> {
         Some("uri") => Some("https://example.test/x"),
         Some("date") => Some("2030-01-02"),
         Some("date-time") => Some("2030-01-02T03:04:05Z"),
+        Some("time-local") => Some("03:04:05"),
+        Some("iso8601-duration") => Some("PT1M"),
         Some("uuid") => Some("00000000-0000-4000-8000-000000000001"),
         _ => None,
     };

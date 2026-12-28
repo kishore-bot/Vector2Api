@@ -21,6 +21,8 @@ pub(crate) enum Kind {
     Str,
     Date,
     DateTime,
+    TimeOfDay,
+    Duration,
     Uuid,
     Decimal,
     Choice,
@@ -36,6 +38,8 @@ impl Kind {
             "str" => Self::Str,
             "date" => Self::Date,
             "datetime" => Self::DateTime,
+            "timeofday" => Self::TimeOfDay,
+            "duration" => Self::Duration,
             "uuid" => Self::Uuid,
             "decimal" => Self::Decimal,
             "choice" => Self::Choice,
@@ -62,6 +66,10 @@ pub(crate) fn check(kind: Kind, text: &str) -> Result<Val, &'static str> {
         Kind::Str | Kind::Choice => Ok(Val::Text(text.to_owned())),
         Kind::Date => ok(date(text), text, DATE),
         Kind::DateTime => ok(date_time(text), text, DATE_TIME),
+        Kind::TimeOfDay => v2_schema::time_of_day(text)
+            .map(|micros| Val::Text(v2_schema::time_text(micros)))
+            .ok_or(v2_schema::NOT_A_TIME),
+        Kind::Duration => v2_schema::parse_duration(text).map(|micros| Val::Text(v2_schema::duration_text(micros))),
         Kind::Uuid => ok(uuid(text), text, UUID),
         Kind::Decimal => ok(decimal(text), text, DECIMAL),
     }

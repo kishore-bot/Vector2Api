@@ -35,6 +35,8 @@ impl Dialect for Postgres {
             Kind::Float => "double precision",
             Kind::Text => "text",
             Kind::Date => "date",
+            Kind::TimeOfDay => "time without time zone",
+            Kind::Duration => "bigint",
             Kind::Time => "timestamp with time zone",
             Kind::Uuid => "uuid",
             Kind::Decimal => "numeric",
@@ -92,7 +94,7 @@ impl Dialect for Postgres {
 
     fn sum(&self, column: &str, kind: Kind) -> String {
         match kind {
-            Kind::Int => format!("CAST(sum({column}) AS bigint)"),
+            Kind::Int | Kind::Duration => format!("CAST(sum({column}) AS bigint)"),
             _ => format!("sum({column})"),
         }
     }

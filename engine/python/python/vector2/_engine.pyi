@@ -397,6 +397,8 @@ def put_mark[T](target: T, name: str, mark: object, /) -> T:
     """Marks what a decorator marks. A text there is a path without `path=`."""
 
 
+def delta_text(value: timedelta) -> str: ...
+def set_items(value: set | frozenset) -> list: ...
 def redact(text: str) -> str:
     """`text` without the values of `secrets.toml`, for logs."""
 

@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+v2-schema = { path = "../../../engine/schema" }
 v2-db = { path = "../core" }
 v2-sql = { path = "../sql/core" }
 ring = "0.17"

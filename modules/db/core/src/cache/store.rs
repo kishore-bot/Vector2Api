@@ -231,7 +231,7 @@ fn size(out: &Out, left: usize) -> Option<usize> {
     fn datum(value: &Datum, left: &mut usize) -> Option<()> {
         take(left, size_of::<Datum>())?;
         match value {
-            Datum::Null | Datum::Bool(_) | Datum::Int(_) | Datum::Float(_) | Datum::Time(_) => Some(()),
+            Datum::Null | Datum::Bool(_) | Datum::Int(_) | Datum::Float(_) | Datum::Time(_) | Datum::Duration(_) => Some(()),
             Datum::Text(text) => take(left, text.len()),
             Datum::Bytes(bytes) => take(left, bytes.len()),
             Datum::List(items) => items.iter().try_for_each(|item| datum(item, left)),

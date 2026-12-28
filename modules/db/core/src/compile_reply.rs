@@ -6,7 +6,7 @@ use crate::datum::Datum;
 use crate::op::Op;
 use crate::error::Res;
 use crate::model::{FieldId, Kind};
-use crate::plan::{Answer, Math, Order, Step, Value};
+use crate::plan::{Answer, Math, Order, Step, Sum, Value};
 use crate::program::{Col, Name, Need, Reply, Source};
 use crate::compile_step::{model_of, row_limit};
 
@@ -182,6 +182,7 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
         }
         Answer::Groups { step, names } => {
             let produced = b.produced_of(step.0)?;
+            let spans = group_spans(b, step.0)?;
             let cols = names
                 .iter()
                 .enumerate()
@@ -190,6 +191,8 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
                     column: u16::try_from(place).unwrap_or(u16::MAX),
                     shape: None,
                     sealed: None,
+                    span: spans.get(place).copied().unwrap_or(false),
+                    plain: !spans.get(place).copied().unwrap_or(false),
                 })
                 .collect();
             Reply::Groups {
@@ -206,6 +209,23 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
         }
         Answer::List(items) => Reply::List(items.iter().map(|inner| reply(b, inner)).collect::<Res<_>>()?),
     })
+}
+
+/// Which columns of a grouped read are durations: the fields it groups by, then
+/// the sums that keep the kind of their field.
+fn group_spans(b: &Build<'_>, step: u16) -> Res<Vec<bool>> {
+    let Some(Step::Group { model, by, sums, .. }) = b.plan.steps.get(usize::from(step)) else {
+        return Ok(Vec::new());
+    };
+    let span = |field: FieldId| b.field(*model, field).map(|found| found.kind == Kind::Duration);
+    let mut spans = by.iter().map(|field| span(*field)).collect::<Res<Vec<bool>>>()?;
+    for (sum, field) in sums {
+        spans.push(match field {
+            Some(field) if !matches!(sum, Sum::Count | Sum::CountDistinct) => span(*field)?,
+            _ => false,
+        });
+    }
+    Ok(spans)
 }
 
 fn columns(b: &Build<'_>, step: u16, produced: &Produced, fields: &[(Box<str>, FieldId)]) -> Res<Box<[Col]>> {
@@ -235,6 +255,8 @@ fn columns(b: &Build<'_>, step: u16, produced: &Produced, fields: &[(Box<str>, F
                 column,
                 shape: found.shape.clone(),
                 sealed,
+                plain: found.shape.is_none() && !found.encrypted && found.kind != Kind::Duration,
+                span: found.kind == Kind::Duration,
             })
         })
         .collect()

@@ -44,6 +44,7 @@ pub(crate) fn write(ty: &Type, raw: Option<&[u8]>, out: &mut Vec<u8>) -> Result<
             text::push_uuid(out, raw).ok_or_else(bad)?;
             out.push(b'"');
         }
+        Type::TIME => write_str(out, &text::time_of_day(raw).ok_or_else(bad)?),
         Type::DATE => {
             // Days since 2000-01-01, which is day 10,957 since 1970. It holds nothing to escape.
             let days = i64::from(i32::from_be_bytes(raw.try_into().map_err(|_| bad())?)) + 10_957;

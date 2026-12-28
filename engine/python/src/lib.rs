@@ -46,6 +46,8 @@ mod _engine {
     #[pymodule_export]
     use crate::bridge::made::{Maker, handed};
     #[pymodule_export]
+    use crate::bridge::kinds::{delta_of_json, delta_text, set_items};
+    #[pymodule_export]
     use crate::bridge::session::Session;
     #[pymodule_export]
     use crate::bridge::cookie_session::CookieSession;

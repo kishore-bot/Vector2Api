@@ -19,6 +19,14 @@ pub struct Catalog {
     pub models: Vec<Model>,
 }
 
+impl Catalog {
+    /// Whether any model has a duration field.
+    #[must_use]
+    pub fn has_durations(&self) -> bool {
+        self.models.iter().any(|model| model.fields.iter().any(|field| field.kind == Kind::Duration))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Model {
     /// The name of the class, for messages.
@@ -68,6 +76,11 @@ pub enum Kind {
     Float,
     Text,
     Date,
+    /// A time of day without a zone, as its text `14:30:00[.ffffff]`, which
+    /// sorts as the times do.
+    TimeOfDay,
+    /// A length of time in microseconds.
+    Duration,
     /// A moment in UTC.
     Time,
     Uuid,

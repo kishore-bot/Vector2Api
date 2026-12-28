@@ -153,6 +153,7 @@ fn datum(ty: &Type, raw: Option<&[u8]>) -> Result<Datum, String> {
                 .into(),
         ),
         Type::UUID => Datum::Text(text::uuid(raw).ok_or_else(bad)?.into()),
+        Type::TIME => Datum::Text(text::time_of_day(raw).ok_or_else(bad)?.into()),
         Type::DATE => Datum::Text(text::date(raw).ok_or_else(|| "a date outside 1 to 9999".to_owned())?.into()),
         Type::TIMESTAMP | Type::TIMESTAMPTZ => {
             let micros = i64::from_be_bytes(raw.try_into().map_err(|_| bad())?);

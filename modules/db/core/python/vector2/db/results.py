@@ -8,6 +8,7 @@
 """
 
 import dataclasses
+import datetime
 import decimal
 import typing
 from dataclasses import dataclass
@@ -91,7 +92,7 @@ def _check_count(result: type, name: str, hint: object) -> None:
 
 def _check_measure(result: type, name: str, hint: object, mark: object) -> None:
     """A measure keeps a kind the database gives: Sum keeps the kind of its column (int, float or
-    Decimal), Avg is float for int and float and Decimal for Decimal, Min and Max keep the kind.
+    Decimal or timedelta), Avg is float for int and float and Decimal for Decimal, Min and Max keep the kind.
     A nullable column can give None, so the hint must allow None."""
     column = mark.column  # type: ignore[attr-defined]
     column_hint = typing.get_type_hints(column.model, include_extras=True)[column.name]
@@ -104,8 +105,10 @@ def _check_measure(result: type, name: str, hint: object, mark: object) -> None:
         else:
             raise TypeError(f"{result.__name__}.{name}: Avg needs an int, float or Decimal column, not {base!r}")
     elif isinstance(mark, Sum):
-        if base not in (int, float, decimal.Decimal):
-            raise TypeError(f"{result.__name__}.{name}: Sum needs an int, float or Decimal column, not {base!r}")
+        if base not in (int, float, decimal.Decimal, datetime.timedelta):
+            raise TypeError(
+                f"{result.__name__}.{name}: Sum needs an int, float, Decimal or timedelta column, not {base!r}"
+            )
         expected = base
     else:
         expected = base

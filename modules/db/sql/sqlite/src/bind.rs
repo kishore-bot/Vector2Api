@@ -22,6 +22,13 @@ pub fn stored(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
         (_, Datum::Null) => Value::Null,
         (Kind::Bool, Datum::Bool(flag)) => Value::Integer(i64::from(*flag)),
         (Kind::Int, Datum::Int(number)) => Value::Integer(*number),
+        (Kind::Duration, Datum::Duration(number)) => Value::Integer(*number),
+        // The one spelling, so that the texts sort as the times do.
+        (Kind::TimeOfDay, Datum::Text(text)) => Value::Text(
+            v2_schema::time_of_day(text)
+                .map(v2_schema::time_text)
+                .ok_or_else(|| Fault::Form(v2_schema::NOT_A_TIME.into()))?,
+        ),
         // Exact up to 2^53; above that a float would round.
         (Kind::Float, Datum::Int(number)) if number.unsigned_abs() <= 1 << 53 => Value::Real(*number as f64),
         // SQLite would store NaN as NULL.
@@ -107,7 +114,7 @@ pub fn list(items: &[Datum], kind: Kind) -> Result<Value, Fault> {
 /// The value cannot be a key.
 pub fn key_of(datum: &Datum) -> Result<Value, Fault> {
     match datum {
-        Datum::Int(number) => Ok(Value::Integer(*number)),
+        Datum::Int(number) | Datum::Duration(number) => Ok(Value::Integer(*number)),
         Datum::Bool(flag) => Ok(Value::Integer(i64::from(*flag))),
         Datum::Text(text) => Ok(Value::Text(text.to_string())),
         Datum::Time(micros) => Ok(Value::Text(time::text(*micros)?)),

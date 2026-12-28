@@ -196,7 +196,8 @@ pub fn kind_fits(kind: Kind, datum: &Datum) -> bool {
             | (Kind::Int, Datum::Int(_))
             | (Kind::Float, Datum::Float(_) | Datum::Int(_))
             | (Kind::Decimal, Datum::Float(_) | Datum::Int(_) | Datum::Text(_))
-            | (Kind::Text | Kind::Uuid | Kind::Date, Datum::Text(_))
+            | (Kind::Text | Kind::Uuid | Kind::Date | Kind::TimeOfDay, Datum::Text(_))
+            | (Kind::Duration, Datum::Duration(_))
             | (Kind::Time, Datum::Time(_))
             | (Kind::Bytes, Datum::Bytes(_))
             | (Kind::Json, Datum::Text(_) | Datum::List(_) | Datum::Bool(_) | Datum::Int(_) | Datum::Float(_))
@@ -210,6 +211,8 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Float => "float",
         Kind::Text => "text",
         Kind::Date => "date",
+        Kind::TimeOfDay => "time of day",
+        Kind::Duration => "duration",
         Kind::Time => "time",
         Kind::Uuid => "uuid",
         Kind::Decimal => "decimal",
@@ -227,6 +230,7 @@ fn datum_name(datum: &Datum) -> &'static str {
         Datum::Text(_) => "a text",
         Datum::Bytes(_) => "bytes",
         Datum::Time(_) => "a time",
+        Datum::Duration(_) => "a duration",
         Datum::List(_) => "a list",
     }
 }
@@ -238,6 +242,9 @@ fn group(ctx: &Ctx<'_>, value: &Value) -> Option<(&'static str, bool)> {
         Kind::Decimal => Some(("a number", true)),
         Kind::Int | Kind::Float => Some(("a number", false)),
         Kind::Text | Kind::Uuid | Kind::Date => Some(("a text", false)),
+        // A text constant is its spelling.
+        Kind::TimeOfDay => Some(("a text", false)),
+        Kind::Duration => Some(("a duration", false)),
         Kind::Bool => Some(("a bool", false)),
         Kind::Time => Some(("a time", false)),
         Kind::Bytes => Some(("bytes", false)),

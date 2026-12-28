@@ -27,6 +27,8 @@ pub struct Done<R> {
     pub results: Vec<Option<R>>,
 }
 
+use crate::fill::as_span;
+
 /// Starts the JSON buffer with room for a typical answer.
 const FIRST_BYTES: usize = 256;
 
@@ -182,8 +184,15 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
 
 /// The value of one column of one row.
 fn json_column<R: Rows>(found: &R, row: usize, col: &Col, ctx: &Ctx<'_>, out: &mut Vec<u8>) -> Result<(), Failure> {
+    if col.plain {
+        return found.write_json(row, usize::from(col.column), out).map_err(fault);
+    }
     match &col.shape {
         _ if col.sealed.is_some() => json::datum(&opened(found, row, col, ctx)?, out).map_err(fault)?,
+        _ if col.span => {
+            let value = found.get(row, usize::from(col.column)).map_err(fault)?;
+            json::datum(&as_span(value), out).map_err(fault)?;
+        }
         Some(shape) if !found.keeps_documents() => {
             match found.get(row, usize::from(col.column)).map_err(fault)? {
                 Datum::Null => out.extend_from_slice(b"null"),
@@ -289,11 +298,16 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>) -> Result<Datum,
 fn row_cells<R: Rows>(found: &R, row: usize, cols: &[Col], ctx: &Ctx<'_>) -> Result<Datum, Failure> {
     let mut values = Vec::with_capacity(cols.len());
     for col in cols {
+        if col.plain {
+            values.push(found.get(row, usize::from(col.column)).map_err(fault)?);
+            continue;
+        }
         if col.sealed.is_some() {
             values.push(opened(found, row, col, ctx)?);
             continue;
         }
         let value = found.get(row, usize::from(col.column)).map_err(fault)?;
+        let value = if col.span { as_span(value) } else { value };
         values.push(match (&col.shape, value) {
             (Some(shape), Datum::Text(text)) => shape.cells(&text, &col.name.text).map_err(fault)?,
             (Some(_), Datum::Null) | (None, Datum::Null) => Datum::Null,

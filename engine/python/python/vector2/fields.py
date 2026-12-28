@@ -3,6 +3,7 @@ the engine reads them once and does the checks."""
 
 from base64 import urlsafe_b64decode
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Annotated, Literal
 
 # One class for a header of a request and of an answer.
@@ -11,11 +12,11 @@ from vector2.answer import Header
 
 @dataclass(frozen=True, slots=True)
 class Range:
-    """Limits of an `int` or `float`: `Annotated[int, Range(1, 100)]`. Leave one
-    side out for no limit: `Range(min=1)`."""
+    """Limits of an `int`, `float` or `timedelta`: `Annotated[int, Range(1, 100)]`,
+    `Range(min=timedelta(0))`. Leave one side out for no limit: `Range(min=1)`."""
 
-    min: int | float | None = None
-    max: int | float | None = None
+    min: int | float | timedelta | None = None
+    max: int | float | timedelta | None = None
 
 
 @dataclass(frozen=True, slots=True)

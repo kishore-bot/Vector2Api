@@ -55,6 +55,7 @@ fn value_kind(b: &Build<'_>, value: &Value) -> Res<Option<Kind>> {
         Value::Const(Datum::Float(_)) => Some(Kind::Float),
         Value::Const(Datum::Bool(_)) | Value::Inserted(_) => Some(Kind::Bool),
         Value::Const(Datum::Time(_)) | Value::Now => Some(Kind::Time),
+        Value::Const(Datum::Duration(_)) => Some(Kind::Duration),
         _ => None,
     })
 }

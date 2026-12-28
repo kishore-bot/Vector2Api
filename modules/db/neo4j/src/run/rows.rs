@@ -57,13 +57,13 @@ impl NeoRows {
         let name = &*col.name;
         let cell = match col.kind {
             Kind::Bool => row.get::<Option<bool>>(name).map_err(|e| bad(&e))?.map(Cell::Bool),
-            Kind::Int => row.get::<Option<i64>>(name).map_err(|e| bad(&e))?.map(Cell::Int),
+            Kind::Int | Kind::Duration => row.get::<Option<i64>>(name).map_err(|e| bad(&e))?.map(Cell::Int),
             // A float that another tool stored as a whole number is still a float.
             Kind::Float => match row.get::<Option<f64>>(name) {
                 Ok(found) => found.map(Cell::Float),
                 Err(_) => row.get::<Option<i64>>(name).map_err(|e| bad(&e))?.map(|n| Cell::Float(n as f64)),
             },
-            Kind::Text | Kind::Date | Kind::Time | Kind::Uuid | Kind::Decimal | Kind::Json => {
+            Kind::Text | Kind::Date | Kind::TimeOfDay | Kind::Time | Kind::Uuid | Kind::Decimal | Kind::Json => {
                 row.get::<Option<&str>>(name).map_err(|e| bad(&e))?.map(Cell::Text)
             }
             Kind::Bytes => row.get::<Option<BoltBytes>>(name).map_err(|e| bad(&e))?.map(|found| Cell::Bytes(found.value)),

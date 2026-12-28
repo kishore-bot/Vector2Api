@@ -1,8 +1,8 @@
 """Python values as cells of the engine (stage3.md, corrections 1 and 3).
 
 A Datum is the cell of its kind: None is NULL, bool, int, float and text are
-themselves, bytes are BYTES. A date, a UUID and a decimal travel as text. A time is
-("time", microseconds since 1970, UTC). Every list and every record is a tagged
+themselves, bytes are BYTES. A date, a time of day, a UUID and a decimal travel as text. A
+datetime is ("time", microseconds since 1970, UTC), a timedelta ("span", microseconds). Every list and every record is a tagged
 LIST: ("list", item0, item1, ...), at every depth, so that a list of the user such
 as ["time", 5] is never read as a time."""
 
@@ -42,6 +42,15 @@ def datum(value: object) -> Any:
         return ("time", micros(value))
     if isinstance(value, datetime.date):
         return value.isoformat()
+    if isinstance(value, datetime.time):
+        if value.tzinfo is not None:
+            raise TypeError("a time of day has no time zone. Write time(14, 30) without tzinfo")
+        return value.isoformat()
+    if isinstance(value, datetime.timedelta):
+        micro = value // _MICRO
+        if not _INT_MIN <= micro <= _INT_MAX:
+            raise TypeError("a timedelta here is at most 106751991 days, in either direction")
+        return ("span", micro)
     if isinstance(value, decimal.Decimal):
         # Without an exponent: str(Decimal("1E+3")) is not a number to a database.
         return format(value, "f")
@@ -51,7 +60,14 @@ def datum(value: object) -> Any:
         return datum(value.value)
     if isinstance(value, list | tuple):
         return ("list", *(datum(item) for item in value))
+    if isinstance(value, set | frozenset):
+        return ("list", *(datum(item) for item in in_order(value)))
     raise TypeError(f"{type(value).__name__} cannot be a value of a plan. Use a number, text, date, bool or None")
+
+
+def in_order(values: set[Any] | frozenset[Any]) -> list[Any]:
+    """The values of a set, always in one order. An enum is ordered by its value."""
+    return sorted(values, key=lambda one: one.value if isinstance(one, enum.Enum) else one)
 
 
 @functools.cache
@@ -72,4 +88,6 @@ def argument(value: object) -> Any:
         return ("list", *(argument(getattr(value, name)) for name in _names(kind)))
     if isinstance(value, list | tuple):
         return ("list", *(argument(item) for item in value))
+    if isinstance(value, set | frozenset):
+        return ("list", *(argument(item) for item in in_order(value)))
     return datum(value)

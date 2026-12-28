@@ -7,13 +7,20 @@ pub mod json;
 mod json_schema;
 mod read;
 mod text_rule;
+mod times;
 mod types;
+mod unique;
 
 pub use call_json::{Named, Slot, Split, split as split_input};
 pub use json_schema::{input_schema, schema_of};
 pub use formats::micros;
 pub use read::{parse_foreign_json, parse_json, shorten};
 pub use text_rule::TextRule;
+pub use times::{
+    DURATION_PATTERN, NOT_A_DURATION, NOT_A_TIME, TIME_PATTERN, duration_text, parse_duration,
+    time_of_day, time_text,
+};
+pub use unique::{Key, arrange};
 pub use types::{
     Data, Fault, Field, MAX_PROBLEMS, MAX_TEXT_BYTES, Place, Problem, Type, data_kind,
 };

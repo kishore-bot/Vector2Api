@@ -37,6 +37,7 @@ pub fn scalar(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
             Value::Bytes(text.as_bytes().to_vec())
         }
         Datum::Time(micros) => time::to_value(*micros)?,
+        Datum::Duration(micros) => Value::Int(*micros),
         Datum::Bytes(raw) if kind == Kind::Bytes => Value::Bytes(raw.to_vec()),
         Datum::Bytes(_) => return Err(Fault::Form("bytes are not stored in this column".into())),
         Datum::List(_) => return Err(Fault::Broken("a list was given where one value belongs".into())),
@@ -77,13 +78,13 @@ pub fn datum(kind: Kind, value: &Value) -> Result<Datum, Fault> {
         Value::NULL => Datum::Null,
         Value::Int(number) => match kind {
             Kind::Bool => Datum::Bool(*number != 0),
-            Kind::Int => Datum::Int(*number),
+            Kind::Int | Kind::Duration => Datum::Int(*number),
             Kind::Float => Datum::Float(to_float(*number).ok_or_else(bad)?),
             Kind::Decimal | Kind::Text | Kind::Uuid => Datum::Text(number.to_string().into()),
             _ => return Err(bad()),
         },
         Value::UInt(number) => match kind {
-            Kind::Int => Datum::Int(i64::try_from(*number).map_err(|_| bad())?),
+            Kind::Int | Kind::Duration => Datum::Int(i64::try_from(*number).map_err(|_| bad())?),
             Kind::Decimal | Kind::Text | Kind::Uuid => Datum::Text(number.to_string().into()),
             _ => return Err(bad()),
         },
@@ -102,6 +103,11 @@ pub fn datum(kind: Kind, value: &Value) -> Result<Datum, Fault> {
             Kind::Time => Datum::Time(time::from_parts(*year, *month, *day, *hour, *minute, *second, *micro)?),
             _ => return Err(bad()),
         },
+        // `TIME(6)` of a column that holds a time of day.
+        Value::Time(false, 0, hour, minute, second, micro) if kind == Kind::TimeOfDay => {
+            let seconds = i64::from(*hour) * 3600 + i64::from(*minute) * 60 + i64::from(*second);
+            Datum::Text(v2_schema::time_text(seconds * 1_000_000 + i64::from(*micro)).into())
+        }
         Value::Time(..) => return Err(bad()),
     })
 }
@@ -111,8 +117,9 @@ fn text_datum(kind: Kind, raw: &[u8]) -> Option<Datum> {
     let text = std::str::from_utf8(raw).ok()?;
     Some(match kind {
         Kind::Text | Kind::Uuid | Kind::Decimal | Kind::Date => Datum::Text(text.into()),
+        Kind::TimeOfDay => Datum::Text(v2_schema::time_of_day(text).map(v2_schema::time_text)?.into()),
         Kind::Json => Datum::Text(crate::json::compact(raw).ok()?.into()),
-        Kind::Int => Datum::Int(text.trim().parse().ok()?),
+        Kind::Int | Kind::Duration => Datum::Int(text.trim().parse().ok()?),
         Kind::Float => {
             let number: f64 = text.trim().parse().ok()?;
             if !number.is_finite() {

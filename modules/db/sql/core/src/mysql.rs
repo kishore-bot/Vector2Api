@@ -31,6 +31,8 @@ fn json_type(kind: Kind) -> &'static str {
         Kind::Text => "LONGTEXT",
         Kind::Uuid => "CHAR(36)",
         Kind::Date => "DATE",
+        Kind::TimeOfDay => "TIME(6)",
+        Kind::Duration => "BIGINT",
         Kind::Time => "DATETIME(6)",
         Kind::Decimal => "DECIMAL(38,10)",
         // The stored text travels as a string: a JSON column here would encode it twice.
@@ -56,6 +58,8 @@ impl Dialect for MySql {
             Kind::Float => "DOUBLE",
             Kind::Text => "TEXT",
             Kind::Date => "DATE",
+            Kind::TimeOfDay => "TIME(6)",
+            Kind::Duration => "BIGINT",
             Kind::Time => "DATETIME(6)",
             Kind::Uuid => "CHAR(36)",
             Kind::Decimal => "DECIMAL(38,10)",
@@ -182,7 +186,7 @@ impl Dialect for MySql {
 
     fn sum(&self, column: &str, kind: Kind) -> String {
         match kind {
-            Kind::Int => format!("CAST(sum({column}) AS SIGNED)"),
+            Kind::Int | Kind::Duration => format!("CAST(sum({column}) AS SIGNED)"),
             _ => format!("sum({column})"),
         }
     }

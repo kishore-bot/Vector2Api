@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::compile::{Build, Shape};
-use crate::compile_step::model_of;
+use crate::compile_row::math_fault;
 use crate::datum::Datum;
 use crate::op::{Filter, Owned, Put, Slot};
 use crate::error::Res;
@@ -25,45 +25,14 @@ impl<'a> Build<'a> {
             },
             Value::Now => Source::Now,
             Value::Caller(part) => Source::Caller(*part),
-            Value::Row { step, field } => {
-                let produced = self.produced_of(step.0)?;
-                let column = crate::program::column_of(&produced.cols, *field).ok_or_else(|| {
-                    self.fail(format!(
-                        "step {} does not give field {}; the check should have added it",
-                        step.0, field.0
-                    ))
-                })?;
-                let prior = Source::Prior {
-                    op: produced.op,
-                    column,
-                };
-                // A JSON field comes back as its document: read it into values.
-                let from = self.plan.steps.get(usize::from(step.0)).and_then(model_of);
-                match from.map(|model| self.field(model, *field)).transpose()? {
-                    Some(found) if found.shape.is_some() => Source::Cells {
-                        of: Box::new(prior),
-                        shape: found.shape.clone().ok_or_else(|| self.fail("internal: a shape"))?,
-                        field: found.name.clone(),
-                    },
-                    Some(found) if found.encrypted => {
-                        let owner = self.model(from.ok_or_else(|| self.fail("internal: a row reads no model"))?)?;
-                        let key = crate::program::column_of(&produced.cols, owner.key)
-                            .ok_or_else(|| self.fail("internal: a sealed value needs the key of its row"))?;
-                        Source::Open {
-                            of: Box::new(prior),
-                            key: Box::new(Source::Prior { op: produced.op, column: key }),
-                            column: Column::of(owner, *field),
-                        }
-                    }
-                    _ => prior,
-                }
-            }
+            Value::Row { step, field } => self.row_source(step.0, *field)?,
             Value::Counted(step) => {
                 let produced = self.produced_of(step.0)?;
                 match produced.shape {
                     Shape::Count => Source::Prior {
                         op: produced.op,
                         column: produced.column,
+                        span: false,
                     },
                     _ => Source::Changed { op: produced.op },
                 }
@@ -73,6 +42,7 @@ impl<'a> Build<'a> {
                 Source::Prior {
                     op: produced.op,
                     column: u16::try_from(produced.cols.len()).unwrap_or(u16::MAX),
+                    span: false,
                 }
             }
             Value::Clock(_) => return Err(self.fail("the database clock is a whole new value or one side of a condition")),
@@ -189,6 +159,9 @@ impl<'a> Build<'a> {
             return Err(self.fail(format!(
                 "field \"{name}\" is a decimal; arithmetic on decimals is not exact here, so compute the value outside and send it"
             )));
+        }
+        if let Some(why) = math_fault(target, source, value) {
+            return Err(self.fail(why));
         }
         if target.refers.is_some() && !plain(value) {
             let name = target.name.clone();

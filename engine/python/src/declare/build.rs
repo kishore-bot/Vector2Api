@@ -5,9 +5,10 @@ use std::sync::Arc;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyFrozenSet, PyList, PySet, PyString, PyTuple};
 use v2_schema::{Data, Value, data_kind};
 
+use crate::bridge::kinds::delta_of_text;
 use crate::values::Secret;
 
 pub(crate) enum Builder {
@@ -16,6 +17,10 @@ pub(crate) enum Builder {
     Secret,
     /// Called with the checked text, such as `date.fromisoformat`.
     FromText(Py<PyAny>),
+    /// A `timedelta` of the checked duration.
+    Duration,
+    /// `set[X]`, or `frozenset[X]`.
+    Set(Box<Builder>, bool),
     /// From the JSON value to the enum member.
     Choice(Py<PyDict>),
     List(Box<Builder>),
@@ -47,6 +52,7 @@ impl Builder {
                 Ok(Bound::new(py, Secret::new(text.to_string()))?.into_any())
             }
             (Self::FromText(build), _) => build.bind(py).call1((plain,)),
+            (Self::Duration, Value::Text(text)) => delta_of_text(py, text),
             (Self::Choice(members), _) => members.bind(py).get_item(plain)?.ok_or_else(mismatch),
             (Self::Union(members), _) => {
                 let kind = match value {
@@ -68,6 +74,13 @@ impl Builder {
             (Data::List(items), Self::List(build)) => {
                 let items = items.iter().map(|item| build.data(py, item));
                 Ok(PyList::new(py, items.collect::<PyResult<Vec<_>>>()?)?.into_any())
+            }
+            (Data::List(items), Self::Set(build, frozen)) => {
+                let items = items.iter().map(|item| build.data(py, item)).collect::<PyResult<Vec<_>>>()?;
+                Ok(match frozen {
+                    true => PyFrozenSet::new(py, items)?.into_any(),
+                    false => PySet::new(py, items)?.into_any(),
+                })
             }
             (Data::List(items), Self::Many(build)) => {
                 let items = items.iter().map(|item| build.data(py, item));

@@ -20,7 +20,10 @@ from vector2.db.column import Arith, Column
 from vector2.db.recorder import TraceError, current
 from vector2.db.values import Arg, Const, Item, Made, Math, Now, Row, Value
 
-_SCALARS = (bool, int, float, str, bytes, decimal.Decimal, datetime.date, uuid.UUID, enum.Enum)
+_SCALARS = (
+    bool, int, float, str, bytes, decimal.Decimal, datetime.date, datetime.time, datetime.timedelta,
+    uuid.UUID, enum.Enum,
+)
 
 
 class _Guards:
@@ -266,7 +269,7 @@ def make_stand(hint: Any, at: Callable[[tuple[int, ...]], Value], prefix: tuple[
     hint = unwrap(hint)
     if isinstance(hint, type) and dataclasses.is_dataclass(hint):
         return RecordStand(hint, at, prefix)
-    if typing.get_origin(hint) is list or hint is list:
+    if typing.get_origin(hint) in (list, set, frozenset) or hint in (list, set, frozenset):
         args = typing.get_args(hint)
         element = args[0] if args else object
         return ListStand(at(prefix), make_stand(element, lambda rest: Item(rest), ()))

@@ -89,6 +89,8 @@ impl Read<'_> {
             Some("string") => self.scalar(match format {
                 Some("date") => Scalar::Date,
                 Some("date-time") => Scalar::DateTime,
+                Some("time-local") => Scalar::Time,
+                Some("iso8601-duration") => Scalar::Duration,
                 Some("uuid") => Scalar::Uuid,
                 _ if json.get("contentEncoding").is_some() => Scalar::Base64,
                 _ if json.get("pattern").and_then(Json::as_str) == Some(DECIMAL) => Scalar::Decimal,

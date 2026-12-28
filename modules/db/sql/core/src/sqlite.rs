@@ -48,7 +48,7 @@ impl Dialect for Sqlite {
 
     fn type_name(&self, kind: Kind) -> &'static str {
         match kind {
-            Kind::Bool | Kind::Int => "INTEGER",
+            Kind::Bool | Kind::Int | Kind::Duration => "INTEGER",
             Kind::Float => "REAL",
             Kind::Bytes => "BLOB",
             _ => "TEXT",

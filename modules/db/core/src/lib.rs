@@ -22,6 +22,7 @@ pub mod check_value;
 pub mod compile;
 mod compile_lock;
 mod compile_put;
+mod compile_row;
 mod compile_set_many;
 mod compile_seal;
 mod compile_take;

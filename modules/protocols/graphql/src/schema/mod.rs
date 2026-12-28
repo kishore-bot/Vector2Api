@@ -56,15 +56,17 @@ pub(crate) enum Scalar {
     Decimal,
     Date,
     DateTime,
+    Time,
+    Duration,
     Uuid,
     Base64,
     Json,
 }
 
 impl Scalar {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Boolean, Self::Int, Self::Float, Self::String, Self::Long, Self::Decimal, Self::Date,
-        Self::DateTime, Self::Uuid, Self::Base64, Self::Json,
+        Self::DateTime, Self::Time, Self::Duration, Self::Uuid, Self::Base64, Self::Json,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -77,6 +79,8 @@ impl Scalar {
             Self::Decimal => "Decimal",
             Self::Date => "Date",
             Self::DateTime => "DateTime",
+            Self::Time => "Time",
+            Self::Duration => "Duration",
             Self::Uuid => "UUID",
             Self::Base64 => "Base64",
             Self::Json => "JSON",
@@ -94,6 +98,8 @@ impl Scalar {
             Self::Decimal => "A decimal number as a text, so no digit is lost.",
             Self::Date => "A date, such as 2026-12-20.",
             Self::DateTime => "RFC 3339 with an offset, such as 2026-12-20T10:00:00Z.",
+            Self::Time => "A time of day without a zone, such as 14:30:00.",
+            Self::Duration => "An ISO 8601 duration without months, such as PT1H30M.",
             Self::Uuid => "A UUID as a text.",
             Self::Base64 => "Bytes as base64url text.",
             Self::Json => "Any JSON value.",

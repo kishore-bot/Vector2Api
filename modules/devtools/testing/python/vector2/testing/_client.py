@@ -11,13 +11,13 @@ import json
 import secrets
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from datetime import date, time
+from datetime import date, time, timedelta
 from decimal import Decimal
 from urllib.parse import urlencode
 from uuid import UUID
 
 from vector2 import _engine, _loop, errors
-from vector2._engine import App, Caller, Secret
+from vector2._engine import App, Caller, Secret, delta_text, set_items
 from vector2.testing._clock import MovedClock
 from vector2.testing._databases import Databases, marked, whole
 from vector2.testing._jobs import JobFailed, JobRun
@@ -82,6 +82,10 @@ def _plain(value):
         return value.value
     if isinstance(value, (date, time)):
         return value.isoformat()
+    if isinstance(value, timedelta):
+        return delta_text(value)
+    if isinstance(value, (set, frozenset)):
+        return set_items(value)
     if isinstance(value, (UUID, Decimal)):
         return str(value)
     if isinstance(value, bytes):
@@ -118,7 +122,7 @@ def _texts(values: Mapping | None) -> list:
     """`(name, text)` pairs, one for each value that would be sent."""
     pairs = []
     for name, value in (values or {}).items():
-        for one in value if isinstance(value, (list, tuple)) else (value,):
+        for one in value if isinstance(value, (list, tuple, set, frozenset)) else (value,):
             one = _plain(one) if not isinstance(one, (str, int, float)) else one
             pairs.append((name, ("true" if one else "false") if isinstance(one, bool) else str(one)))
     return pairs

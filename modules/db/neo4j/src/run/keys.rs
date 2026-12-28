@@ -17,7 +17,7 @@ pub(crate) enum Key {
 /// The value cannot be a key of this kind.
 pub(crate) fn key_of(kind: Kind, datum: &Datum) -> Result<Key, Fault> {
     match datum {
-        Datum::Int(number) => Ok(Key::Int(*number)),
+        Datum::Int(number) | Datum::Duration(number) => Ok(Key::Int(*number)),
         Datum::Text(text) if kind == Kind::Uuid => Ok(Key::Text(text.to_ascii_lowercase())),
         Datum::Text(text) => Ok(Key::Text(text.to_string())),
         _ => Err(Fault::Form("a key is a number or a text, and never empty".into())),

@@ -42,7 +42,7 @@ impl Sql for PgSession {
                     Datum::Int(n) => n.to_string(),
                     Datum::Float(x) => x.to_string(),
                     Datum::Text(text) => text.to_string(),
-                    Datum::Time(_) | Datum::Bytes(_) | Datum::List(_) => {
+                    Datum::Time(_) | Datum::Duration(_) | Datum::Bytes(_) | Datum::List(_) => {
                         return Err("the migration reads only text, numbers and bools".into());
                     }
                 };

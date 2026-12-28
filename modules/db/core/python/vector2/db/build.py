@@ -67,6 +67,13 @@ def _value(hint: Any, above: tuple[type, ...] = ()) -> Any:
         return ("time", _EPOCH, _MICRO)
     if base is datetime.date:
         return ("call", datetime.date.fromisoformat)
+    if base is datetime.time:
+        return ("call", datetime.time.fromisoformat)
+    if base is datetime.timedelta:
+        # The cell is the whole number of the database, or ("span", it).
+        return ("call", _span)
+    if typing.get_origin(base) in (set, frozenset):
+        return ("set", typing.get_origin(base), _value(typing.get_args(base)[0], above))
     if base is decimal.Decimal or base is uuid.UUID:
         return ("call", base)
     if isinstance(base, type):
@@ -79,6 +86,10 @@ def _value(hint: Any, above: tuple[type, ...] = ()) -> Any:
         if issubclass(base, enum.Enum):
             return ("call", base)
     return None
+
+
+def _span(cell: int | list[Any]) -> datetime.timedelta:
+    return datetime.timedelta(microseconds=cell if isinstance(cell, int) else cell[1])
 
 
 def _object(cls: type, names: tuple[str, ...], above: tuple[type, ...] = ()) -> Any:

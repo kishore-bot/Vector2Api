@@ -10,3 +10,4 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 v2-sdk = { path = "../../../engine/sdk" }
+v2-schema = { path = "../../../engine/schema" }

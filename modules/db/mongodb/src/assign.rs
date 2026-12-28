@@ -64,7 +64,7 @@ fn put(model: &Model, to: &Key, from: &OpPut) -> Result<Put, String> {
             Put::Column(column.name)
         }
         OpPut::Math { op, left, right } => {
-            if !matches!(to.kind, Kind::Int | Kind::Float) {
+            if !matches!(to.kind, Kind::Int | Kind::Float | Kind::Duration) {
                 return Err(format!("{}.{}: arithmetic needs an int or float field", model.name, to.name));
             }
             let operator = match op {
@@ -99,7 +99,7 @@ fn expression(to: &Key, put: &Put, values: &[Datum]) -> Result<Bson, Fault> {
         Put::Math { operator, left, right } => {
             let math = one(operator, vec![expression(to, left, values)?, expression(to, right, values)?]);
             // An int that overflows becomes a double without an error; `$toLong` refuses it.
-            Bson::Document(if to.kind == Kind::Int { one("$toLong", math) } else { math })
+            Bson::Document(if matches!(to.kind, Kind::Int | Kind::Duration) { one("$toLong", math) } else { math })
         }
     })
 }
@@ -111,13 +111,17 @@ fn increment(set: &Set, values: &[Datum]) -> Result<Option<Bson>, Fault> {
     let (Put::Column(column), Put::Slot(slot)) = (&**left, &**right) else {
         return Ok(None);
     };
-    if *column != set.key.name || set.key.nullable || !matches!(set.key.kind, Kind::Int | Kind::Float) {
+    if *column != set.key.name || set.key.nullable || !matches!(set.key.kind, Kind::Int | Kind::Float | Kind::Duration) {
         return Ok(None);
     }
     Ok(match (*operator, fill::slot(values, *slot)?) {
-        ("$add", value @ (Datum::Int(_) | Datum::Float(_))) => Some(value::bson(set.key.kind, value)?),
+        ("$add", value @ (Datum::Int(_) | Datum::Float(_) | Datum::Duration(_))) => Some(value::bson(set.key.kind, value)?),
         ("$subtract", Datum::Int(number)) => match number.checked_neg() {
             Some(number) => Some(value::bson(set.key.kind, &Datum::Int(number))?),
+            None => None,
+        },
+        ("$subtract", Datum::Duration(number)) => match number.checked_neg() {
+            Some(number) => Some(value::bson(set.key.kind, &Datum::Duration(number))?),
             None => None,
         },
         ("$subtract", Datum::Float(number)) => Some(Bson::Double(-number)),

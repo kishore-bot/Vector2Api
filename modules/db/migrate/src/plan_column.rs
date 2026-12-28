@@ -45,13 +45,15 @@ impl ColumnSpec {
     }
 }
 
-const KINDS: [v2_db::model::Kind; 10] = [
+const KINDS: [v2_db::model::Kind; 12] = [
     v2_db::model::Kind::Bool,
     v2_db::model::Kind::Int,
     v2_db::model::Kind::Float,
     v2_db::model::Kind::Text,
     v2_db::model::Kind::Date,
     v2_db::model::Kind::Time,
+    v2_db::model::Kind::TimeOfDay,
+    v2_db::model::Kind::Duration,
     v2_db::model::Kind::Uuid,
     v2_db::model::Kind::Decimal,
     v2_db::model::Kind::Json,

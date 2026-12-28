@@ -1,5 +1,6 @@
 //! Bounded cases for local typed fixtures. This code performs no I/O.
 
+use crate::distinct::distinct;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -175,7 +176,7 @@ fn array(schema: &Value, variant: Variant, depth: usize, budget: &mut Budget) ->
             sample(item, variant, depth + 1, budget)?
         });
     }
-    Ok(Value::Array(made))
+    Ok(Value::Array(distinct(schema, made)))
 }
 
 pub(crate) fn length(schema: &Value, key: &str, default: usize, limit: usize) -> Result<usize, &'static str> {
@@ -206,6 +207,8 @@ pub(crate) fn string(schema: &Value, variant: Variant, limit: usize) -> Result<V
         Variant::Seeded => match schema["format"].as_str() {
             Some("date") => "2030-01-01".to_owned(),
             Some("date-time") => "2030-01-01T00:00:00Z".to_owned(),
+            Some("time-local") => "00:00:00".to_owned(),
+            Some("iso8601-duration") => "PT1S".to_owned(),
             Some("uuid") => "00000000-0000-4000-8000-000000000000".to_owned(),
             _ => "0".repeat(min.max(usize::from(max != 0))),
         },

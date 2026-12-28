@@ -32,6 +32,8 @@ fn rules(schema: &Schema) -> String {
         Schema::Choice { .. } => "one of the list".into(),
         Schema::Date => "date, 2026-12-20".into(),
         Schema::DateTime => "date and time, 2026-12-20T10:00:00Z".into(),
+        Schema::Time => "time of day, 14:30:00".into(),
+        Schema::Duration => "duration, PT1H30M".into(),
         Schema::Uuid => "UUID".into(),
         Schema::Decimal => "decimal number".into(),
         Schema::List { .. } => "list, as JSON".into(),

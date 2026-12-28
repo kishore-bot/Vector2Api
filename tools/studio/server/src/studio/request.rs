@@ -39,7 +39,13 @@ fn typed(schema: &Schema, text: &str) -> Result<Value, &'static str> {
                 .map(Value::Number)
                 .ok_or("a number")?
         }
-        Schema::Text { .. } | Schema::Date | Schema::DateTime | Schema::Uuid | Schema::Decimal => {
+        Schema::Text { .. }
+        | Schema::Date
+        | Schema::DateTime
+        | Schema::Time
+        | Schema::Duration
+        | Schema::Uuid
+        | Schema::Decimal => {
             Value::String(text.to_string())
         }
         Schema::Choice { values } => match values.first() {

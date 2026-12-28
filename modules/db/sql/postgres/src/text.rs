@@ -27,6 +27,13 @@ pub(crate) fn push_uuid(out: &mut Vec<u8>, raw: &[u8]) -> Option<()> {
     Some(())
 }
 
+/// Microseconds since midnight as `HH:MM:SS[.ffffff]`. `24:00:00`, which
+/// PostgreSQL also keeps, is no time of day here.
+pub(crate) fn time_of_day(raw: &[u8]) -> Option<String> {
+    let micros = i64::from_be_bytes(raw.try_into().ok()?);
+    (0..DAY).contains(&micros).then(|| v2_schema::time_text(micros))
+}
+
 /// Days since 2000-01-01.
 pub(crate) fn date(raw: &[u8]) -> Option<String> {
     day(i32::from_be_bytes(raw.try_into().ok()?).into())

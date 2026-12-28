@@ -34,6 +34,7 @@ impl Config {
             item: Box::new(TEXT),
             min_len: 0,
             max_len: 64,
+            unique: false,
         };
         let fields = vec![
             optional("enabled", Type::Bool, "false"),

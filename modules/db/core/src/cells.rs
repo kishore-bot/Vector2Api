@@ -91,7 +91,7 @@ pub fn option(raw: &Val) -> Option<&Val> {
     }
 }
 
-/// A value of any kind. A LIST is a typed value: `["time", INT]` or `["list", ...]`.
+/// A value of any kind. A LIST is a typed value: `["time", INT]`, `["span", INT]` or `["list", ...]`.
 pub fn datum(raw: &Val, at: &str, depth: usize) -> Res<Datum> {
     if depth > MAX_DEPTH {
         return Err(Error::new(at, "a value is nested too deeply"));
@@ -119,6 +119,10 @@ fn tagged(items: &[Val], at: &str, depth: usize) -> Res<Datum> {
             let micros = &parts(rest, 1, at)?[0];
             Ok(Datum::Time(int(micros, at)?))
         }
+        Val::Text(name) if name == "span" => {
+            let micros = &parts(rest, 1, at)?[0];
+            Ok(Datum::Duration(int(micros, at)?))
+        }
         Val::Text(name) if name == "list" => {
             let mut out = Vec::with_capacity(rest.len());
             for item in rest {
@@ -126,6 +130,6 @@ fn tagged(items: &[Val], at: &str, depth: usize) -> Res<Datum> {
             }
             Ok(Datum::List(out.into()))
         }
-        _ => Err(Error::new(at, "a LIST value must start with \"time\" or \"list\"")),
+        _ => Err(Error::new(at, "a LIST value must start with \"time\", \"span\" or \"list\"")),
     }
 }

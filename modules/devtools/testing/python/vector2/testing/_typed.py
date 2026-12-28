@@ -5,10 +5,12 @@ import base64
 import dataclasses
 import enum
 import types
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
 from uuid import UUID
+
+from vector2._engine import delta_of_json
 
 
 def returned(function, value):
@@ -62,6 +64,8 @@ def _instance(cls: type, value):
         return cls(value)
     if cls in (date, datetime, time):
         return cls.fromisoformat(value)
+    if cls is timedelta:
+        return delta_of_json(value)
     if cls is bytes:
         return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
     # A dataclass or a model: its fields by name.

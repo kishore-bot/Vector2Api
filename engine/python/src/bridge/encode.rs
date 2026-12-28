@@ -9,6 +9,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use v2_schema::{base64url, json};
 
+use super::kinds::{delta_text, in_order};
+
 /// Deeper values are refused. This also stops on values that contain themselves.
 const MAX_DEPTH: usize = 64;
 
@@ -28,6 +30,12 @@ enum Form {
     Date,
     /// `isoformat()`, and an offset is required.
     DateTime,
+    /// `isoformat()`, and no time zone.
+    TimeOfDay,
+    /// `PT1H30M`
+    Duration,
+    /// A list of its items in order.
+    Set,
     /// `str()`
     Uuid,
     /// Plain digits in quotes.
@@ -97,6 +105,10 @@ impl Encoder {
         }
         if value.cast::<PyDict>().is_err() {
             let plan = self.plan(&value.get_type())?;
+            if matches!(plan.form, Form::Set) {
+                // Its items promise no object either.
+                return self.write_bare_items::<MAX>(out, in_order(value)?.iter(), depth);
+            }
             if !matches!(plan.form, Form::Fields(_)) {
                 return self.write::<MAX>(out, &simplify(&plan.form, value)?, depth + 1);
             }
@@ -280,7 +292,12 @@ fn simplify<'py>(form: &Form, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, 
                 "a datetime without a timezone is ambiguous. Use datetime.now(UTC)",
             ))
         }
-        Form::Date | Form::DateTime => value.call_method0(intern!(py, "isoformat")),
+        Form::TimeOfDay if !value.getattr(intern!(py, "tzinfo"))?.is_none() => {
+            Err(PyValueError::new_err("a time of day has no time zone. Write time(14, 30) without tzinfo"))
+        }
+        Form::Date | Form::DateTime | Form::TimeOfDay => value.call_method0(intern!(py, "isoformat")),
+        Form::Duration => Ok(PyString::new(py, &delta_text(value)?).into_any()),
+        Form::Set => Ok(in_order(value)?.into_any()),
         Form::Uuid => Ok(value.str()?.into_any()),
         Form::Decimal => {
             if !value.call_method0(intern!(py, "is_finite"))?.is_truthy()? {
@@ -297,6 +314,10 @@ fn form_of(py: Python<'_>, ty: &Bound<'_, PyType>) -> PyResult<Form> {
         ("enum", "Enum", Form::Enum),
         ("datetime", "datetime", Form::DateTime),
         ("datetime", "date", Form::Date),
+        ("datetime", "time", Form::TimeOfDay),
+        ("datetime", "timedelta", Form::Duration),
+        ("builtins", "set", Form::Set),
+        ("builtins", "frozenset", Form::Set),
         ("uuid", "UUID", Form::Uuid),
         ("decimal", "Decimal", Form::Decimal),
     ] {
@@ -307,7 +328,7 @@ fn form_of(py: Python<'_>, ty: &Bound<'_, PyType>) -> PyResult<Form> {
     if !ty.hasattr(intern!(py, "__dataclass_fields__"))? {
         return Err(PyTypeError::new_err(format!(
             "cannot write {} as JSON. Return a dataclass, dict, list, str, int, float, bool, \
-             bytes, date, datetime, UUID, Decimal, Enum or None",
+             bytes, date, datetime, time, timedelta, set, UUID, Decimal, Enum or None",
             ty.qualname()?
         )));
     }

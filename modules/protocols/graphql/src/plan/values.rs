@@ -206,7 +206,14 @@ impl<'s> Variables<'s> {
                 (Scalar::Float, Value::Int(digits) | Value::Float(digits)) => digits.clone(),
                 (Scalar::Decimal, Value::Int(digits) | Value::Float(digits)) => quoted(digits),
                 (
-                    Scalar::String | Scalar::Decimal | Scalar::Date | Scalar::DateTime | Scalar::Uuid | Scalar::Base64,
+                    Scalar::String
+                    | Scalar::Decimal
+                    | Scalar::Date
+                    | Scalar::DateTime
+                    | Scalar::Time
+                    | Scalar::Duration
+                    | Scalar::Uuid
+                    | Scalar::Base64,
                     Value::Text(text),
                 ) => quoted(text),
                 _ => return Err(wrong()),
@@ -313,6 +320,8 @@ impl<'s> Variables<'s> {
                 | Scalar::Decimal
                 | Scalar::Date
                 | Scalar::DateTime
+                | Scalar::Time
+                | Scalar::Duration
                 | Scalar::Uuid
                 | Scalar::Base64
                     if is_text =>

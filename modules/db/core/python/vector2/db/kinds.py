@@ -20,6 +20,8 @@ KIND_OF: dict[type, str] = {
     str: "text",
     datetime.datetime: "time",
     datetime.date: "date",
+    datetime.time: "timeofday",
+    datetime.timedelta: "duration",
     uuid.UUID: "uuid",
     decimal.Decimal: "decimal",
     bytes: "bytes",
@@ -50,7 +52,7 @@ def kind_and_nullable(hint: Any, here: str) -> tuple[str, bool]:
     origin = typing.get_origin(base)
     if origin is dict or base is dict:
         raise StartupError(f"{here} is a dict. A dict has no fixed shape: use list[...], or columns of a model")
-    if origin is list or base is list:
+    if origin is list or base is list or origin in _SETS or base in _SETS:
         return "json", nullable
     if isinstance(base, type) and dataclasses.is_dataclass(base):
         raise StartupError(f"{here} is the dataclass {base.__name__}. Store its fields as columns, or as a list[...]")
@@ -61,8 +63,22 @@ def kind_and_nullable(hint: Any, here: str) -> tuple[str, bool]:
     if isinstance(base, type) and base in KIND_OF:
         return KIND_OF[base], nullable
     raise StartupError(
-        f"{here} has the type {base!r}. Use int, float, str, bool, bytes, date, datetime, UUID, Decimal or list[...]."
+        f"{here} has the type {base!r}. Use int, float, str, bool, bytes, date, datetime, "
+        "time, timedelta, UUID, Decimal, list[...] or set[...]."
     )
+
+
+# A set is stored as a list of its values in order.
+_SETS = (set, frozenset)
+
+
+def _set_of(base: Any, here: str, seen: tuple[type, ...]) -> Any:
+    args = typing.get_args(base)
+    item, nullable = unwrap_hint(args[0]) if args else (None, False)
+    single = isinstance(item, type) and (item in KIND_OF and item is not bytes or issubclass(item, enum.Enum))
+    if not single or nullable:
+        raise StartupError(f"{here} is {base!r}. A set holds single values, such as str, int, UUID, date or an Enum")
+    return ("list", shape_of(item, f"{here}[]", seen))
 
 
 # How deep a JSON field may nest, well under what the engine reads.
@@ -82,7 +98,9 @@ def _shape(base: Any, here: str, seen: tuple[type, ...]) -> Any:
         raise StartupError(f"{here} is nested too deeply for a column. Give the inner part a model of its own")
     if typing.get_origin(base) is list:
         return ("list", shape_of(typing.get_args(base)[0], f"{here}[]", seen))
-    if base is list:
+    if typing.get_origin(base) in _SETS:
+        return _set_of(base, here, seen)
+    if base is list or base in _SETS:
         raise StartupError(f"{here} is a list of anything. Write the type of its items, such as list[str]")
     if typing.get_origin(base) is dict or base is dict or base is Any:
         raise StartupError(
@@ -108,5 +126,6 @@ def _shape(base: Any, here: str, seen: tuple[type, ...]) -> Any:
         return KIND_OF[base]
     raise StartupError(
         f"{here} has the type {base!r}, which a JSON field cannot hold. "
-        "Use int, float, str, bool, date, datetime, UUID, Decimal, an Enum, a dataclass or list[...] of these"
+        "Use int, float, str, bool, date, datetime, time, timedelta, UUID, Decimal, an Enum, a dataclass, "
+        "list[...] or set[...] of these"
     )
