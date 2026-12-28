@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::args::{self, Args};
-use crate::{report, sampler, samples, target};
+use crate::{json, report, sampler, samples, target};
 
 const SAMPLES: &str = r#"{"type":"meta","v":0,"run_id":"a","sample_interval_usec":1000,"mode":"cpu"}
 {"type":"string_table","v":0,"run_id":"a","strings":[{"str_id":0,"value":"/app/features/orders/unit.py"},{"str_id":1,"value":"total\u001b[2J"}]}
@@ -22,7 +22,8 @@ fn every_run_has_a_limit_of_time() {
         Some(Args {
             pid: None,
             seconds: 10,
-            rate: 1000
+            rate: 1000,
+            json: false
         })
     );
     assert_eq!(
@@ -94,4 +95,24 @@ fn one_worker_is_taken_and_of_several_one_is_chosen() {
     assert_eq!(target::pick(Some(5), &[41, 42]), Ok(5));
     assert!(target::pick(None, &[41, 42]).unwrap_err().contains("--pid 41 or 42"));
     assert!(target::pick(None, &[]).is_err());
+}
+
+#[test]
+fn a_file_of_a_gone_worker_is_not_taken() {
+    assert!(target::fresh(br#"{"written_ms":10000,"pid":1}"#, 15_000));
+    assert!(!target::fresh(br#"{"written_ms":10000}"#, 15_001));
+    assert!(!target::fresh(b"{", 0));
+}
+
+#[test]
+fn the_json_has_the_app_first_and_marks_libraries() {
+    let text = SAMPLES
+        .replace("/app/features/orders/unit.py", "/app/.venv/lib/site-packages/x.py")
+        .replace(r#""path_str_id":0,"func_str_id":1,"line":7,"col":9"#, r#""path_str_id":2,"func_str_id":1,"line":3,"col":9"#)
+        .replace(r#"total\u001b[2J"}"#, r#"total"},{"str_id":2,"value":"/app/unit.py"}"#);
+    let line = json::line(&samples::read(text.as_bytes()).unwrap(), Path::new("/app"));
+    let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let found = &value["slow"]["functions"];
+    assert_eq!((found[0]["file"].as_str(), found[0]["library"].as_bool()), (Some("unit.py"), Some(false)), "{line}");
+    assert_eq!((found[1]["library"].as_bool(), value["slow"]["samples"].as_u64()), (Some(true), Some(10)));
 }

@@ -1,11 +1,12 @@
-//! `vector2 profiler [--pid PID] [--seconds N] [--rate HZ]`
+//! `vector2 profiler [--pid PID] [--seconds N] [--rate HZ] [--json]`
 
-pub(crate) const HELP: &str = "vector2 profiler [--pid PID] [--seconds N] [--rate HZ]
+pub(crate) const HELP: &str = "vector2 profiler [--pid PID] [--seconds N] [--rate HZ] [--json]
   Samples the CPU time of the Python code of one running worker and writes a
   report to .vector/profile/, readable by you only.
   --pid      the worker (needed when more than one is found here)
   --seconds  how long, 1 to 60 (10)
   --rate     samples each second, 1 to 10000 (1000)
+  --json     print one JSON line: the 20 functions with the most own time
 ";
 
 pub(crate) const MOST_SECONDS: u32 = 60;
@@ -16,6 +17,7 @@ pub(crate) struct Args {
     pub pid: Option<u32>,
     pub seconds: u32,
     pub rate: u32,
+    pub json: bool,
 }
 
 fn number(name: &str, value: &str, most: u32) -> Result<u32, String> {
@@ -32,11 +34,16 @@ pub(crate) fn parse(words: &[String]) -> Result<Option<Args>, String> {
         pid: None,
         seconds: 10,
         rate: 1000,
+        json: false,
     };
     let mut words = words.iter();
     while let Some(word) = words.next() {
         if word == "--help" || word == "-h" {
             return Ok(None);
+        }
+        if word == "--json" {
+            args.json = true;
+            continue;
         }
         let (name, joined) = match word.split_once('=') {
             Some((name, value)) => (name, Some(value.to_owned())),

@@ -38,6 +38,10 @@ enum ViewEvent {
         part: String,
     },
     InspectJobs,
+    InspectSlow,
+    InspectLine {
+        number: String,
+    },
     InspectJob {
         #[serde(rename = "do")]
         what: String,
@@ -78,6 +82,12 @@ impl Server {
             ViewEvent::InspectPause => self.inspect_pause(),
             ViewEvent::InspectPart { part } => self.inspect_part(&part),
             ViewEvent::InspectJobs => self.inspect_refresh(),
+            ViewEvent::InspectSlow => self.inspect_look(),
+            ViewEvent::InspectLine { number } => {
+                if let Ok(number) = number.parse() {
+                    self.inspect_line(number);
+                }
+            }
             ViewEvent::InspectJob { what, id } => self.inspect_job(&what, &id),
         }
         true

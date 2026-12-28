@@ -105,6 +105,11 @@ pub fn pulse(target: &str, flavor: &str) -> Result<Vec<String>, String> {
     ]))
 }
 
+/// Ten seconds of the profiler, in the folder of the app.
+pub fn profiler() -> Vec<String> {
+    words(&["profiler", "--seconds", "10", "--json"])
+}
+
 /// `what`: `list` or `dead`. Always the flavor dev: the tab works with no other.
 pub fn jobs(target: &str, what: &str) -> Result<Vec<String>, String> {
     Ok(words(&["jobs", what, "--json", "--app", &value(target)?, "--flavor", "dev"]))

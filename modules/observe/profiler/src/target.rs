@@ -1,11 +1,25 @@
 //! Which process is sampled. Only one of this user.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MOST_FILES: usize = 128;
+/// As in `pulse`: an older file is of a worker that is gone.
+const STALE_MS: u64 = 5_000;
+const MOST_BYTES: u64 = 1 << 20;
+
+#[derive(serde::Deserialize)]
+struct Written {
+    written_ms: u64,
+}
+
+pub(crate) fn fresh(text: &[u8], now_ms: u64) -> bool {
+    serde_json::from_slice::<Written>(text).is_ok_and(|one| one.written_ms.saturating_add(STALE_MS) >= now_ms)
+}
 
 /// The process of `worker-PID.json`, as the module `pulse` names its files.
 pub(crate) fn pid_of(name: &str) -> Option<u32> {
@@ -37,9 +51,17 @@ fn workers(app: &Path) -> Vec<u32> {
     let Ok(entries) = fs::read_dir(folder) else {
         return Vec::new();
     };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX));
     let mut found: Vec<u32> = entries
         .flatten()
         .take(MOST_FILES)
+        .filter(|entry| {
+            let mut bytes = Vec::new();
+            File::open(entry.path()).is_ok_and(|file| file.take(MOST_BYTES).read_to_end(&mut bytes).is_ok())
+                && fresh(&bytes, now)
+        })
         .filter_map(|entry| entry.file_name().to_str().and_then(pid_of))
         .filter(|pid| mine(*pid))
         .collect();

@@ -68,11 +68,17 @@ it fills in the question of the tab Advisor and sends nothing.
 ## Inspect
 
 The tab **Inspect** looks closer at the running app. It works only with the
-flavor `dev`. It has one part, **Requests**: a time line and a list of the last
+flavor `dev`. The part **Requests** has a time line and a list of the last
 minute, the last 5 minutes or all requests that are kept. Choose a request to
 see its route, status, outcome, time by part and log lines. A part within another
 is counted there too. Database time and the names of queries are not recorded,
 and no header and no body is kept.
+
+**Slow code** has the button **Look for 10 seconds**. It runs `vector2
+profiler` (module `profiler`, [pulse] enabled) and lists the 20 functions with
+the most own CPU time, those of the app first, libraries marked. A click on a
+file of the project opens the line. The app must get requests during that time.
+On Windows this is not yet proven, see [the profiler](profiler.md).
 
 **Jobs** shows the background jobs of the module `jobs`: name, state, tries,
 next time, the class of the last error and the id. Never the input of a job. The

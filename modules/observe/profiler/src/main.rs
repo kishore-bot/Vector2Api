@@ -9,6 +9,7 @@
 mod quiet;
 
 mod args;
+mod json;
 mod private;
 mod report;
 mod sampler;
@@ -53,7 +54,10 @@ fn profile(args: &Args) -> Result<(), String> {
         .map_err(|error| format!("cannot write the report: {error}"))?;
     private::prune(&folder, "samples-");
     private::prune(&folder, "report-");
-    println!("{text}\nWritten to {}", path.display());
+    match args.json {
+        true => println!("{}", json::line(&samples, &app)),
+        false => println!("{text}\nWritten to {}", path.display()),
+    }
     Ok(())
 }
 
