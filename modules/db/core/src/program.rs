@@ -278,6 +278,8 @@ pub enum Reply {
     /// The groups of a statement, as an array of objects.
     Groups { op: usize, cols: Box<[Col]> },
     Object(Box<[(Name, Reply)]>),
+    /// A list of a fixed length, as the plan wrote it out.
+    List(Box<[Reply]>),
 }
 
 /// The column of a field: its place among the fields that a statement gives.

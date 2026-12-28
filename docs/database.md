@@ -236,6 +236,91 @@ POST /tickets -> 200 {"id": 2, "number": 2}
 Use `get(..., lock=True)` when only the callers of one row must wait, and a
 `version()` field when two writes of one row are rare: then nobody waits.
 
+## Numbers for a dashboard
+
+The answer of a function may hold made objects and lists of them. All the
+`count(...)` of the answer are one statement, and a route that hands the answer
+on is answered without Python.
+
+```toml
+[modules]
+use = ["db", "sqlite"]
+[db]
+kind = "sqlite"
+name = "dashboard.db"
+```
+
+```python
+from dataclasses import dataclass
+
+from vector2 import App, command, query, repo, unit
+from vector2.db import Model, add, count, db, key
+
+
+class Task(Model):
+    id: int = key()
+    priority: int
+    done: bool
+
+
+@dataclass
+class Priority:
+    priority: int
+    open: int
+
+
+@dataclass
+class Dashboard:
+    total: int
+    done: int
+    by_priority: list[Priority]
+
+
+@repo
+class Tasks:
+    @db
+    def create(self, priority: int) -> Task:
+        return add(Task(priority=priority, done=False))
+
+    @db
+    def numbers(self) -> Dashboard:
+        still = Task.done == False  # noqa: E712
+        return Dashboard(
+            total=count(Task),
+            done=count(Task, where=[Task.done == True]),  # noqa: E712
+            by_priority=[Priority(priority=p, open=count(Task, where=[still, Task.priority == p])) for p in (1, 2)],
+        )
+
+
+@unit(path="/")
+class Board:
+    tasks: Tasks
+
+    @command(path="/tasks", public=True)
+    async def create(self, priority: int) -> Task:
+        return await self.tasks.create(priority)
+
+    @query(path="/dashboard", public=True)
+    async def dashboard(self) -> Dashboard:
+        return await self.tasks.numbers()
+
+
+app = App(Board)
+```
+
+```http
+POST /tasks?priority=1 -> 200
+POST /tasks?priority=2 -> 200
+GET /dashboard -> 200 {"total": 2, "done": 0, "by_priority": [{"priority": 1, "open": 1}, {"priority": 2, "open": 1}]}
+```
+
+- A field is another result class, or a written list `[X(...), X(...)]` of them:
+  at most 100 objects, and objects at most 5 deep in the answer.
+- `[X(...) for p in (1, 2, 3)]` is written out at the start. It takes one name,
+  constants written in the brackets, and no `if`. Every other loop is refused.
+- The classes are checked at the start against what each field gets. The message
+  names the line and the field.
+
 ## Optional filters
 
 `optional(cond)` is left out when its argument is `None`. The condition uses one

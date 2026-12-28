@@ -204,10 +204,15 @@ pub fn answer(raw: &Val, depth: usize) -> Res<Answer> {
                 .collect::<Res<Vec<_>>>()?;
             Answer::Object(items)
         }
+        "list" => {
+            let f = parts(rest, 1, AT)?;
+            let items = list(&f[0], AT)?.iter().map(|cell| answer(cell, depth + 1));
+            Answer::List(items.collect::<Res<Vec<_>>>()?)
+        }
         other => {
             return Err(Error::new(
                 AT,
-                format!("unknown answer \"{other}\"; write nothing, value, rows, page, groups or object"),
+                format!("unknown answer \"{other}\"; write nothing, value, rows, page, groups, object or list"),
             ));
         }
     })

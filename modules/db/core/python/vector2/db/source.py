@@ -43,7 +43,7 @@ def check(function: Callable[..., Any], methods: frozenset[str]) -> None:
     if not isinstance(definition, ast.FunctionDef):
         raise StartupError(f"vector2: {function.__qualname__}: an @db function must be a normal def")
     scope = _Scope(function, methods, definition)
-    allowed = _allowed_comprehensions(definition)
+    allowed = _allowed_comprehensions(definition, scope)
     for statement in definition.body:
         _walk(statement, scope, allowed)
 
@@ -92,14 +92,36 @@ class _Scope:
         raise StartupError(messages.rejected(self.where(node), construct, reason, instead, rule))
 
 
-def _allowed_comprehensions(definition: ast.FunctionDef) -> set[int]:
-    """A comprehension is allowed only as the one argument of `add(...)`."""
+def _allowed_comprehensions(definition: ast.FunctionDef, scope: _Scope) -> set[int]:
+    """A comprehension is allowed as the one argument of `add(...)`, and where it makes
+    result objects over constants, which Python writes out during the trace."""
     allowed = set()
     for node in ast.walk(definition):
+        values = [node.value] if isinstance(node, ast.Return) else []
+        if isinstance(node, ast.Call):
+            values = [*node.args, *(keyword.value for keyword in node.keywords)]
+        allowed.update(id(value) for value in values if _over_constants(value, scope))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "add":
             if len(node.args) == 1 and isinstance(node.args[0], ast.ListComp):
                 allowed.add(id(node.args[0]))
     return allowed
+
+
+def _over_constants(node: ast.expr, scope: _Scope) -> bool:
+    """`[X(...) for p in (1, 2, 3)]`: one name, constants written out, a result class."""
+    if not isinstance(node, ast.ListComp) or len(node.generators) != 1:
+        return False
+    loop, made = node.generators[0], node.elt
+    if loop.ifs or loop.is_async or not isinstance(loop.target, ast.Name):
+        return False
+    if not isinstance(loop.iter, ast.Tuple | ast.List):
+        return False
+    if not all(isinstance(item, ast.Constant) for item in loop.iter.elts):
+        return False
+    if not isinstance(made, ast.Call) or not isinstance(made.func, ast.Name):
+        return False
+    found, cls = scope.resolve(made.func.id)
+    return found and dataclasses.is_dataclass(cls) and not issubclass(cls, Model)
 
 
 def _walk(node: ast.AST, scope: _Scope, allowed: set[int]) -> None:
@@ -277,8 +299,11 @@ def _method_call(node: ast.Call, func: ast.Attribute, scope: _Scope) -> None:
 
 def _comprehension(node: ast.ListComp, scope: _Scope, allowed: set[int]) -> None:
     if id(node) not in allowed:
-        scope.fail(node, "[... for ...]", "a comprehension is allowed only as the one argument of add(...).",
-                   "add([X(...) for n in new.ids]) over a list argument", "plan-loop")
+        scope.fail(node, "[... for ...]", "a comprehension is allowed as the one argument of add(...), or to make result objects over constants.",
+                   "add([X(...) for n in new.ids]) over a list argument, or [X(...) for p in (1, 2, 3)]", "plan-loop")
+    if _over_constants(node, scope) and id(node) in allowed:
+        _walk(node.elt, scope, allowed)
+        return
     if len(node.generators) != 1 or node.generators[0].ifs or node.generators[0].is_async:
         scope.fail(node, "[... for ... if ...]", "one loop, without a condition, over a list argument.",
                    "add([X(...) for n in new.ids])", "plan-loop")

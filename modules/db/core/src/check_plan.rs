@@ -486,6 +486,7 @@ fn check_answer(ctx: &Ctx<'_>, answer: &Answer) -> Res<()> {
             }
         }
         Answer::Object(items) => items.iter().try_for_each(|(_, inner)| check_answer(ctx, inner)),
+        Answer::List(items) => items.iter().try_for_each(|inner| check_answer(ctx, inner)),
     }
 }
 

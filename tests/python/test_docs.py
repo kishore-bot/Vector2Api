@@ -22,6 +22,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from conftest import make_tables
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 FENCE = re.compile(r"^```(\w*)\n(.*?)^```", re.M | re.S)
@@ -99,9 +100,17 @@ def test_example(page, code, toml, calls, tmp_path, monkeypatch):
     (tmp_path / "vector.toml").write_text(with_tcp(toml), encoding="utf-8")
     (tmp_path / "app.py").write_text(code, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("docs_example", tmp_path / "app.py")
-    module = importlib.util.module_from_spec(spec)
-    # As an import does it: the engine looks for providers in the loaded modules.
-    monkeypatch.setitem(sys.modules, "docs_example", module)
-    spec.loader.exec_module(module)
+
+    def imported():
+        module = importlib.util.module_from_spec(spec)
+        # As an import does it: the engine looks for providers in the loaded modules.
+        monkeypatch.setitem(sys.modules, "docs_example", module)
+        spec.loader.exec_module(module)
+        return module.app
+
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
-    asyncio.run(call_all(module.app, calls), loop_factory=factory)
+    # A SQLite file of an example lies beside it, and its tables are made first.
+    monkeypatch.chdir(tmp_path)
+    if 'kind = "sqlite"' in toml:
+        asyncio.run(make_tables(imported(), tmp_path), loop_factory=factory)
+    asyncio.run(call_all(imported(), calls), loop_factory=factory)
