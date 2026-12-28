@@ -48,6 +48,7 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) driver: Arc<D>,
     /// The log of the host. None in tests.
     pub(crate) log: Option<Sink>,
+    pub(crate) outage: Arc<crate::outage::Outage>,
     pub(crate) pause: P,
     pub(crate) catalog: Catalog,
     /// Index = the plan number that `db.load/1` gave.
@@ -99,6 +100,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             cache,
             driver,
             log: None,
+            outage: Default::default(),
             pause,
             catalog,
             plans: compiled,
@@ -144,6 +146,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             cache: Arc::clone(&self.cache),
             driver: Arc::clone(&self.driver),
             log: self.log.clone(),
+            outage: Arc::clone(&self.outage),
             pause: self.pause.clone(),
             catalog,
             plans: compiled,

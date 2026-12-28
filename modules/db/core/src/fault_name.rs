@@ -2,6 +2,8 @@
 //! value. The database text goes to the log of the host first, so the client
 //! never sees a constraint name or a database message.
 
+use std::time::Instant;
+
 use crate::db::Db;
 use crate::driver::{Driver, Fault};
 use crate::failure::Failure;
@@ -36,15 +38,31 @@ impl<D: Driver, P: Pause> Db<D, P> {
         }
     }
 
+    /// The log of a fault. An outage of the database is not one line a request.
+    fn log_of(&self, fault: &Fault) {
+        if !matches!(fault, Fault::Unavailable(_)) {
+            self.log_text(&format!("{fault:?}"));
+        } else if let Some(line) = self.outage.lost(&format!("{fault:?}"), Instant::now()) {
+            self.log_text(&line);
+        }
+    }
+
+    /// The database answered a statement or opened a transaction.
+    pub(crate) fn reached(&self) {
+        if let Some(line) = self.outage.reached(Instant::now) {
+            self.log_text(&line);
+        }
+    }
+
     /// A fault that no statement owns (begin, commit): logged, then given back.
     pub(crate) fn log_fault(&self, fault: Fault) -> Failure {
-        self.log_text(&format!("{fault:?}"));
+        self.log_of(&fault);
         Failure::Fault(fault)
     }
 
     /// A fault of one statement: logged, then named when the client can act on it.
     pub(crate) fn named(&self, op: &Op, fault: Fault) -> Failure {
-        self.log_text(&format!("{fault:?}"));
+        self.log_of(&fault);
         self.name(op, fault)
     }
 
