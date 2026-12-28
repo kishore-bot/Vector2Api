@@ -68,6 +68,8 @@ pub struct Settings {
     pub(crate) replicas: Vec<Endpoint>,
     pub(crate) replica_max_lag: Duration,
     pub(crate) row_security: bool,
+    /// `lock_commit = "early"`, the default: see `early.rs`.
+    pub(crate) lock_early: bool,
 }
 
 /// Keys that 1.0.0 had and this module does not take yet, with the reason.
@@ -96,7 +98,7 @@ impl Settings {
                 key.as_str(),
                 "kind" | "host" | "port" | "name" | "user" | "password" | "tls" | "ca" | "encryption_key" | "old_encryption_keys" | "cache_bytes"
                     | "pool" | "wait" | "statement_timeout" | "transaction_timeout"
-                    | "long_transaction" | "replicas" | "replica_max_lag" | "row_security"
+                    | "long_transaction" | "replicas" | "replica_max_lag" | "row_security" | "lock_commit"
             );
             // The keys about migrations are read by the command.
             if !known && !crate::command::KEYS.contains(&key.as_str()) {
@@ -148,6 +150,11 @@ impl Settings {
         if row_security && !replicas.is_empty() {
             return Err(format!("{here}: remove replicas when row_security is enabled"));
         }
+        let lock_early = match get("lock_commit") {
+            None | Some("early") => true,
+            Some("disk") => false,
+            Some(other) => return Err(format!("{here}: lock_commit = \"{other}\" is not early or disk")),
+        };
         let settings = Self {
             entry: entry.to_owned(),
             host,
@@ -164,6 +171,7 @@ impl Settings {
             replicas,
             replica_max_lag,
             row_security,
+            lock_early,
         };
         if settings.tls == Tls::Off && !settings.is_local() {
             // 1.0.0 only warned in dev; a server elsewhere is never sent in clear text here.

@@ -63,6 +63,11 @@ impl Pool {
         })
     }
 
+    /// A connection of its own, outside the limit of the pool: for the flush of `lock=`.
+    pub(crate) async fn connect(&self) -> Result<Conn, Fault> {
+        self.shared.connector.connect().await.map_err(Fault::Unavailable)
+    }
+
     /// A connection for one request or transaction. Waits at most the `wait` limit.
     ///
     /// # Errors

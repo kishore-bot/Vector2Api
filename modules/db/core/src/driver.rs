@@ -157,6 +157,25 @@ pub trait Driver: Send + Sync + 'static {
         }
     }
 
+    /// Set when the transaction of [`Driver::begin_locked`] commits without
+    /// waiting for the disk and has sent something: then nobody hears how it ended,
+    /// commit or rollback, before a [`Driver::flush`] that gives this same number.
+    fn early(&self, _tx: &Self::Tx) -> Option<u64> {
+        None
+    }
+
+    /// Returns when everything that was committed before this call is on the disk
+    /// (and on the synchronous replicas, as the connection asks for). The number
+    /// says which life of the server did it: after a restart it is another one.
+    fn flush(&self) -> impl Future<Output = Result<u64, Fault>> + Send {
+        std::future::ready(Ok(0))
+    }
+
+    /// Once: a line for the log, when a start of `lock=` found something to say.
+    fn note(&self) -> Option<String> {
+        None
+    }
+
     /// Takes the standby monitor once, for the module's tracked background work.
     fn replica_watch(&self) -> Option<ReplicaWatch> {
         None

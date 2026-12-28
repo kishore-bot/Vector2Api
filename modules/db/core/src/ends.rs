@@ -41,7 +41,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let begin = Begin { writes, limit: self.statement };
         let (opened, turn) = match lock {
             None => (self.driver.begin(begin).await, None),
-            Some((key, turn)) => (self.driver.begin_locked(begin, key).await, turn),
+            Some((key, turn)) => (self.begin_noted(begin, key).await, turn),
         };
         match opened {
             Ok(tx) => {
@@ -56,6 +56,15 @@ impl<D: Driver, P: Pause> Db<D, P> {
         }
     }
 
+    /// [`Driver::begin_locked`], and its line for the log.
+    pub(crate) async fn begin_noted(&self, begin: Begin, key: i64) -> Result<D::Tx, Fault> {
+        let opened = self.driver.begin_locked(begin, key).await;
+        if let Some(note) = self.driver.note() {
+            self.log_text(&note);
+        }
+        opened
+    }
+
     /// `db.end/1`. After it the number refuses every statement. A commit after a
     /// failed statement is a fault: the transaction is rolled back.
     pub async fn end(&self, id: u64, commit: bool) -> Result<(), Failure> {
@@ -64,21 +73,30 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let Some((Open { tx, mut writes, turn }, poisoned)) = self.sessions.end(id, commit)? else {
             return Ok(());
         };
+        // `lock=` with an early lock: whatever the end, it is told only after the
+        // disk, since what this command read may not be there yet.
+        let early = self.driver.early(&tx);
         if commit && !poisoned {
             self.cache.mark(&mut writes).await;
             writes.committing();
-            let done = self.driver.commit(tx).await;
-            writes.ended(&done);
-            // The next one of the line may have its connection now.
+            let mut done = self.driver.commit(tx).await.map_err(|fault| self.log_fault(fault));
+            // The lock is free: the next one of the line may have its connection now.
             drop(turn);
+            if let Some(number) = early && let Err(unsure) = self.flushed(number).await {
+                done = Err(unsure);
+            }
+            writes.ran(&done);
             drop(writes);
             self.cache.send().await;
-            return done.map_err(|fault| self.log_fault(fault));
+            return done;
         }
         let _ = self.driver.rollback(tx).await;
         drop(turn);
         drop(writes);
         self.cache.send().await;
+        if let Some(number) = early {
+            self.flushed(number).await?;
+        }
         if commit {
             Err(Failure::Fault(Fault::Broken(
                 "a statement failed in this transaction, so it was rolled back; nothing was saved".into(),

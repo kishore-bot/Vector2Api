@@ -42,6 +42,7 @@ pub mod failure;
 pub mod fixed;
 pub mod fixed_text;
 pub mod fill;
+mod flush;
 pub mod gate;
 pub mod glue;
 mod glue_cache;
