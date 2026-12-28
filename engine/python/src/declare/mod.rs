@@ -23,6 +23,7 @@ mod given;
 mod givers;
 mod guards;
 mod hooks;
+mod lock;
 mod marks;
 mod naming;
 mod out;
