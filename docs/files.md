@@ -1,5 +1,7 @@
 # File sharing
 
+How to store files and all `[storage]` settings: [storage.md](storage.md).
+
 ```toml
 [modules]
 use = ["local", "files"]

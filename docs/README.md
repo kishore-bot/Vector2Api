@@ -34,6 +34,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 
 ## 🗄️ Data
 
+- [storage.md](storage.md): keep files on this computer or with a cloud provider.
 - [replicas.md](replicas.md): reads from a copy of PostgreSQL.
 - [row-security.md](row-security.md): the database itself keeps tenants apart.
 - [audit.md](audit.md): `audit=True`, the hash chain, `vector2 db audit`.

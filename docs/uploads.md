@@ -1,5 +1,7 @@
 # Uploads that go on after a cut
 
+The files land in [storage](storage.md).
+
 A client sends a large file in parts. After a lost connection it asks how far it
 got and sends the rest. The protocol is [tus 1.0](https://tus.io), with the
 extensions creation, expiration and termination.
