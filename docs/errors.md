@@ -99,7 +99,9 @@ rule.
 | `pattern`, `email`, `url` | The text has another form. |
 | `one_of` | Not one of the allowed values. |
 | `date`, `datetime`, `uuid`, `decimal`, `base64` | Not written that way. |
-| `check` | `__post_init__` of a body class or of a filter class of the query refused ([types](types.md#a-check-over-several-fields)). |
+| `check` | `__post_init__` of a body class or of a filter class of the query refused ([types](types.md#a-check-over-several-fields)). A rule of the table refused. |
+| `unique`, `not_found`, `in_use` | The database: taken, a link to nothing, still used ([below](#the-errors-of-a-database)). |
+| `required`, `max_length`, `range`, `type` | Also the database, for a rule of a column. |
 | `json`, `form`, `head` | The request cannot be read. These are 400. |
 
 The path, the query string, the headers and the cookies are checked first, together. The body is checked
@@ -269,17 +271,35 @@ A provider with `yield` sees the error of the request at its `yield`
 
 ## The errors of a database
 
-| What happens | Answer |
-| --- | --- |
-| A unique rule or a key is taken | 409 `E_CONFLICT`, `code is taken` |
-| A row that a value points to is not there | 404 `E_NOT_FOUND`, `shelf not found` |
-| Other rows still point to a row that is removed | 409 `E_CONFLICT` |
-| A value out of the range of its column, or a rule of the table | 422 `E_VALIDATION` |
-| A lock that took too long, a deadlock, no free connection, a slow statement | 503 `E_UNAVAILABLE` |
+| What happens | Answer | `rule` of `fields` |
+| --- | --- | --- |
+| A unique rule or a key is taken | 409 `E_CONFLICT`, `code is taken` | `unique`, one entry for each field of the rule |
+| A row that a value points to is not there | 404 `E_NOT_FOUND`, `shelf not found` | `not_found` |
+| Other rows still point to a row that is removed | 409 `E_CONFLICT` | `in_use`, on the key of the row |
+| A rule of a column or of the table | 422 `E_VALIDATION` | `required`, `max_length`, `range`, `type`, `check` |
+| A lock that took too long, a deadlock, no free connection, a slow statement | 503 `E_UNAVAILABLE` | |
 
-A message names the field where the database names it, never the value, and holds
-no SQL. The 422 of a database does not name the field. The text of the database is
-in the log.
+```json
+{"error":{"code":"E_CONFLICT","message":"email is taken","fields":[
+ {"in":"body","field":"e-mail","rule":"unique","message":"is taken"}]}}
+```
+
+`field` and `in` are those of the input of the route, as the client sent it: also
+with `json_names="camel"` and `Json()`, and for a value of the path, the query, a
+header, a cookie or a form. An input belongs to a field of the model when both
+have the same name. A field that is no input of the route has no entry, and
+neither has a name that two inputs have. The message still names the field of the
+model. The tenant, the value and the name of a constraint are never given.
+
+In a handler, `Conflict`, `NotFound` and `Invalid` of the database have `fields`
+with the names of the model and an empty `place`. `@on_error` and the answer get
+the names of the client. A route without Python does not ask `@on_error` for them.
+
+The database has to name its rule. PostgreSQL names no column for a text that is
+too long or a number out of range, and a check only by its name: give it the name
+PostgreSQL would give, `table_column_check`. SQLite does so too. MySQL and MariaDB
+name the column. MongoDB and Neo4j name unique rules and links. No SQL is ever
+sent; the text of the database is in the log.
 
 ## A 500 and its id
 

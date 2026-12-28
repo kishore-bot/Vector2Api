@@ -44,6 +44,7 @@ pub(crate) fn start_on(
             kind: Kind::Failed,
             code: "busy".into(),
             message: format!("{} has too many calls running. Raise the limit.", core.name()),
+            fields: Vec::new(),
         });
     };
     let mut out = Answer::EMPTY;

@@ -16,7 +16,7 @@ use crate::cells::{boolean, datum, fields, ids, int, list, option, parts, text};
 use crate::datum::Datum;
 use crate::db::Db;
 use crate::driver::{Driver, Fault};
-use crate::failure::Failure;
+use crate::failure::{Failure, Mark};
 use crate::person::Person;
 use crate::fixed::DdlStep;
 use crate::glue_first::CHOSEN;
@@ -331,15 +331,23 @@ fn reply(out: Out) -> Result<Reply, Error> {
 /// The error that a caller gets. With `fine`, a fault that has a finer code
 /// carries that one; the text and the status are the same.
 fn answer_of(failure: Failure, fine: bool) -> Error {
+    if let Failure::Marked(inner, marks) = failure {
+        return marked(answer_of(*inner, fine), marks);
+    }
     let finer = match &failure {
         Failure::Fault(fault) if fine => Failure::fine_code(fault),
         _ => None,
     };
     let error = Error::from(failure);
     match finer {
-        Some(code) => Error::refused(code, error.message()),
+        Some(code) => error.recoded(code),
         None => error,
     }
+}
+
+/// The error with the fields it names, for the engine.
+fn marked(error: Error, marks: Vec<Mark>) -> Error {
+    error.with_fields(marks.into_iter().map(|mark| (mark.field.into(), mark.rule.into())).collect())
 }
 
 impl From<crate::error::Error> for Error {
@@ -352,6 +360,7 @@ impl From<Failure> for Error {
     fn from(failure: Failure) -> Self {
         let shown = failure.shown();
         match failure {
+            Failure::Marked(inner, marks) => marked(Error::from(*inner), marks),
             Failure::Refused(refusal) => Error::refused(refusal.code, refusal.message),
             Failure::Fault(fault) => {
                 let (code, text) = Failure::fault_answer(&fault);

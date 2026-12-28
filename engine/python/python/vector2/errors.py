@@ -30,7 +30,7 @@ class Problem:
     """One entry of `fields`: a value that was refused."""
 
     place: str
-    """`body`, `path`, `query` or `header`; `in` in the answer."""
+    """`body`, `path`, `query`, `header`, `cookie` or `form`; `in` in the answer."""
     field: str
     rule: str
     """A short fixed name, such as `min_length`."""
@@ -56,16 +56,22 @@ class VectorError(Exception):
         error_extras(self, headers, details)
 
 
-class Invalid(VectorError):
-    """A value in the request breaks a rule."""
+class _Fields:
+    """An error that names the values it is about. The database names fields of the
+    model; `place` is empty until a route has given them the names the client sent."""
 
-    status = 422
-    code = "E_VALIDATION"
     fields: tuple[Problem, ...] = ()
 
     def __init__(self, *args, fields=(), **rest):
         super().__init__(*args, **rest)
         self.fields = tuple(fields) or self.fields
+
+
+class Invalid(_Fields, VectorError):
+    """A value in the request breaks a rule."""
+
+    status = 422
+    code = "E_VALIDATION"
 
 
 class Forbidden(VectorError):
@@ -75,14 +81,14 @@ class Forbidden(VectorError):
     code = "E_FORBIDDEN"
 
 
-class NotFound(VectorError):
+class NotFound(_Fields, VectorError):
     """The thing asked for does not exist."""
 
     status = 404
     code = "E_NOT_FOUND"
 
 
-class Conflict(VectorError):
+class Conflict(_Fields, VectorError):
     """The request clashes with the current state."""
 
     status = 409

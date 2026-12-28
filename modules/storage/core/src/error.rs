@@ -52,7 +52,7 @@ pub fn failed(message: impl Into<String>) -> Error {
 /// A write may or may not have been done: the connection broke after it was sent.
 /// Nobody knows the state, so the caller must check before it retries.
 pub fn uncertain() -> Error {
-    Error::failed("E_UNCERTAIN", "the provider may or may not have done the change, check before you retry")
+    Error::refused("E_UNCERTAIN", "the provider may or may not have done the change, check before you retry")
 }
 
 /// A setting in vector.toml is wrong. The message says what to change.

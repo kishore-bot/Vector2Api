@@ -41,6 +41,7 @@ pub mod driver;
 mod ends;
 pub mod error;
 pub mod fault_name;
+mod mark;
 mod outage;
 pub mod failure;
 pub mod fixed;

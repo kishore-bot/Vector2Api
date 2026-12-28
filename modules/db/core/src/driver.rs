@@ -33,6 +33,16 @@ pub enum Fault {
     TooSlow,
     /// The row does not have the form of the model.
     Form(String),
+    /// A rule of a column or of the table said no, and the database names it.
+    /// The client gets what `Form` gives, and the field.
+    Column {
+        /// The rule name of the answer: `required`, `check`, `range`, ...
+        rule: &'static str,
+        /// The name of the column or of the constraint.
+        name: String,
+        /// The text of the database, for the log.
+        text: String,
+    },
     /// The transaction is over. It takes no more statements.
     Closed,
     Broken(String),

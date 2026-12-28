@@ -132,7 +132,7 @@ impl Set {
 fn refused(answer: Answer) -> CallError {
     match into_result(answer) {
         Err(error) => error,
-        Ok(_) => CallError { kind: Kind::Failed, code: "flow".into(), message: "the flow did not open".into() },
+        Ok(_) => CallError { kind: Kind::Failed, code: "flow".into(), message: "the flow did not open".into(), fields: Vec::new() },
     }
 }
 

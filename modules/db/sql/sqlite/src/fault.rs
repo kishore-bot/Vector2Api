@@ -43,9 +43,17 @@ fn constraint(extended: i32, text: String, names: Option<&Names>) -> Fault {
         // A RESTRICT delete stops with the foreign key code, which the docs say comes
         // back at once. A trigger's RAISE may come as well: a delete is InUse for both.
         ffi::SQLITE_CONSTRAINT_FOREIGNKEY | ffi::SQLITE_CONSTRAINT_TRIGGER if delete => Fault::InUse { rule: text },
+        // "NOT NULL constraint failed: table.column"
+        ffi::SQLITE_CONSTRAINT_NOTNULL => column("required", text.rsplit('.').next(), &text),
+        // "CHECK constraint failed: name", or the expression when it has no name.
+        ffi::SQLITE_CONSTRAINT_CHECK => column("check", text.split_once("failed: ").map(|(_, name)| name), &text),
         ffi::SQLITE_CONSTRAINT_FOREIGNKEY => Fault::Missing {
             field: names.map_or_else(String::new, Names::link_name),
         },
         _ => Fault::Form(text),
     }
+}
+
+fn column(rule: &'static str, name: Option<&str>, text: &str) -> Fault {
+    Fault::Column { rule, name: name.unwrap_or_default().into(), text: text.into() }
 }

@@ -18,6 +18,16 @@ pub enum Failure {
     Refused(Refusal),
     /// The database or the call failed. The detail is for the log.
     Fault(Fault),
+    /// One of the other two, and the fields of the model that it is about.
+    Marked(Box<Failure>, Vec<Mark>),
+}
+
+/// A field that a refusal or a fault names, and the rule it breaks. The engine
+/// turns it into an entry of `fields` under the name the client sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub field: Box<str>,
+    pub rule: &'static str,
 }
 
 impl Failure {
@@ -41,7 +51,7 @@ impl Failure {
             Fault::TooSlow => ("E_UNAVAILABLE", "the database took too long, try again".into()),
             Fault::Taken { .. } | Fault::InUse { .. } => ("E_CONFLICT", "the request clashes with the current state".into()),
             Fault::Missing { field } => ("E_NOT_FOUND", format!("{field} not found")),
-            Fault::Form(_) => ("E_VALIDATION", "a value does not have the form the database expects".into()),
+            Fault::Form(_) | Fault::Column { .. } => ("E_VALIDATION", "a value does not have the form the database expects".into()),
             Fault::Closed => ("E_INTERNAL", "the transaction is closed".into()),
             Fault::Broken(_) => ("E_INTERNAL", "the call could not be done".into()),
         }
@@ -66,6 +76,7 @@ impl Failure {
         match self {
             Self::Refused(_) => true,
             Self::Fault(fault) => !matches!(fault, Fault::Closed | Fault::Broken(_)),
+            Self::Marked(inner, _) => inner.shown(),
         }
     }
 }
@@ -75,6 +86,7 @@ impl fmt::Display for Failure {
         match self {
             Self::Refused(refusal) => write!(f, "{}: {}", refusal.code, refusal.message),
             Self::Fault(fault) => write!(f, "{fault:?}"),
+            Self::Marked(inner, _) => inner.fmt(f),
         }
     }
 }

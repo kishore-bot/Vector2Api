@@ -220,6 +220,7 @@ pub(crate) fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>)
             kind: Kind::Failed,
             code: "unknown".into(),
             message: format!("no engine service has the number {target}"),
+            fields: Vec::new(),
         });
     };
     if let Some(answer) = asker.registry.doors.get().and_then(|doors| doors.now(name)) {
@@ -229,6 +230,7 @@ pub(crate) fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>)
         kind: Kind::Failed,
         code: "not-open".into(),
         message: format!("{} asks before it is open. Ask after open returns.", asker.name()),
+        fields: Vec::new(),
     })?;
     let switch = Switch::new();
     asker.asks_begin();

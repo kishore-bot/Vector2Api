@@ -165,7 +165,7 @@ pub(crate) fn untyped<'py>(py: Python<'py>, value: Value<'_>) -> PyResult<Bound<
 
 /// The engine's own error classes, by the code of a refusal. Any other code is
 /// `Invalid`, so the client gets a 422 and not a crash.
-fn refusal(py: Python<'_>, code: &str, message: &str) -> PyErr {
+fn refusal(py: Python<'_>, code: &str, message: &str, fields: &[(String, String)]) -> PyErr {
     // `409:E_OUT_OF_STOCK:shop.OutOfStock`: the error of that `check`.
     if code.contains(':') {
         let again = py
@@ -192,18 +192,38 @@ fn refusal(py: Python<'_>, code: &str, message: &str) -> PyErr {
     let made = py
         .import("vector2.errors")
         .and_then(|module| module.getattr(class))
-        .and_then(|class| class.call1((message,)));
+        .and_then(|class| class.call1((message,)))
+        .and_then(|error| with_fields(py, error, fields));
     match made {
         Ok(exception) => PyErr::from_value(exception),
         Err(error) => error,
     }
 }
 
+/// The fields of the model that a refusal names, without a place: the route that
+/// answers gives them the names of its inputs (`host::named`).
+fn with_fields<'py>(
+    py: Python<'py>,
+    error: Bound<'py, PyAny>,
+    fields: &[(String, String)],
+) -> PyResult<Bound<'py, PyAny>> {
+    if fields.is_empty() || !error.hasattr("fields")? {
+        return Ok(error);
+    }
+    let class = py.import("vector2.errors")?.getattr("Problem")?;
+    let problems = fields
+        .iter()
+        .map(|(field, rule)| class.call1(("", field, rule, crate::host::said(rule))))
+        .collect::<PyResult<Vec<_>>>()?;
+    error.setattr("fields", PyTuple::new(py, problems)?)?;
+    Ok(error)
+}
+
 /// A call that failed, as an exception. A refusal keeps its text and its class; the
 /// rest is written to the log, and the exception says only where to look.
 pub(crate) fn module_error(py: Python<'_>, error: CallError) -> PyErr {
     match error.kind {
-        Kind::Refused => refusal(py, &error.code, &error.message),
+        Kind::Refused => refusal(py, &error.code, &error.message, &error.fields),
         _ => {
             v2_loader::write_log(v2_abi::level::ERROR, &format!("module call failed: {error}"));
             ModuleError::new_err("the module failed. The reason is in the log.")

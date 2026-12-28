@@ -1,6 +1,7 @@
 //! Names a database fault for the client: a missing row, a missing link, a taken
 //! value. The database text goes to the log of the host first, so the client
-//! never sees a constraint name or a database message.
+//! never sees a constraint name or a database message. The fields that a fault is
+//! about go with it, never the tenant.
 
 use std::time::Instant;
 
@@ -8,6 +9,7 @@ use crate::db::Db;
 use crate::driver::{Driver, Fault};
 use crate::failure::Failure;
 use crate::model::{FieldId, Model, ModelId};
+use crate::mark;
 use crate::names::constraint;
 use crate::op::Op;
 use crate::plan::Refusal;
@@ -74,7 +76,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             (Fault::Missing { field }, Some(model)) => missing(model, &field),
             (Fault::Missing { .. }, None) => refusal("E_NOT_FOUND", "not found"),
             (Fault::Taken { rule }, Some(model)) => taken(model, &rule),
-            (other, _) => Failure::Fault(other),
+            (other, _) => mark::of_fault(&self.catalog, op, other),
         }
     }
 }
@@ -91,7 +93,12 @@ fn missing(model: &Model, what: &str) -> Failure {
             || (field.refers.is_some() && constraint(&model.table, &[field.name.as_ref()], "fkey") == what)
     });
     match field {
-        Some(field) => refusal("E_NOT_FOUND", &format!("{} not found", field.name)),
+        Some(field) => {
+            let found = refusal("E_NOT_FOUND", &format!("{} not found", field.name));
+            // Only a link: a field that points nowhere else is not the fault of a value.
+            let link = field.refers.map(|_| &*field.name);
+            mark::with(found, model, link, "not_found")
+        }
         None => refusal("E_NOT_FOUND", "a row that this one points to was not found"),
     }
 }
@@ -101,25 +108,31 @@ fn missing(model: &Model, what: &str) -> Failure {
 fn taken(model: &Model, rule: &str) -> Failure {
     let key = field_name(model, model.key);
     if constraint(&model.table, &[key], "pkey") == rule {
-        return refusal("E_CONFLICT", &format!("{key} is taken"));
+        let found = refusal("E_CONFLICT", &format!("{key} is taken"));
+        return mark::with(found, model, [key], "unique");
     }
+    let tenant = model.tenant.map(|id| field_name(model, id));
     for unique in &model.unique {
-        let fields: Vec<&str> = unique.fields.iter().map(|id| field_name(model, *id)).collect();
+        let mut fields: Vec<&str> = unique.fields.iter().map(|id| field_name(model, *id)).collect();
         let mut columns = fields.clone();
-        if let Some(tenant) = model.tenant.filter(|_| !unique.across_tenants) {
+        if let Some(tenant) = tenant.filter(|_| !unique.across_tenants) {
             // As the migration makes the rule: the tenant first, once.
-            let tenant = field_name(model, tenant);
             columns.retain(|name| *name != tenant);
             columns.insert(0, tenant);
         }
         if constraint(&model.table, &columns, "key") == rule {
-            return refusal("E_CONFLICT", &format!("{} is taken", fields.join(", ")));
+            fields.retain(|name| Some(*name) != tenant);
+            if fields.is_empty() {
+                break;
+            }
+            let found = refusal("E_CONFLICT", &format!("{} is taken", fields.join(", ")));
+            return mark::with(found, model, fields, "unique");
         }
     }
     Failure::Fault(Fault::Taken { rule: rule.into() })
 }
 
-fn field_name(model: &Model, id: FieldId) -> &str {
+pub(crate) fn field_name(model: &Model, id: FieldId) -> &str {
     model.fields.get(usize::from(id.0)).map_or("", |field| &field.name)
 }
 
