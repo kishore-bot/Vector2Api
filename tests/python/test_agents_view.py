@@ -29,7 +29,7 @@ def written(folder) -> str:
 @pytest.mark.parametrize("texts", [False, True])
 async def test_a_run_with_an_approval_and_a_failed_one_are_shown(tmp_path, monkeypatch, serving, texts):
     monkeypatch.setattr(guide, "PAGE", guide.changed(guide.PAGE, '"agents"]', '"agents", "pulse"]'))
-    more = "\n[pulse]\nenabled = true\n" + ("[dev.pulse]\nenabled = true\nagent_texts = true\n" if texts else "")
+    more = "\n[pulse]\nenabled = true\n" + ("[flavors.dev.pulse]\nagent_texts = true\n" if texts else "")
     with guide.model() as (seen, url), guide.app_of_the_page(tmp_path, monkeypatch, url, more) as app:
         seen.text = "MARK-answer"
         async with serving(app) as (client, _):

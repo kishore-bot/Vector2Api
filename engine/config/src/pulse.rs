@@ -65,7 +65,7 @@ impl Config {
         if settings.agent_texts && self.flavor != "dev" {
             refuse!(
                 "vector.toml [pulse] agent_texts = true writes questions, answers and tool arguments to disk, \
-                 which only the flavor dev may do. Remove it, or set it under [dev.pulse] only."
+                 which only the flavor dev may do. Remove it, or set it under [flavors.dev.pulse] only."
             );
         }
         if settings.agent_texts && !settings.enabled {

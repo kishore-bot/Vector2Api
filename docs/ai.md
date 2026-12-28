@@ -148,7 +148,7 @@ this; they are cut to 500 bytes and what looks like a secret is hidden, which
 cannot find every secret. Only `dev` may have it:
 
 ```ini
-[dev.pulse]
+[flavors.dev.pulse]
 agent_texts = true
 ```
 
