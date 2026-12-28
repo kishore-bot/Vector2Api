@@ -15,6 +15,7 @@ commands are the same: `vector2 new`, `check`, `dev`, `run`, `test`, `migrate`.
 | `.vector/` | Has the rights of the app folder, so keep the app in your own user folder |
 | `sandbox` | Needs Linux |
 | `kafka` | Not built for Windows yet |
+| `vector2 profiler`, Studio "Slow code" | Not proven: the sampler of Python was tried (3.15.3), the whole command with a running app was not |
 
 For a server with much traffic use Linux.
 

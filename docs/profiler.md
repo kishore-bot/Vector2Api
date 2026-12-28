@@ -2,7 +2,7 @@
 
 ```
 vector2 install profiler
-vector2 profiler [--pid PID] [--seconds N] [--rate HZ]
+vector2 profiler [--pid PID] [--seconds N] [--rate HZ] [--json]
 ```
 
 It samples one running worker with `python -m profiling.sampling` (Python
@@ -19,6 +19,20 @@ number with what it calls can be too high for a function that calls itself.
 
 Run it in the folder of the app. With one worker and `[pulse] enabled = true`
 it finds the process itself; otherwise give `--pid`.
+
+`--json` prints one line in place of the report: the 20 functions with the most
+time in themselves, those of the app first, each with `library`. Code outside
+the app folder and in its environment is a library.
+
+In Vector Studio: tab **Inspect**, part **Slow code**, button **Look for 10
+seconds**. The app must get requests during that time.
+
+## Windows
+
+The sampler of Python (`profiling.sampling attach`, 3.15.3) was tried on Windows
+11: it reads another process of the same user without administrator rights.
+`vector2 profiler` as a whole was not run on Windows with a running app, so it
+is not proven there.
 
 ## What is not there
 

@@ -3,10 +3,11 @@
 
 pub mod jobs;
 pub mod requests;
+pub mod slow;
 
 use super::html::Html;
 
-const PARTS: [(&str, &str); 2] = [("requests", "Requests"), ("jobs", "Jobs")];
+const PARTS: [(&str, &str); 3] = [("requests", "Requests"), ("jobs", "Jobs"), ("slow", "Slow code")];
 
 /// The only flavor that is looked into.
 pub const ONLY_DEV: &str = "Inspect works only with the flavor dev.";
@@ -24,6 +25,8 @@ pub fn panel(html: &mut Html) {
     requests::panel(html);
     html.raw("</div><div data-view=\"jobs\" hidden>");
     jobs::panel(html);
+    html.raw("</div><div data-view=\"slow\" hidden>");
+    slow::panel(html);
     html.raw("</div>");
     html.raw("</div>");
 }
