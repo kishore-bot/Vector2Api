@@ -68,6 +68,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [agent-memory.md](agent-memory.md): agents that remember notes about their user.
 - [sandbox.md](sandbox.md): run Python that nobody has checked, isolated (also as a tool of an agent).
 - [evals.md](evals.md): `vector2 eval`, cases that an agent must pass, for CI.
+- [rag.md](rag.md): answers from your own documents, with their sources.
 - [mcp.md](mcp.md): your routes as tools of the AI agents of others (MCP).
 - [a2a.md](a2a.md): your agents for other agents (A2A), and asking theirs.
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
