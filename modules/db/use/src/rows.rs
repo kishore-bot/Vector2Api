@@ -35,6 +35,7 @@ pub(crate) fn holds(kind: Kind, value: &Datum) -> bool {
             | (Kind::Int, Datum::Int(_))
             | (Kind::Float, Datum::Float(_) | Datum::Int(_))
             | (Kind::Time, Datum::Time(_))
+            | (Kind::Bytes, Datum::Bytes(_))
             | (Kind::Text | Kind::Date | Kind::Uuid | Kind::Decimal, Datum::Text(_))
     )
 }

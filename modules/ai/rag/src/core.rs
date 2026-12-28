@@ -47,9 +47,10 @@ impl Core {
         let uses = host.uses();
         let database = settings.database.as_str();
         let store = Store::open(uses, 0, database, "rag", &tables::tables(), &functions::functions())?;
-        let steps = ddl::steps(settings.dimensions)
+        let steps = ddl::steps(settings.dimensions, &settings.language)
             .ok_or_else(|| invalid("[rag] dimensions has no schema step"))?;
-        let fixed = FixedStore::open(uses, FIXED, database, "rag", &sql::STATEMENTS, &steps)?;
+        let statements = sql::statements(&settings.language);
+        let fixed = FixedStore::open(uses, FIXED, database, "rag", &statements, &steps)?;
         let found = |at: usize| uses.maybe_ask(JOBS + at);
         let jobs = match (found(0)?, found(1)?, found(2)?, found(3)?, found(4)?) {
             (Some(open), Some(put), Some(take), Some(renew), Some(finish)) => {

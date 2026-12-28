@@ -24,6 +24,8 @@ pub struct AgentsSettings {
     /// The most notes of one user, and how long a note lives without `days`.
     pub(crate) memory_notes: i64,
     pub(crate) memory_days: i64,
+    /// The `[ai]` profile whose embedding model makes the vectors of the notes.
+    pub(crate) memory_profile: String,
 }
 
 const DAY: i64 = 86_400;
@@ -79,6 +81,7 @@ impl Default for AgentsSettings {
             keep: 30 * DAY,
             memory_notes: 1000,
             memory_days: 90,
+            memory_profile: String::new(),
         }
     }
 }
@@ -100,6 +103,7 @@ impl AgentsSettings {
                 "keep" => made.keep = keep(&value)?,
                 "memory_notes" => made.memory_notes = number("memory_notes", &value, 1, 1000)?,
                 "memory_days" => made.memory_days = number("memory_days", &value, 1, MOST_DAYS)?,
+                "memory_profile" => made.memory_profile = text("memory_profile", value)?,
                 "database" => made.database = text("database", value)?,
                 "approve" => made.approve = text("approve", value)?,
                 "approval_minutes" => made.approval_minutes = number("approval_minutes", &value, 1, 1440)?,
@@ -112,7 +116,7 @@ impl AgentsSettings {
                 other => {
                     return Err(invalid(format!(
                         "[agents] does not know {other}. The keys are database, approve, approval_minutes, \
-                         user_tokens, tenant_tokens, user_calls, max_result, keep, memory_notes and memory_days."
+                         user_tokens, tenant_tokens, user_calls, max_result, keep, memory_notes, memory_days and memory_profile."
                     )));
                 }
             }

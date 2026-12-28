@@ -11,6 +11,7 @@ use crate::core::{Books, Core};
 use crate::declare::{self, Agent, Allowed, Declared, Has};
 use crate::errors::{not_ready, odd};
 use crate::memory::book::Notes;
+use crate::memory::meaning::Embedder;
 use crate::python::Sandbox;
 use crate::tool::Target;
 
@@ -51,6 +52,31 @@ async fn sources_known(core: &Core, agents: &[Agent]) -> Result<(), Error> {
         Some(name) => Err(not_ready(format!("the tool rag:{name} names no source of [rag] sources."))),
         None => Ok(()),
     }
+}
+
+/// The embedding model of the notes, from `ai.embedding/1`.
+async fn embedder(core: &Core) -> Result<(), Error> {
+    let (Some(ask), Some(_)) = (core.embedding, core.embed) else {
+        return Err(not_ready("Memory(by=\"meaning\") needs ai.embed/1 and ai.embedding/1. Update the module ai."));
+    };
+    let profile = core.settings.memory_profile.clone();
+    // A profile without an embedding model answers nothing.
+    let answer = match ask.ask(Val::list([Val::from(profile.as_str())])).await? {
+        Reply::Value(value) => value,
+        _ => Val::Null,
+    };
+    let section = if profile.is_empty() { "[ai]".to_owned() } else { format!("[ai.{profile}]") };
+    let Val::List(items) = answer else {
+        return Err(not_ready(format!(
+            "Memory(by=\"meaning\") needs embedding_model in {section}. Set it, or name another profile with \
+             [agents] memory_profile, or use Memory() without by=."
+        )));
+    };
+    let [Val::Text(model), Val::Int(most)] = items.as_slice() else { return Err(odd("ai.embedding/1")) };
+    let most_input = usize::try_from(*most).unwrap_or(0);
+    // A second `ready` keeps the first one.
+    let _ = core.embedder.set(Embedder { profile, model: model.clone(), most_input });
+    Ok(())
 }
 
 async fn value(ask: v2_sdk::Ask, args: Val, service: &str) -> Result<Val, Error> {
@@ -124,6 +150,9 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let has = Has { routes: &routes, rag: core.rag.is_some(), database, deadline_ms, remote: &remote, sandbox: &code };
     let agents = declare::agents(declared, &has).map_err(not_ready)?;
     sources_known(core, &agents).await?;
+    if agents.iter().any(|agent| agent.by_meaning) {
+        embedder(core).await?;
+    }
     // As above, for the table of the notes: also without an agent with memory, since
     // the clean-up, `userdata` and the note services use it.
     if let Books::Db(book) = &core.books {

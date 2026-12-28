@@ -114,7 +114,8 @@ fn hits(answer: Reply) -> Option<Vec<Value>> {
     }
     rows.into_iter().map(|hit| {
         let Val::List(values) = hit else { return None };
-        let [Val::Text(text), Val::Float(_), Val::List(citation)] = values.as_slice() else { return None };
+        // The score and how it was found are not shown.
+        let [Val::Text(text), _, Val::List(citation), ..] = values.as_slice() else { return None };
         let [Val::Text(document), Val::Int(index), ..] = citation.as_slice() else { return None };
         Some(json!({
             "@type":"Quotation", "@context":"https://schema.org",

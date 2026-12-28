@@ -58,6 +58,34 @@ pub(crate) fn same_space(column: &str, model: &str, dimensions: usize, wanted: (
     Ok(())
 }
 
+/// The text search configuration and the column of its words.
+async fn words_ready(core: &Core) -> Result<(), Error> {
+    let language = core.settings.language.as_str();
+    let asked = |sql, value: String| async move {
+        let found = core.fixed_run(sql, None, "rag:start", &[value.into()]).await.map_err(|error| not_ready(&error))?;
+        Ok::<_, Error>(!found.rows().is_empty())
+    };
+    if !asked(sql::LANGUAGE, language.to_owned()).await? {
+        return Err(Error::failed(
+            "not_ready",
+            format!(
+                "rag: the database has no text search configuration \"{language}\"; set [rag] language to one of \
+                 `SELECT cfgname FROM pg_ts_config`, such as \"simple\""
+            ),
+        ));
+    }
+    if !asked(sql::WORDS_COLUMN, format!("words_{language}")).await? {
+        return Err(Error::failed(
+            "not_ready",
+            format!(
+                "rag: the column of the words is missing; run `vector2 migrate`. If it was dropped by hand, first delete \
+                 the rows words_{language} and words_index_{language} of owner 'rag' from vector2_module_steps"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 async fn checked(core: &Core) -> Result<(), Error> {
     loaded(core).await.map_err(|error| not_ready(&error))?;
     // The text reads the schema only; its tenant is a name of the module itself.
@@ -70,6 +98,7 @@ async fn checked(core: &Core) -> Result<(), Error> {
     let wanted = (settings.model.as_str(), settings.dimensions);
     // The size first, so that a wrong one never writes its row.
     same_space(&column, wanted.0, wanted.1, wanted).map_err(|why| Error::failed("not_ready", why))?;
+    words_ready(core).await?;
     let row = [SPACE_NAME.into(), wanted.0.into(), (wanted.1 as i64).into()];
     core.store.run(CLAIM_SPACE, None, None, &row).await.map_err(|error| not_ready(&error))?;
     let found = core.store.run(SPACE_OF, None, None, &[SPACE_NAME.into()]).await.map_err(|error| not_ready(&error))?;

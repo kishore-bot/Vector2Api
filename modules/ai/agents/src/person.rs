@@ -9,7 +9,7 @@ use crate::book::tables::{
     AGENT, BODY, CALLS, DAY, ID, MADE, RUNS, SPEND, STATE, TENANT, TOKENS, USER, WHO,
 };
 use crate::core::{Books, Core};
-use crate::memory::tables::{EXPIRES, NOTES, TEXT};
+use crate::memory::tables::{EXPIRES, NOTES, TEXT, VECTOR_MODEL};
 
 const RUNS_OF: Fun = Fun("runs_of_person");
 const SPEND_OF: Fun = Fun("spend_of_person");
@@ -68,7 +68,8 @@ const SOURCES: &[Source] = &[
         tenant: Some(TENANT),
         user: USER,
         named: same,
-        shown: &[Shown::Text(TEXT), Shown::Time(MADE), Shown::Time(EXPIRES)],
+        // The vector is made from the text and goes with the row; its model is shown.
+        shown: &[Shown::Text(TEXT), Shown::Time(MADE), Shown::Time(EXPIRES), Shown::Maybe(VECTOR_MODEL)],
     },
 ];
 
@@ -87,7 +88,7 @@ pub(crate) fn functions() -> [Function; 6] {
             .gives(spend),
         Function::new(NOTES_OF, &[A_TENANT, A_USER, A_CURSOR])
             .then(page(NOTES, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(USER.eq(A_USER)).by(ID.asc()))
-            .gives(&[ID, TENANT, USER, TEXT, MADE, EXPIRES]),
+            .gives(&[ID, TENANT, USER, TEXT, MADE, EXPIRES, VECTOR_MODEL]),
         drop(DROP_NOTES, NOTES),
         drop(DROP_RUNS, RUNS),
         drop(DROP_SPEND, SPEND),

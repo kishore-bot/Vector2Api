@@ -2,7 +2,7 @@
 //! answered without any work, and then returns the future that does the call. The
 //! future owns what it needs; it does not borrow the call.
 
-use v2_sdk::{Call, Error, Out, Reply, Work};
+use v2_sdk::{Args, Call, Error, Out, Reply, Val, Work};
 
 use crate::answer;
 use crate::call;
@@ -65,4 +65,15 @@ pub(crate) fn embed(call: Call<Gateway>) -> Work {
         let vectors = call::embed(&inner.client, prepared).await?;
         Ok(Reply::Value(answer::vectors(&vectors)))
     })
+}
+
+/// `[profile]` -> `[model, max_input]` of its embedding model, NULL when it has
+/// none or no profile has this name. No provider is asked and no key is given.
+pub(crate) fn embedding(gateway: &Gateway, args: Args<'_>) -> Result<Reply, Error> {
+    let profile = gateway.inner().settings.profile(args.text(0)?);
+    let route = profile.as_ref().and_then(|profile| profile.embed.as_ref());
+    Ok(Reply::Value(route.map_or(Val::Null, |route| {
+        let most = i64::try_from(route.max_input).unwrap_or(i64::MAX);
+        Val::list([Val::from(route.model.as_str()), Val::Int(most)])
+    })))
 }

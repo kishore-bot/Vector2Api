@@ -9,6 +9,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DIMENSIONS = 256
+# Words that mean the same without sharing a letter, for the tests of meaning.
+SAME = {"automobile": "car"}
 
 
 class Seen:
@@ -29,7 +31,9 @@ def vector(text: str) -> list[float]:
         return [float("nan")] * DIMENSIONS
     values = [0.0] * DIMENSIONS
     for word in text.lower().split():
-        values[int.from_bytes(hashlib.sha256(word.strip(".,?").encode()).digest()[:2], "big") % DIMENSIONS] += 1.0
+        word = word.strip(".,?")
+        word = SAME.get(word, word)
+        values[int.from_bytes(hashlib.sha256(word.encode()).digest()[:2], "big") % DIMENSIONS] += 1.0
     return values
 
 

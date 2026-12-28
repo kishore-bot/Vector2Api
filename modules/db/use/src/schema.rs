@@ -114,7 +114,7 @@ fn model(tables: &[Table], table: &Table) -> Result<Model, Error> {
             encrypted: false,
             searchable: col.searchable,
             shape: None,
-            max_bytes: 0,
+            max_bytes: col.max_bytes,
         });
     }
     let key = table.key.ok_or_else(|| refused(at, "say which column is the key: .key(ID)"))?;

@@ -3,7 +3,9 @@ name = "ai"
 about = "One door to language models, with quota, price and limits"
 state = "trial"
 needs = []
-gives = ["ai.chat/1", "ai.stream/1", "ai.embed/1"]
+gives = ["ai.chat/1", "ai.stream/1", "ai.embed/1", "ai.embedding/1"]
+# Asked by modules at their start.
+private = ["ai.embedding/1"]
 secrets = ["api_key", "embedding_api_key", "redact_key"]
 caller = true
 # [ai] and [ai.NAME] are entries of this module, without a kind.

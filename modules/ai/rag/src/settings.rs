@@ -10,7 +10,7 @@ pub(crate) const DIMENSIONS: [i64; 8] = [256, 384, 512, 768, 1024, 1536, 2000, 3
 const MAX_SOURCES: usize = 128;
 const KEYS: &[&str] = &[
     "database", "profile", "chat_profile", "model", "dimensions", "sources", "chunk_bytes", "overlap_bytes",
-    "embed_batch_bytes", "embed_parallel", "job_bytes", "max_input",
+    "embed_batch_bytes", "embed_parallel", "job_bytes", "max_input", "language",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub struct RagSettings {
     pub(crate) job_bytes: usize,
     /// The `max_input` of the chat profile: the gateway does not tell it.
     pub(crate) max_input: usize,
+    /// The text search configuration of PostgreSQL for the search by words.
+    pub(crate) language: String,
 }
 
 fn text(key: &str, value: Val) -> Result<String, Error> {
@@ -50,6 +52,14 @@ fn number(key: &str, value: &Val, low: usize, high: usize) -> Result<usize, Erro
     .ok_or_else(|| invalid(format!("[rag] {key} must be a whole number from {low} to {high}")))
 }
 
+/// The name goes into the text of a schema step, so only a plain identifier is taken.
+fn language_name(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (1..=40).contains(&bytes.len())
+        && !bytes[0].is_ascii_digit()
+        && bytes.iter().all(|&byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
 impl RagSettings {
     pub(crate) fn from_pairs(pairs: Vec<(String, Val)>) -> Result<Self, Error> {
         let mut made = Self {
@@ -65,6 +75,7 @@ impl RagSettings {
             embed_parallel: 2,
             job_bytes: 32 * 1024,
             max_input: 8192,
+            language: "simple".to_owned(),
         };
         for (key, value) in pairs {
             if value == Val::Null {
@@ -86,6 +97,7 @@ impl RagSettings {
                 "embed_parallel" => made.embed_parallel = number(key, &value, 1, 16)?,
                 "job_bytes" => made.job_bytes = number(key, &value, 0, 1024 * 1024)?,
                 "max_input" => made.max_input = number(key, &value, 512, MAX_INPUT)?,
+                "language" => made.language = text(key, value)?,
                 _ => return Err(settings::unknown("rag", key, KEYS)),
             }
         }
@@ -94,6 +106,12 @@ impl RagSettings {
     }
 
     fn check(&self) -> Result<(), Error> {
+        if !language_name(&self.language) {
+            return Err(invalid(
+                "[rag] language is the name of a text search configuration of PostgreSQL, such as \"simple\" or \
+                 \"english\": 1 to 40 small letters, digits and _",
+            ));
+        }
         if self.model.is_empty() {
             return Err(invalid("[rag] needs model: write the embedding_model of the [ai] profile that makes the vectors"));
         }
@@ -156,6 +174,8 @@ pub(crate) mod tests {
             ("sources", Val::list([])),
             ("overlap_bytes", Val::Int(1500)),
             ("embed_batch_bytes", Val::Int(2000)),
+            ("language", Val::from("simple'; DROP TABLE x")),
+            ("language", Val::from("1a")),
         ] {
             assert!(RagSettings::from_pairs(pairs(std::slice::from_ref(&wrong))).is_err(), "{wrong:?}");
         }

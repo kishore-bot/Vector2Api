@@ -18,6 +18,7 @@ Rust, and every call works on the documents of the caller's tenant.
 
 from collections.abc import Sequence
 from datetime import date
+from typing import Literal
 
 from vector2 import _engine, _loop
 from vector2.rag._marks import cag, rag
@@ -62,16 +63,19 @@ class Rag:
         return await _ask("rag.remove/1", document)
 
     async def search(self, question: str, *, top_k: int = 5, sources: Sequence[str] | None = None,
-                     since: date | None = None, until: date | None = None) -> list[Passage]:
-        """The closest chunks, the closest first."""
-        found = await _ask("rag.search/1", question, top_k, _names(sources), _day(since), _day(until))
-        return [Passage(text, score, _source(cell)) for text, score, cell in found]
+                     since: date | None = None, until: date | None = None,
+                     by: Literal["both", "meaning", "words"] = "both") -> list[Passage]:
+        """The chunks that fit best, the best first: by meaning and by words together, or by
+        one of them. By words no embedding model is asked, and a passage has no score."""
+        found = await _ask("rag.search/1", question, top_k, _names(sources), _day(since), _day(until), by)
+        return [Passage(text, score, _source(cell), how) for text, score, cell, how in found]
 
     async def context(self, question: str, *, budget: int | None = None, min_score: float = 0.2, top_k: int = 20,
                       sources: Sequence[str] | None = None, since: date | None = None,
                       until: date | None = None) -> Context:
-        """The closest chunks as quoted data of at most `budget` bytes, by default what
-        `[rag] max_input` leaves."""
+        """The chunks that fit best, by meaning and by words, as quoted data of at most
+        `budget` bytes, by default what `[rag] max_input` leaves. A chunk under `min_score` is
+        left out, unless it holds a code or number of the question or most of its rare words."""
         text, cells, size = await _ask("rag.context/1", question, budget, float(min_score), top_k,
                                        _names(sources), _day(since), _day(until))
         return Context(text, _sources(cells), size)

@@ -37,7 +37,7 @@ pub(crate) fn remember(call: Call<Shared>) -> Work {
         },
         async |core, who, (note, days)| {
             stored(&core)?;
-            match store(&core.books, &who, core.settings.memory(), &note, days).await? {
+            match store(&core.books, &*core, &who, core.settings.memory(), &note, days).await? {
                 Ok(note) => Ok(cell(&note)),
                 Err(refused @ Refused::Full) => Err(conflict(refused.why())),
                 Err(refused) => Err(invalid(refused.why())),
