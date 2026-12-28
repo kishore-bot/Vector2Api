@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MAX_FILE = 500
 MAX_FUNCTION = 150
 CODE_FOLDERS = ("engine", "modules", "native", "tools", "editors")
-SKIPPED = {"target", "node_modules", "dist", "out", "__pycache__", "tests", ".git"}
+SKIPPED = {"target", "node_modules", "__pycache__", "tests", ".git"}
 SUFFIXES = (".rs", ".py", ".c", ".h", ".cpp", ".ts", ".js")
 
 # A crate of the engine uses only crates of the layers above its own line.
@@ -186,6 +186,8 @@ def test_the_engine_uses_no_module_and_keeps_its_layers():
 def test_no_file_and_no_function_grows_without_end():
     files, functions = measure(ROOT)
     assert len(files) > 1000 and len(functions) > 5000, "the code was not found"
+    # A source folder with the name of a build folder is read too.
+    assert "engine/python/src/host/out/file.rs" in files
     faults = size_faults(files, FILES, MAX_FILE, "file")
     faults += size_faults(functions, FUNCTIONS, MAX_FUNCTION, "function")
     assert not faults, "\n".join(faults)
@@ -220,9 +222,10 @@ def test_the_size_check_finds_each_fault():
 
 def test_tests_are_not_counted(tmp_path):
     long = "fn long() {\n" + "    x();\n" * 200 + "}\n"
-    _write(tmp_path, "engine/a/src/lib.rs", "fn a() {\n}\n#[cfg(test)]\nmod checks;\n#[cfg(test)]\nmod inline {\n" + long + "}\n")
+    inside = "".join(f"    {line}\n" for line in long.splitlines())
+    _write(tmp_path, "engine/a/src/lib.rs", "fn a() {\n}\n#[cfg(test)]\nmod checks;\n#[cfg(test)]\nmod inline {\n" + inside + "}\nfn b() {\n}\n")
     _write(tmp_path, "engine/a/src/checks.rs", long)
     _write(tmp_path, "engine/a/tests/all.rs", long)
     files, functions = measure(tmp_path)
-    assert list(files) == ["engine/a/src/lib.rs"]
-    assert functions == {"engine/a/src/lib.rs::a": 2}
+    assert list(files) == ["engine/a/src/lib.rs"] and files["engine/a/src/lib.rs"] < 10
+    assert functions == {"engine/a/src/lib.rs::a": 2, "engine/a/src/lib.rs::b": 2}
