@@ -243,6 +243,7 @@ impl Set {
                     kind: Kind::Failed,
                     code: "later".into(),
                     message: format!("{} answers later. Use module_ask.", provider.name),
+                    fields: Vec::new(),
                 })
             }
         }
@@ -345,6 +346,7 @@ fn bytes_of(answer: Answer) -> Result<Bytes, CallError> {
             kind: Kind::Failed,
             code: "shape".into(),
             message: "the service answered a value, not bytes".into(),
+            fields: Vec::new(),
         })
     }
 }

@@ -22,6 +22,8 @@ pub struct CallError {
     pub kind: Kind,
     pub code: String,
     pub message: String,
+    /// `(field, rule)` of each field of the input that the refusal names.
+    pub fields: Vec<(String, String)>,
 }
 
 impl CallError {
@@ -44,7 +46,8 @@ impl fmt::Display for CallError {
 /// Keeps an answer with status `OK`, and turns every other one into a [`CallError`].
 ///
 /// # Errors
-/// The status is not `OK`. The texts are read from the `[code, message]` cells.
+/// The status is not `OK`. The texts are read from the `[code, message]` cells,
+/// and the named fields from the third.
 pub fn into_result(answer: Answer) -> Result<Answer, CallError> {
     let kind = match answer.status {
         OK => return Ok(answer),
@@ -53,15 +56,24 @@ pub fn into_result(answer: Answer) -> Result<Answer, CallError> {
         CANCELLED => Kind::Cancelled,
         _ => Kind::Failed,
     };
-    let (code, message) = match answer.cell() {
-        Value::List(items) => (text_of(items.first()), text_of(items.get(1))),
-        _ => (String::new(), String::new()),
+    let (code, message, fields) = match answer.cell() {
+        Value::List(items) => (text_of(items.first()), text_of(items.get(1)), fields_of(items.get(2))),
+        _ => (String::new(), String::new(), Vec::new()),
     };
     Err(CallError {
         kind,
         code,
         message,
+        fields,
     })
+}
+
+fn fields_of(cell: Option<&Cell<'_>>) -> Vec<(String, String)> {
+    let Some(Value::List(items)) = cell.map(Cell::get) else {
+        return Vec::new();
+    };
+    let mut texts = items.iter().map(|item| text_of(Some(item)));
+    std::iter::from_fn(|| Some((texts.next()?, texts.next()?))).collect()
 }
 
 fn text_of(cell: Option<&Cell<'_>>) -> String {

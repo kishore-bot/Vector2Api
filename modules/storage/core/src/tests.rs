@@ -126,6 +126,8 @@ async fn a_failed_commit_is_cancelled_and_keeps_its_error() {
     let id = storage.begin(&caller(), "", "a.txt").await.unwrap();
     let error = storage.end(&caller(), "", id, true).await.unwrap_err();
     assert_eq!(error.code(), "E_UNCERTAIN");
+    // Refused, so the client sees the code and its 502; the upload is still undone.
+    assert_eq!(error.status(), Error::refused("E_UNCERTAIN", "").status());
     assert_eq!(script.log(), ["commit", "abort"]);
 }
 

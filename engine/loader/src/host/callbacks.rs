@@ -111,6 +111,7 @@ fn ask(asker: &Core, target: u32, ticket: u64, args: *const Cell<'_>) -> Result<
             kind: Kind::Failed,
             code: "not-open".into(),
             message: format!("{} asks before it is open. Ask after open returns.", asker.name()),
+            fields: Vec::new(),
         });
     };
     asker.asks_begin();

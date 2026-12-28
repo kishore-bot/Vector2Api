@@ -198,7 +198,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 }
                 // A check that said no is an answer, not a fault of the copy. The main
                 // database decides: it may know a newer row.
-                Ok(Err(Failure::Refused(_))) => {
+                Ok(Err(Failure::Refused(_) | Failure::Marked(..))) => {
                     let _ = self.driver.commit(tx).await;
                 }
                 Ok(Err(Failure::Fault(_))) | Err(_) => {
@@ -463,7 +463,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     return Err(match failure {
                         // Not in the log: a row that is not there is an answer, not trouble.
                         Failure::Fault(fault) => self.name(&program.ops[expect.op], fault),
-                        refused @ Failure::Refused(_) => refused,
+                        named @ (Failure::Refused(_) | Failure::Marked(..)) => named,
                     });
                 }
             }

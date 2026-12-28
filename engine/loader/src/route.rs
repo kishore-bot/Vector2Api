@@ -49,6 +49,7 @@ pub(crate) fn unknown(service: u32) -> CallError {
         kind: Kind::Failed,
         code: "unknown".into(),
         message,
+        fields: Vec::new(),
     }
 }
 
@@ -72,6 +73,7 @@ pub(crate) fn route_forward(
         kind: Kind::Failed,
         code: "args".into(),
         message: "a module asked with no arguments".into(),
+        fields: Vec::new(),
     })?;
     let pending = Pending::Forward {
         to: owner.instance,

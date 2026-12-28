@@ -13,7 +13,7 @@ use v2_db::cursor;
 use v2_db::datum::Datum;
 use v2_db::db::{Db, Limits};
 use v2_db::driver::Fault;
-use v2_db::failure::Failure;
+use v2_db::failure::{Failure, Mark};
 use v2_db::gate;
 use v2_db::model::{FieldId, Kind, ModelId, Unique};
 use v2_db::plan::{Answer, Cond, Order, Plan, Refusal, Sign, Step, StepId, Test, Value};
@@ -27,6 +27,8 @@ fn text(value: &str) -> Datum {
 /// The refusal code and message of a failed call.
 fn refused_with(result: Result<Out, Failure>) -> (String, String) {
     match result {
+        // The fields that it names are no part of the code and the text.
+        Err(Failure::Marked(inner, _)) => refused_with(Err(*inner)),
         Err(Failure::Refused(Refusal { code, message })) => (code.into(), message.into()),
         _ => panic!("a refusal was expected"),
     }
@@ -127,7 +129,11 @@ fn a_taken_value_is_named_by_its_fields_and_logged() {
         }
     }));
     fake.fail_next_update(Fault::Taken { rule: "tasks_tenant_id_title_key".into() });
-    let (code, message) = refused_with(run(&db, 0, Some(1), &[Datum::Int(1), text("dup")]));
+    let failed = run(&db, 0, Some(1), &[Datum::Int(1), text("dup")]);
+    // The field of the rule, without the tenant.
+    let Err(Failure::Marked(_, marks)) = &failed else { panic!("the field is named: {failed:?}") };
+    assert_eq!(marks.as_slice(), [Mark { field: "title".into(), rule: "unique" }]);
+    let (code, message) = refused_with(failed);
     assert_eq!(code, "E_CONFLICT");
     assert_eq!(message, "title is taken");
     let logged = lines.lock().map(|all| all.join("\n")).unwrap_or_default();

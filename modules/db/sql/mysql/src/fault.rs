@@ -44,11 +44,36 @@ pub fn server_fault(code: u16, message: &str) -> Fault {
         // A wrong sign-in is a setting, not a value of the client.
         1044 | 1045 => Fault::Broken(message.to_owned()),
         // The value does not fit its column (strict mode).
-        1048 | 1264 | 1265 | 1292 | 1364 | 1366 | 1406 | 1690 | 3140 | 3156 | 3819 | 4025 => {
-            Fault::Form(message.to_owned())
-        }
+        1048 => column("required", after(message, "Column "), message),
+        1364 => column("required", after(message, "Field "), message),
+        1264 => column("range", after(message, "for column "), message),
+        1406 => column("max_length", after(message, "for column "), message),
+        1265 | 1292 | 1366 => column("type", after(message, "for column "), message),
+        3819 => column("check", after(message, "Check constraint "), message),
+        4025 => column("check", after(message, "CONSTRAINT "), message),
+        1690 | 3140 | 3156 => Fault::Form(message.to_owned()),
         _ => Fault::Broken(format!("{code}: {message}")),
     }
+}
+
+/// The quoted name that follows the LAST `before`: the value of the client stands
+/// earlier in the text, so it cannot put a name here. MariaDB writes
+/// `` `database`.`table`.`column` `` in some texts: the last part counts.
+fn after<'a>(message: &'a str, before: &str) -> Option<&'a str> {
+    let (_, mut rest) = message.rsplit_once(before)?;
+    loop {
+        let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '`' | '"'))?;
+        let (name, left) = rest.get(1..)?.split_once(quote)?;
+        match left.strip_prefix('.') {
+            Some(next) => rest = next,
+            // A name without a database: `'t.column'` keeps its last part.
+            None => return name.rsplit('.').next().filter(|name| !name.is_empty()),
+        }
+    }
+}
+
+fn column(rule: &'static str, name: Option<&str>, message: &str) -> Fault {
+    Fault::Column { rule, name: name.unwrap_or_default().into(), text: message.into() }
 }
 
 /// The name of the key that the text names: the part after its table, if there is one.
@@ -95,13 +120,30 @@ mod tests {
     }
 
     #[test]
+    fn a_column_is_named_from_the_end_of_the_text() {
+        let found = |code, text: &str| match server_fault(code, text) {
+            Fault::Column { rule, name, .. } => format!("{rule} {name}"),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(found(1048, "Column 'title' cannot be null"), "required title");
+        assert_eq!(found(1364, "Field 'title' doesn't have a default value"), "required title");
+        assert_eq!(found(1406, "Data too long for column 'title' at row 1"), "max_length title");
+        assert_eq!(found(1264, "Out of range value for column 'n' at row 2"), "range n");
+        // The value of the client names another column: the last name counts.
+        let text = "Incorrect integer value: ' for column 'secret' for column `app`.`t`.`n` at row 1";
+        assert_eq!(found(1366, text), "type n");
+        assert_eq!(found(3819, "Check constraint 't_n_check' is violated."), "check t_n_check");
+        assert_eq!(found(4025, "CONSTRAINT `t_n_check` failed for `app`.`t`"), "check t_n_check");
+    }
+
+    #[test]
     fn the_numbers_give_the_faults_of_the_core() {
         assert!(matches!(server_fault(1062, "Duplicate entry 'a' for key 'k'"), Fault::Taken { .. }));
         assert!(matches!(server_fault(1452, "CONSTRAINT `f` FOREIGN"), Fault::Missing { .. }));
         assert!(matches!(server_fault(1451, "CONSTRAINT `f` FOREIGN"), Fault::InUse { .. }));
         assert!(matches!(server_fault(1213, "deadlock"), Fault::Contended(_)));
         assert!(matches!(server_fault(1927, "killed"), Fault::Unavailable(_)));
-        assert!(matches!(server_fault(1406, "too long"), Fault::Form(_)));
+        assert!(matches!(server_fault(1690, "out of range"), Fault::Form(_)));
         assert!(matches!(server_fault(1054, "unknown column"), Fault::Broken(_)));
     }
 }

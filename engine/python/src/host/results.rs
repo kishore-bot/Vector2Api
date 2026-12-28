@@ -17,6 +17,7 @@ use crate::bridge::encode::Encoder;
 use crate::declare::check_header;
 use super::once::Stored;
 use super::out;
+use super::named;
 use super::server::{Handler, Output, Server};
 use crate::bridge::inbox::Answer;
 
@@ -133,6 +134,13 @@ impl Server {
             // The client left, so the cancelled task is the expected end.
             return Ok(());
         }
+        // Before any method or answer reads `fields`. A fault of this is a 500 of
+        // its own error, so it is only logged.
+        if error.is_instance(py, self.event_loop.public_error.bind(py))
+            && let Err(broken) = named::rename(&handler.operation, &error, py)
+        {
+            self.report(py, &handler.operation.name, broken)?;
+        }
         let Some((error, reply)) = self.catch(py, handler, error, reply, who)? else {
             return Ok(());
         };
@@ -247,8 +255,9 @@ pub(super) fn public(error: &PyErr, py: Python<'_>, encoder: &Encoder) -> PyResu
     let code: String = value.getattr(intern!(py, "code"))?.extract()?;
     let status = StatusCode::from_u16(status).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let message = value.str()?;
+    // The statuses of a wrong value, a link to nothing and a clash.
     let fields = match value.getattr_opt(intern!(py, "fields"))? {
-        Some(found) if code == "E_VALIDATION" => problems(&found)?,
+        Some(found) if matches!(status.as_u16(), 404 | 409 | 422) => problems(&found)?,
         _ => Vec::new(),
     };
     let details = value.getattr(intern!(py, "details"))?;
@@ -288,6 +297,12 @@ fn problems(fields: &Bound<'_, PyAny>) -> PyResult<Vec<Problem>> {
     let py = fields.py();
     fields
         .try_iter()?
+        // Only a `Problem` with a place. Without one it is a field of a model that
+        // no route has named; anything else is an attribute of the app's own.
+        .filter(|one| {
+            let place = one.as_ref().ok().and_then(|one| one.getattr(intern!(py, "place")).ok());
+            one.is_err() || place.is_some_and(|place| place.extract::<&str>().is_ok_and(|place| !place.is_empty()))
+        })
         .take(MAX_PROBLEMS)
         .map(|one| {
             let one = one?;

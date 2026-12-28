@@ -48,8 +48,8 @@ pub fn reason(error: &Error) -> Reason {
 #[must_use]
 pub fn public(error: Error) -> Error {
     match error.code() {
-        IN_USE => Error::refused("E_CONFLICT", error.message()),
-        SLOW => Error::refused("E_UNAVAILABLE", error.message()),
+        IN_USE => error.recoded("E_CONFLICT"),
+        SLOW => error.recoded("E_UNAVAILABLE"),
         _ => error,
     }
 }

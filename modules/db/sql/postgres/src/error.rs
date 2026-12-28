@@ -39,6 +39,13 @@ pub(crate) fn fault(error: &tokio_postgres::Error) -> Fault {
         return Fault::Broken(format!("statement after a failed one: {message}"));
     }
     let code = state.code();
+    // A null in a column that takes none names it; a check gives its own name.
+    if *state == SqlState::NOT_NULL_VIOLATION && let Some(column) = db.column() {
+        return Fault::Column { rule: "required", name: column.into(), text: message.into() };
+    }
+    if *state == SqlState::CHECK_VIOLATION && !constraint.is_empty() {
+        return Fault::Column { rule: "check", name: constraint, text: message.into() };
+    }
     // Data exceptions and the other integrity rules: the value is the problem.
     if code.starts_with("22") || code.starts_with("23") {
         return Fault::Form(message.to_owned());

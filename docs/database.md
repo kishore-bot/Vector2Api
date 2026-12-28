@@ -123,6 +123,10 @@ PostgreSQL and MySQL: after a wait for the other transaction it reads the newest
 row, and a row that was removed or left the tenant is not found. With a rule of
 `only` that looks into another table, the lock stays a statement of its own.
 
+A taken value, a link to nothing, a row that is still used and a rule of a
+column answer with `fields`, which name the inputs of the route
+([errors](errors.md#the-errors-of-a-database)).
+
 ## Many rows, each with its own values: `set_many`
 
 `change` writes the same values into every row it matches. `set_many` writes each

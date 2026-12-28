@@ -29,6 +29,7 @@ use super::forward::{self, Behind, Owners, Step};
 use super::modules;
 use super::who::verified;
 use super::contract::behind;
+use super::named;
 use crate::bridge::forms::{Input, Keep, Misfit, Place};
 use crate::declare::{Operation, Tools, inputs};
 use crate::errors::stop;
@@ -52,6 +53,9 @@ pub(super) struct Direct {
     lock: Option<Box<str>>,
     /// The keys of the module's JSON that are written otherwise outside.
     renames: Arc<[(Box<str>, Box<str>)]>,
+    /// For the `fields` of a refusal of the database. None for a route that only
+    /// reads: a request of it pays nothing.
+    sent: Option<Arc<[named::Sent]>>,
 }
 
 /// Whether any method of the class calls a module. It reads the class and its
@@ -200,6 +204,7 @@ pub(super) fn of(
         needs_tenant,
         inputs,
         renames: operation.answer_names.pairs.clone().into(),
+        sent: writes.then(|| named::sent(tools.py, operation).into()),
         // A module step may have written before this operation runs.
         replica: replica && reads && operation.door.is_none() && service == "db.run/1" && lock.is_none(),
         lock,
@@ -280,6 +285,7 @@ impl Direct {
             // Only a value that is too long for a cell.
             Err(Misfit) => return Reply::Now(fault("module call not started: a value is too long")),
         };
+        let sent = self.sent.clone();
         Reply::Later(Box::pin(async move {
             match answer.await {
                 Ok(json) => Response::empty(StatusCode::OK)
@@ -288,7 +294,7 @@ impl Direct {
                         Some(names) => rename_keys(&json, names).into(),
                         None => json,
                     }),
-                Err(error) => refusal(&error),
+                Err(error) => refusal_of(&error, sent.as_deref().unwrap_or_default()),
             }
         }))
     }
@@ -377,6 +383,11 @@ pub(super) fn operation(direct: Direct) -> impl Fn(Call, Bytes) -> Reply + Send 
 
 /// The answer that Python would give for the same error. See `bridge::answers`.
 pub(crate) fn refusal(error: &CallError) -> Response {
+    refusal_of(error, &[])
+}
+
+/// [`refusal`] of a route that knows the names of its inputs.
+fn refusal_of(error: &CallError, sent: &[named::Sent]) -> Response {
     if error.kind != Kind::Refused {
         return fault(&format!("module call failed: {error}"));
     }
@@ -401,5 +412,5 @@ pub(crate) fn refusal(error: &CallError) -> Response {
         "E_UNCERTAIN" => (StatusCode::BAD_GATEWAY, "E_UNCERTAIN"),
         _ => (StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION"),
     };
-    error_response(status, code, &error.message, &[])
+    error_response(status, code, &error.message, &named::problems(sent, &error.fields))
 }
