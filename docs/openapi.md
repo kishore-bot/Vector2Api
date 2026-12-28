@@ -81,7 +81,7 @@ class Shop:
     async def mine(self) -> list[str]:
         return []
 
-    @command(allow="orders:write")
+    @command(public=True)
     @sends(OrderPaid)
     async def pay(self) -> None:
         return None

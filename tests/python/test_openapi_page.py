@@ -169,3 +169,14 @@ def test_a_wrong_declaration_stops_at_once():
         webhooks.outgoing("a b")
     with pytest.raises(Exception, match="@outgoing"):
         webhooks.sends(int)
+
+
+def test_a_tag_that_cannot_name_a_folder_stops_the_start(tmp_path):
+    @unit(tag="a/b")
+    class Bad:
+        @query(public=True)
+        async def all(self) -> list[str]:
+            return []
+
+    with pytest.raises(Exception, match='tag="a/b"'):
+        file_app(tmp_path, config(tmp_path, modules=""), Bad)
