@@ -63,6 +63,11 @@ impl Pool {
         })
     }
 
+    /// How long a request may wait for a connection.
+    pub(crate) fn wait(&self) -> Duration {
+        self.shared.wait
+    }
+
     /// A connection of its own, outside the limit of the pool: for the flush of `lock=`.
     pub(crate) async fn connect(&self) -> Result<Conn, Fault> {
         self.shared.connector.connect().await.map_err(Fault::Unavailable)

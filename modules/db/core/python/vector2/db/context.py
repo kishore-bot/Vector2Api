@@ -195,8 +195,13 @@ class Scope:
             return
         if not commit:
             if answers and self.lock_name is not None:
-                async with self.lock:
-                    await self._rollback_heard()
+                try:
+                    async with self.lock:
+                        await self._rollback_heard()
+                except BaseException:
+                    # Cancelled while it waited: the rollback is sent all the same.
+                    self._rollback_all()
+                    raise
             else:
                 self._rollback_all()
             return

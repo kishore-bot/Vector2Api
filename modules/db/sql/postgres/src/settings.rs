@@ -225,3 +225,19 @@ fn seconds(text: &str, low: f64, high: f64, here: &str, key: &str) -> Result<Dur
     }
     Ok(Duration::from_secs_f64(value))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_commit_is_early_unless_it_says_disk() {
+        let parse = |word: Option<&str>| {
+            let mut pairs = vec![("name".to_owned(), "app".to_owned()), ("user".to_owned(), "app".to_owned())];
+            pairs.extend(word.map(|word| ("lock_commit".to_owned(), word.to_owned())));
+            Settings::parse("", &pairs).map(|settings| settings.lock_early)
+        };
+        assert_eq!((parse(None), parse(Some("early")), parse(Some("disk"))), (Ok(true), Ok(true), Ok(false)));
+        assert_eq!(parse(Some("fast")), Err("[db]: lock_commit = \"fast\" is not early or disk".to_owned()));
+    }
+}

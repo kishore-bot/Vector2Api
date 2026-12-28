@@ -61,6 +61,13 @@ impl EarlyLock {
         if !self.wanted || self.disk.load(Ordering::Relaxed) {
             return Ok(None);
         }
+        // With the wait for the others: a server that does not answer must not
+        // make them queue one connect after the other.
+        let found = tokio::time::timeout(pool.wait(), self.connected(pool)).await;
+        found.unwrap_or_else(|_| Err(Fault::Unavailable("no connection for the flush of lock= in time".into())))
+    }
+
+    async fn connected(&self, pool: &Pool) -> Result<Option<u64>, Fault> {
         let mut wire = self.wire.lock().await;
         if wire.conn.as_ref().is_some_and(|conn| conn.is_open()) {
             return Ok(Some(wire.number));
