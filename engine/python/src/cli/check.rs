@@ -124,13 +124,16 @@ fn warning(code: &str, text: String) -> Problem {
 /// Nothing to look at without the database module.
 fn versions(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
     let py = app.py();
-    let Ok(module) = py.import("vector2.db.version_check") else {
+    // Only an app that uses the database has imported it, and an import here
+    // would add its hooks.
+    if !py.import("sys")?.getattr("modules")?.contains("vector2.db")? {
         return Ok(Vec::new());
-    };
-    let locked: Vec<(usize, String, Py<PyAny>)> = app.call_method0("_locked")?.extract()?;
-    let names: Vec<String> = locked.into_iter().map(|(_, name, _)| name).collect();
+    }
+    let module = py.import("vector2.db.version_check")?;
+    let locked: Vec<(usize, String, Vec<Py<PyAny>>)> = app.call_method0("_locked")?.extract()?;
+    let classes: Vec<&Py<PyAny>> = locked.iter().flat_map(|(_, _, classes)| classes).collect();
     let found: Vec<(PathBuf, u32, String)> =
-        module.call_method1("check", (app.call_method1("_units", ())?, names))?.extract()?;
+        module.call_method1("check", (app.call_method0("_units")?, classes))?.extract()?;
     Ok(found
         .into_iter()
         .map(|(file, line, text)| {

@@ -31,7 +31,7 @@ impl Outage {
         let Some(state) = told.as_mut() else {
             *told = Some(Told { line: now, failure: now, held: 0 });
             self.down.store(true, Relaxed);
-            return Some(format!("{fault}; the database is away, further failures are counted"));
+            return Some(format!("{fault}; further failures to reach the database are counted"));
         };
         state.failure = now;
         state.held += 1;
@@ -40,7 +40,7 @@ impl Outage {
         }
         let held = std::mem::take(&mut state.held);
         state.line = now;
-        Some(format!("the database is still away: {held} more failures"))
+        Some(format!("the database still cannot be reached: {held} more failures"))
     }
 
     /// The database answered. The line that ends an outage, with what was counted
@@ -56,7 +56,7 @@ impl Outage {
         }
         let state = told.take()?;
         self.down.store(false, Relaxed);
-        Some(format!("the database is back: {} more failures before it", state.held))
+        Some(format!("the database answers again: {} more failures before that", state.held))
     }
 }
 
@@ -80,7 +80,7 @@ mod tests {
         // At once after a failure: not yet the end.
         assert_eq!(outage.reached(|| at(11)), None);
         let back = outage.reached(|| at(13)).expect("back");
-        assert!(back.contains("back: 1 more"), "{back}");
+        assert!(back.contains("again: 1 more"), "{back}");
         assert_eq!(outage.reached(|| at(14)), None);
         assert!(outage.lost("refused", at(15)).is_some());
     }

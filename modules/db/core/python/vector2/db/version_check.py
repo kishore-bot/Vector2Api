@@ -15,7 +15,8 @@ _WRITES = ("add", "change", "put_new", "remove", "save", "set_many")
 
 def check(units, locked=()):
     """`(file, line, text)` of each such comparison in the `@db` methods of the
-    classes. `locked`: names of commands that run one at a time (`lock=`)."""
+    classes. `locked`: the classes that a command with `lock=` reaches; such a
+    command runs one at a time, so their methods are left out."""
     from vector2 import db
     from vector2.db.decorator import DECLARED_ATTR
     from vector2.db.model import decl_of
@@ -30,9 +31,11 @@ def check(units, locked=()):
             return None
         return next((name for name, by in made.items() if by == "version"), None)
 
-    found, seen = [], set(locked)
+    found, seen, skipped = [], set(), set(locked)
     for unit in units:
         for cls in unit.__mro__:
+            if cls in skipped:
+                continue
             for member in vars(cls).values():
                 declared = getattr(member, DECLARED_ATTR, None)
                 if declared is None or declared.function.__qualname__ in seen:
