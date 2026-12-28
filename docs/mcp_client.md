@@ -28,7 +28,7 @@ Read each description and its arguments. Put the printed `agreed line` of every 
 A tool whose name, description, arguments or hints change later is not used until you agree again.
 A tool that its server marks as changing things is used only from `writes`.
 
-An agent names a tool as `mcp:tracker.search`:
+An [agent](ai.md) names a tool as `mcp:tracker.search`:
 
 ```python
 @agent("Help with tickets.", tools=["mcp:tracker.search", "mcp:tracker.create_issue"])

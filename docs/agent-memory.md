@@ -1,7 +1,7 @@
 # agent memory: notes about a user
 
 An agent can keep short notes about the user it works for, and read them again
-later. It needs the modules `ai`, `agents` and a database.
+later. It needs the modules `ai`, `agents` and a database ([ai.md](ai.md)).
 
 ```python
 from vector2 import Inject, command, query, unit
