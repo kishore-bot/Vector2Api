@@ -41,13 +41,13 @@ class Notes:
     def of(self, text: str) -> list[CancelNote]:
         return find(CancelNote, where=CancelNote.text == text, limit=10)
 
-    @command(public=True)
+    @command(allow="notes:write")
     async def write(self) -> None:
         await self.put("route")
         await self.of("route")
 
 
-TOKENS = {"one": Caller("acme", "u1")}
+TOKENS = {"one": Caller("acme", "u1", ("notes:write",))}
 
 
 def _sqlite(tmp_path) -> str:
@@ -99,7 +99,7 @@ async def test_a_cancel_at_any_point_leaves_nothing_open(serving, tmp_path, data
     run = uuid.uuid4().hex
     async with serving(App(Notes, tokens=TOKENS, config=config)) as (client, _):
         # The command by its route: a request with nothing to stack (`Steps.plain`).
-        assert (await client.call("POST", "/notes/write")).status == 200
+        assert (await client.call("POST", "/notes/write", headers=client.bearer("one"))).status == 200
         notes = Notes()
         cancelled = 0
         for step in range(150):
