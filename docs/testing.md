@@ -32,6 +32,8 @@ async with Client(app) as client:
 
 ## Calls
 
+A test calls a handler without starting the server and without a port.
+
 - `client.call(Unit.method, ...)` takes what the parameters of the route take and
   gives the answer as the method says it returns it: dataclasses, models, lists,
   dates and so on. A union of two classes cannot be built; call by path then. A

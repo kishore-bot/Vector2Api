@@ -455,6 +455,8 @@ compared with text or uuid columns.
 
 ## Migrations
 
+What happens to a table when you add or change a field of its class:
+
 | Command | What happens |
 | --- | --- |
 | `vector2 dev` | Safe changes are written and applied. Others are named and not done. |

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use v2_sdk::Error;
-use v2_storage::error::{failed, invalid, no_file, settings as settings_error};
+use v2_storage::error::{failed, invalid, no_file};
 use v2_storage::{Backend, Budget, Fut, Jobs, Key, Kind, Range, Reader, Settings, Stat, Upload, range};
 
 use crate::dirs::{self, Dir};
@@ -24,11 +24,7 @@ impl Backend for LocalBackend {
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
 
     fn check(_settings: &Settings) -> Result<(), Error> {
-        if cfg!(unix) {
-            Ok(())
-        } else {
-            Err(settings_error("[storage] kind = \"local\" needs a Unix system for now. Windows support comes later"))
-        }
+        Ok(())
     }
 
     fn open(settings: &Settings, jobs: Jobs, _budget: Budget) -> Result<Self, Error> {
