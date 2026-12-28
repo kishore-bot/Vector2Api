@@ -22,5 +22,6 @@ v2-userdata-contract = { path = "../../connect/userdata/contract" }
 # The test of the notes reads and writes the file of the database.
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 tempfile = "3"
+v2-studio-format = { path = "../../../tools/studio/format" }
 v2-abi = { path = "../../../engine/abi" }
 v2-loader = { path = "../../../engine/loader" }
