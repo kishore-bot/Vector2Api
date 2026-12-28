@@ -5878,6 +5878,7 @@ dependencies = [
  "v2-db-use",
  "v2-loader",
  "v2-sdk",
+ "v2-studio-format",
  "v2-userdata-contract",
 ]
 
