@@ -200,6 +200,7 @@ fn request_line(worker: u32, one: &Brief) -> RequestLine {
         slow: one.slow,
         ended_ms: one.time_ms,
         request_id: one.request_id.clone(),
+        parts: one.parts.clone(),
     }
 }
 

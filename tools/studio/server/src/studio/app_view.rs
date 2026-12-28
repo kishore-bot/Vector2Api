@@ -1,6 +1,8 @@
 //! The tab "App": what runs, five minutes of numbers and the newest requests.
 //! Never a value of the config or of `secrets.toml`: only names.
 
+use v2_studio_format::RequestLine;
+
 use super::app_data::AppData;
 use super::chart::{Chart, chart};
 use super::html::Html;
@@ -134,6 +136,24 @@ pub fn charts(data: &AppData, now_ms: u64) -> Html {
     html
 }
 
+/// The words of one request in a list, and the class that goes with them.
+pub fn summary(one: &RequestLine) -> (&'static str, String) {
+    let status = one.status.map_or_else(|| "-".to_owned(), |status| status.to_string());
+    let text = format!(
+        "{} {}  {status}  {:.1} ms{}",
+        one.method.as_deref().unwrap_or("-"),
+        one.route.as_deref().unwrap_or("(no route)"),
+        one.time_ms,
+        if one.slow { "  slow" } else { "" }
+    );
+    let class = match one.status {
+        Some(500..) => "bad",
+        _ if one.slow => "warn",
+        _ => "plain",
+    };
+    (class, text)
+}
+
 pub fn requests(data: &AppData) -> Html {
     let mut html = Html::new();
     html.raw("<h3>Requests</h3><p class=\"hint\">Pulse keeps errors and slow requests; every request only with ");
@@ -144,19 +164,7 @@ pub fn requests(data: &AppData) -> Html {
     }
     html.raw("<ul>");
     for (count, one) in data.requests.iter().rev() {
-        let status = one.status.map_or_else(|| "-".to_owned(), |status| status.to_string());
-        let text = format!(
-            "{} {}  {status}  {:.1} ms{}",
-            one.method.as_deref().unwrap_or("-"),
-            one.route.as_deref().unwrap_or("(no route)"),
-            one.time_ms,
-            if one.slow { "  slow" } else { "" }
-        );
-        let class = match one.status {
-            Some(500..) => "bad",
-            _ if one.slow => "warn",
-            _ => "plain",
-        };
+        let (class, text) = summary(one);
         html.raw("<li>");
         match &one.request_id {
             Some(id) => {

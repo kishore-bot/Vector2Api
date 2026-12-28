@@ -39,7 +39,7 @@ pub use explain::{
     Contract, Event, Explain, Feature, Function, Method, MethodKind, OpenRead, Raised, Role, Route, Table,
     Unit, Way,
 };
-pub use pulse::{Pulse, RequestLine, SecondLine, WorkerLine};
+pub use pulse::{PartLine, Pulse, RequestLine, SecondLine, WorkerLine};
 pub use schema::{Choice, Field, In, Param, Schema};
 
 use serde::{Deserialize, Serialize};

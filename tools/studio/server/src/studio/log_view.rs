@@ -39,7 +39,7 @@ pub fn panel(html: &mut Html) {
     html.raw("</ol></div>");
 }
 
-fn row(html: &mut Html, one: &Entry) {
+pub fn row(html: &mut Html, one: &Entry) {
     if one.mark {
         html.raw("<li class=\"mark\"><span class=\"time\">").text(&clock(one.at_ms)).raw("</span> ");
         html.text(&one.message).raw("</li>");

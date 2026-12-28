@@ -5,7 +5,9 @@ const byId = (id) => document.getElementById(id);
 
 const tabs = () => [...document.querySelectorAll("[role=tab]")];
 const still = () => document.body.classList.contains("vscode-reduce-motion");
-let held = false;
+// The tabs with live numbers, and their pause button.
+const pauses = { app: "apppause", inspect: "inspectpause" };
+const held = new Set();
 
 // The first press of a button that cannot be undone only asks.
 function sure(button) {
@@ -40,9 +42,9 @@ function select(name) {
     byId(`panel-${tab.dataset.tab}`).hidden = !chosen;
   }
   // With reduced motion the numbers stand still until the reader asks.
-  if (name === "app" && still() && !held) {
-    held = true;
-    byId("apppause").click();
+  if (pauses[name] && still() && !held.has(name)) {
+    held.add(name);
+    byId(pauses[name]).click();
   }
   // Only the chosen tab is kept fresh.
   api.postMessage({ type: "tab", name, zone: -new Date().getTimezoneOffset() });
@@ -54,12 +56,16 @@ addEventListener("click", (event) => {
   if (tab) return select(tab.dataset.tab);
   const found = event.target.closest("[data-act]");
   if (!found) return;
-  const { act, key, toggle, sure: asks, ...data } = found.dataset;
+  const { act, key, toggle, flip, sure: asks, ...data } = found.dataset;
   if (!sure(found)) return;
   if (toggle) {
-    const on = byId("loglines").classList.toggle(toggle);
+    // The button knows its own state: App and Logs pause apart from each other.
+    const on = found.getAttribute("aria-pressed") !== "true";
+    byId("loglines").classList.toggle(toggle, on);
     found.setAttribute("aria-pressed", String(on));
   }
+  // A button that stays pressed and changes nothing in the page itself.
+  if (flip) found.setAttribute("aria-pressed", String(found.getAttribute("aria-pressed") !== "true"));
   if (act) api.postMessage({ type: act, ...data });
 });
 

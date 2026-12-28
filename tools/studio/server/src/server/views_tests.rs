@@ -131,3 +131,28 @@ fn a_question_about_an_error_is_filled_in_and_not_sent() {
     assert!(asked.contains("\"focus_key\":\"ai_connect\""), "no AI is connected");
     assert!(!server.chat.running());
 }
+
+const REQUEST: &str = r#"{"format":1,"request":{"route":"/a","time_ms":2.0,"ended_ms":5,"request_id":"ab1"}}"#;
+
+#[test]
+fn inspect_shows_only_exact_lines_only_while_open_and_not_for_release() {
+    let (mut server, mut said) = server();
+    server.pulse_told(0, Told::Line { line: REQUEST.into(), error: false });
+    for (id, message) in [("ab1", "mine"), ("ab12", "other")] {
+        let wire = json!({"timestamp": "t", "level": "INFO", "logger": "a", "message": message, "request_id": id});
+        line(&mut server, &wire.to_string());
+    }
+    server.tick();
+    server.show_inspect();
+    assert_eq!(said(), "", "the tab is closed");
+    server.studio_event(&json!({"type": "tab", "name": "inspect"}));
+    assert!(said().contains("/a"));
+    server.studio_event(&json!({"type": "inspect_request", "number": "1"}));
+    let one = said();
+    assert!(one.contains("mine") && !one.contains("other"), "{one}");
+    server.settings.flavor = "release".into();
+    server.studio_event(&json!({"type": "tab", "name": "inspect"}));
+    let refused = said();
+    assert!(refused.contains("only with the flavor dev") && !refused.contains("/a"), "{refused}");
+    assert!(refused.contains("\"region\":\"inspectone\""), "the chosen request is taken off the page");
+}

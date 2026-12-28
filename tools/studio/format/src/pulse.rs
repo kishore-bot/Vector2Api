@@ -45,6 +45,19 @@ pub struct RequestLine {
     /// The id that the lines of this request carry, when something asked for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// Where the time went, one entry for each kind of work.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartLine>,
+}
+
+/// The time of one kind of work in a request.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PartLine {
+    pub kind: String,
+    /// The kind of the part that this one lies in: its time counts there too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
+    pub ms: f64,
 }
 
 /// What came in since the line before, all workers together.
