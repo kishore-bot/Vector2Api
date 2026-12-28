@@ -31,6 +31,8 @@ pub(crate) struct RawIn {
     body: Py<PyBytes>,
     /// Names of the cookies of the login, to say why one is not there.
     login: Vec<String>,
+    /// Those of `CookieSession`.
+    sealed: Vec<String>,
 }
 
 /// Each byte as a character (ISO 8859-1), so no header is lost.
@@ -47,7 +49,7 @@ fn cookies_of<'a>(headers: impl Iterator<Item = &'a [u8]>, rules: &Rules) -> Vec
             // What is no pair is left out: it could hide a token.
             let Some((name, value)) = pair.split_once('=') else { continue };
             let (name, value) = (name.trim(), value.trim());
-            if !name.is_empty() && !rules.login_cookie(name) {
+            if !name.is_empty() && !rules.login_cookie(name) && !rules.sealed_cookie(name) {
                 found.push((name.to_owned(), value.to_owned()));
             }
         }
@@ -76,6 +78,7 @@ pub(super) fn build<'py>(py: Python<'py>, raw: &RawRequest, rules: &Rules) -> Py
         cookies,
         body: PyBytes::new(py, &raw.body).unbind(),
         login: rules.login_names(),
+        sealed: rules.session_names.clone(),
     };
     Ok(Bound::new(py, request)?.into_any())
 }
@@ -117,6 +120,11 @@ impl RawIn {
         if self.login.iter().any(|one| one.eq_ignore_ascii_case(name)) {
             return Err(PyRuntimeError::new_err(format!(
                 "a Request does not show the cookie {name}: it holds the login. Take `caller: Caller`."
+            )));
+        }
+        if self.sealed.iter().any(|one| one.eq_ignore_ascii_case(name)) {
+            return Err(PyRuntimeError::new_err(format!(
+                "a Request does not show the cookie {name}: it is sealed. Take `CookieSession[TheClass]`."
             )));
         }
         Ok(self.cookies.iter().find(|(one, _)| one == name).map(|(_, value)| value.as_str()))

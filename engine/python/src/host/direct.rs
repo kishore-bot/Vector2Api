@@ -74,7 +74,9 @@ pub(super) fn calls_modules(class: &Bound<'_, PyAny>) -> PyResult<bool> {
 /// Why no route of this kind can be answered without Python, whatever its body
 /// is. The server and `explain` ask the same.
 pub(crate) fn barred(operation: &Operation) -> Option<&'static str> {
-    Some(if operation.rules.is_some() {
+    Some(if operation.cookies().next().is_some() {
+        "a CookieSession is opened and sealed around Python"
+    } else if operation.rules.is_some() {
         "a rule is asked in Python"
     } else if operation.hooks.is_some() {
         "guards or an around run in Python"

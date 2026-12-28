@@ -9,6 +9,7 @@ mod layout;
 mod loaded;
 mod refuse;
 mod routes;
+mod session_cookies;
 mod settings;
 mod setup;
 mod work;

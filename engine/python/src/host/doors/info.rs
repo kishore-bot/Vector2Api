@@ -39,6 +39,8 @@ pub(crate) struct Info {
     /// The route answers HTML, text, a file, bytes or a redirect: no module may
     /// call it as a tool, only an HTTP client gets such an answer.
     pub(super) raw: bool,
+    /// It takes a `CookieSession`, which only a browser has.
+    pub(super) cookie: bool,
     /// A `@raw` route: the body is bytes that the handler reads.
     pub(super) takes_raw: bool,
     /// The schema of the fields of a route with a form, as JSON.
@@ -67,6 +69,7 @@ pub(crate) fn of<'a>(operations: impl Iterator<Item = &'a Operation>) -> Vec<Inf
             output: operation.output.clone(),
             names: (operation.sent_names.clone(), operation.answer_names.clone()),
             raw: operation.out.as_ref().is_some_and(|out| !out.only_reply()),
+            cookie: operation.cookies().next().is_some(),
             takes_raw: operation.out.as_ref().is_some_and(|out| out.raw),
             answers: operation.answers.as_ref().map(|answers| answers.told()),
             form: operation.sources.iter().find_map(|source| match source {

@@ -99,7 +99,7 @@ impl App {
             }
         }
         // After the credentials, so a request without them still gets its 401.
-        self.check_write(head.method, head.headers)?;
+        self.check_write(&self.routes[grant.route], head.method, head.headers)?;
         Ok(grant)
     }
 }

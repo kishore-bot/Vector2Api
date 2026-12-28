@@ -208,6 +208,8 @@ pub(super) fn routes<'a>(
             .max_key(max_key)
             .client(from.client)
             .tenants(tenants.clone());
+        let cookies: Vec<String> = from.cookies().map(|shape| shape.name.clone()).collect();
+        route = route.cookie_jar(&cookies, door.origins.clone());
         if let Some(shape) = &from.session {
             let origins = door.origins.clone();
             route = route.session(SessionRule {

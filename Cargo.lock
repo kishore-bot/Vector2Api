@@ -6963,6 +6963,7 @@ dependencies = [
  "http",
  "ring",
  "v2-core",
+ "v2-schema",
 ]
 
 [[package]]

@@ -9,3 +9,4 @@ publish.workspace = true
 http = "1"
 ring = "0.17"
 v2-core = { path = "../core" }
+v2-schema = { path = "../schema" }

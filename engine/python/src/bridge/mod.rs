@@ -1,6 +1,7 @@
 //! Between the network thread and the asyncio thread: requests one way,
 //! answers the other. The network thread never waits for Python.
 
+pub(crate) mod cookie_session;
 pub(crate) mod answers;
 pub(crate) mod cells;
 pub(crate) mod encode;

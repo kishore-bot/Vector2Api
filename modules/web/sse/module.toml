@@ -1,6 +1,0 @@
-[module]
-name = "sse"
-about = "Server-sent events"
-state = "planned"
-needs = []
-gives = []

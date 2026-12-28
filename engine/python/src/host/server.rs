@@ -11,12 +11,13 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use tokio::sync::oneshot;
-use v2_runtime::App as Routes;
+use v2_runtime::{App as Routes, Jar};
 use v2_server::Site;
 use v2_security::Verified;
 use v2_transport::Stats as Counters;
 
 use super::out;
+use super::stats::Stats;
 use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
@@ -126,6 +127,8 @@ pub(super) struct Waiting {
     pub who: Option<Verified>,
     /// The session that the handler holds, to wake what waits for it.
     pub session: Option<Py<Session>>,
+    /// Its session cookies, which go out when it succeeds.
+    pub jar: Option<Arc<Jar>>,
 }
 
 /// Request numbers follow each other, so one multiplication spreads them.
@@ -470,37 +473,5 @@ impl Drop for Server {
         }
         // Dropping the watchdog tells its thread to stop. It does not wait.
         let _ = lock(&self.watch).take();
-    }
-}
-
-/// What a server has done so far.
-#[pyclass(frozen, get_all, module = "vector2")]
-pub(crate) struct Stats {
-    in_flight: usize,
-    served: u64,
-    shed: u64,
-    cancelled: u64,
-    refused_connections: u64,
-}
-
-impl From<Counters> for Stats {
-    fn from(from: Counters) -> Self {
-        Self {
-            in_flight: from.in_flight,
-            served: from.served,
-            shed: from.shed,
-            cancelled: from.cancelled,
-            refused_connections: from.refused_connections,
-        }
-    }
-}
-
-#[pymethods]
-impl Stats {
-    fn __repr__(&self) -> String {
-        format!(
-            "Stats(in_flight={}, served={}, shed={}, cancelled={}, refused_connections={})",
-            self.in_flight, self.served, self.shed, self.cancelled, self.refused_connections
-        )
     }
 }

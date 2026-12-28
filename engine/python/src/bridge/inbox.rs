@@ -12,7 +12,7 @@ use std::time::Instant;
 use tokio::sync::{Notify, oneshot};
 use v2_core::pulse::Trace;
 use v2_core::Response;
-use v2_runtime::{Call, SessionLink, RawRequest};
+use v2_runtime::{Jar, Call, SessionLink, RawRequest};
 use v2_schema::{Data, Value};
 use v2_security::Verified;
 
@@ -56,6 +56,8 @@ pub(crate) struct Job {
     pub depth: u8,
     /// Set for a module call: the end of the request that asked.
     pub until: Option<Instant>,
+    /// The session cookies of a route that takes them.
+    pub jar: Option<Arc<Jar>>,
     /// What Pulse records of the request; None without Pulse.
     pub trace: Option<Arc<Trace>>,
     /// When it was queued.
@@ -244,6 +246,7 @@ impl Inbox {
             raw,
             depth: call.depth,
             until: call.until,
+            jar: call.jar,
             trace: call.trace,
             since: Instant::now(),
             reply,

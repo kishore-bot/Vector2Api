@@ -7,6 +7,7 @@ mod dpop;
 mod form;
 mod grant;
 mod inner;
+mod jar;
 
 pub use inner::InnerParts;
 mod app;
@@ -24,6 +25,7 @@ pub use app::{App, BuildError, valid_path};
 pub use dpop::Dpop;
 pub use form::{AnswerForm, Frame as AnswerFrame, Piece};
 pub use idempotency::{IDEMPOTENCY_KEY, Keyed, MAX_KEY};
+pub use jar::Jar;
 pub use pieces::{BodyFault, BodyPieces, Demand};
 pub use request::{BodyRule, Call, Head, RawRequest};
 pub use route::{Route, Refused};

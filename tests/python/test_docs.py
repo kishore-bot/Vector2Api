@@ -17,6 +17,7 @@ import importlib.util
 import json
 import re
 import ssl
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -63,6 +64,13 @@ def examples():
     return found
 
 
+def session_key(folder):
+    """The secret of `[session]`, stored as the page says."""
+    for words, text in ((["init"], None), (["set", "session.key"], "k" * 32)):
+        run = [sys.executable, "-m", "vector2", "secrets", *words, "--flavor", "dev"]
+        subprocess.run(run, cwd=folder, input=text, text=True, check=True, capture_output=True, timeout=60)
+
+
 TLS = ssl.create_default_context()
 TLS.check_hostname = False
 TLS.verify_mode = ssl.CERT_NONE
@@ -98,6 +106,8 @@ def test_example(page, code, toml, calls, tmp_path, monkeypatch):
     # The examples run in dev: it makes its own certificate and accepts fixed tokens.
     monkeypatch.setenv("VECTOR_FLAVOR", "dev")
     (tmp_path / "vector.toml").write_text(with_tcp(toml), encoding="utf-8")
+    if "[session]" in toml:
+        session_key(tmp_path)
     (tmp_path / "app.py").write_text(code, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("docs_example", tmp_path / "app.py")
 

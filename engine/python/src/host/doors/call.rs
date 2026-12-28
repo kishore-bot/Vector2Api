@@ -159,6 +159,13 @@ impl Engine {
         }
         let (form, raw, input) = (ask.form, ask.raw, ask.input);
         let target = Target { index, infos, input, handle: ask.handle, holder, client: ask.client, form, raw };
+        if !ask.client && !ask.fuzz && target.infos[index].cookie {
+            let message = "this route keeps a CookieSession in the browser, so only an HTTP client can use it: \
+                           it cannot be a tool or be called by a module, which would lose what it saves. In a \
+                           test, use client.get or client.post.";
+            let refused = error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[]);
+            return Err(Stop::App(refused));
+        }
         if target.depth() >= MAX_DEPTH {
             let message = "8 module calls already lead to this one. A route calls itself through a module.";
             let refused = error_response(StatusCode::UNPROCESSABLE_ENTITY, "E_VALIDATION", message, &[]);

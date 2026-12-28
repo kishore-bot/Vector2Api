@@ -42,9 +42,16 @@ pub(crate) struct Rules {
     pub session_cookie: Option<String>,
     /// `[auth] cookie` of the module that says who calls.
     pub login_cookie: Option<String>,
+    /// The cookies of the `CookieSession` classes of the app.
+    pub session_names: Vec<String>,
 }
 
 impl Rules {
+    /// Whether this is the cookie of a `CookieSession`.
+    pub(crate) fn sealed_cookie(&self, name: &str) -> bool {
+        self.session_names.iter().any(|one| one.eq_ignore_ascii_case(name))
+    }
+
     /// The names of the cookies that hold a login.
     pub(crate) fn login_names(&self) -> Vec<String> {
         let configured = [&self.session_cookie, &self.login_cookie].into_iter().flatten().cloned();

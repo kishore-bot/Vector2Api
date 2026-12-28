@@ -107,6 +107,9 @@ impl<'py> Tools<'py> {
                 break;
             }
         }
+        if super::cookie_session::is_cookie_session(self, &hint)? {
+            stop!("{here}: CookieSession[...] stands only on a parameter of a @query, @command or @raw method");
+        }
         let mut shape = self.base(&hint, here, &mut rules, inside)?;
         rules.refuse_unused(&hint)?;
         shape.nullable = nullable;

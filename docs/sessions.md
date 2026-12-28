@@ -1,7 +1,8 @@
 # Sessions of a browser
 
-The module `login` keeps the login of a browser. There is no separate module for
-it: `sessions` (signed data in a cookie) is planned and not built.
+The module `login` keeps the login of a browser. Other values that a browser
+keeps, such as a cart, are [sessions in a cookie](cookie_sessions.md), which
+need no module and are never a login.
 
 ```toml
 [login]
