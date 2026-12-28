@@ -7,6 +7,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 ## 🚀 Start here
 
 - [start.md](start.md): install, a first app, the commands and flavors.
+- [architecture.md](architecture.md): how the engine, the modules and one request work, for readers of the code.
 - [handlers.md](handlers.md): units, queries, commands, streams, paths, errors.
 - [answers.md](answers.md): what a route answers: success, only the promised fields, errors, a wrapper.
 - [forms.md](forms.md): forms and files that come in.
