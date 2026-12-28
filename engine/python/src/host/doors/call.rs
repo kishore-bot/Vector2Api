@@ -243,6 +243,8 @@ impl Engine {
                 let work = async move {
                     let mut response = work.await;
                     if let Some((index, path)) = dressed {
+                        // A file that is sent in pieces: the test client gets it whole.
+                        gather(&mut response).await;
                         // The app is held by the task that runs this.
                         app_of.dress(index, &path, &mut response);
                     }
@@ -252,6 +254,32 @@ impl Engine {
             }
         }
     }
+}
+
+/// The most bytes of a file that the test client takes.
+const MOST_GATHERED: usize = 64 << 20;
+
+/// The pieces of an answer as its body, as a client would have them at the end.
+/// A file that broke off or is too large is a failure, never a short answer.
+async fn gather(response: &mut Response) {
+    let Some(mut parts) = response.parts.take() else { return };
+    let mut body = response.body.to_vec();
+    loop {
+        match parts.next().await {
+            None => break,
+            Some(Ok(part)) if body.len() + part.len() <= MOST_GATHERED => body.extend_from_slice(&part),
+            Some(Ok(_)) => {
+                let message = "the answer is over 64 MiB. Test it against a served app.";
+                *response = error_response(StatusCode::PAYLOAD_TOO_LARGE, "E_TOO_LARGE", message, &[]);
+                return;
+            }
+            Some(Err(_)) => {
+                *response = Response::from(Error::Internal);
+                return;
+            }
+        }
+    }
+    response.body = body.into();
 }
 
 /// Puts what the test sent in place of what a module call has: the path, the

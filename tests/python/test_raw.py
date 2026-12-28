@@ -8,6 +8,7 @@ import pytest
 from conftest import TCP, file_app
 from vector2 import App, Caller, Header, Reply, Request, SetCookie, command, query, raw, unit
 from vector2.errors import StartupError
+from vector2.languages import Language
 
 TOKENS = {
     "ann": Caller("one", "ann", ["raw:send"]),
@@ -175,6 +176,10 @@ def test_what_a_raw_route_cannot_take_stops_the_start():
     case(json_out, r"-> Reply\[bytes\]")
     case(other, r"-> Reply\[bytes\]")
     case(nothing, r"-> Reply\[bytes\]")
+
+    async def spoken(self, language: Language) -> Reply[bytes]: ...
+
+    case(spoken, "no Language")
 
     async def asks(self, request: Request) -> Body: ...
 

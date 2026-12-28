@@ -481,6 +481,9 @@ impl<'py> Handler<'_, 'py> {
                 continue;
             }
             if language_type(&hint)? {
+                if raw {
+                    stop!("{here}: a @raw route takes no Language. Read Accept-Language from the Request.");
+                }
                 if mark.share {
                     stop!("{place}: a Language can differ between requests. Remove share=True.");
                 }

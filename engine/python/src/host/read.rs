@@ -508,6 +508,16 @@ pub(super) fn app<'py>(
             }
         }
     }
+    let stored = modules.as_ref().is_some_and(|plan| plan.gives("storage.open/1"));
+    let downloads = compiled.iter().find(|(operation, _)| operation.out.as_ref().is_some_and(|out| out.download));
+    if let Some((operation, _)) = downloads
+        && !stored
+    {
+        stop!(
+            "{} returns a Download, which needs a storage module. Add one to [modules] use, such as \"local\".",
+            operation.name
+        );
+    }
     let closed = compiled.iter().find(|(operation, _)| !operation.public);
     if let Some((closed, _)) = closed
         && !has_callers

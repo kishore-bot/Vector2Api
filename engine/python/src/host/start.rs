@@ -230,12 +230,6 @@ pub(super) fn server<'py>(
             after: operation.after.as_slice().into(),
         });
     }
-    let stored = app_of.modules.as_ref().is_some_and(|plan| plan.gives("storage.open/1"));
-    for (operation, _) in &app_of.operations {
-        if !stored && operation.out.as_ref().is_some_and(|out| out.download) {
-            return Err(super::out::needs_storage(&operation.name));
-        }
-    }
     let inbox = Inbox::new(app_of.limits.max_queue)?;
     let door = door(py, app_of)?;
     let login_cookie = door.cookie.as_ref().map(|cookie| cookie.name.to_string());

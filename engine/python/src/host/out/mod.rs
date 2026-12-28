@@ -19,7 +19,7 @@ use pyo3::types::PyBytes;
 use v2_core::Response;
 use v2_security::Verified;
 
-pub(crate) use download::{DownloadOut, needs_storage};
+pub(crate) use download::DownloadOut;
 pub(crate) use file::{FileAsk, FileOut};
 
 use super::server::Handler;

@@ -100,6 +100,15 @@ name)` sends bytes that you have. `name=` changes what the client saves it as.
 
 A file of [`Storage`](files.md) as the answer. No byte passes through Python.
 
+```toml
+# vector.toml
+[modules]
+use = ["local"]        # or s3, gcs, azure
+
+[storage]
+kind = "local"
+```
+
 ```python
 from vector2 import App, Caller, Download, Reply, Request, query, raw, unit
 from vector2.storage import FileRef, Storage
@@ -120,15 +129,6 @@ class Docs:
 
 
 app = App(Docs, tokens={"dev-token": Caller("acme", "ann", ["docs:read", "docs:write"])})
-```
-
-```toml
-# vector.toml
-[modules]
-use = ["local"]        # or s3, gcs, azure
-
-[storage]
-kind = "local"
 ```
 
 - `Download(ref, name=None, inline=False, storage=None)`. Without `storage=` it

@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from conftest import TCP
+from conftest import TCP, file_app
 from vector2 import App, Caller, Download, File, Reply, Request, command, query, raw, unit
 from vector2.errors import StartupError
 from vector2.storage import FileRef, Storage
@@ -192,8 +192,8 @@ async def _slow_and_leaving(client, server, path: str, token: str | None, name: 
     busy = await client.call("GET", path, headers=headers)
     # The share of this client is used up.
     assert busy.status == 429, busy.status
-    # A route without a place is served: no worker is held.
-    assert (await client.call("GET", "/nothing-here")).status == 404
+    # A HEAD runs the method and takes no place: no worker is held.
+    assert (await client.call("HEAD", path, headers=headers)).status == 200
     held.close()
 
     async def closed():
@@ -215,6 +215,17 @@ async def test_a_slow_download_holds_a_place_and_a_client_that_leaves_frees_it(s
     ):
         await _put(client, "ann", "big.bin", BIG)
         await _slow_and_leaving(client, server, "/d/get/big.bin", "ann", "/docs/big.bin")
+        # More clients that leave than one tenant has places in the storage module:
+        # each place came back.
+        for _ in range(40):
+            held, head = await asyncio.to_thread(_open, server.port, "/d/get/big.bin", "ann")
+            assert b" 200 " in head.split(b"\r\n")[0], head
+            held.close()
+
+            async def closed():
+                return _holds("/docs/big.bin") == 0
+
+            await _until(closed, "a file stayed open")
 
 
 async def test_a_slow_file_holds_a_place_and_a_client_that_leaves_frees_it(serving, tmp_path):
@@ -229,7 +240,10 @@ async def _rest(held: ssl.SSLSocket, head: bytes) -> bytes:
         parts = [body]
         got = len(body)
         while got < length:
-            piece = held.recv(65536)
+            try:
+                piece = held.recv(65536)
+            except OSError:
+                break
             if not piece:
                 break
             parts.append(piece)
@@ -254,16 +268,48 @@ async def test_a_file_that_is_removed_or_replaced_while_it_is_sent(serving, tmp_
         assert (await client.call("GET", "/d/get/big.bin", headers=client.bearer("ann"))).body == b"short"
 
 
-async def test_a_download_needs_a_storage_module_and_no_etag_of_its_own(serving):
+async def test_a_file_that_becomes_shorter_breaks_the_answer_off(serving, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = _config(tmp_path, "[limits]\nwrite_timeout = 60\nmax_body_bytes = 60000000\n")
+    async with serving(App(Docs, config=config, tokens=TOKENS)) as (client, server):
+        await _put(client, "ann", "big.bin", BIG)
+        held, head = await asyncio.to_thread(_open, server.port, "/d/get/big.bin", "ann")
+        stored = [one for one in tmp_path.rglob("big.bin") if one.parent.name == "docs"]
+        assert len(stored) == 1, stored
+        os.truncate(stored[0], 1000)
+        got = await _rest(held, head)
+        # Never a full answer, and never bytes that the file did not have.
+        assert len(got) < len(BIG) and got == BIG[: len(got)]
+
+
+async def test_the_test_client_gets_the_whole_of_a_file(tmp_path, monkeypatch):
+    from vector2.testing import Client
+
+    monkeypatch.chdir(tmp_path)
+    config = _config(tmp_path, "[limits]\nmax_body_bytes = 60000000\n").replace(
+        'use = ["local"]', 'use = ["local", "testing"]'
+    )
+    app = file_app(tmp_path, config, Docs, Folder, tokens=TOKENS)
+    async with Client(app) as client:
+        ann = TOKENS["ann"]
+        for name, data in [("a.txt", SMALL), ("mid.bin", BIG[:700_000])]:
+            assert (await client.request("PUT", f"/d/put/{name}", content=data, caller=ann)).status == 204
+            found = await client.get(f"/d/get/{name}", caller=ann)
+            assert (found.status, found.body) == (200, data), found.status
+        big = await client.get("/f/big")
+        assert (big.status, big.body) == (200, BIG)
+        assert (await client.get("/d/get/a.txt", caller=TOKENS["bob"])).status == 404
+
+
+def test_a_download_needs_a_storage_module_and_no_etag_of_its_own():
     @unit(path="/x")
     class Bare:
         @query(path="/y", public=True)
         async def y(self) -> Download:
             raise AssertionError("never")
 
-    with pytest.raises(Exception, match="needs a storage module"):
-        async with serving(App(Bare, config=TCP)):
-            pass
+    with pytest.raises(StartupError, match="needs a storage module"):
+        App(Bare, config=TCP)
 
     @unit(path="/x")
     class Tagged:

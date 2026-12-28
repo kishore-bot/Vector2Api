@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
-use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use v2_abi::{Cell, Value};
@@ -210,11 +209,4 @@ impl Body {
         }
         Poll::Ready(Some(Err(Broken)))
     }
-}
-
-/// Only a start check: a route that returns a Download needs a storage module.
-pub(crate) fn needs_storage(name: &str) -> PyErr {
-    PyRuntimeError::new_err(format!(
-        "{name} returns a Download, which needs a storage module. Add one to [modules] use, such as \"local\"."
-    ))
 }
