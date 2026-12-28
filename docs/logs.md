@@ -1,6 +1,6 @@
 # Logs
 
-Every line that is written while a request is handled carries the id of that
+A line that your code writes while a request is handled carries the id of that
 request, so the lines of one request can be found together. Nothing to set up:
 
 ```python
@@ -32,7 +32,7 @@ no price for tea request_id=9f0c2a51d4e7b813
 
 The answer of that call has `X-Request-Id: 9f0c2a51d4e7b813`. An answer gets
 this header when a line of its request was written before it went out, and on
-every 500. A request that logs nothing has no id and pays nothing for it. A
+every 500. For a request that logs nothing, no id is made. A
 stream sends its headers before most of its lines, so it may have none.
 
 ## What has an id
@@ -44,7 +44,8 @@ stream sends its headers before most of its lines, so it may have none.
 - `@on_success` and `@on_error`: the id of the request that they follow. An
   `@on_error` for input that the engine refused has a new one.
 
-A line outside all of these has `-`.
+A line outside all of these has `-`. So does a line that a module writes
+itself, unless it ends in `, request <id>` as the line of a 500 does.
 
 With `[pulse] enabled = true`, the id is the trace id of the request. A
 `traceparent` header counts only from the addresses in `[pulse] trust`, so a

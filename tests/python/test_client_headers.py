@@ -66,6 +66,7 @@ async def test_a_cookie_of_one_answer_is_sent_with_the_next_request(tmp_path):
         cookie = first.header("Set-Cookie")[0].split(";")[0]
         assert (await client.get("/shop/see", headers={"Cookie": cookie})).json == [7]
         assert (await client.get("/shop/see")).json == []
+        assert (await client.post("/shop/add/8", headers={"cookie": cookie})).json == [7, 8]
 
 
 async def test_mcp_is_tested_with_a_caller_and_refuses_without_one(tmp_path):
