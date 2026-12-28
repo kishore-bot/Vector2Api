@@ -1,5 +1,6 @@
 //! `engine.about/1`: what a module may know of the app. It answers at once:
-//! `[flavor TEXT, workers INT, request_deadline_ms INT, max_body INT, drain_ms INT]`.
+//! `[flavor TEXT, workers INT, request_deadline_ms INT, max_body INT, drain_ms INT,
+//! agents_recorded BOOL, agent_texts BOOL]`. New values go at the end.
 
 use std::time::Duration;
 
@@ -13,6 +14,8 @@ pub(crate) struct About {
     pub request_deadline: Duration,
     pub max_body: usize,
     pub drain: Duration,
+    /// `[pulse]`: agent runs are recorded, and with their texts.
+    pub agents: (bool, bool),
 }
 
 fn millis(time: Duration) -> Owned {
@@ -29,6 +32,8 @@ pub(super) fn answer(about: Option<&About>) -> Answer {
         millis(about.request_deadline),
         Owned::Int(i64::try_from(about.max_body).unwrap_or(i64::MAX)),
         millis(about.drain),
+        Owned::Bool(about.agents.0),
+        Owned::Bool(about.agents.1),
     ];
     cell_answer(OK, Owned::List(values))
 }

@@ -5855,6 +5855,15 @@ name = "v2-abi"
 version = "2.0.0-dev"
 
 [[package]]
+name = "v2-agent-journal"
+version = "2.0.0-dev"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "v2-studio-format",
+]
+
+[[package]]
 name = "v2-agents"
 version = "2.0.0-dev"
 dependencies = [
@@ -5865,6 +5874,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "v2-abi",
+ "v2-agent-journal",
  "v2-db-use",
  "v2-loader",
  "v2-sdk",
@@ -5988,6 +5998,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
+ "v2-agent-journal",
  "v2-devtools-core",
  "v2-jsonrpc",
 ]
@@ -6787,6 +6798,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "v2-agent-journal",
  "v2-observe-wire",
  "v2-sdk",
  "v2-studio-format",
@@ -7099,6 +7111,8 @@ version = "2.0.0-dev"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
+ "v2-agent-journal",
  "v2-studio-format",
 ]
 

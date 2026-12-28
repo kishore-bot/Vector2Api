@@ -15,6 +15,13 @@ The tab **Advisor** of Vector Studio shows one of them with why, the ideas, a
 drawing of a circle, the change as a diff with **Apply**, and **Copy for my AI
 agent**.
 
+## Agents
+
+The tab **Agents** of Vector Studio shows the runs of your app's agents while
+they run; a click opens the steps. In the flavor `dev` it also lists which tools
+a coding agent asked of `vector2 context`, how long each took and whether it
+worked. What is needed and what is kept: [ai](ai.md#see-what-an-agent-does).
+
 ## Format
 
 The button **Format** runs `vector2 format` on the project. **Format Document**

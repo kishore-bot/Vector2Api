@@ -14,6 +14,7 @@
 //! writes them to `.vector/pulse/` in the app folder, readable by its owner only.
 //! `vector2 pulse` and `/metrics` read the files of all workers.
 
+mod agents_text;
 mod collect;
 mod counts;
 mod command;

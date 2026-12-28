@@ -3,11 +3,12 @@
 use serde_json::{Value, json};
 use v2_devtools_core::python;
 
+use crate::asked::Asked;
 use crate::tools::Project;
 use crate::{decisions, index, protocol, search, tools};
 
 fn ask(message: Value) -> Option<Value> {
-    let project = Project { root: "/nowhere".into(), home: "/nowhere".into() };
+    let project = Project { root: "/nowhere".into(), home: "/nowhere".into(), asked: Asked::off() };
     let answer = protocol::answer(&project, message.to_string().as_bytes())?;
     serde_json::from_slice(&answer).ok()
 }
@@ -81,4 +82,19 @@ fn a_decision_is_new_and_holds_no_secret() {
 fn dates() {
     assert_eq!(decisions::date(0), (1970, 1, 1));
     assert_eq!(decisions::date(20_814), (2026, 12, 27));
+}
+
+#[test]
+fn a_tool_call_is_noted_without_its_words() {
+    let app = tempfile::tempdir().expect("app");
+    std::fs::write(app.path().join("vector.toml"), "").expect("file");
+    let asked = Asked::new(app.path(), app.path());
+    let project = Project { root: app.path().into(), home: app.path().into(), asked };
+    let call = |name: &str, words: &str| tools::call(&project, name, &json!({ "words": words }));
+    assert!(call("decisions", "MARK-words").is_some());
+    assert!(call("MARK-tool", "x").is_none());
+    let seen = v2_agent_journal::read(app.path(), true).coding;
+    let names: Vec<&str> = seen.iter().map(|one| one.tool.as_str()).collect();
+    assert!(names.contains(&"decisions") && names.contains(&"unknown tool"), "{names:?}");
+    assert!(!serde_json::to_string(&seen).expect("json").contains("MARK"));
 }

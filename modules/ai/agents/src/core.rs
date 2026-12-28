@@ -133,6 +133,8 @@ pub struct Core {
     pub(crate) embedding: Option<Ask>,
     /// Set at the start when an agent recalls by meaning; else no note is embedded.
     pub(crate) embedder: OnceCell<Embedder>,
+    /// Set at the start when `[pulse]` records; None costs one look.
+    pub(crate) journal: OnceCell<v2_agent_journal::Journal>,
     /// The clean-up was started.
     pub(crate) cleaning: OnceCell<()>,
     host: Host,
@@ -171,6 +173,7 @@ impl Core {
             embed: uses.maybe_ask(EMBED)?,
             embedding: uses.maybe_ask(EMBEDDING)?,
             embedder: OnceCell::new(),
+            journal: OnceCell::new(),
             cleaning: OnceCell::new(),
             host: *host,
             next: AtomicU64::new(0),
@@ -221,6 +224,10 @@ fn described(tools: &[(&Tool, &str)], answer: &Val) -> Vec<Tool> {
 }
 
 impl Doors for Core {
+    fn journal(&self) -> Option<&v2_agent_journal::Journal> {
+        self.journal.get()
+    }
+
     fn embedder(&self) -> Option<&Embedder> {
         self.embedder.get()
     }

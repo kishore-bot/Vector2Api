@@ -1,0 +1,15 @@
+[package]
+name = "v2-agent-journal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The files of agent runs: written by `agents` and the MCP server for coding
+# agents, read by `pulse` and Vector Studio. A plain library, no module.
+[dependencies]
+serde_json = "1"
+v2-studio-format = { path = "../../../tools/studio/format" }
+
+[dev-dependencies]
+tempfile = "3"

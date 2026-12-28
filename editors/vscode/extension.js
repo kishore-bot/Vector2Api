@@ -144,7 +144,10 @@ function activate(context) {
       retainContextWhenHidden: true,
       localResourceRoots: [],
     });
-    panel.onDidDispose(() => (panel = undefined));
+    panel.onDidDispose(() => {
+      panel = undefined;
+      server.notify("v2/studio/event", { type: "tab", name: "" });
+    });
     panel.webview.onDidReceiveMessage(async (message) => {
       const { token: _, identity, ...event } = message;
       if (event.type === "send" && identities().includes(identity)) {

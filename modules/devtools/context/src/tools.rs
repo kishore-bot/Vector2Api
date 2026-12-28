@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use v2_devtools_core::{Options, credentials, escape, policy, review, rules};
 
+use crate::asked::Asked;
 use crate::index::{self, Item};
 use crate::{decisions, search};
 
@@ -15,6 +16,7 @@ const MOST_ANSWER: usize = 6_000;
 pub struct Project {
     pub root: PathBuf,
     pub home: PathBuf,
+    pub asked: Asked,
 }
 
 /// Name, what it does, and its arguments with `true` for a needed one.
@@ -59,14 +61,30 @@ pub fn list() -> Vec<Value> {
 
 /// None: there is no tool of this name. `Err`: a text that helps the agent.
 pub fn call(project: &Project, name: &str, arguments: &Value) -> Option<Result<String, String>> {
-    let (_, _, known) = TOOLS.iter().find(|tool| tool.0 == name)?;
+    let started = project.asked.start();
+    // A name that no tool has is the client's own text: it is not kept.
+    let Some(&(known_name, _, known)) = TOOLS.iter().find(|tool| tool.0 == name) else {
+        project.asked.done("unknown tool", started, false);
+        return None;
+    };
+    let answer = run(project, name, known, arguments);
+    project.asked.done(known_name, started, answer.is_ok());
+    Some(answer)
+}
+
+fn run(
+    project: &Project,
+    name: &str,
+    known: &[(&str, &str, bool)],
+    arguments: &Value,
+) -> Result<String, String> {
     let text = |key: &str| arguments.get(key).and_then(Value::as_str).unwrap_or("").trim();
     let fine = arguments.as_object().is_some_and(|map| {
         map.iter().all(|(key, value)| value.is_string() && known.iter().any(|one| one.0 == key))
     });
     if !fine || known.iter().any(|one| one.2 && text(one.0).is_empty()) {
         let names: Vec<&str> = known.iter().map(|one| one.0).collect();
-        return Some(Err(format!("Send these texts only: {}", names.join(", "))));
+        return Err(format!("Send these texts only: {}", names.join(", ")));
     }
     let answer = match name {
         "map" => map(project, text("feature")),
@@ -88,7 +106,7 @@ pub fn call(project: &Project, name: &str, arguments: &Value) -> Option<Result<S
             }).map(|path| format!("wrote {path}. Review the change before using it"))
         }
     };
-    Some(answer.map(|text| short(&text)).map_err(|text| short(&text)))
+    answer.map(|text| short(&text)).map_err(|text| short(&text))
 }
 
 /// Cuts at a line and hides what looks like a secret.

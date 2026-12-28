@@ -17,6 +17,7 @@ use crate::model::{Request, Said, request};
 use crate::quote;
 use crate::settings::AgentsSettings;
 use crate::tool::{Target, Tool, is_object};
+use crate::trace::{Trace, UNKNOWN_TOOL};
 use crate::who::{Busy, Who};
 
 /// The most bytes of all tool results of one run.
@@ -41,6 +42,10 @@ pub(crate) trait Doors {
     async fn embed(&self, _who: &Who, _texts: &[&str]) -> Result<Vec<Vec<u8>>, Error> {
         Err(crate::errors::odd("ai.embed/1"))
     }
+    /// Where runs are shown from; None when `[pulse]` records nothing.
+    fn journal(&self) -> Option<&v2_agent_journal::Journal> {
+        None
+    }
     /// Never given any text of a note or a question.
     fn warn(&self, _message: &str) {}
 }
@@ -63,11 +68,20 @@ pub(crate) struct Loop<'a, B, D> {
     pub(crate) durable: bool,
 }
 
+/// What one go of a run holds: when it must end, and where its steps are told.
+struct Go<'a> {
+    ends: Instant,
+    trace: &'a Trace<'a>,
+}
+
 /// Why the loop ends before the model is done.
 enum End {
     /// Stored already, or somebody else has the run.
     Leave,
-    Fail(&'static str),
+    /// A limit of the settings or of the declaration: its name, and the text.
+    Limit(&'static str, &'static str),
+    /// An error: its code, and the text.
+    Fail(String, &'static str),
 }
 
 pub(crate) fn today() -> i64 {
@@ -81,12 +95,28 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         &self,
         who: &Who,
         agent: &Agent,
+        run: Run,
+        token: &str,
+        said: Verdict,
+    ) -> Result<Run, Error> {
+        let trace = Trace::begin(self.doors.journal(), &run);
+        let done = self.go(who, agent, run, token, said, &trace).await;
+        trace.finish(done.as_ref());
+        done
+    }
+
+    async fn go(
+        &self,
+        who: &Who,
+        agent: &Agent,
         mut run: Run,
         token: &str,
         mut said: Verdict,
+        trace: &Trace<'_>,
     ) -> Result<Run, Error> {
         let ends = Instant::now() + Duration::from_secs(u64::try_from(agent.seconds).unwrap_or(1));
         let lease = agent.seconds + 30;
+        let going = Go { ends, trace };
         // Read once for each go and never stored in the run, so a forgotten note is
         // not given again. An agent without memory reads nothing.
         let notes = match agent.memory {
@@ -103,13 +133,19 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         };
         loop {
             let step = if run.pending().is_some() {
-                self.call(who, agent, &mut run, token, &mut said, ends).await?
+                self.call(who, agent, &mut run, token, &mut said, &going).await?
             } else {
-                self.ask(who, agent, &mut run, token, ends, notes.as_deref()).await?
+                self.ask(who, agent, &mut run, token, notes.as_deref(), &going).await?
             };
             match step {
                 Some(End::Leave) => break,
-                Some(End::Fail(why)) => {
+                Some(End::Limit(limit, why)) => {
+                    trace.limit(limit);
+                    run.state = State::Failed;
+                    why.clone_into(&mut run.body.answer);
+                }
+                Some(End::Fail(code, why)) => {
+                    trace.error(&code);
                     run.state = State::Failed;
                     why.clone_into(&mut run.body.answer);
                 }
@@ -137,43 +173,43 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         agent: &Agent,
         run: &mut Run,
         token: &str,
-        ends: Instant,
         notes: Option<&str>,
+        &Go { ends, trace }: &Go<'_>,
     ) -> Result<Option<End>, Error> {
         if i64::try_from(run.body.turns.len()).unwrap_or(i64::MAX) >= agent.max_rounds {
-            return Ok(Some(End::Fail("The agent reached its limit of rounds (max_rounds).")));
+            return Ok(Some(End::Limit("max_rounds", "The agent reached its limit of rounds (max_rounds).")));
         }
         let results = run.body.turns.iter().flat_map(|turn| &turn.results);
         if results.map(|one| one.text.len()).sum::<usize>() > MOST_RESULTS {
-            return Ok(Some(End::Fail("The tools gave back more data than one run may hold.")));
+            return Ok(Some(End::Limit("max_results", "The tools gave back more data than one run may hold.")));
         }
         let left = ends.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(Some(End::Fail("The agent ran out of time (seconds).")));
+            return Ok(Some(End::Limit("seconds", "The agent ran out of time (seconds).")));
         }
         // Only what this user may use is offered. The engine checks again at each call.
         let offered: Vec<&Tool> = agent.tools.iter().filter(|tool| who.may(tool.allow.as_deref())).collect();
         let Ok(offered) = timeout(left, self.doors.offered(who, offered)).await else {
-            return Ok(Some(End::Fail("The agent ran out of time (seconds).")));
+            return Ok(Some(End::Limit("seconds", "The agent ran out of time (seconds).")));
         };
         let request = request(agent, &offered.iter().collect::<Vec<_>>(), &run.body, notes);
         let estimate = request.input_bound.saturating_add(agent.max_output);
         let used = run.body.input.saturating_add(run.body.output);
         if used.saturating_add(estimate) > agent.max_tokens {
-            return Ok(Some(End::Fail("The agent reached the token limit of one run (max_tokens).")));
+            return Ok(Some(End::Limit("max_tokens", "The agent reached the token limit of one run (max_tokens).")));
         }
         let day = today();
         let user = format!("u:{}", who.user);
         let limits = self.settings;
         let of_user = Allowance { who: &user, tokens: limits.user_tokens, calls: limits.user_calls };
         if !self.book.reserve(&who.tenant, day, &of_user, estimate).await? {
-            return Ok(Some(End::Fail("Your agent limit for today is used up ([agents] user_tokens, user_calls).")));
+            return Ok(Some(End::Limit("user_day", "Your agent limit for today is used up ([agents] user_tokens, user_calls).")));
         }
         let calls = limits.user_calls.saturating_mul(10);
         let of_tenant = Allowance { who: "t", tokens: limits.tenant_tokens, calls };
         if !self.book.reserve(&who.tenant, day, &of_tenant, estimate).await? {
             self.book.settle(&who.tenant, day, &user, -estimate).await?;
-            return Ok(Some(End::Fail("The agent limit of your tenant for today is used up ([agents] tenant_tokens).")));
+            return Ok(Some(End::Limit("tenant_day", "The agent limit of your tenant for today is used up ([agents] tenant_tokens).")));
         }
         run.body.asked += 1;
         // A call that fails or is cancelled stays charged as reserved: its use is
@@ -184,15 +220,20 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
             self.book.settle(&who.tenant, day, "t", -estimate).await?;
             return Ok(Some(self.taken(who, run).await?));
         }
+        let step = trace.model();
         let said = match timeout(left, self.doors.chat(who, request)).await {
             Ok(Ok(said)) => said,
-            Ok(Err(_)) => {
-                return Ok(Some(End::Fail("The model could not be asked. The server log says why.")));
+            Ok(Err(error)) => {
+                trace.ended(step, "failed", Some(error.code()));
+                let why = "The model could not be asked. The server log says why.";
+                return Ok(Some(End::Fail(error.code().to_owned(), why)));
             }
             Err(_) => {
-                return Ok(Some(End::Fail("The agent ran out of time (seconds).")));
+                trace.ended(step, "failed", None);
+                return Ok(Some(End::Limit("seconds", "The agent ran out of time (seconds).")));
             }
         };
+        trace.answered(step, said.input, said.output);
         let change = said.input.saturating_add(said.output) - estimate;
         self.book.settle(&who.tenant, day, &user, change).await?;
         self.book.settle(&who.tenant, day, "t", change).await?;
@@ -241,7 +282,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         run: &mut Run,
         token: &str,
         said: &mut Verdict,
-        ends: Instant,
+        &Go { ends, trace }: &Go<'_>,
     ) -> Result<Option<End>, Error> {
         let Some(call) = run.pending().cloned() else { return Ok(None) };
         let place = run.body.turns.last().map_or(0, |turn| turn.results.len());
@@ -250,6 +291,8 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         let answered = std::mem::replace(said, Verdict::Nothing);
         let Some(tool) = agent.tools.iter().find(|tool| tool.model_name == call.name) else {
             let text = "Refused: you were not given this tool.".to_owned();
+            // The name is the model's own words, so it is not kept.
+            trace.guard(UNKNOWN_TOOL, "refused");
             Self::answer(run, &call.name, "refused", text);
             return Ok(None);
         };
@@ -257,14 +300,17 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
             let text = "E_UNCERTAIN: this command may have run before the server stopped. It was not run again. \
                         Check what it changed, or tell the user."
                 .to_owned();
+            trace.guard(&tool.name, "uncertain");
             Self::answer(run, &tool.name, "uncertain", text);
             return Ok(None);
         }
         if !who.may(tool.allow.as_deref()) {
+            trace.guard(&tool.name, "refused");
             Self::answer(run, &tool.name, "refused", "Refused: the user may not use this tool.".to_owned());
             return Ok(None);
         }
         if !is_object(&call.arguments) {
+            trace.guard(&tool.name, "refused");
             let text = "Refused: the arguments must be one JSON object of at most 8 KiB.".to_owned();
             Self::answer(run, &tool.name, "refused", text);
             return Ok(None);
@@ -278,11 +324,13 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
                 }
                 Verdict::Yes(approved) if approved == digest => {}
                 _ if self.durable => {
+                    trace.asked(&tool.name, &call.arguments);
                     run.digest = digest;
                     run.state = State::Waiting;
                     return Ok(None);
                 }
                 _ => {
+                    trace.guard(&tool.name, "refused");
                     Self::answer(run, &tool.name, "refused", "Refused: no approval can be asked here.".to_owned());
                     return Ok(None);
                 }
@@ -290,13 +338,14 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         }
         let left = ends.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(Some(End::Fail("The agent ran out of time (seconds).")));
+            return Ok(Some(End::Limit("seconds", "The agent ran out of time (seconds).")));
         }
         // Stored before the call: a stop is seen, and a crash leaves the mark.
         run.body.inflight = tool.writes.then_some(place);
         if !self.book.save(&who.tenant, run, token, agent.seconds + 30).await? {
             return Ok(Some(self.taken(who, run).await?));
         }
+        let step = trace.tool(&tool.name, &call.arguments);
         let ran = {
             let _held = self.busy.enter(who);
             timeout(left, async {
@@ -326,6 +375,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
             ),
             Ok(Err(_)) | Err(_) => ("failed", "The tool could not be run.".to_owned()),
         };
+        trace.ended(step, status, None);
         Self::answer(run, &tool.name, status, text);
         Ok(None)
     }

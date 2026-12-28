@@ -8,6 +8,7 @@ use crate::declare::Agent;
 use crate::errors::{conflict, forbidden, invalid, no_run};
 use crate::memo::{Body, Run, State};
 use crate::run::{Doors, Loop, Verdict};
+use crate::trace;
 use crate::who::Who;
 
 /// The longest question.
@@ -101,6 +102,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         if !right || !self.book.decide(&who.tenant, id, approval, yes, seconds).await? {
             return Err(conflict("This approval is not open: it was used, has ended or was for other arguments."));
         }
+        trace::decided(self.doors.journal(), &run, yes);
         self.seen(who, id).await
     }
 
@@ -127,6 +129,13 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
     }
 
     pub(crate) async fn stop(&self, who: &Who, id: &str) -> Result<bool, Error> {
-        self.book.stop(&who.tenant, id, &who.user).await
+        let stopped = self.book.stop(&who.tenant, id, &who.user).await?;
+        if let Some(journal) = self.doors.journal().filter(|_| stopped) {
+            // Read only when runs are shown: the agent of a run that waits.
+            if let Some(run) = self.book.get(&who.tenant, id).await? {
+                trace::stopped(journal, &run);
+            }
+        }
+        Ok(stopped)
     }
 }

@@ -364,6 +364,7 @@ pub(super) fn server<'py>(
             request_deadline: app_of.limits.request_deadline,
             max_body: app_of.limits.max_body_bytes,
             drain: app_of.limits.drain,
+            agents: app_of.web.agents_recorded(),
         });
         engine.bind(
             Arc::downgrade(&app),

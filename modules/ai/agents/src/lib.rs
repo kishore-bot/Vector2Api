@@ -30,6 +30,7 @@ mod service;
 mod settings;
 mod start;
 mod tool;
+mod trace;
 mod who;
 #[cfg(test)]
 mod tests;
