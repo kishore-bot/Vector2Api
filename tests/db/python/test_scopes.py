@@ -166,4 +166,4 @@ def test_a_write_inside_together_is_refused_and_ends_nothing(engine) -> None:
             await write()
 
     asyncio.run(main())
-    assert [service for service, _ in engine.asked] == ["db.begin/1", "db.run/1", "db.end/1"]
+    assert [service for service, _ in engine.asked] == ["db.first/1", "db.end/1"]

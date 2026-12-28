@@ -12,7 +12,7 @@ from typing import Any
 from vector2 import _engine, _rights
 from vector2._engine import ModuleError
 from vector2._scopes import gathering
-from vector2.db import cells, context
+from vector2.db import cells, context, first
 from vector2.errors import Forbidden, VectorError
 
 
@@ -59,10 +59,8 @@ async def run(
             if not scope.open:
                 raise RuntimeError(context.AFTER_END)
             try:
-                transaction = await scope.begin(entry)
-                reply = await context.ask(
-                    "db.run/1", (number, transaction, tenant, now, arguments, False, False, *ruled), entry, made
-                )
+                rest = (tenant, now, arguments, False, False, *ruled)
+                reply = await first.statement(scope, entry, number, rest, made)
             except BaseException:
                 scope.failed = True
                 raise

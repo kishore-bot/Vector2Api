@@ -79,6 +79,13 @@ pub fn begin_locked<B: Backend>(call: Call<Glue<B>>) -> Work {
     Box::pin(async move { glue.begin_locked(&items?).await })
 }
 
+/// `db.first/1`: the entry, the caller, the lock, then the items of `db.run/1`.
+pub fn first<B: Backend>(call: Call<Glue<B>>) -> Work {
+    let glue = call.instance().clone();
+    let items = owned(&call);
+    Box::pin(async move { glue.first(&items?).await })
+}
+
 /// `db.begin/1`: `[entry, writes]`. Answers the transaction number.
 pub fn begin<B: Backend>(call: Call<Glue<B>>) -> Work {
     let glue = call.instance().clone();

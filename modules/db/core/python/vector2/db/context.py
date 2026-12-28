@@ -151,13 +151,14 @@ class Scope:
     open: bool = True
     failed: bool = False
     transactions: dict[str, int] = dataclasses.field(default_factory=dict)
+    unproven: set[str] = dataclasses.field(default_factory=set)
     # The database that holds the claim of a command with once=True.
     once: str | None = None
     # The name of `lock=` of the command that runs here.
     lock_name: str | None = None
 
     async def begin(self, entry: str) -> int:
-        """The transaction of `entry` for this handler. The caller holds `lock`."""
+        """The transaction of `entry` for a module that stores a row. The caller holds `lock`."""
         if self.once is not None and entry != self.once:
             raise VectorError(ONE_DATABASE)
         if entry not in self.transactions:
@@ -212,8 +213,11 @@ class Scope:
                     if self.lock_name is not None:
                         await self._rollback_heard()
                     raise VectorError("a @db call of this request failed, so its writes cannot be committed")
-                for entry in list(self.transactions):
-                    await ask("db.end/1", (self.transactions.pop(entry), True), entry)
+                for entry, transaction in list(self.transactions.items()):
+                    # Forgotten only after the answer: a cancel may stop the commit
+                    # before the module runs it, and then it has to be ended.
+                    await ask("db.end/1", (transaction, True), entry)
+                    del self.transactions[entry]
         except BaseException:
             self._rollback_all()
             raise
@@ -228,8 +232,8 @@ class Scope:
         """For a command with `lock=` that answers an error: the error may rest on a row
         that is not on the disk yet, so the database module answers after the disk."""
         for entry, transaction in list(self.transactions.items()):
-            self.transactions.pop(entry)
             await ask("db.end/1", (transaction, False), entry)
+            del self.transactions[entry]
 
     def _rollback_all(self) -> None:
         for entry, transaction in list(self.transactions.items()):

@@ -19,6 +19,7 @@ use crate::driver::{Driver, Fault};
 use crate::failure::Failure;
 use crate::person::Person;
 use crate::fixed::DdlStep;
+use crate::glue_first::CHOSEN;
 use crate::reply::Out;
 use crate::retry::Pause;
 use crate::rules::{Caller, Rights};
@@ -206,13 +207,22 @@ impl<B: Backend> Glue<B> {
             Some(value) => boolean(value, AT)?,
             None => false,
         };
-        let (db, local) = {
+        // A rollback of a number that the caller chose may find nothing: its begin
+        // never happened, or a cancelled statement closed the transaction.
+        let gone = !commit && id >= CHOSEN;
+        let found = {
             let mut state = self.lock();
-            let (index, local) = state.txs.remove(&id).ok_or(Failure::Fault(Fault::Closed))?;
-            let db = state.loads.get(index).map(|load| Arc::clone(&load.db));
-            (db.ok_or(Failure::Fault(Fault::Closed))?, local)
+            let found = state.txs.remove(&id);
+            found.and_then(|(index, local)| state.loads.get(index).map(|load| (Arc::clone(&load.db), local)))
         };
-        db.end(local, commit).await.map_err(|failure| answer_of(failure, fine))?;
+        let Some((db, local)) = found else {
+            return if gone { Ok(Reply::Nothing) } else { Err(Failure::Fault(Fault::Closed).into()) };
+        };
+        match db.end(local, commit).await {
+            Ok(()) => {}
+            Err(Failure::Fault(Fault::Closed)) if gone => {}
+            Err(failure) => return Err(answer_of(failure, fine)),
+        }
         Ok(Reply::Nothing)
     }
 
