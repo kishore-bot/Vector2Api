@@ -89,8 +89,16 @@ fn the_app_tab_gets_its_parts_and_only_changes() {
     assert!(first.contains("Press Run") && first.contains("\"region\":\"requests\""), "{first}");
     server.tick();
     assert_eq!(said(), "", "nothing changed");
+    server.studio_event(&json!({"type": "app_pause"}));
+    said();
     server.pulse_told(0, Told::Line { line: SECOND.into(), error: false });
     server.tick();
+    // An empty part is filled once, then it stands still.
+    assert!(said().contains("\"region\":\"charts\""));
+    server.pulse_told(0, Told::Line { line: SECOND.replace("41", "42"), error: false });
+    server.tick();
+    assert_eq!(said(), "", "paused");
+    server.studio_event(&json!({"type": "app_pause"}));
     let next = said();
     assert!(next.contains("\"region\":\"charts\"") && !next.contains("\"region\":\"requests\""), "{next}");
 }

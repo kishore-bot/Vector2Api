@@ -88,7 +88,7 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
         .raw(">")
         .raw(STYLE)
         .raw("</style></head><body>");
-    html.raw("<div role=\"tablist\" aria-label=\"Vector Studio\">");
+    html.raw("<div role=\"tablist\" aria-label=\"Vector Studio\" aria-orientation=\"vertical\">");
     tab(&mut html, "routes", "Routes", true);
     tab(&mut html, "advisor", "Advisor", false);
     tab(&mut html, "agents", "Agents", false);

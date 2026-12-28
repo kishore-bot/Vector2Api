@@ -11,6 +11,7 @@ use crate::project::argv;
 use crate::read;
 use crate::studio::app_data::AppData;
 use crate::studio::app_view::{Details, charts, details, requests};
+use crate::studio::html::Html;
 use crate::studio::log_data::now_ms;
 
 const NOT_RUNNING: &str = "The app is not running. Press Run.";
@@ -27,8 +28,10 @@ pub(super) struct AppTab {
     pub reload: Option<(String, u64)>,
     /// Pulse said that `[pulse]` is not on.
     pub pulse_off: bool,
-    /// What the page holds: details, charts, requests.
-    pub shown: [String; 3],
+    /// What the page holds: details, charts, requests, the state as words.
+    pub shown: [String; 4],
+    /// What the page shows stays as it is.
+    pub paused: bool,
 }
 
 /// The names of `[modules] use` of the flavor. No other value of the file is read.
@@ -94,19 +97,28 @@ impl Server {
         }
     }
 
-    /// Only a part that changed is put in.
+    pub(super) fn app_pause(&mut self) {
+        self.app_tab.paused = !self.app_tab.paused;
+        self.show_app();
+    }
+
+    /// Only a part that changed is put in. Paused: only the state still is.
     pub(super) fn show_app(&mut self) {
         if !self.tabs.is("app") {
             return;
         }
+        let mut state = Html::new();
+        state.raw(if self.serving.running() { "The app is running." } else { "The app is not running." });
         let parts = [
             ("details", details(&self.details())),
             ("charts", charts(&self.app_tab.data, now_ms())),
             ("requests", requests(&self.app_tab.data)),
+            ("appstate", state),
         ];
         for (at, (region, html)) in parts.into_iter().enumerate() {
             let html = html.finish();
-            if html != self.app_tab.shown[at] {
+            let held = self.app_tab.paused && region != "appstate" && !self.app_tab.shown[at].is_empty();
+            if !held && html != self.app_tab.shown[at] {
                 self.notify("v2/studio/patch", json!({"region": region, "html": html}));
                 self.app_tab.shown[at] = html;
             }

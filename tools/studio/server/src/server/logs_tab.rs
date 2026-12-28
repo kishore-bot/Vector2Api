@@ -41,6 +41,7 @@ impl Server {
         self.logs.query = Query::default();
         self.logs.text.clear();
         self.logs.paused = false;
+        self.app_tab.paused = false;
     }
 
     fn note(&mut self, text: &str) {
@@ -61,9 +62,10 @@ impl Server {
                     return;
                 }
                 let now = now_ms();
-                let html = rows(self.logs.log.after(sent).filter(|one| self.logs.query.matches(one, now)));
+                let new: Vec<_> = self.logs.log.after(sent).filter(|one| self.logs.query.matches(one, now)).collect();
+                let html = (!new.is_empty()).then(|| rows(new.into_iter()));
                 self.logs.sent = Some(self.logs.log.last());
-                if !html.is_empty() {
+                if let Some(html) = html {
                     let patch = json!({"append": "loglines", "html": html, "limit": MOST_LINES});
                     self.notify("v2/studio/patch", patch);
                 }

@@ -4,6 +4,33 @@ const api = acquireVsCodeApi();
 const byId = (id) => document.getElementById(id);
 
 const tabs = () => [...document.querySelectorAll("[role=tab]")];
+const still = () => document.body.classList.contains("vscode-reduce-motion");
+let held = false;
+
+// The first press of a button that cannot be undone only asks.
+function sure(button) {
+  if (!button.dataset.sure) return true;
+  const words = button.textContent;
+  if (words === button.dataset.sure) {
+    button.blur();
+    return true;
+  }
+  button.textContent = button.dataset.sure;
+  button.addEventListener("blur", () => (button.textContent = words), { once: true });
+  button.focus();
+  return false;
+}
+
+// F6 goes to the next part of the page, Shift+F6 to the one before.
+function part(step) {
+  const panel = document.querySelector(".panel:not([hidden])");
+  const parts = [document.querySelector("[role=tab][aria-selected=true]"), ...panel.children];
+  const open = parts.filter((one) => one.getClientRects().length && !one.classList.contains("reader") && one.innerHTML);
+  const at = open.findIndex((one) => one.contains(document.activeElement));
+  const next = open[(at + step + open.length) % open.length];
+  if (!next.matches("[role=tab], [tabindex]")) next.tabIndex = -1;
+  next.focus();
+}
 
 function select(name) {
   for (const tab of tabs()) {
@@ -11,6 +38,11 @@ function select(name) {
     tab.setAttribute("aria-selected", String(chosen));
     tab.tabIndex = chosen ? 0 : -1;
     byId(`panel-${tab.dataset.tab}`).hidden = !chosen;
+  }
+  // With reduced motion the numbers stand still until the reader asks.
+  if (name === "app" && still() && !held) {
+    held = true;
+    byId("apppause").click();
   }
   // Only the chosen tab is kept fresh.
   api.postMessage({ type: "tab", name });
@@ -22,7 +54,8 @@ addEventListener("click", (event) => {
   if (tab) return select(tab.dataset.tab);
   const found = event.target.closest("[data-act]");
   if (!found) return;
-  const { act, key, toggle, ...data } = found.dataset;
+  const { act, key, toggle, sure: asks, ...data } = found.dataset;
+  if (!sure(found)) return;
   if (toggle) {
     const on = byId("loglines").classList.toggle(toggle);
     found.setAttribute("aria-pressed", String(on));
@@ -60,12 +93,14 @@ function move(list, event, step) {
 addEventListener("keydown", (event) => {
   const command = event.ctrlKey || event.metaKey;
   const focused = document.activeElement;
-  if (focused?.getAttribute("role") === "tab" && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+  if (focused?.getAttribute("role") === "tab" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
     const all = tabs();
-    const next = { Home: 0, End: all.length - 1 }[event.key] ?? all.indexOf(focused) + (event.key === "ArrowRight" ? 1 : -1);
+    const next = { Home: 0, End: all.length - 1 }[event.key] ?? all.indexOf(focused) + (["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : -1);
     const tab = all[(next + all.length) % all.length];
     select(tab.dataset.tab);
     tab.focus();
+  } else if (event.key === "F6") {
+    part(event.shiftKey ? -1 : 1);
   } else if (command && event.key === "Enter") {
     if (!byId("panel-routes").hidden) document.querySelector("#form form")?.requestSubmit();
     else if (!byId("panel-advisor").hidden) byId("ask")?.requestSubmit();
@@ -91,7 +126,8 @@ const atEnd = (list) => list.scrollTop + list.clientHeight >= list.scrollHeight 
 // New lines go to the end, so scroll, selection and focus stay. The list follows
 // only when it was at the end.
 function append(list, html, limit) {
-  const follow = atEnd(list);
+  const follow = atEnd(list) && !still();
+  list.querySelector(".empty")?.remove();
   list.insertAdjacentHTML("beforeend", html);
   while (list.childElementCount > limit) list.firstElementChild.remove();
   if (follow) list.scrollTop = list.scrollHeight;
@@ -123,5 +159,5 @@ addEventListener("message", ({ data }) => {
   }
   const region = byId(data.region);
   if (region) put(region, data.html);
-  if (region && data.follow) region.scrollTop = region.scrollHeight;
+  if (region && data.follow && !still()) region.scrollTop = region.scrollHeight;
 });

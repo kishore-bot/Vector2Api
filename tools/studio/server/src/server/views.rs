@@ -12,6 +12,7 @@ enum ViewEvent {
         #[serde(rename = "do")]
         what: String,
     },
+    AppPause,
     AppRequest {
         id: String,
     },
@@ -41,6 +42,7 @@ impl Server {
                 "restart" => self.stop_app(true),
                 _ => {}
             },
+            ViewEvent::AppPause => self.app_pause(),
             ViewEvent::AppRequest { id } => self.log_of_request(&id),
             ViewEvent::LogQuery { text, keep } => self.log_query(&text, keep),
             ViewEvent::LogPause => self.log_pause(),

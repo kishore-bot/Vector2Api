@@ -33,10 +33,14 @@ pub fn panel(html: &mut Html) {
     html.raw("<div id=\"panel-app\" class=\"panel app\" role=\"tabpanel\" aria-labelledby=\"tab-app\" hidden>");
     html.raw("<div class=\"row\">");
     for (what, words) in [("run", "Run"), ("stop", "Stop"), ("restart", "Restart")] {
-        html.raw("<button type=\"button\" data-act=\"app\"").attr("data-do", what).raw(">").raw(words);
+        let class = if what == "run" { "main" } else { "quiet" };
+        html.raw("<button type=\"button\" data-act=\"app\"").attr("class", class).attr("data-do", what);
+        html.raw(">").raw(words);
         html.raw("</button>");
     }
-    html.raw("</div><main tabindex=\"-1\" aria-label=\"App\"><section id=\"details\" tabindex=\"-1\" aria-label=\"Details\">");
+    html.raw("<button type=\"button\" id=\"apppause\" class=\"quiet\" aria-pressed=\"false\" data-toggle=\"paused\"");
+    html.raw(" data-act=\"app_pause\">Pause</button>");
+    html.raw("</div><p id=\"appstate\" class=\"reader\" role=\"status\"></p><main tabindex=\"-1\" aria-label=\"App\"><section id=\"details\" tabindex=\"-1\" aria-label=\"Details\">");
     html.raw("</section><section id=\"charts\" tabindex=\"-1\" aria-label=\"Last 5 minutes\"></section>");
     html.raw("<section id=\"requests\" tabindex=\"-1\" aria-label=\"Requests\"></section></main></div>");
 }

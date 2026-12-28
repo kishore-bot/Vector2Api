@@ -5,7 +5,12 @@ use super::html::Html;
 use super::log_data::{Entry, MOST_LINES, clock};
 
 fn button(html: &mut Html, act: &'static str, words: &'static str) {
-    html.raw("<button type=\"button\"").attr("data-act", act).raw(">").raw(words).raw("</button>");
+    html.raw("<button type=\"button\" class=\"quiet\"").attr("data-act", act);
+    if act == "log_clear" {
+        // It cannot be undone, so the page asks for a second press.
+        html.attr("data-sure", "Clear all lines?");
+    }
+    html.raw(">").raw(words).raw("</button>");
 }
 
 /// A button that stays pressed. It changes how the list looks, in the page.
@@ -27,7 +32,7 @@ pub fn panel(html: &mut Html) {
     button(html, "log_copy", "Copy");
     toggle(html, "wrap", None, "Wrap");
     toggle(html, "compact", None, "Compact");
-    html.raw("<button type=\"button\" data-act=\"app\" data-do=\"restart\">Restart</button></div>");
+    html.raw("<button type=\"button\" class=\"quiet\" data-act=\"app\" data-do=\"restart\">Restart</button></div>");
     html.raw("<p id=\"lognote\" class=\"hint\" role=\"status\"></p>");
     // Not read out line by line: an app can write many lines in a second.
     html.raw("<ol id=\"loglines\" tabindex=\"0\" role=\"log\" aria-live=\"off\" aria-label=\"Log lines\">");
@@ -66,6 +71,9 @@ pub fn rows<'a>(lines: impl Iterator<Item = &'a Entry>) -> String {
     let all: Vec<&Entry> = lines.collect();
     let mut html = Html::new();
     all[all.len().saturating_sub(MOST_LINES)..].iter().for_each(|one| row(&mut html, one));
+    if all.is_empty() {
+        return "<li class=\"empty hint\">No lines. Press Run, or empty the filter box.</li>".to_owned();
+    }
     html.finish()
 }
 

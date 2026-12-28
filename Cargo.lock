@@ -6033,6 +6033,7 @@ version = "2.0.0-dev"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
+ "rustix",
 ]
 
 [[package]]
@@ -7256,6 +7257,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml 1.2.3+spec-1.1.0",
  "v2-agent-journal",
  "v2-studio-format",
 ]
@@ -7301,6 +7303,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
+ "v2-beneath",
  "v2-core",
  "v2-dpop",
  "v2-kit",

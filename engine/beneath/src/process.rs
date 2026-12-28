@@ -126,7 +126,7 @@ mod tests {
         // Every page is written, so it is in RAM.
         let held = vec![7_u8; 64 << 20];
         let after = memory_bytes().expect("memory");
-        assert!(std::hint::black_box(&held).len() > 0 && after > before + (32 << 20), "{before} {after}");
+        assert!(!std::hint::black_box(&held).is_empty() && after > before + (32 << 20), "{before} {after}");
     }
 
     #[test]
