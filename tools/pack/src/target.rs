@@ -36,6 +36,11 @@ impl Target {
         self.os == std::env::consts::OS && self.arch == std::env::consts::ARCH
     }
 
+    /// Whether the C compiler is the one of Visual Studio.
+    pub fn is_msvc(&self) -> bool {
+        self.folder.as_ref().map_or(cfg!(target_env = "msvc"), |triple| triple.ends_with("-msvc"))
+    }
+
     /// The end of the name of a program.
     pub fn exe(&self) -> &'static str {
         if self.os == "windows" { ".exe" } else { "" }
@@ -56,6 +61,7 @@ mod tests {
         let found = Target::of("x86_64-pc-windows-gnu").unwrap();
         assert_eq!((found.os.as_str(), found.arch.as_str(), found.exe()), ("windows", "x86_64", ".exe"));
         assert_eq!(found.dist(Path::new("t")), Path::new("t").join("x86_64-pc-windows-gnu").join("dist"));
+        assert!(!found.is_msvc() && Target::of("x86_64-pc-windows-msvc").unwrap().is_msvc());
         assert_eq!(Target::of("aarch64-apple-darwin").unwrap().os, "macos");
         assert!(Target::of("wasm32-unknown-unknown").is_err());
     }

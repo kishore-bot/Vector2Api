@@ -17,3 +17,7 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 # zstd, so whoever installs the module needs no system library. `tools/pack`
 # builds the C code as C23.
 rdkafka = { version = "0.40", default-features = false, features = ["tokio", "ssl-vendored", "libz-static", "zstd"] }
+
+# Windows has no `./configure`: the C code is built with CMake there.
+[target.'cfg(windows)'.dependencies]
+rdkafka = { version = "0.40", default-features = false, features = ["cmake-build"] }

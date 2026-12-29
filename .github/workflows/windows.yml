@@ -17,6 +17,8 @@ concurrency:
 env:
   RUSTFLAGS: -Ctarget-feature=+crt-static
   AWS_LC_SYS_PREBUILT_NASM: "1"
+  # The OpenSSL of the module kafka needs a whole Perl; the one of Git is not.
+  OPENSSL_SRC_PERL: C:/Strawberry/perl/bin/perl.exe
   PYTHONUTF8: "1"
 
 jobs:
@@ -66,8 +68,6 @@ jobs:
           cargo build --release -p v2-pack
           at=0
           for one in $(python bench/release/tool.py modules .); do
-            # librdkafka does not build on Windows yet.
-            [ "$one" = kafka ] && continue
             at=$((at + 1))
             [ $((at % 4)) = "${{ matrix.part }}" ] || continue
             target/release/v2-pack "$one" --out wheels || { echo "::error::$one"; failed=1; }

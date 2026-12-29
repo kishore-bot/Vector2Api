@@ -20,7 +20,8 @@ pub fn library_file_name(os: &str, lib_name: &str) -> Result<String, String> {
 
 /// The package that builds a C library (librdkafka) from its source, and the
 /// standard it is built in. Said here, so that it does not depend on the default
-/// of the compiler.
+/// of the compiler. The compiler of Visual Studio has no C23 and other words, so
+/// there its default counts.
 const C_CODE: &str = "v2-kafka";
 const C_STANDARD: &str = "-std=gnu23";
 
@@ -28,7 +29,7 @@ const C_STANDARD: &str = "-std=gnu23";
 /// Cargo's output goes to stderr, so stdout stays the wheel path only.
 pub fn build_library(repo_root: &Path, package: &str) -> Result<(), String> {
     let mut cargo = Command::new("cargo");
-    if package == C_CODE {
+    if package == C_CODE && !Target::read()?.is_msvc() {
         let flags = std::env::var("CFLAGS").unwrap_or_default();
         cargo.env("CFLAGS", format!("{flags} {C_STANDARD}").trim_start());
     }
