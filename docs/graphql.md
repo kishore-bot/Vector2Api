@@ -4,7 +4,7 @@ The module `graphql` serves your routes over GraphQL. You write no schema: it is
 made from the routes when the app starts.
 
 ```bash
-vector2 install graphql --from dist
+vector2 install graphql
 ```
 
 ```toml

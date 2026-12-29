@@ -7,6 +7,7 @@ pub(crate) mod installer;
 mod job;
 mod listing;
 mod needs;
+pub(crate) mod published;
 mod remove;
 mod scan;
 

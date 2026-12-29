@@ -7,6 +7,7 @@ use std::path::Path;
 use super::env::{Env, dist_of, is_dep_of};
 use super::installer::{self, Tool, UV_HINT};
 use super::needs;
+use super::published::Published;
 use crate::catalog::{self, Module};
 use crate::edit::file;
 use crate::edit::project::{self, DEPENDENCIES, DEV_USE, USE};
@@ -40,14 +41,21 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
         println!("already installed: {}. Nothing was changed", roots.join(", "));
         return Ok(());
     }
-    let from = match from {
-        Some(folder) => folder,
-        None if to_install.is_empty() => Path::new("."),
-        None => {
-            return Err("no module is published yet. Give the folder with the wheels: \
-                        vector2 install NAME --from FOLDER. Nothing was changed"
+    let published = if from.is_some() { None } else { Published::read(&env.package)? };
+    let pinned = match (from, &published) {
+        (None, Some(list)) => to_install
+            .iter()
+            .filter_map(|module| module.name)
+            .map(|name| list.here(name))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|why| format!("{why}. Nothing was changed"))?,
+        (None, None) if !to_install.is_empty() => {
+            return Err("this vector2 is not a released one, so it knows no address of a module. \
+                        Give the folder with the wheels: vector2 install NAME --from FOLDER. \
+                        Nothing was changed"
                 .into());
         }
+        _ => Vec::new(),
     };
     print_plan(&to_install, &to_use);
     let py_text = file::read_optional(&env.pyproject())?;
@@ -59,14 +67,18 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
     let specs: Vec<String> = to_install.iter().filter_map(|m| m.name).map(dist_of).collect();
     if !specs.is_empty() {
         println!("installing with {}...", tool_name(tool));
-        installer::install(tool, env, &specs, from).map_err(|error| {
+        let done = match from {
+            Some(folder) => installer::install(tool, env, &specs, folder),
+            None => installer::install_pinned(tool, env, &pinned),
+        };
+        done.map_err(|error| {
             let hint = if tool == Tool::Pip { UV_HINT } else { "" };
             format!("install failed, nothing was changed.\n{error}\n{hint}").trim_end().to_string()
         })?;
     }
-    match edit_files(env, &plan, py_text, cfg_text, &to_use) {
+    match edit_files(env, &plan, py_text, cfg_text, &to_use, published.as_ref()) {
         Ok(()) => {
-            report(env, &to_install, &to_use);
+            report(env, &to_install, &to_use, published.is_some());
             Ok(())
         }
         Err(error) => {
@@ -122,6 +134,7 @@ fn edit_files(
     py_text: Option<String>,
     cfg_text: Option<String>,
     to_use: &[&Module],
+    published: Option<&Published>,
 ) -> Result<(), String> {
     let mut py = py_text.clone();
     for module in plan {
@@ -132,13 +145,19 @@ fn edit_files(
         let version = env.version_of(name).ok_or_else(|| {
             format!("{} was installed, but its version cannot be read. Run: vector2 info {name}", module.id())
         })?;
-        let spec = format!("{}=={version}", dist_of(name));
+        // By address and hash, so that no other tool asks an index for the name.
+        let specs = match published {
+            Some(list) if list.version(name) == Some(version.as_str()) => list.lines(name),
+            _ => vec![format!("{}=={version}", dist_of(name))],
+        };
         let current = match &py {
             Some(text) => project::items(text, &DEPENDENCIES)?,
             None => Vec::new(),
         };
         if !current.iter().any(|item| is_dep_of(item, name)) {
-            py = Some(project::add(py.as_deref(), &DEPENDENCIES, &spec)?);
+            for spec in &specs {
+                py = Some(project::add(py.as_deref(), &DEPENDENCIES, spec)?);
+            }
         }
     }
     let mut cfg = cfg_text.clone();
@@ -179,7 +198,7 @@ fn write_or_delete(path: &Path, after: Option<&str>) -> Result<(), String> {
     }
 }
 
-fn report(env: &Env, to_install: &[&Module], to_use: &[&Module]) {
+fn report(env: &Env, to_install: &[&Module], to_use: &[&Module], published: bool) {
     for module in to_install {
         let version = env.version_of(module.name.unwrap_or("")).unwrap_or_default();
         println!("installed {} {version}", module.id());
@@ -190,7 +209,8 @@ fn report(env: &Env, to_install: &[&Module], to_use: &[&Module]) {
         }
     }
     if env.folder.join("uv.lock").is_file() {
-        println!("note: uv.lock was not changed. Run `uv lock` once the module is on your index");
+        let when = if published { "now" } else { "once the module is on your index" };
+        println!("note: uv.lock was not changed. Run `uv lock` {when}");
     }
 }
 

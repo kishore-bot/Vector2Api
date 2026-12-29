@@ -12,7 +12,7 @@
 </p>
 
 > [!IMPORTANT]
-> **2.0 is in development.** Nothing of it is published yet and the API may change. The stable version is 1.0.0.
+> **2.0.0b1 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b1"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
 
 ## 🚀 From nothing to a running app
 
@@ -20,7 +20,7 @@
   <img src="docs/assets/setup.svg" alt="vector2 new shop, vector2 check, vector2 dev, and the first answer over HTTPS" width="92%">
 </p>
 
-`dist` is a folder with the wheels of Vector2API, because they are not on PyPI yet. `vector2 dev` makes its own certificate, so `curl` needs `-k`.
+`vector2 dev` makes its own certificate, so `curl` needs `-k`.
 
 ## ✍️ What you write
 
@@ -66,7 +66,7 @@ A route that only hands on to the database never runs Python.
 
 ## 🧩 What is in it
 
-The engine is small. Everything else is a module that you add when you need it, for example `vector2 install postgres --from dist`. A module that you do not use costs nothing.
+The engine is small. Everything else is a module that you add when you need it, for example `vector2 install postgres`. A module that you do not use costs nothing.
 
 | | |
 | --- | --- |

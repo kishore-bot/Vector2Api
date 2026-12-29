@@ -11,7 +11,7 @@ use crate::texts;
 pub struct NewApp {
     pub name: String,
     pub shape: Shape,
-    /// The folder with the wheels. The index is never asked.
+    /// The folder with the wheels. The index is not asked then.
     pub from: Option<PathBuf>,
     pub no_install: bool,
     /// No `Containerfile` and no `.dockerignore`.

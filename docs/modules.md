@@ -7,11 +7,19 @@ Each one is compiled already, so you need no Rust.
 ## Add one
 
 ```bash
-vector2 install csv --from dist
+vector2 install csv
 ```
 
-`dist` is a folder with the wheels of the modules. Nothing is published yet, so
-`--from` is needed; the command never looks in a public index.
+The file comes from the release on GitHub that your `vector2api` belongs to. The package
+holds the SHA-256 of every module, and uv or pip refuses a file with another one.
+
+**Never install a module by its name** (`pip install vector2api-csv`): on PyPI only
+`vector2api` is ours, and anybody can take the other names. That is why the command writes
+the address and the hash of the file into `pyproject.toml`, once for Linux and once for
+Windows. `uv sync` and `uv lock` then work on every computer.
+
+`vector2 install csv --from FOLDER` takes the wheels of a folder and needs no network. An
+engine that you built yourself belongs to no release and needs it.
 
 The command does three things: it installs the wheel, adds it to the
 dependencies in `pyproject.toml`, and names it in `vector.toml`:

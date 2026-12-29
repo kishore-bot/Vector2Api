@@ -78,5 +78,54 @@ class ToolTest(unittest.TestCase):
             self.assertEqual(text.count(".whl"), 2)
 
 
+class PublishTest(unittest.TestCase):
+    BASE = "https://example.org/v/"
+
+    def setUp(self):
+        keep = tempfile.TemporaryDirectory()
+        self.addCleanup(keep.cleanup)
+        self.top = Path(keep.name)
+        self.names = [name.replace("-", "_") for name in tool.catalog(REPO)]
+        for system, tag in (("linux", "manylinux_2_28_x86_64"), ("windows", "win_amd64")):
+            (self.top / system).mkdir()
+            self.wheel(system, f"vector2api-2.0.0b1-cp315-cp315-{tag}.whl")
+            for name in self.names:
+                self.wheel(system, f"vector2api_{name}-2.0.0b1-py3-none-{'any' if name == 'db' else tag}.whl", system)
+
+    def wheel(self, system, name, text=""):
+        with zipfile.ZipFile(self.top / system / name, "w") as archive:
+            archive.writestr("vector2/a.py", text)
+            archive.writestr("vector2api-2.0.0b1.dist-info/RECORD", "vector2/a.py,,\n")
+
+    def publish(self):
+        return tool.publish(REPO, self.top / "linux", self.top / "windows", self.top / "out", self.BASE)
+
+    def test_each_engine_has_the_list_and_its_record(self):
+        self.publish()
+        files = {one.name: one for one in (self.top / "out/release").glob("*.whl")}
+        self.assertEqual(len(files), 2 * len(self.names) - 1)
+        engines = list((self.top / "out/index").iterdir())
+        self.assertEqual(len(engines), 2)
+        for engine in engines:
+            with zipfile.ZipFile(engine) as archive:
+                base, *lines = archive.read(tool.LIST).decode().splitlines()
+                record = archive.read("vector2api-2.0.0b1.dist-info/RECORD").decode()
+            self.assertEqual(base, self.BASE)
+            self.assertEqual({line.split("  ")[1]: line.split("  ")[0] for line in lines},
+                             {name: tool.hashlib.sha256(one.read_bytes()).hexdigest() for name, one in files.items()})
+            self.assertTrue(record.startswith(f"{tool.LIST},sha256=") and record.endswith("vector2/a.py,,\n"))
+
+    def test_a_release_that_is_not_whole_is_refused(self):
+        next((self.top / "windows").glob("vector2api_kafka-*")).unlink()
+        with self.assertRaisesRegex(SystemExit, "windows: missing .*kafka"):
+            self.publish()
+
+    def test_two_versions_are_refused(self):
+        one = next((self.top / "linux").glob("vector2api_csv-*"))
+        one.rename(one.with_name(one.name.replace("2.0.0b1", "2.0.0b2")))
+        with self.assertRaisesRegex(SystemExit, "versions"):
+            self.publish()
+
+
 if __name__ == "__main__":
     unittest.main()

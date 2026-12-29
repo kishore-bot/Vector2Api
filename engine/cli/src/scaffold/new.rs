@@ -10,8 +10,10 @@ use super::container::{self, Setup};
 use super::{Shape, templates, venv, write};
 use crate::NewApp;
 use crate::modules::Env;
+use crate::modules::published::Published;
 
 const ENGINE: &str = "vector2api";
+const PYTEST: &str = "pytest==9.0.3";
 
 /// What was made and what is left for the developer.
 #[derive(Debug, Default)]
@@ -25,8 +27,12 @@ pub struct Made {
 }
 
 /// The wheel of a module for this app: `Some(version)` when it can be had. With
-/// wheels that are installed, the folder decides; else the running Python does.
-fn module_version(env: &Env, asked: &NewApp, name: &str) -> Option<Option<String>> {
+/// wheels that are installed, the folder or the release decides; else the running
+/// Python does.
+fn module_version(env: &Env, asked: &NewApp, published: Option<&Published>, name: &str) -> Option<Option<String>> {
+    if let Some(list) = published {
+        return list.version(name).map(|version| Some(version.to_owned()));
+    }
     match &asked.from {
         Some(from) if !asked.no_install => {
             venv::wheel_version(from, &format!("{ENGINE}-{name}")).map(Some)
@@ -52,6 +58,15 @@ fn spec(dist: &str, version: Option<&str>) -> String {
     }
 }
 
+/// The lines of a module for `pyproject.toml`: of a release by address and hash, so
+/// that no tool asks an index for the name.
+fn module_specs(published: Option<&Published>, name: &str, version: Option<&str>) -> Vec<String> {
+    match published {
+        Some(list) => list.lines(name),
+        None => vec![spec(&format!("{ENGINE}-{name}"), version)],
+    }
+}
+
 /// Makes the app in the folder `asked.name` under `env.folder`.
 ///
 /// # Errors
@@ -67,25 +82,31 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
     let root = env.folder.join(&asked.name);
     write::check_empty(&root)?;
 
-    let testing = module_version(env, asked, "testing");
+    let published = if asked.from.is_none() { Published::read(&env.package)? } else { None };
+    let published = published.as_ref();
+    let testing = module_version(env, asked, published, "testing");
     // With it, the tab App of Vector Studio works in a new app.
-    let pulse = module_version(env, asked, "pulse");
+    let pulse = module_version(env, asked, published, "pulse");
     let services = asked.shape == Shape::Services;
-    let remote = services.then(|| module_version(env, asked, "remote")).flatten();
+    let remote = services.then(|| module_version(env, asked, published, "remote")).flatten();
     let engine = match &asked.from {
         Some(from) if !asked.no_install => venv::wheel_version(from, ENGINE),
         _ => engine_version(env),
     };
     let mut wheels = vec![spec(ENGINE, engine.as_deref())];
     if let Some(version) = &remote {
-        wheels.push(spec("vector2api-remote", version.as_deref()));
+        wheels.extend(module_specs(published, "remote", version.as_deref()));
     }
     let mut dev: Vec<String> = match &testing {
-        Some(version) => vec![spec("vector2api-testing", version.as_deref()), "pytest==9.0.3".into()],
+        Some(version) => {
+            let mut dev = module_specs(published, "testing", version.as_deref());
+            dev.push(PYTEST.into());
+            dev
+        }
         None => Vec::new(),
     };
     if let Some(version) = &pulse {
-        dev.push(spec("vector2api-pulse", version.as_deref()));
+        dev.extend(module_specs(published, "pulse", version.as_deref()));
     }
 
     let mut files = vec![
@@ -114,7 +135,11 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
         container,
         ..Made::default()
     };
-    environment(env, asked, &root, [testing.is_some(), remote.is_some(), pulse.is_some()], &mut made);
+    let has = [testing.is_some(), remote.is_some(), pulse.is_some()];
+    match published {
+        Some(list) => released(env, asked, &root, list, &wheels[0], has, &mut made),
+        None => environment(env, asked, &root, has, &mut made),
+    }
     if made.container.is_some() {
         made.left.push(container::NO_CERTIFICATE.into());
     }
@@ -124,10 +149,44 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
              --from FOLDER, then see the page testing of the docs"
                 .into(),
         );
-    } else {
+    } else if published.is_none() || !made.in_venv {
         made.left.push("for the tests: install pytest, then run pytest".into());
     }
     Ok(made)
+}
+
+/// `.venv` with the engine and the modules of its release, and pytest.
+fn released(
+    env: &Env,
+    asked: &NewApp,
+    root: &Path,
+    list: &Published,
+    engine: &str,
+    [testing, remote, pulse]: [bool; 3],
+    made: &mut Made,
+) {
+    const AGAIN: &str = "uv sync";
+    if asked.no_install {
+        made.left.push(format!("no .venv was made (--no-install). Then: {AGAIN}"));
+        return;
+    }
+    let done = venv::create(&env.python, root).map_err(|error| format!("no .venv was made: {error}")).and_then(|tool| {
+        made.files.push(".venv/".into());
+        let mut specs = vec![engine.to_owned()];
+        for (name, wanted) in [("testing", testing), ("pulse", pulse), ("remote", remote)] {
+            if wanted {
+                specs.push(list.here(name)?);
+            }
+        }
+        if testing {
+            specs.push(PYTEST.into());
+        }
+        venv::install_release(tool, root, &specs).map_err(|error| format!("the packages are not installed: {error}"))
+    });
+    match done {
+        Ok(()) => made.in_venv = true,
+        Err(error) => made.left.push(format!("{error}\nThen: {AGAIN}")),
+    }
 }
 
 /// `.venv` and the wheels. A failure is told as something left to do.
@@ -166,7 +225,7 @@ fn environment(env: &Env, asked: &NewApp, root: &Path, [testing, remote, pulse]:
     made.files.push(".venv/".into());
     let Some(from) = &asked.from else {
         made.left.push(format!(
-            ".venv is empty: nothing is published yet, so give the folder with the wheels: \
+            ".venv is empty: this vector2 is not a released one, so give the folder with the wheels: \
              {command}"
         ));
         if services && !env.installed("remote") {

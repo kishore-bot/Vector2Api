@@ -1,6 +1,6 @@
 # Translated messages
 
-Install the module with `vector2 install languages --from dist`. Declare the
+Install the module with `vector2 install languages`. Declare the
 message names and their placeholders in `vector.toml`.
 
 ```toml

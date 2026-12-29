@@ -4,7 +4,7 @@ The routes of your app, also over gRPC. There is nothing to write: the services
 and messages come from the handlers and their types.
 
 ```bash
-vector2 install grpc --from dist
+vector2 install grpc
 vector2 grpc proto        # writes grpc.proto
 ```
 

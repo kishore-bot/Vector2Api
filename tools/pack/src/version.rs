@@ -1,11 +1,11 @@
 //! Turns the Cargo version of a module into the PEP 440 version of its wheel.
-//! Only `X.Y.Z` and `X.Y.Z-dev` are accepted: anything else would make a wheel
+//! Only `X.Y.Z`, `X.Y.Z-dev` and `X.Y.Z-alpha.N`, `-beta.N`, `-rc.N` are accepted: anything else would make a wheel
 //! version that pip sorts differently from what the developer meant.
 
 use crate::manifest::{self, VersionValue};
 use std::path::Path;
 
-/// `2.0.0-dev` becomes `2.0.0.dev0`; `1.2.3` stays `1.2.3`.
+/// `2.0.0-dev` becomes `2.0.0.dev0`, `2.0.0-beta.1` becomes `2.0.0b1`; `1.2.3` stays.
 pub fn to_pep440(cargo: &str) -> Result<String, String> {
     let (core, pre) = match cargo.split_once('-') {
         Some((core, pre)) => (core, Some(pre)),
@@ -22,13 +22,25 @@ pub fn to_pep440(cargo: &str) -> Result<String, String> {
     match pre {
         None => Ok(core.to_string()),
         Some("dev") => Ok(format!("{core}.dev0")),
-        Some(_) => Err(unsupported(cargo)),
+        Some(pre) => {
+            let number = |text: &str| !text.is_empty() && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit());
+            let short = |word| match word {
+                "alpha" => Some("a"),
+                "beta" => Some("b"),
+                "rc" => Some("rc"),
+                _ => None,
+            };
+            match pre.split_once('.').map(|(word, n)| (short(word), n)) {
+                Some((Some(short), n)) if number(n) => Ok(format!("{core}{short}{n}")),
+                _ => Err(unsupported(cargo)),
+            }
+        }
     }
 }
 
 fn unsupported(cargo: &str) -> String {
     format!(
-        "version {cargo:?} cannot become a wheel version; use X.Y.Z or X.Y.Z-dev in Cargo.toml"
+        "version {cargo:?} cannot become a wheel version; use X.Y.Z, X.Y.Z-dev or X.Y.Z-beta.N in Cargo.toml"
     )
 }
 
@@ -87,13 +99,20 @@ mod tests {
     }
 
     #[test]
+    fn a_test_version_gets_the_short_word() {
+        assert_eq!(to_pep440("2.0.0-alpha.2").as_deref(), Ok("2.0.0a2"));
+        assert_eq!(to_pep440("2.0.0-beta.1").as_deref(), Ok("2.0.0b1"));
+        assert_eq!(to_pep440("2.0.0-rc.10").as_deref(), Ok("2.0.0rc10"));
+    }
+
+    #[test]
     fn plain_release_stays() {
         assert_eq!(to_pep440("1.2.3").as_deref(), Ok("1.2.3"));
     }
 
     #[test]
     fn other_forms_are_refused() {
-        for bad in ["2.0", "2.0.0-beta", "2.0.0-dev-1", "2.0.0+build", "v2.0.0", "2.0.0-"] {
+        for bad in ["2.0", "2.0.0-beta", "2.0.0-beta.0", "2.0.0-beta.01", "2.0.0-beta.1.2", "2.0.0-gamma.1", "2.0.0-dev-1", "2.0.0+build", "v2.0.0", "2.0.0-"] {
             assert!(to_pep440(bad).is_err(), "{bad} must be refused");
         }
     }

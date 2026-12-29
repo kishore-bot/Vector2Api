@@ -54,8 +54,9 @@ Usage:
       check.
   vector2 new NAME [--shape monolith|modular|services] [--from FOLDER] [--no-install]
               [--no-container]
-      A new app in the folder NAME, with one feature and .venv. FOLDER holds the
-      wheels; the public index is never asked. It also gets a Containerfile.
+      A new app in the folder NAME, with one feature and .venv. A released
+      vector2 takes the packages of its release; else FOLDER holds the wheels. It
+      also gets a Containerfile.
   vector2 new container [--app FILE]
       Containerfile and .dockerignore for an app that is there.
   vector2 new feature NAME [FIELD:TYPE ...] [--small] [--service SERVICE] [--app FILE]

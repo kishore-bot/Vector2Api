@@ -24,10 +24,27 @@ pub fn detect() -> Tool {
     }
 }
 
-/// Adds the wheels of the folder `from`. The index is never asked: the names of
+/// Adds the wheels of the folder `from`. The index is not asked: the names of
 /// the modules are not registered there, so anybody could offer a file under one.
 /// Errors carry the last lines of the tool's output.
 pub fn install(tool: Tool, env: &Env, specs: &[String], from: &Path) -> Result<(), String> {
+    let folder = [OsString::from("--no-index"), OsString::from("--find-links"), from.as_os_str().to_owned()];
+    add(tool, env, folder.into_iter().chain(specs.iter().map(OsString::from)))
+}
+
+/// Adds modules of a release: each spec has its address and its hash. The index is
+/// not asked for anything else.
+pub fn install_pinned(tool: Tool, env: &Env, specs: &[String]) -> Result<(), String> {
+    add(tool, env, std::iter::once(OsString::from("--no-index")).chain(specs.iter().map(OsString::from)))
+}
+
+/// Adds the engine of a release from the public index, where its name is ours, and
+/// modules with their address.
+pub fn install_release(tool: Tool, env: &Env, specs: &[String]) -> Result<(), String> {
+    add(tool, env, specs.iter().map(OsString::from))
+}
+
+fn add(tool: Tool, env: &Env, more: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut args: Vec<OsString> = Vec::new();
     let program = match tool {
         Tool::Uv => {
@@ -40,9 +57,9 @@ pub fn install(tool: Tool, env: &Env, specs: &[String], from: &Path) -> Result<(
             &env.python
         }
     };
-    args.extend(["--no-index", "--find-links"].map(OsString::from));
-    args.push(from.as_os_str().to_owned());
-    args.extend(specs.iter().map(OsString::from));
+    // No source is ever built here: it would run foreign code.
+    args.push(OsString::from("--only-binary=:all:"));
+    args.extend(more);
     run(program, &args)
 }
 

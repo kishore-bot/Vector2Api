@@ -8,10 +8,10 @@
 # rootless Podman, --userns=keep-id maps your own user to it. With Docker on
 # Linux: sudo chown 10001 certs/server.key (and every other key that is mounted).
 #
-# Vector2API is not on PyPI, and a name that is free there can be taken by a
-# stranger. So its packages come ONLY from the folder wheels/ (--no-index): put
-# there the Linux wheels, for this processor, of vector2api, of the modules that
-# pyproject.toml names, and of uvloop.
+# On PyPI only the name vector2api is ours; vector2api-csv can be taken by a stranger.
+# So a module comes from the address and with the hash that `vector2 install` wrote
+# into pyproject.toml. Without a release (or without a network) put the Linux wheels,
+# for this processor, of vector2api, of its modules and of uvloop into wheels/.
 # Libraries of your own come from requirements.lock, with hashes. List only
 # them (never vector2api) in requirements.in, then:
 #   uv pip compile requirements.in --generate-hashes --python-version 3.15 --python-platform linux -o requirements.lock
@@ -29,14 +29,20 @@ COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_NO_CACHE=1 UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never
 COPY . /src
 WORKDIR /src
-RUN ls wheels/vector2api-*.whl >/dev/null 2>&1 || { echo "error: put the Linux wheels of vector2api, of its modules and of uvloop into the folder wheels/" >&2; exit 1; }
 RUN uv venv /opt/venv --python /usr/local/bin/python3
+# 0. The engine of the release, when there is no folder with wheels.
+RUN if ! ls wheels/vector2api-*.whl >/dev/null 2>&1; then \
+      mkdir -p wheels; \
+      uv pip install --python /opt/venv --only-binary :all: "$(grep -oE 'vector2api==[0-9][0-9A-Za-z.]*' pyproject.toml | head -n 1)" \
+        || { echo "error: this version of vector2api is not on PyPI: put the Linux wheels of vector2api, of its modules and of uvloop into the folder wheels/" >&2; exit 1; }; \
+    fi
 # 1. The libraries of the app, only as locked. No vector2api name may come from an index.
 RUN if [ -f requirements.lock ]; then \
-      if grep -v '^[[:space:]]*#' requirements.lock | grep -qiE 'vector2api'; then echo "error: remove vector2api from requirements.lock: it comes only from wheels/" >&2; exit 1; fi; \
+      if grep -v '^[[:space:]]*#' requirements.lock | grep -qiE 'vector2api'; then echo "error: remove vector2api from requirements.lock: pyproject.toml names it" >&2; exit 1; fi; \
       uv pip install --python /opt/venv --no-deps --require-hashes -r requirements.lock; \
     fi
-# 2. What pyproject.toml names, from wheels/ only. What step 1 installed is kept.
+# 2. What pyproject.toml names, by address or from wheels/, never by name from an
+#    index. What is installed already is kept.
 RUN uv pip install --python /opt/venv --no-index --find-links wheels -r pyproject.toml || { echo "error: a package is missing: a wheel of vector2api in wheels/, or a library of your own in requirements.lock" >&2; exit 1; }
 RUN /opt/venv/bin/python -m compileall -q /src && rm -rf /src/wheels && chmod -R a+rX,go-w /src
 

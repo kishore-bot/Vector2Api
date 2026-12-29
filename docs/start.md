@@ -6,8 +6,17 @@ writes the answers.
 
 ## Install
 
-Nothing is published yet, so there is no public install command. Until the first
-release, the engine is built from the repository.
+Python 3.15 on Linux or Windows, x86-64:
+
+```bash
+uv venv --python 3.15
+uv pip install "vector2api==2.0.0b1"
+```
+
+This is a test version; [PyPI](https://pypi.org/project/vector2api/#history) shows whether
+it is out. Without the exact number uv and pip give you an older version that works in
+another way. Run the commands below with `uv run --no-project vector2 ...`, or
+activate `.venv` first.
 
 ## A new app
 
@@ -19,9 +28,9 @@ vector2 dev
 ```
 
 It makes a small app with one feature in `features/greetings/`, `vector.toml`,
-`.gitignore`, `AGENTS.md` for coding agents and `.venv`. When `new` installed
-wheels into `.venv` (`--from`), run `.venv/bin/vector2` there. More in
-[tools.md](tools.md).
+`.gitignore`, `AGENTS.md` for coding agents and `.venv`. `new` puts
+the engine into `.venv`: run `.venv/bin/vector2` there (`.venv\Scripts\vector2` on
+Windows). More in [tools.md](tools.md).
 
 ## A first app by hand
 

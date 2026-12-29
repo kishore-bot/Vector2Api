@@ -5,10 +5,14 @@ app SRC                        the modules that the training app loads
 trained SRC SHOW APP... -- NAME...   which libraries the profile has counts for
 scan WHEEL...                  stop when a wheel holds a path of a computer
 about OUT KEY=VALUE...         write OUT/about.txt with the SHA-256 of each wheel
+publish SRC LINUX WINDOWS OUT BASE   OUT/index: the engines, each with the list of the modules;
+                               OUT/release: the modules, which users get from BASE
 """
 
+import base64
 import hashlib
 import re
+import shutil
 import sys
 import tomllib
 import zipfile
@@ -123,6 +127,76 @@ def about(out: Path, facts: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+LIST = "vector2/_modules.txt"
+
+
+def parts(wheel: Path) -> tuple[str, str]:
+    """The name and the version in the name of a wheel."""
+    name, version = wheel.name.split("-")[:2]
+    return name, version
+
+
+def with_list(wheel: Path, out: Path, text: bytes) -> None:
+    """A copy of an engine wheel that has the list, also in its RECORD."""
+    digest = base64.urlsafe_b64encode(hashlib.sha256(text).digest()).rstrip(b"=").decode()
+    with zipfile.ZipFile(wheel) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as new:
+        if LIST in old.namelist():
+            raise SystemExit(f"tool: {wheel.name} has a list already")
+        records = [one for one in old.infolist() if one.filename.endswith(".dist-info/RECORD")]
+        if len(records) != 1:
+            raise SystemExit(f"tool: {wheel.name} has {len(records)} RECORD files")
+        for one in old.infolist():
+            data = old.read(one)
+            if one is records[0]:
+                made = zipfile.ZipInfo(LIST, one.date_time)
+                made.external_attr, made.compress_type = 0o644 << 16, zipfile.ZIP_DEFLATED
+                new.writestr(made, text)
+                data = f"{LIST},sha256={digest},{len(text)}\n".encode() + data
+            new.writestr(one, data)
+
+
+def publish(src: Path, linux: Path, windows: Path, out: Path, base: str) -> list[str]:
+    """Makes the two folders of a release, after a look at whether it is whole."""
+    if not base.endswith("/"):
+        raise SystemExit("tool: BASE ends with /")
+    found = {"linux": sorted(linux.glob("*.whl")), "windows": sorted(windows.glob("*.whl"))}
+    ends = {"linux": "x86_64.whl", "windows": "win_amd64.whl"}
+    versions, engines, modules = set(), [], {}
+    for system, wheels in found.items():
+        names = set()
+        for wheel in wheels:
+            name, version = parts(wheel)
+            versions.add(version)
+            names.add(name)
+            pure = wheel.name.endswith("-any.whl")
+            if not pure and not wheel.name.endswith(ends[system]):
+                raise SystemExit(f"tool: {wheel.name} is no wheel for {system}")
+            if name == "vector2api":
+                engines.append(wheel)
+            elif pure and system == "windows":
+                # The one of Linux has the same name and is for both.
+                continue
+            else:
+                modules[wheel.name] = wheel
+        wanted = {"vector2api"} | {"vector2api_" + name.replace("-", "_") for name in catalog(src)}
+        if names != wanted:
+            raise SystemExit(f"tool: {system}: missing {sorted(wanted - names)}, too much {sorted(names - wanted)}")
+    if len(versions) != 1 or len(engines) != 2:
+        raise SystemExit(f"tool: versions {sorted(versions)}, {len(engines)} engines")
+    if faults := scan([*engines, *modules.values()]):
+        raise SystemExit("\n".join(faults))
+    for folder in ("index", "release"):
+        (out / folder).mkdir(parents=True)
+    lines = [f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {name}" for name, wheel in sorted(modules.items())]
+    text = "\n".join([base, *lines]) + "\n"
+    for name, wheel in modules.items():
+        shutil.copyfile(wheel, out / "release" / name)
+    for wheel in engines:
+        with_list(wheel, out / "index" / wheel.name, text.encode())
+    (out / "release" / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return [f"version {versions.pop()}", f"{len(engines)} engines", f"{len(modules)} files of modules"]
+
+
 def main(args: list[str]) -> int:
     match args:
         case ["modules", src, *names]:
@@ -137,6 +211,8 @@ def main(args: list[str]) -> int:
             lines, good = trained(Path(src), names, rest[:at], rest[at + 1 :])
             print("\n".join(lines))
             return 0 if good else 1
+        case ["publish", src, linux, windows, out, base]:
+            print("\n".join(publish(Path(src), Path(linux), Path(windows), Path(out), base)))
         case ["scan", *wheels] if wheels:
             faults = scan([Path(one) for one in wheels])
             print("\n".join(faults) if faults else f"{len(wheels)} wheels hold no path of a computer")

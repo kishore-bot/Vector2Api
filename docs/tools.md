@@ -4,7 +4,8 @@
 
 ```bash
 vector2 new shop                          # shape modular
-vector2 new shop --shape services --from dist
+vector2 new shop --shape services
+vector2 new shop --from FOLDER            # wheels of a folder, no network
 vector2 new shop --no-install             # only the files, no network
 vector2 new shop --no-container           # without Containerfile
 vector2 new container                     # adds it to the app of this folder
@@ -18,17 +19,18 @@ The app is the same in every shape; only `vector.toml` differs.
 
 - **The name** is a plain name of small letters, digits, `_` and `-`: no path,
   no word of Python, no module of its standard library.
-- **`.venv`** is made with uv, or with pip after a warning. Nothing is published
-  yet, so the wheels come only from the folder of `--from` (the engine, its
-  modules and `uvloop`). The public index is never asked. Without `--from` the
-  `.venv` stays empty and the command says what is left.
+- **`.venv`** is made with uv, or with pip after a warning. It gets the engine and
+  `pytest` from PyPI, and the modules from the release with their hash
+  ([modules.md](modules.md)). With `--from` everything comes from that folder (the
+  engine, its modules and `uvloop`) and no index is asked. An engine that you built
+  yourself needs `--from`; without it `.venv` stays empty and the command says what is left.
 - **A test** (`test_greetings.py`, with `vector2.testing`) is written only when
-  the module `testing` can be had: it is in the folder of `--from`, or
+  the module `testing` can be had: it is in the release, in the folder of `--from`, or
   installed. It is then in use in the flavor `dev` only.
 - **Shape `services`** needs the module `remote` for `vector2 dev` and `run`
   (not for `check`). It is put into use only when it can be had; else run
-  `vector2 install remote --from FOLDER`.
-- **After `--from`** the wheels are in `.venv`: run `.venv/bin/vector2`
+  `vector2 install remote`.
+- **Afterwards** the engine is in `.venv`: run `.venv/bin/vector2`
   (`.venv\Scripts\vector2` on Windows), not the `vector2` that made the app.
 - `vector.toml` names no flavor but `dev`. `uat` and `release` need certificates
   first ([settings](settings.md)); the container needs the one of `release`.

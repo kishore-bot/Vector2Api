@@ -160,7 +160,7 @@ A Vector2API app: typed Python classes, served by a Rust engine.
 - `vector2 explain --json`: features, routes, who may enter, tables and events, with
   file and line.
 - `vector2 format`: layout and unused imports. It comes from a module:
-  `vector2 install format --from FOLDER`.
+  `vector2 install format`.
 - `vector2 dev` serves the app.
 - `vector2 new feature NAME [FIELD:TYPE ...]` adds a working feature with its tests
   (`title:str price:Decimal`; `--small` for one route).
@@ -183,6 +183,6 @@ A Vector2API app: typed Python classes, served by a Rust engine.
 - Every way into the app says who may enter: `allow=`, `public=True`, `guards=`,
   `rate=`, a parameter `caller: Caller`, or `sender=`. Without one of them a signed-in
   caller is needed. A method never reads a token or a header.
-- Never fetch `vector2api` packages from a public index (`uv sync`, `pip install`
-  without `--no-index`): install them from the folder with the wheels.
+- Add a module only with `vector2 install NAME`. Never give a name such as
+  `vector2api-csv` to pip or uv: on the public index it may belong to a stranger.
 ";

@@ -1,5 +1,5 @@
-//! `.venv` of a new app, through uv, or pip with a warning. The wheels come only
-//! from the folder that the developer names: the index is never asked.
+//! `.venv` of a new app, through uv, or pip with a warning. The wheels come from the
+//! folder that the developer names, or, with a released engine, from its release.
 
 use std::ffi::OsString;
 use std::fs;
@@ -66,10 +66,18 @@ pub(super) fn create(python: &str, folder: &Path) -> Result<Tool, String> {
 
 /// Installs the wheels `specs` of the folder `from` into the `.venv` of `folder`.
 pub(super) fn install(tool: Tool, folder: &Path, specs: &[String], from: &Path) -> Result<(), String> {
-    let env = Env {
+    installer::install(tool, &env_of(folder), specs, from)
+}
+
+/// The same with the engine and the modules of a release.
+pub(super) fn install_release(tool: Tool, folder: &Path, specs: &[String]) -> Result<(), String> {
+    installer::install_release(tool, &env_of(folder), specs)
+}
+
+fn env_of(folder: &Path) -> Env {
+    Env {
         python: python_of(folder).display().to_string(),
         folder: folder.to_path_buf(),
         package: PathBuf::new(),
-    };
-    installer::install(tool, &env, specs, from)
+    }
 }

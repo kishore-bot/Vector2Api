@@ -30,6 +30,51 @@ class Note(Model, tenant=True):
   statement. A request without a tenant is refused.
 - `Ref`, `Unique`, `Index`, `Searchable`, `Deleted` stand in `Annotated`.
 
+## Keys and relations
+
+Every model has exactly one primary key: a field with `= key()`. An `int` is counted by
+the database, a `UUID` is made by the engine. `Ref` makes a relation: the field holds the
+key of a row of another model.
+
+```python
+from typing import Annotated
+from uuid import UUID
+
+from vector2.db import Model, Ref, key
+
+
+class Customer(Model, tenant=True):
+    id: UUID = key()
+    tenant_id: str
+    name: str
+
+
+class Order(Model, tenant=True):
+    id: UUID = key()
+    tenant_id: str
+    customer_id: Annotated[UUID, Ref(Customer, on_delete="cascade")]
+    seller_id: Annotated[UUID, Ref("Seller", on_delete="set_null")] | None = None
+
+
+class Seller(Model, tenant=True, unique=[("shop", "number")]):
+    id: UUID = key()
+    tenant_id: str
+    shop: str
+    number: int
+```
+
+- A customer that does not exist, or belongs to another tenant, is "not found" (404)
+  and nothing is stored.
+- `on_delete` says what happens to the orders when the customer is removed: `restrict`
+  (the default: the customer stays, 409), `cascade` (they go too) or `set_null` (the field
+  is emptied, so its type needs `| None`).
+- A model that comes later in the file is named as text: `Ref("Seller")`.
+- Two fields that are only together unique are `unique=[("shop", "number")]`. A primary
+  key of two fields does not exist.
+- One to many: the rows that point here come with `Children`, their number with `Count`.
+  Many to many: a model with two `Ref` in between, read with `Through`. See
+  [a row with its children](#fewer-fields-and-a-row-with-its-children).
+
 ## Functions
 
 ```python

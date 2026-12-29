@@ -13,12 +13,13 @@ A split app (shape `services`) also gets `compose.yaml`.
 
 ## Before the build
 
-1. **`wheels/`.** Vector2API is not on PyPI, and a name that is free there can be
-   taken by a stranger. So every `vector2api` package comes only from this
-   folder. Put in it the **Linux** wheels, for the processor of the image, of
-   `vector2api`, of each module that `pyproject.toml` names, and of `uvloop`.
-   Wheels for Windows or macOS do not work in the image. Without the wheel of
-   the engine the build stops and says so.
+1. **The engine and its modules.** With a released `vector2api` there is nothing to do:
+   the engine comes from PyPI, and each module from the address and with the hash that
+   `vector2 install` wrote into `pyproject.toml`. For a build without a network, or with
+   an engine of your own, put into `wheels/` the **Linux** wheels, for the processor of
+   the image, of `vector2api`, of each module that `pyproject.toml` names, and of
+   `uvloop`. Wheels for Windows or macOS do not work in the image. When there is an engine
+   in `wheels/`, no package of ours is taken from an index.
 2. **Libraries of your own.** They come from `requirements.lock`, with hashes.
    List only them in `requirements.in`, never `vector2api`:
 

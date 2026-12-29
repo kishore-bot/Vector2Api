@@ -1,6 +1,6 @@
 # Call an API
 
-Install the HTTP wheel with `vector2 install http --from dist`. Configure a profile in `vector.toml`.
+Install the HTTP wheel with `vector2 install http`. Configure a profile in `vector.toml`.
 
 ```toml
 [modules]

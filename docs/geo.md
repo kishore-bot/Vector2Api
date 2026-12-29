@@ -10,8 +10,8 @@ State: `trial`.
 ## Set it up
 
 ```bash
-vector2 install postgres --from dist
-vector2 install geo --from dist
+vector2 install postgres
+vector2 install geo
 ```
 
 ```toml

@@ -4,7 +4,7 @@ The module `webhooks` sends signed events to the endpoints of your tenants and
 takes signed calls of other systems.
 
 ```bash
-vector2 install webhooks --from dist
+vector2 install webhooks
 vector2 secrets set webhooks.data        # 32 random bytes in base64
 ```
 
