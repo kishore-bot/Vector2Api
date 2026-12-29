@@ -133,7 +133,7 @@ async fn keep_new(state: Arc<State>) {
             return;
         };
         let every = ready.code.refresh;
-        tokio::time::sleep(every).await;
+        state.renewal.sleep(every).await;
         // A read that hangs must not hold the next one back.
         let renew = state.renewal.renew(ready.code, ready.store, ready.engine);
         let done = tokio::time::timeout(every * 2, renew).await;
@@ -230,9 +230,10 @@ service!(remove_role, |state, args| {
     Ok(Reply::Nothing)
 });
 
-// `[asker, user, role]`
+// `[asker, user, role, microseconds since 1970 or NULL]`
 service!(give, |state, args| {
-    let change = Change::Give { user: args.text(1)?.to_owned(), role: args.text(2)?.to_owned() };
+    let until = if args.is_null(3) { None } else { Some(args.int(3)?) };
+    let change = Change::Give { user: args.text(1)?.to_owned(), role: args.text(2)?.to_owned(), until };
     apply(state, args, change).await.map_err(|fault| state.said(&fault))?;
     Ok(Reply::Nothing)
 });
@@ -278,6 +279,17 @@ service!(roles_of, |state, args| {
         admin::roles_of(ready.code, ready.store, &actor, user).await
     };
     Ok(Reply::Value(strings(found.await.map_err(|fault| state.said(&fault))?)))
+});
+
+// `[asker, user, role]` to microseconds since 1970 or NULL.
+service!(ends, |state, args| {
+    let (user, role) = (args.text(1)?, args.text(2)?);
+    let found = async {
+        let ready = state.ready()?;
+        let actor = known(&ready, args).await?;
+        admin::ends(ready.code, ready.store, &actor, user, role).await
+    };
+    Ok(Reply::Value(found.await.map_err(|fault| state.said(&fault))?.map_or(Val::Null, Val::Int)))
 });
 
 // `[asker, tenant, user, role]`

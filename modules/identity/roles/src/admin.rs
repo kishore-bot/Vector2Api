@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use crate::code::{Code, MANAGE, MOST_PERMISSIONS};
 use crate::fault::Fault;
-use crate::rights::{Actor, has_admin, rights, stored_gives};
-use crate::store::{Entry, Member, Mode, Role, Session, Store};
+use crate::rights::{Actor, has_admin, lasting, rights, stored_gives};
+use crate::store::{Entry, Member, Mode, Role, Session, Store, now};
 
 const MOST_NAME: usize = 256;
 
@@ -25,7 +25,8 @@ pub(crate) enum Change {
     Add { name: String, permissions: Vec<String> },
     Set { name: String, permissions: Vec<String> },
     Remove { name: String },
-    Give { user: String, role: String },
+    /// `until`: microseconds since 1970, None for a role without an end.
+    Give { user: String, role: String, until: Option<i64> },
     Take { user: String, role: String },
 }
 
@@ -87,11 +88,21 @@ async fn stored(session: &dyn Session, tenant: &str, name: &str) -> Result<Role,
     found.ok_or_else(|| Fault::NotFound(format!("there is no stored role {name}")))
 }
 
+/// Like [`within`], for what outlives this call: not more than the actor has until
+/// then.
+fn within_lasting<'a>(mine: &BTreeSet<String>, asked: impl IntoIterator<Item = &'a String>) -> Result<(), Fault> {
+    let more: Vec<&str> = asked.into_iter().filter(|name| !mine.contains(*name)).map(String::as_str).take(5).collect();
+    match more.is_empty() {
+        true => Ok(()),
+        false => Err(Fault::forbidden(format!("you do not have {} for that long yourself", more.join(", ")))),
+    }
+}
+
 /// The member of `user` and `role`, as `give` makes it: a name of a role of the
 /// code means that role.
-fn member(code: &Code, tenant: &str, user: &str, role: &str) -> Member {
+fn member(code: &Code, tenant: &str, user: &str, role: &str, ends: Option<i64>) -> Member {
     let fixed = code.roles.contains_key(role);
-    Member { tenant: tenant.to_owned(), user: user.to_owned(), role: role.to_owned(), fixed }
+    Member { tenant: tenant.to_owned(), user: user.to_owned(), role: role.to_owned(), fixed, ends }
 }
 
 /// What a membership hands out.
@@ -125,6 +136,7 @@ async fn apply(
             own_name(code, name)?;
             let wanted = wanted(code, permissions)?;
             within(mine, &wanted)?;
+            within_lasting(&lasting(code, session, actor, None).await?, &wanted)?;
             if session.role(tenant, name).await?.is_some() {
                 return Err(Fault::Conflict(format!("there is a role {name} already")));
             }
@@ -141,6 +153,7 @@ async fn apply(
             let old: BTreeSet<String> = session.grants_of(&role).await?.into_iter().collect();
             within(mine, &wanted)?;
             within(mine, old.iter().filter(|name| code.known.contains(*name)))?;
+            within_lasting(&lasting(code, session, actor, None).await?, wanted.difference(&old))?;
             for permission in old.difference(&wanted) {
                 session.remove_grant(&role, permission).await?;
             }
@@ -162,22 +175,32 @@ async fn apply(
             session.remove_role(&role).await?;
             Ok(entry("remove role", name, joined(&old)))
         }
-        Change::Give { user, role } => {
+        Change::Give { user, role, until } => {
             person_name("user_id", user)?;
             role_name(role)?;
-            let member = member(code, tenant, user, role);
-            within(mine, &hands(code, session, &member).await?)?;
-            if session.members_of(tenant, user).await?.contains(&member) {
-                return Ok(None);
+            if until.is_some_and(|until| until <= now()) {
+                return Err(Fault::invalid("until: use a time that is still to come"));
+            }
+            let member = member(code, tenant, user, role, *until);
+            let gives = hands(code, session, &member).await?;
+            within(mine, &gives)?;
+            within_lasting(&lasting(code, session, actor, *until).await?, &gives)?;
+            // The same role again only moves its end. One that is over has its row still.
+            let held = session.members_of(tenant, user).await?;
+            if let Some(old) = held.iter().find(|one| one.role == member.role && one.fixed == member.fixed) {
+                if old.ends == member.ends {
+                    return Ok(None);
+                }
+                session.remove_member(old).await?;
             }
             session.add_member(&member).await?;
-            Ok(entry("give", role, user.clone()))
+            Ok(entry(if until.is_some() { "give for a time" } else { "give" }, role, user.clone()))
         }
         Change::Take { user, role } => {
             person_name("user_id", user)?;
             role_name(role)?;
-            let held = session.members_of(tenant, user).await?;
-            let found: Vec<&Member> = held.iter().filter(|one| one.role == *role).collect();
+            let (held, at) = (session.members_of(tenant, user).await?, now());
+            let found: Vec<&Member> = held.iter().filter(|one| one.role == *role && one.counts(at)).collect();
             if found.is_empty() {
                 return Err(Fault::NotFound(format!("this user does not have the role {role}")));
             }
@@ -238,7 +261,11 @@ pub(crate) async fn first_admin(
     if has_admin(code, &*session, tenant).await? {
         return Err(Fault::Conflict("this tenant has an admin already".into()));
     }
-    let member = member(code, tenant, user, role);
+    let member = member(code, tenant, user, role, None);
+    // The same role for a time, or one whose time is over, gives its place.
+    for old in session.members_of(tenant, user).await?.iter().filter(|one| one.role == role && one.fixed) {
+        session.remove_member(old).await?;
+    }
     session.add_member(&member).await?;
     let actor = actor.map_or(user, |actor| actor.user.as_str()).to_owned();
     let entry = Entry { tenant: tenant.to_owned(), actor, action: "first admin", role: role.to_owned(), detail: user.to_owned() };
@@ -279,9 +306,22 @@ pub(crate) async fn roles_of(code: &Code, store: &dyn Store, actor: &Actor, user
     person_name("user_id", user)?;
     let session = store.session(Mode::Look).await?;
     manager(code, &*session, actor).await?;
-    let members = session.members_of(&actor.tenant, user).await?;
-    let names: BTreeSet<String> = members.into_iter().map(|member| member.role).collect();
+    let (members, at) = (session.members_of(&actor.tenant, user).await?, now());
+    let names: BTreeSet<String> = members.into_iter().filter(|one| one.counts(at)).map(|one| one.role).collect();
     Ok(names.into_iter().collect())
+}
+
+/// When a role of a user ends, or None: it has no end, or the user does not have it.
+pub(crate) async fn ends(code: &Code, store: &dyn Store, actor: &Actor, user: &str, role: &str) -> Result<Option<i64>, Fault> {
+    actor.person()?;
+    person_name("user_id", user)?;
+    role_name(role)?;
+    let session = store.session(Mode::Look).await?;
+    manager(code, &*session, actor).await?;
+    let (members, at) = (session.members_of(&actor.tenant, user).await?, now());
+    let held: Vec<Option<i64>> = members.iter().filter(|one| one.role == role && one.counts(at)).map(|one| one.ends).collect();
+    // A name of the code and an old stored one may both be there: the later counts.
+    Ok(if held.contains(&None) { None } else { held.into_iter().flatten().max() })
 }
 
 /// The users that have a role.
@@ -291,6 +331,7 @@ pub(crate) async fn members(code: &Code, store: &dyn Store, actor: &Actor, role:
     let session = store.session(Mode::Look).await?;
     manager(code, &*session, actor).await?;
     let found = session.members_with(&actor.tenant, role, code.roles.contains_key(role)).await?;
-    let users: BTreeSet<String> = found.into_iter().map(|member| member.user).collect();
+    let at = now();
+    let users: BTreeSet<String> = found.into_iter().filter(|one| one.counts(at)).map(|one| one.user).collect();
     Ok(users.into_iter().collect())
 }

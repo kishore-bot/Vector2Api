@@ -6,7 +6,7 @@
 //! | `v2_access_marks` | id (`all`) | number | |
 //! | `v2_access_roles` | id | tenant, name | tenant, name |
 //! | `v2_access_grants` | id | role_id (cascade), tenant, permission | role_id, permission |
-//! | `v2_access_members` | id (hash) | tenant, user_id, role, fixed | |
+//! | `v2_access_members` | id (hash) | tenant, user_id, role, fixed, ends | |
 //! | `v2_access_log` | id | tenant, at, actor, action, role, detail | |
 
 use v2_db_use::{Arg, Col, Fun, Function, OnDelete, Table, Tenant, add, change, get, page, put, remove};
@@ -32,6 +32,7 @@ pub(super) const PERMISSION: Col = Col::text("permission");
 pub(super) const USER: Col = Col::text("user_id");
 pub(super) const ROLE: Col = Col::text("role");
 pub(super) const FIXED: Col = Col::bool("fixed");
+pub(super) const ENDS: Col = Col::time("ends").nullable();
 pub(super) const AT: Col = Col::time("at");
 pub(super) const ACTOR: Col = Col::text("actor");
 pub(super) const ACTION: Col = Col::text("action");
@@ -67,6 +68,7 @@ const OF: Arg = Arg::uuid("role_id");
 const GIVES: Arg = Arg::text("permission");
 const KEY: Arg = Arg::text("key");
 const IS_FIXED: Arg = Arg::bool("fixed");
+const UNTIL: Arg = Arg::of("until", ENDS).optional();
 
 pub(super) fn tables() -> [Table; 5] {
     [
@@ -85,6 +87,7 @@ pub(super) fn tables() -> [Table; 5] {
             .column(USER)
             .column(ROLE)
             .column(FIXED)
+            .column(ENDS)
             .index(&[TENANT, USER])
             .index(&[TENANT, ROLE]),
         Table::new(LOG, Tenant::NoTenant)
@@ -102,7 +105,7 @@ pub(super) fn tables() -> [Table; 5] {
 pub(super) fn functions() -> Vec<Function> {
     let role = [UID, TENANT, NAME];
     let grant = [ROLE_ID, TENANT, PERMISSION];
-    let member = [TENANT, USER, ROLE, FIXED];
+    let member = [TENANT, USER, ROLE, FIXED, ENDS];
     let part = |table: &'static str, key: Col| page(table, PART, CURSOR).by(key.asc());
     let mut all = vec![
         Function::new(NUMBER_OF, &[]).then(get(MARKS, ALL)).gives(&[NUMBER]),
@@ -135,13 +138,14 @@ pub(super) fn functions() -> Vec<Function> {
             .then(remove(GRANTS).when(ROLE_ID.eq(OF)).when(PERMISSION.eq(GIVES))),
         Function::new(REMOVE_GRANTS, &[OF]).then(remove(GRANTS).when(ROLE_ID.eq(OF))),
         Function::new(REMOVE_ROLE, &[OF]).then(remove(ROLES).when(UID.eq(OF))),
-        Function::new(ADD_MEMBER, &[KEY, IN, WHO, CALLED, IS_FIXED]).then(
+        Function::new(ADD_MEMBER, &[KEY, IN, WHO, CALLED, IS_FIXED, UNTIL]).then(
             add(MEMBERS)
                 .set(ID.set(KEY))
                 .set(TENANT.set(IN))
                 .set(USER.set(WHO))
                 .set(ROLE.set(CALLED))
-                .set(FIXED.set(IS_FIXED)),
+                .set(FIXED.set(IS_FIXED))
+                .set(ENDS.set(UNTIL)),
         ),
         Function::new(REMOVE_MEMBER, &[KEY]).then(remove(MEMBERS).when(ID.eq(KEY))),
         Function::new(WRITE_LOG, &[IN, KEY, CALLED, WHO, GIVES]).then(

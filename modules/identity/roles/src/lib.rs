@@ -62,6 +62,7 @@ impl Module for Stored {
         Service::later("roles.members/1", services::members),
         Service::later("roles.roles/1", services::roles),
         Service::later("roles.roles_of/1", services::roles_of),
+        Service::later("roles.ends/1", services::ends),
         Service::later("roles.first_admin/1", services::first_admin),
         Service::later("roles.forget/1", services::forget),
         Service::later("roles.forget_user/1", services::forget_user),

@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::memory::*;
 use crate::code::MANAGE;
 use crate::refresh::{Renewal, Snapshot, Table};
-use crate::store::Step;
+use crate::store::{Step, now};
 
 #[derive(Default)]
 struct Engine {
@@ -65,4 +65,31 @@ async fn the_engine_gets_only_what_counts() {
         .map(|one| (one.user.as_str(), made.sets[one.set].clone(), one.roles.clone()))
         .collect();
     assert_eq!(found, [("ann", text(&[READ]), text(&[])), ("cid", text(&[WRITE]), text(&["writer"]))]);
+}
+
+#[tokio::test]
+async fn a_membership_leaves_the_table_when_its_time_is_over() {
+    let (store, engine, renewal, code) = (two_admins().await, Engine::default(), Renewal::default(), code());
+    store.member_until("acme", "tim", "writer", true, Some(now() + 60_000)).await;
+    renewal.renew(&code, &store, &engine).await.expect("read");
+    assert_eq!(engine.last.borrow().members.len(), 3);
+    // It is read again at that moment, not after the whole `refresh`.
+    let pause = renewal.pause(code.refresh).await;
+    assert!(pause <= Duration::from_millis(60), "{pause:?}");
+    tokio::time::sleep(pause + Duration::from_millis(5)).await;
+    renewal.renew(&code, &store, &engine).await.expect("read again");
+    assert_eq!(engine.last.borrow().members.len(), 2);
+    assert_eq!(renewal.pause(code.refresh).await, code.refresh);
+}
+
+#[tokio::test]
+async fn a_change_of_this_worker_wakes_the_sleep() {
+    let (store, engine, renewal, code) = (two_admins().await, Engine::default(), Renewal::default(), code());
+    renewal.renew(&code, &store, &engine).await.expect("read");
+    let from = tokio::time::Instant::now();
+    tokio::join!(renewal.sleep(code.refresh), async {
+        store.member_until("acme", "tim", "writer", true, Some(now() + 60_000)).await;
+        renewal.changed(&code, &store, &engine).await.expect("read");
+    });
+    assert!(from.elapsed() < code.refresh / 2, "{:?}", from.elapsed());
 }

@@ -36,7 +36,11 @@ impl Memory {
     }
 
     pub(super) async fn member(&self, tenant: &str, user: &str, role: &str, fixed: bool) {
-        let member = Member { tenant: tenant.into(), user: user.into(), role: role.into(), fixed };
+        self.member_until(tenant, user, role, fixed, None).await;
+    }
+
+    pub(super) async fn member_until(&self, tenant: &str, user: &str, role: &str, fixed: bool, ends: Option<i64>) {
+        let member = Member { tenant: tenant.into(), user: user.into(), role: role.into(), fixed, ends };
         self.data.lock().await.members.push(member);
     }
 

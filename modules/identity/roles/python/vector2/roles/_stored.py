@@ -3,9 +3,10 @@ are in Rust, in the module `roles`.
 
 - Every call needs `AccessCan.MANAGE`, asked in the database at that moment, and a
   request of a known user. An API key and background work cannot call them.
-- Nobody gives, changes or takes more than they have.
+- Nobody gives, changes or takes more than they have, and nobody gives it for longer
+  than they have it.
 - A tenant that has a stored admin keeps one, also when two admins remove each
-  other at the same moment.
+  other at the same moment. An admin role that ends does not count as that one.
 - Each change is written to `v2_access_log` in the same transaction. It is a
   transaction of its own: it stays when the handler fails afterwards. On SQLite it
   answers 503 after a `@db` call of the same command, so change roles first.
@@ -18,9 +19,12 @@ are in Rust, in the module `roles`.
 import inspect
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from vector2 import _engine, _loop
-from vector2.errors import StartupError
+from vector2.errors import Invalid, StartupError
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 __all__ = ["Calls", "RoleInfo", "StoredRoles", "ask"]
 
@@ -75,8 +79,13 @@ class Calls:
         """Removes a stored role, also from everybody who has it."""
         await ask("roles.remove_role/1", (name,))
 
-    async def give(self, user_id: str, role: str | type) -> None:
-        await ask("roles.give/1", (user_id, self._name(role)))
+    async def give(self, user_id: str, role: str | type, *, until: datetime | None = None) -> None:
+        """Gives a role, with `until` only up to that moment. Giving it again moves the
+        end: without `until` it has none any more."""
+        if until is not None and (not isinstance(until, datetime) or until.tzinfo is None):
+            raise Invalid("until: use a datetime with a time zone")
+        ends = None if until is None else (until - _EPOCH) // timedelta(microseconds=1)
+        await ask("roles.give/1", (user_id, self._name(role), ends))
 
     async def take(self, user_id: str, role: str | type) -> None:
         await ask("roles.take/1", (user_id, self._name(role)))
@@ -91,6 +100,12 @@ class Calls:
 
     async def roles_of(self, user_id: str) -> list[str]:
         return await ask("roles.roles_of/1", (user_id,), list[str])
+
+    async def ends(self, user_id: str, role: str | type) -> datetime | None:
+        """When a role that this user has ends. None: it has no end, or they do not
+        have it."""
+        micros = await ask("roles.ends/1", (user_id, self._name(role)), int | None)
+        return None if micros is None else _EPOCH + timedelta(microseconds=micros)
 
     async def first_admin(self, tenant: str, user_id: str, role: type) -> None:
         """The first admin of a tenant, for code that you trust, such as a sign-up.

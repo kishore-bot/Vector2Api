@@ -6,9 +6,16 @@ use crate::code::MANAGE;
 use crate::fault::Fault;
 use crate::rights::Actor;
 use crate::services::has_now;
+use crate::store::now;
+
+const HOUR: i64 = 3_600_000_000;
 
 fn give(user: &str, role: &str) -> Change {
-    Change::Give { user: user.into(), role: role.into() }
+    give_until(user, role, None)
+}
+
+fn give_until(user: &str, role: &str, until: Option<i64>) -> Change {
+    Change::Give { user: user.into(), role: role.into(), until }
 }
 
 fn take(user: &str, role: &str) -> Change {
@@ -161,4 +168,60 @@ async fn the_first_admin_only_while_there_is_none() {
     assert!(admin::first_admin(&code, &store, None, "acme", "eve", "admin").await.is_err());
     assert_eq!(store.read().await.members.len(), 1);
     admin::first_admin(&code, &store, None, "beta", "eve", "admin").await.expect("another tenant");
+}
+
+#[tokio::test]
+async fn nobody_gives_a_role_for_longer_than_they_have_it() {
+    let (store, code) = (two_admins().await, code());
+    let (ann, tim) = (actor("acme", "ann"), actor("acme", "tim"));
+    let friday = now() + HOUR;
+    admin::change(&code, &store, &ann, &give_until("tim", "admin", Some(friday))).await.expect("for a time");
+    assert!(has_now(&code, &store, &tim, MANAGE).await.expect("read"));
+    assert_eq!(admin::ends(&code, &store, &ann, "tim", "admin").await.expect("read"), Some(friday));
+    // Tim cannot make more of it, neither for others, nor for himself, nor through a role.
+    for change in [
+        give("eve", "admin"),
+        give_until("eve", "admin", Some(friday + 1)),
+        give("tim", "admin"),
+        give_until("tim", "admin", Some(friday + HOUR)),
+        add("keeper", &[MANAGE]),
+    ] {
+        assert!(forbidden(&refused(&store, &tim, change).await));
+    }
+    store.role("acme", "reader", &[READ]).await;
+    let more = Change::Set { name: "reader".into(), permissions: text(&[READ, MANAGE]) };
+    assert!(forbidden(&refused(&store, &tim, more).await));
+    admin::change(&code, &store, &tim, &give_until("eve", "admin", Some(friday))).await.expect("as long as he has it");
+    // Who has it without an end too may give it so.
+    admin::change(&code, &store, &ann, &give("tim", "admin")).await.expect("the end is taken away");
+    assert_eq!(store.read().await.members.iter().filter(|one| one.user == "tim").count(), 1);
+    admin::change(&code, &store, &tim, &give("eve", "admin")).await.expect("without an end");
+}
+
+#[tokio::test]
+async fn a_role_whose_time_is_over_gives_nothing_and_can_be_given_again() {
+    let (store, code) = (two_admins().await, code());
+    let (ann, tim) = (actor("acme", "ann"), actor("acme", "tim"));
+    store.member_until("acme", "tim", "admin", true, Some(now() - 1)).await;
+    assert!(!has_now(&code, &store, &tim, MANAGE).await.expect("read"));
+    assert!(forbidden(&refused(&store, &tim, give("eve", "admin")).await));
+    assert!(admin::roles_of(&code, &store, &ann, "tim").await.expect("read").is_empty());
+    assert_eq!(admin::members(&code, &store, &ann, "admin").await.expect("read"), ["ann", "bob"]);
+    assert!(matches!(refused(&store, &ann, take("tim", "admin")).await, Fault::NotFound(_)));
+    assert!(matches!(refused(&store, &ann, give_until("tim", "admin", Some(now() - 1))).await, Fault::Invalid(_)));
+    admin::change(&code, &store, &ann, &give("tim", "admin")).await.expect("again");
+    assert!(has_now(&code, &store, &tim, MANAGE).await.expect("read"));
+    assert_eq!(store.read().await.members.len(), 3);
+}
+
+#[tokio::test]
+async fn an_admin_for_a_time_is_not_the_admin_that_a_tenant_keeps() {
+    let (store, code) = (Memory::default(), code());
+    store.member("acme", "ann", "admin", true).await;
+    let ann = actor("acme", "ann");
+    admin::change(&code, &store, &ann, &give_until("tim", "admin", Some(now() + HOUR))).await.expect("given");
+    assert!(matches!(refused(&store, &ann, take("ann", "admin")).await, Fault::Conflict(_)));
+    // Not even by giving it to herself again with an end.
+    let short = give_until("ann", "admin", Some(now() + HOUR));
+    assert!(matches!(refused(&store, &ann, short).await, Fault::Conflict(_)));
 }

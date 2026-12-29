@@ -34,6 +34,31 @@ pub(crate) struct Member {
     pub user: String,
     pub role: String,
     pub fixed: bool,
+    /// When it ends, in microseconds since 1970. It counts before that moment only.
+    pub ends: Option<i64>,
+}
+
+impl Member {
+    /// Whether it still counts at that moment.
+    pub fn counts(&self, at: i64) -> bool {
+        self.ends.is_none_or(|ends| at < ends)
+    }
+
+    /// Whether it counts for at least as long as something that ends then
+    /// (None: never).
+    pub fn outlasts(&self, until: Option<i64>) -> bool {
+        match (self.ends, until) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(ends), Some(until)) => until <= ends,
+        }
+    }
+}
+
+/// This moment, in microseconds since 1970.
+pub(crate) fn now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_micros()).unwrap_or(i64::MAX)
 }
 
 /// One change of the roles: who did what.
@@ -77,7 +102,8 @@ pub(crate) trait Store {
     fn join(&self, transaction: i64) -> Step<'_, Box<dyn Session + '_>>;
 }
 
-/// Every list is exact: a database that compares without case must not give the
+/// Members are given with those whose time is over: whoever reads them asks
+/// [`Member::counts`]. Every list is exact: a database that compares without case must not give the
 /// rows of another tenant or user.
 pub(crate) trait Session {
     fn number(&self) -> Step<'_, i64>;

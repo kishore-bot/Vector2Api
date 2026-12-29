@@ -3,8 +3,10 @@ the tests that serve also need VECTOR2_TEST_ROLES_DB: the `[db]` lines of an emp
 SQLite database whose tables are made (`vector2 migrate`). The rules themselves
 are tested in Rust, in modules/identity/roles/src/tests."""
 
+import asyncio
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -60,6 +62,12 @@ class Orders:
     @command(path="/give/{user}/{role}", allow=AccessCan.MANAGE)
     async def give(self, user: str, role: str) -> None:
         await self.access.give(user, role)
+
+    @command(path="/lend/{user}/{role}/{millis}", allow=AccessCan.MANAGE)
+    async def lend(self, user: str, role: str, millis: int) -> bool:
+        until = datetime.now(UTC) + timedelta(milliseconds=millis)
+        await self.access.give(user, role, until=until)
+        return await self.access.ends(user, role) == until
 
     @command(path="/take/{user}/{role}", allow=AccessCan.MANAGE)
     async def take(self, user: str, role: str) -> None:
@@ -120,3 +128,12 @@ async def test_a_role_that_is_given_counts_and_a_taken_one_does_not(serving):
         assert await status("ann", "POST", "/orders/take/bob/reader") == 200
         assert await status("bob", "GET", "/orders") == 403
         assert await status("ann", "POST", "/orders/take/ann/admin") == 409
+        # A role for a time: it counts at once, and ends by itself before `refresh` is over.
+        lent = await client.call("POST", "/orders/lend/bob/reader/600", headers=bearer("ann"))
+        assert (lent.status, lent.json) == (200, True)
+        assert await status("bob", "GET", "/orders") == 200
+        await asyncio.sleep(0.8)
+        assert await status("bob", "GET", "/orders") == 403
+        assert await status("ann", "POST", "/orders/lend/bob/reader/-5") == 422
+        assert await status("ann", "POST", "/orders/give/bob/reader") == 200
+        assert await status("bob", "GET", "/orders") == 200

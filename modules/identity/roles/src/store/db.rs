@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use v2_db_use::{Answer, Fun, Param, Row, Store as Database, Transaction};
+use v2_db_use::{Answer, Fun, Param, Row, Store as Database, Time, Transaction};
 use v2_sdk::{Error, Uses};
 
 use super::functions::*;
@@ -121,7 +121,8 @@ fn grant(row: &Row) -> Result<Grant, Error> {
 }
 
 fn member(row: &Row) -> Result<Member, Error> {
-    Ok(Member { tenant: row.get(TENANT)?, user: row.get(USER)?, role: row.get(ROLE)?, fixed: row.get(FIXED)? })
+    let ends: Option<Time> = row.get(ENDS)?;
+    Ok(Member { tenant: row.get(TENANT)?, user: row.get(USER)?, role: row.get(ROLE)?, fixed: row.get(FIXED)?, ends: ends.map(|ends| ends.0) })
 }
 
 impl DbSession<'_> {
@@ -254,6 +255,7 @@ impl Session for DbSession<'_> {
                 member.user.as_str().into(),
                 member.role.as_str().into(),
                 member.fixed.into(),
+                member.ends.map(Time).into(),
             ];
             self.run(ADD_MEMBER, &args).await?;
             Ok(())

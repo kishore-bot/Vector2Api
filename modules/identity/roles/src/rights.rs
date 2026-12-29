@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::code::{Code, MANAGE};
 use crate::fault::Fault;
-use crate::store::{Member, Role, Session};
+use crate::store::{Member, Role, Session, now};
 
 /// The verified caller of a request, as the engine says it.
 #[derive(Clone, Debug, Default)]
@@ -60,16 +60,38 @@ async fn member_gives(code: &Code, session: &dyn Session, member: &Member) -> Re
     }
 }
 
-/// The token, the roles of the code that it names, the stored memberships, and
-/// then the cap.
+/// The token, the roles of the code that it names, the stored memberships of this
+/// moment, and then the cap.
 pub(crate) async fn rights(code: &Code, session: &dyn Session, actor: &Actor) -> Result<BTreeSet<String>, Fault> {
+    let at = now();
+    rights_by(code, session, actor, |member| member.counts(at)).await
+}
+
+/// The rights that the actor has until then at least (None: without an end). More
+/// than these cannot be handed on: else a role for a week would make one for ever.
+pub(crate) async fn lasting(
+    code: &Code,
+    session: &dyn Session,
+    actor: &Actor,
+    until: Option<i64>,
+) -> Result<BTreeSet<String>, Fault> {
+    let at = now();
+    rights_by(code, session, actor, |member| member.counts(at) && member.outlasts(until)).await
+}
+
+async fn rights_by(
+    code: &Code,
+    session: &dyn Session,
+    actor: &Actor,
+    counts: impl Fn(&Member) -> bool,
+) -> Result<BTreeSet<String>, Fault> {
     let mut found: BTreeSet<String> = actor.claims.iter().cloned().collect();
     for name in &actor.claims {
         if let Some(permissions) = code.roles.get(name) {
             found.extend(permissions.iter().cloned());
         }
     }
-    for member in session.members_of(&actor.tenant, &actor.user).await? {
+    for member in session.members_of(&actor.tenant, &actor.user).await?.into_iter().filter(counts) {
         found.extend(member_gives(code, session, &member).await?);
     }
     if let Some(cap) = &actor.cap {
@@ -78,11 +100,12 @@ pub(crate) async fn rights(code: &Code, session: &dyn Session, actor: &Actor) ->
     Ok(found)
 }
 
-/// Whether some user of the tenant has a stored membership that may manage.
+/// Whether some user of the tenant has a stored membership without an end that may
+/// manage: one that ends would leave the tenant without an admin by itself.
 /// Admins that only their token makes are not known here.
 pub(crate) async fn has_admin(code: &Code, session: &dyn Session, tenant: &str) -> Result<bool, Fault> {
     for name in code.admin_roles() {
-        if !session.members_with(tenant, &name, true).await?.is_empty() {
+        if session.members_with(tenant, &name, true).await?.iter().any(|member| member.ends.is_none()) {
             return Ok(true);
         }
     }
@@ -93,7 +116,7 @@ pub(crate) async fn has_admin(code: &Code, session: &dyn Session, tenant: &str) 
         }
         let role = roles.iter().find(|role| role.id == grant.role && !code.taken(&role.name));
         if let Some(role) = role
-            && !session.members_with(tenant, &role.name, false).await?.is_empty()
+            && session.members_with(tenant, &role.name, false).await?.iter().any(|member| member.ends.is_none())
         {
             return Ok(true);
         }

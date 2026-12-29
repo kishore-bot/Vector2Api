@@ -16,7 +16,7 @@ fn the_tables_and_functions_are_right() {
 #[test]
 fn two_members_never_share_a_key() {
     let one = |tenant: &str, user: &str, fixed| {
-        key(&Member { tenant: tenant.into(), user: user.into(), role: "admin".into(), fixed })
+        key(&Member { tenant: tenant.into(), user: user.into(), role: "admin".into(), fixed, ends: None })
     };
     assert_ne!(one("ab", "c", true), one("a", "bc", true));
     assert_ne!(one("a", "b", true), one("a", "b", false));
