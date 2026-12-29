@@ -78,7 +78,6 @@ and no header and no body is kept.
 profiler` (module `profiler`, [pulse] enabled) and lists the 20 functions with
 the most own CPU time, those of the app first, libraries marked. A click on a
 file of the project opens the line. The app must get requests during that time.
-On Windows this is not yet proven, see [the profiler](profiler.md).
 
 **Jobs** shows the background jobs of the module `jobs`: name, state, tries,
 next time, the class of the last error and the id. Never the input of a job. The

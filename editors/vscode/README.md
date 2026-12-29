@@ -14,8 +14,6 @@ The extension works with the `vector2` command of the project's own `.venv`. It 
 
 ## What works
 
-With Vector2API 2.0 as it is today:
-
 | You get | How |
 | --- | --- |
 | Run, stop, restart the app | Buttons of the Vector2API view. The flavor `dev` uses `vector2 dev` (restarts on each change), `uat` and `release` use `vector2 run` |
@@ -23,14 +21,11 @@ With Vector2API 2.0 as it is today:
 | The app ends with the editor | Also when the editor or the extension crashes |
 | The version of `vector2` | Tooltip of the status bar |
 | Problems in the editor after each save, with quick fixes; **Suggestions** and **Advisor** (below) | `vector2 check --json` |
-
-These parts need commands that `vector2` does not have yet. Until your version has them, the extension says "this vector2 is too old for ..." and shows nothing in their place:
-
-| Part | Needs |
-| --- | --- |
-| Features, routes, contracts and classes in the side bar; lenses **Call**, **Explain**, **Copy as curl** above routes; **Service** and **Used by** above contracts; hover on `@unit`, `@service`, `@repo`, `@contract`, `@query`, `@command`, `@db`; go to definition and references of a contract; the route list and forms of Vector Studio | `vector2 explain --json` |
+| Features, routes, contracts and classes in the side bar; lenses **Call**, **Explain**, **Copy as curl** above routes; **Service** and **Used by** above contracts; hover, go to definition and references of a contract | `vector2 explain --json` |
 | Sending a call from Vector Studio | `vector2 call --json` |
-| One line for each request, and numbers each second ("Vector2API pulse") | `vector2 pulse --follow --json` |
+| App (CPU, memory, details), Logs and Inspect (requests, database, jobs, slow code) in Vector Studio | `vector2 pulse`, `db rows`, `jobs`, `profiler`, each with `--json` |
+
+When your `vector2` is older than a part needs, the extension says "this vector2 is too old for ..." and shows nothing in its place.
 
 After you update `vector2`, run **Vector2API: Reload the app**.
 

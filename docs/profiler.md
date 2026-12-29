@@ -29,10 +29,10 @@ seconds**. The app must get requests during that time.
 
 ## Windows
 
-The sampler of Python (`profiling.sampling attach`, 3.15.3) was tried on Windows
-11: it reads another process of the same user without administrator rights.
-`vector2 profiler` as a whole was not run on Windows with a running app, so it
-is not proven there.
+It works on Windows 11 with a running app, without administrator rights, for a
+process of the same user (tried with Python 3.15.3). Now and then the sampler
+cannot read the line of a call; the function then shows another of its lines, or
+line 0.
 
 ## What is not there
 

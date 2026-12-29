@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, Read};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 /// The longest line, the whole file, and the strings and frames that are kept.
 const MOST_LINE: usize = 4 << 20;
@@ -23,8 +23,15 @@ struct Frame {
     frame_id: u32,
     path_str_id: u32,
     func_str_id: u32,
-    #[serde(default)]
+    /// 0: not known.
+    #[serde(default, deserialize_with = "line_or_none")]
     line: u32,
+}
+
+/// The sampler writes -1 for a line that it could not read. One such frame must
+/// not cost the whole result.
+fn line_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
+    Ok(u32::try_from(i64::deserialize(from)?).unwrap_or(0))
 }
 
 #[derive(Deserialize)]
@@ -169,7 +176,13 @@ fn functions(
         row.own = row.own.saturating_add(own);
         row.total = row.total.saturating_add(total);
         let (most_own, most_total, at) = row.busiest;
-        if (own, total) > (most_own, most_total) || ((own, total) == (most_own, most_total) && line < at) {
+        let better = if (line == 0) == (at == 0) {
+            (own, total) > (most_own, most_total) || ((own, total) == (most_own, most_total) && line < at)
+        } else {
+            // A line that is known goes before one that is not.
+            at == 0
+        };
+        if better {
             row.busiest = (own, total, line);
         }
     }

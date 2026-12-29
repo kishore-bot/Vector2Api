@@ -5,10 +5,6 @@ use serde::Deserialize;
 
 use crate::studio::html::Html;
 
-/// What is proven on Windows, said there and nowhere else.
-pub const WINDOWS: &str = "Windows: the sampler of Python was tried here, the whole vector2 profiler with a \
-running app is not yet proven.";
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct Function {
     pub name: String,
@@ -34,9 +30,6 @@ pub fn view(running: bool, last: Option<&Result<Profile, String>>, openable: imp
     let mut html = Html::new();
     html.raw("<p class=\"hint\">The app must get requests during the 10 seconds, or there is nothing to see. ");
     html.raw("Only CPU time of Python code is counted, not waiting and not the Rust engine.</p>");
-    if cfg!(windows) {
-        html.raw("<p class=\"hint\">").raw(WINDOWS).raw("</p>");
-    }
     if running {
         html.raw("<p class=\"notice\" aria-live=\"polite\">Watching the app for 10 seconds. Send it requests now.</p>");
         return html;

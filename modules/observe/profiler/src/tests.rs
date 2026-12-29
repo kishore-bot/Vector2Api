@@ -77,6 +77,16 @@ fn the_lines_of_one_function_are_one_row() {
 }
 
 #[test]
+fn a_line_that_the_sampler_does_not_know_costs_nothing() {
+    let one = SAMPLES.replacen(r#""line":7"#, r#""line":-1"#, 1);
+    let found = samples::read(one.as_bytes()).unwrap();
+    // The known line is shown, also when the other has more samples.
+    assert_eq!((found.functions.len(), found.functions[0].line, found.functions[0].own), (1, 7, 5));
+    let none = SAMPLES.replace(r#""line":7"#, r#""line":-1"#);
+    assert_eq!(samples::read(none.as_bytes()).unwrap().functions[0].line, 0);
+}
+
+#[test]
 fn a_cut_or_newer_file_is_refused() {
     let cut = &SAMPLES[..SAMPLES.find("{\"type\":\"end\"").unwrap()];
     assert!(samples::read(cut.as_bytes()).unwrap_err().contains("no end"));
