@@ -1,0 +1,25 @@
+[package]
+name = "v2-storage-azure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-sdk = { path = "../../../engine/sdk" }
+v2-storage = { path = "../core", features = ["http"] }
+v2-client = { path = "../../connect/client" }
+# The account key is base64; the signatures are HMAC-SHA256 over the request text.
+base64 = "0.23"
+hmac = "0.13"
+sha2 = "0.11"
+http = "1"
+# The random part of the block ids, so that two uploads of one blob never share one.
+getrandom = "0.4"
+
+[dev-dependencies]
+v2-storage = { path = "../core", features = ["fake-server"] }
+tokio = { version = "1", features = ["macros", "rt"] }

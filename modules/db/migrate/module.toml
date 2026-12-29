@@ -1,0 +1,6 @@
+[module]
+part = "db.migrate"
+about = "Versioned changes of the database schema"
+state = "trial"
+needs = ["db"]
+gives = []

@@ -1,0 +1,15 @@
+# Where the CPU time of one worker goes. A program of its own, run by the user of
+# the app. Off until it is run; every run has a time limit.
+[module]
+name = "profiler"
+about = "Where the CPU time goes (Python frames)"
+state = "trial"
+needs = []
+gives = []
+# Programs only: nothing to load or open in an app.
+library = false
+
+[[programs]]
+name = "profiler"
+about = "CPU time of the Python code of one running worker, for a limited time"
+program = "v2-profiler"

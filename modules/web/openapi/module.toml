@@ -1,0 +1,31 @@
+# The OpenAPI description of the app and one docs page. Off in the flavor release
+# unless [openapi] serve = true.
+[module]
+name = "openapi"
+about = "OpenAPI description and the docs page"
+state = "trial"
+needs = []
+gives = ["openapi.json/1", "openapi.docs/1", "openapi.command/1"]
+private = ["openapi.json/1", "openapi.docs/1"]
+uses = ["engine.routes/1", "engine.events/1", "engine.auth/1"]
+
+[[routes]]
+method = "GET"
+path = "/openapi.json"
+service = "openapi.json/1"
+public = true
+max_body = 1
+
+[[routes]]
+method = "GET"
+path = "/docs"
+service = "openapi.docs/1"
+public = true
+max_body = 1
+
+# `export` needs only the routes of the app: no database is opened.
+[[commands]]
+name = "api"
+about = "Writes the API for other tools: api export --openapi FILE, --asyncapi FILE, --postman FILE, --bruno FOLDER"
+service = "openapi.command/1"
+serve = "routes"

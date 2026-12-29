@@ -1,0 +1,17 @@
+[package]
+name = "v2-nats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-brokers = { path = "../core" }
+v2-sdk = { path = "../../../../engine/sdk", features = ["async"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+async-nats = { version = "0.53.0", default-features = false, features = ["jetstream", "aws-lc-rs", "server_2_10"] }
+futures-util = "0.3"

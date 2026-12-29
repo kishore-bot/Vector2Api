@@ -1,0 +1,30 @@
+[module]
+name = "mongodb"
+about = "MongoDB"
+state = "trial"
+needs = ["db"]
+gives = ["db.load/1", "db.cache/1", "db.cache_counts/1", "db.run/1", "db.begin/1", "db.first/1", "db.end/1", "db.alive/1", "db.command/1", "db.person_export/1", "db.person_erase/1", "db.person_notes/1"]
+# Asked by the module `userdata` only.
+private = ["db.cache/1", "db.cache_counts/1", "db.person_export/1", "db.person_erase/1", "db.person_notes/1"]
+secrets = ["password", "migrate_password", "encryption_key", "old_encryption_keys"]
+
+[[commands]]
+name = "db"
+about = "Shows and changes the schema of the database"
+service = "db.command/1"
+needs = "a database module"
+entry = "--database"
+dev = ["dev"]
+start = ["start"]
+start_migrate = ["start", "--migrate"]
+
+[[commands]]
+name = "migrate"
+about = "Brings every connected database up to the models"
+service = "db.command/1"
+needs = "a database module"
+entry = "--database"
+words = ["migrate"]
+each = true
+one = ["--approve", "--rename"]
+preview = ["migrate", "--plan"]

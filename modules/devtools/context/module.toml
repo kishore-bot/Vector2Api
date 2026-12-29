@@ -1,0 +1,22 @@
+# The MCP server over stdio for coding agents. It runs no code of the app, but for the
+# tool `advise`, which starts `vector2 advise` when an agent asks. It
+# writes only docs/decisions/ (the tool `decide`) and, in .vector/pulse/agents/
+# of the app, which tool was asked (for Vector Studio).
+[module]
+name = "context"
+about = "Tells coding agents what exists in your app"
+state = "trial"
+needs = []
+gives = []
+# Programs only: nothing to load or open in an app.
+library = false
+
+[[programs]]
+name = "context"
+about = "MCP server for coding agents, over standard input and output"
+program = "v2-context"
+
+[[programs]]
+name = "decision"
+about = "Add, list or confirm project decisions"
+program = "v2-decision"

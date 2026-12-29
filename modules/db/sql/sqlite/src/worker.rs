@@ -1,0 +1,186 @@
+//! One thread for one connection. SQLite calls block, so every call runs here and
+//! never on the async runtime. A job is a closure; its answer goes back on a oneshot.
+//! The statement limit is a progress handler that reads a deadline set per job.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
+use tokio::sync::{mpsc, oneshot};
+use v2_db::driver::Fault;
+
+use crate::functions;
+use crate::lane::Schema;
+use crate::settings::Target;
+
+/// Jobs that may wait for the thread. One request leases a connection, so this only
+/// holds a rollback that a dropped transaction still owes.
+const QUEUE: usize = 16;
+
+/// How many SQLite steps run between two looks at the deadline.
+const LOOK_EVERY: i32 = 10_000;
+
+pub(crate) type Job = Box<dyn FnOnce(&mut Conn) + Send>;
+
+/// One open connection and its deadline.
+pub(crate) struct Conn {
+    pub(crate) db: Connection,
+    /// Nanoseconds after `base` when the running statement must stop; 0 for none.
+    limit: Arc<AtomicU64>,
+    base: Instant,
+}
+
+impl Conn {
+    /// Sets the statement limit for the calls that come next.
+    pub(crate) fn arm(&self, limit: Duration) {
+        let at = self.base.elapsed().saturating_add(limit);
+        self.limit.store(nanos(at).max(1), Ordering::Relaxed);
+    }
+
+    pub(crate) fn disarm(&self) {
+        self.limit.store(0, Ordering::Relaxed);
+    }
+}
+
+fn nanos(time: Duration) -> u64 {
+    u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// A thread that owns a connection. Clones share the same thread.
+#[derive(Clone)]
+pub(crate) struct Worker {
+    jobs: mpsc::Sender<Job>,
+    /// How much of the schema of a memory database this connection has run.
+    schema_seen: usize,
+}
+
+impl Worker {
+    /// Opens the file on a new thread. The open itself blocks, so it is done there.
+    ///
+    /// # Errors
+    /// The file cannot be opened: the text says why.
+    pub(crate) async fn start(
+        target: Target,
+        reader: bool,
+        wait: Duration,
+    ) -> Result<Self, Fault> {
+        let (jobs, inbox) = mpsc::channel::<Job>(QUEUE);
+        let (ready, opened) = oneshot::channel::<Result<(), String>>();
+        std::thread::Builder::new()
+            .name("vector2-sqlite".into())
+            .spawn(move || {
+                let mut conn = match open(&target, reader, wait) {
+                    Ok(conn) => conn,
+                    Err(error) => {
+                        let _ = ready.send(Err(error.to_string()));
+                        return;
+                    }
+                };
+                let _ = ready.send(Ok(()));
+                serve(&mut conn, inbox);
+            })
+            .map_err(|error| Fault::Broken(error.to_string()))?;
+        match opened.await {
+            Ok(Ok(())) => Ok(Self { jobs, schema_seen: 0 }),
+            Ok(Err(text)) => Err(Fault::Unavailable(format!("sqlite cannot open the database: {text}"))),
+            Err(_) => Err(Fault::Broken("the database thread stopped while it opened".into())),
+        }
+    }
+
+    /// Runs `schema` when it grew since this connection last ran it. Every statement
+    /// of it says `IF NOT EXISTS`.
+    ///
+    /// # Errors
+    /// A statement of the schema fails.
+    pub(crate) async fn keep_schema(&mut self, schema: &Schema) -> Result<(), Fault> {
+        if schema.len.load(Ordering::Acquire) == self.schema_seen {
+            return Ok(());
+        }
+        let text = schema.text();
+        let length = text.len();
+        self.call(move |conn| conn.db.execute_batch(&text))
+            .await?
+            .map_err(|error| Fault::Unavailable(format!("sqlite cannot make the tables: {error}")))?;
+        self.schema_seen = length;
+        Ok(())
+    }
+
+    /// True while the thread still takes jobs.
+    pub(crate) fn alive(&self) -> bool {
+        !self.jobs.is_closed()
+    }
+
+    /// Runs `work` on the thread and waits for its answer.
+    ///
+    /// # Errors
+    /// The thread stopped: a broken connection, never a statement's own fault.
+    pub(crate) async fn call<T, F>(&self, work: F) -> Result<T, Fault>
+    where
+        F: FnOnce(&mut Conn) -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let (answer, received) = oneshot::channel();
+        let job: Job = Box::new(move |conn| {
+            let _ = answer.send(work(conn));
+        });
+        self.jobs
+            .send(job)
+            .await
+            .map_err(|_| Fault::Broken("the database thread stopped".into()))?;
+        received
+            .await
+            .map_err(|_| Fault::Broken("the database thread stopped during a statement".into()))
+    }
+
+    /// Queues a job without waiting. Used by a transaction that is dropped: its
+    /// rollback runs before anything else on the thread. A full queue is waited for
+    /// on a plain thread, so the rollback is never skipped.
+    pub(crate) fn queue(&self, job: Job) {
+        match self.jobs.try_send(job) {
+            Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
+            Err(mpsc::error::TrySendError::Full(job)) => {
+                let jobs = self.jobs.clone();
+                let _ = std::thread::Builder::new().name("vector2-sqlite-end".into()).spawn(move || {
+                    let _ = jobs.blocking_send(job);
+                });
+            }
+        }
+    }
+}
+
+fn serve(conn: &mut Conn, mut inbox: mpsc::Receiver<Job>) {
+    while let Some(job) = inbox.blocking_recv() {
+        job(conn);
+    }
+}
+
+/// Opens one connection with the settings of the module: foreign keys on, WAL for a
+/// file, the wait for locks, and the statement limit.
+fn open(target: &Target, reader: bool, wait: Duration) -> Result<Conn, rusqlite::Error> {
+    let mut db = match target {
+        Target::Memory => Connection::open_in_memory()?,
+        Target::File(path) => Connection::open(path)?,
+    };
+    db.busy_timeout(wait)?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    if let Target::File(_) = target {
+        db.pragma_update(None, "journal_mode", "WAL")?;
+    }
+    if reader {
+        db.pragma_update(None, "query_only", true)?;
+    }
+    functions::register(&db)?;
+    db.set_prepared_statement_cache_capacity(128);
+    let base = Instant::now();
+    let limit = Arc::new(AtomicU64::new(0));
+    let watch = Arc::clone(&limit);
+    db.progress_handler(LOOK_EVERY, Some(move || overdue(&watch, base)))?;
+    Ok(Conn { db, limit, base })
+}
+
+/// True once the running statement passed its deadline. SQLite then stops it.
+fn overdue(limit: &AtomicU64, base: Instant) -> bool {
+    let at = limit.load(Ordering::Relaxed);
+    at != 0 && nanos(base.elapsed()) > at
+}

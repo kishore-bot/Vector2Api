@@ -1,0 +1,255 @@
+//! `PUT`, `DELETE`, `MKCOL`, `COPY` and `MOVE`, and the quota of a tenant.
+
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use v2_sdk::Error;
+
+use super::read::{Kind, kind};
+use super::{Answer, Dav, Request, path};
+use crate::body::Body;
+use crate::caller::Caller;
+use crate::settings::Config;
+use crate::store::Files;
+
+/// Holds the lock of the tenant while its quota is checked and the file written.
+/// It holds for one process, as in 1.0.0.
+async fn writing<'a>(dav: &'a Dav, who: &Caller) -> tokio::sync::MutexGuard<'a, ()> {
+    let mut hasher = DefaultHasher::new();
+    who.tenant.hash(&mut hasher);
+    dav.writing[(hasher.finish() % dav.writing.len() as u64) as usize].lock().await
+}
+
+/// Refuses a write that adds `adding` bytes and passes the quota: 507.
+async fn fits(
+    files: &impl Files,
+    config: &Config,
+    dav: &Dav,
+    who: &Caller,
+    adding: u64,
+    now: u64,
+) -> Result<Option<Answer>, Error> {
+    if adding == 0 {
+        return Ok(None);
+    }
+    let used = match dav.usage.get(&who.tenant, now) {
+        Some(used) => used,
+        None => {
+            let used = files.used(&who.asker).await?;
+            dav.usage.counted(&who.tenant, used, now);
+            used
+        }
+    };
+    let over = used.saturating_add(adding) > config.quota;
+    Ok(over.then(|| Answer::text(507, "this write would pass the quota. Delete files or ask for more space")))
+}
+
+/// The bytes written to storage at once. Small, so that also the slowest client
+/// gives a write well within the minute after which storage drops an upload.
+const CHUNK: usize = 256 << 10;
+
+/// Writes the body into `upload` as it arrives, while it fits the quota. `Some`:
+/// the answer that refuses it.
+#[allow(clippy::too_many_arguments)] // The write, and what bounds it.
+async fn receive(
+    files: &impl Files,
+    config: &Config,
+    dav: &Dav,
+    who: &Caller,
+    body: &mut impl Body,
+    upload: i64,
+    old: u64,
+    now: u64,
+) -> Result<(u64, Option<Answer>), Error> {
+    let mut held = Vec::new();
+    let mut size = 0u64;
+    let mut ended = false;
+    while !ended {
+        match body.next().await? {
+            Some(piece) => {
+                size += piece.len() as u64;
+                if held.is_empty() {
+                    held = piece;
+                } else {
+                    held.extend_from_slice(&piece);
+                }
+            }
+            None => ended = true,
+        }
+        if held.len() >= CHUNK || ended && !held.is_empty() {
+            if let Some(refused) = fits(files, config, dav, who, size.saturating_sub(old), now).await? {
+                return Ok((size, Some(refused)));
+            }
+            files.write(&who.asker, upload, std::mem::take(&mut held)).await?;
+        }
+    }
+    Ok((size, None))
+}
+
+#[allow(clippy::too_many_arguments)] // The request and what bounds it.
+pub(super) async fn put(
+    files: &impl Files,
+    config: &Config,
+    dav: &Dav,
+    who: &Caller,
+    body: &mut impl Body,
+    key: &str,
+    now: u64,
+) -> Result<Answer, Error> {
+    if key.is_empty() {
+        return Ok(Answer::not_allowed("the root folder is not a file"));
+    }
+    let old = match kind(files, who, key).await? {
+        Some(Kind::Folder) => return Ok(Answer::text(409, "a folder has this name")),
+        Some(Kind::File(size)) => Some(size),
+        None => None,
+    };
+    let Some(_slot) = dav.sending.take(&who.tenant) else {
+        return Ok(Answer::text(429, "too many files are sent at once. Try again"));
+    };
+    let upload = files.begin(&who.asker, key).await?;
+    // No lock of the tenant is held while the client sends: writes at the same
+    // moment may pass the quota together by what they send in a few seconds.
+    let received = receive(files, config, dav, who, body, upload, old.unwrap_or(0), now).await;
+    let keep = matches!(received, Ok((_, None)));
+    let ended = files.end(&who.asker, upload, keep).await;
+    let (size, refused) = received?;
+    if let Some(refused) = refused {
+        return Ok(refused);
+    }
+    ended?;
+    dav.usage.add(&who.tenant, size.saturating_sub(old.unwrap_or(0)));
+    Ok(Answer::new(if old.is_some() { 204 } else { 201 }))
+}
+
+/// The files of `key`, which is a file or a folder.
+async fn files_of(files: &impl Files, who: &Caller, key: &str, found: Kind) -> Result<Vec<String>, Error> {
+    match found {
+        Kind::File(_) => Ok(vec![key.to_owned()]),
+        Kind::Folder => files.list(&who.asker, key).await,
+    }
+}
+
+async fn remove(files: &impl Files, who: &Caller, key: &str, found: Kind) -> Result<(), Error> {
+    for path in files_of(files, who, key, found).await? {
+        files.delete(&who.asker, &path).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn delete(files: &impl Files, who: &Caller, key: &str) -> Result<Answer, Error> {
+    if key.is_empty() {
+        return Ok(Answer::text(403, "the root folder cannot be deleted"));
+    }
+    match kind(files, who, key).await? {
+        Some(found) => {
+            remove(files, who, key, found).await?;
+            Ok(Answer::new(204))
+        }
+        None => Ok(Answer::text(404, "there is no such file or folder")),
+    }
+}
+
+/// A folder is virtual: it is there once a file is put into it. So this keeps
+/// nothing and says 201, and clients that then upload into it work.
+pub(super) async fn mkcol(files: &impl Files, who: &Caller, request: &Request, key: &str) -> Result<Answer, Error> {
+    if !request.body.is_empty() {
+        return Ok(Answer::text(415, "MKCOL with a body is not supported"));
+    }
+    if key.is_empty() || kind(files, who, key).await?.is_some() {
+        return Ok(Answer::not_allowed("the folder already exists"));
+    }
+    Ok(Answer::new(201))
+}
+
+/// Why a source may not go onto a destination. A destination inside the source,
+/// or a folder that holds it, would destroy the source.
+fn refused_pair(key: &str, to: &str) -> Option<&'static str> {
+    let below = |child: &str, parent: &str| child.strip_prefix(parent).is_some_and(|rest| rest.starts_with('/'));
+    if key.is_empty() {
+        Some("the root folder cannot be copied or moved")
+    } else if to.is_empty() || to == key {
+        Some("the destination is the root or the same as the source")
+    } else if below(to, key) || below(key, to) {
+        Some("a folder cannot be copied or moved into itself or onto a folder that holds it")
+    } else {
+        None
+    }
+}
+
+/// The files of `key`, which is a file or a folder, with their sizes.
+async fn sized(files: &impl Files, who: &Caller, key: &str, found: Kind) -> Result<Vec<(String, u64)>, Error> {
+    match found {
+        Kind::File(size) => Ok(vec![(key.to_owned(), size)]),
+        Kind::Folder => files.sizes(&who.asker, key).await,
+    }
+}
+
+fn total(files: &[(String, u64)]) -> u64 {
+    files.iter().fold(0, |sum, (_, size)| sum.saturating_add(*size))
+}
+
+pub(super) async fn copy_or_move(
+    files: &impl Files,
+    config: &Config,
+    dav: &Dav,
+    who: &Caller,
+    request: &Request,
+    key: &str,
+    now: u64,
+) -> Result<Answer, Error> {
+    let Some(target) = request.destination.as_deref() else {
+        return Ok(Answer::text(400, "COPY and MOVE need a Destination header"));
+    };
+    let to = path::key_of(config.prefix(), target, request.host.as_deref())?;
+    if let Some(why) = refused_pair(key, &to) {
+        return Ok(Answer::text(403, why));
+    }
+    let overwrite = match request.overwrite.as_deref().map(str::trim) {
+        None | Some("T" | "t") => true,
+        Some("F" | "f") => false,
+        Some(_) => return Ok(Answer::text(400, "Overwrite must be T or F")),
+    };
+    let _guard = writing(dav, who).await;
+    let Some(source) = kind(files, who, key).await? else {
+        return Ok(Answer::text(404, "there is no such file or folder"));
+    };
+    let old = kind(files, who, &to).await?;
+    if old.is_some() && !overwrite {
+        return Ok(Answer::text(412, "the destination exists and Overwrite is F"));
+    }
+    // A file cannot replace a folder, or the other way round, without removing
+    // it first, and then a failed copy would leave neither.
+    let is_folder = |found: Kind| found == Kind::Folder;
+    if old.is_some_and(|old| is_folder(old) != is_folder(source)) {
+        return Ok(Answer::text(409, "the destination is of another kind. Delete it first"));
+    }
+    let sources = sized(files, who, key, source).await?;
+    let replaced = match old {
+        Some(found) => sized(files, who, &to, found).await?,
+        None => Vec::new(),
+    };
+    // Checked as a copy also for a move: both are there for a moment.
+    let adding = total(&sources).saturating_sub(total(&replaced));
+    if let Some(refused) = fits(files, config, dav, who, adding, now).await? {
+        return Ok(refused);
+    }
+    // Copy first: a file is replaced as a whole. Then remove what the source
+    // does not have, so a copy that fails leaves the old files.
+    let mut copied = HashSet::with_capacity(sources.len());
+    for (path, _) in &sources {
+        let new = format!("{to}{}", &path[key.len()..]);
+        files.copy(&who.asker, path, &new).await?;
+        copied.insert(new);
+    }
+    for (path, _) in replaced.iter().filter(|(path, _)| !copied.contains(path)) {
+        files.delete(&who.asker, path).await?;
+    }
+    if request.method == "MOVE" {
+        for (path, _) in &sources {
+            files.delete(&who.asker, path).await?;
+        }
+    }
+    dav.usage.forget(&who.tenant);
+    Ok(Answer::new(if old.is_some() { 204 } else { 201 }))
+}

@@ -1,0 +1,15 @@
+# Pulse in the terminal. A program of its own: it loads no app and reads what
+# `vector2 pulse` gives. Needs [pulse] enabled = true in the app it watches.
+[module]
+name = "dashboard"
+about = "Pulse in the terminal"
+state = "trial"
+needs = ["pulse"]
+gives = []
+# Programs only: nothing to load or open in an app.
+library = false
+
+[[programs]]
+name = "dashboard"
+about = "Requests, errors and routes of the running app, in the terminal"
+program = "v2-dashboard"

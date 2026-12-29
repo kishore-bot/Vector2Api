@@ -1,0 +1,161 @@
+use v2_sdk::Val;
+
+use super::fake::{Memory, Sent};
+use crate::caller::Caller;
+use crate::dav::{Answer, Body, Dav, Request, serve};
+use crate::headers::{self, Range};
+use crate::link::{answer_head, name_of};
+use crate::ready;
+use crate::settings::Config;
+
+fn caller(permissions: &[&str]) -> Caller {
+    let permissions = permissions.iter().map(|&name| name.to_owned()).collect();
+    Caller { asker: Val::Null, tenant: "acme".into(), permissions }
+}
+
+struct App {
+    files: Memory,
+    config: Config,
+    dav: Dav,
+    who: Caller,
+}
+
+impl App {
+    fn new(quota: u64) -> Self {
+        let config = Config { quota, small: 4, dav: Some("/dav".into()), ..Config::default() };
+        let dav = Dav::new();
+        Self { files: Memory::default(), config, dav, who: caller(&["files:read", "files:write"]) }
+    }
+
+    async fn send(&self, method: &str, rest: &str, set: impl FnOnce(&mut Request)) -> Answer {
+        let mut request = Request { method: method.into(), rest: rest.into(), ..Request::default() };
+        set(&mut request);
+        let mut body = Sent(Some(request.body.clone()));
+        serve(&self.files, &self.config, &self.dav, &self.who, request, &mut body, 100).await.expect("answer")
+    }
+
+    async fn put(&self, path: &str, data: &[u8]) -> i64 {
+        self.send("PUT", path, |request| request.body = data.to_vec()).await.status
+    }
+}
+
+fn text(answer: &Answer) -> String {
+    let Body::Bytes(bytes) = &answer.body else { return String::new() };
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn files_are_put_listed_moved_and_deleted() {
+    let app = App::new(100);
+    assert_eq!(app.put("a/one.txt", b"one").await, 201);
+    assert_eq!(app.put("a/one.txt", b"uno").await, 204);
+    assert_eq!(app.put("a", b"x").await, 409);
+    let found = app.send("PROPFIND", "", |request| request.depth = Some("1".into())).await;
+    assert!(found.status == 207 && text(&found).contains("<D:href>/dav/a/</D:href>"));
+    assert_eq!(app.send("PROPFIND", "", |_| {}).await.status, 403);
+    let get = app.send("GET", "a/one.txt", |request| request.range = Some("bytes=1-".into())).await;
+    assert_eq!((get.status, text(&get)), (206, "no".to_owned()));
+    app.put("big.bin", b"123456").await;
+    let big = app.send("GET", "big.bin", |_| {}).await;
+    assert_eq!(big.body, Body::Stream("big.bin".into(), None));
+    let moved = app.send("MOVE", "a", |request| {
+        request.destination = Some("https://x.example/dav/b".into());
+        request.host = Some("x.example".into());
+    });
+    assert_eq!(moved.await.status, 201);
+    assert!(app.files.0.borrow().contains_key("b/one.txt") && !app.files.0.borrow().contains_key("a/one.txt"));
+    let into = app.send("COPY", "b", |request| request.destination = Some("/dav/b/c".into()));
+    assert_eq!(into.await.status, 403);
+    assert_eq!(app.send("DELETE", "b", |_| {}).await.status, 204);
+    assert_eq!(app.send("DELETE", "", |_| {}).await.status, 403);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn quota_locks_and_permissions() {
+    let mut app = App::new(5);
+    assert_eq!(app.put("a", b"123").await, 201);
+    assert_eq!(app.put("b", b"123").await, 507);
+    let locked = app.send("LOCK", "a", |request| request.timeout = Some("Second-60".into())).await;
+    let token = locked.headers.iter().find(|(name, _)| *name == "lock-token").map(|(_, value)| value.clone());
+    let token = token.expect("token");
+    assert_eq!(app.put("a", b"1").await, 423);
+    let with = app.send("PUT", "a", |request| {
+        request.if_header = Some(format!("({token})"));
+        request.body = b"1".to_vec();
+    });
+    assert_eq!(with.await.status, 204);
+    assert_eq!(app.send("UNLOCK", "a", |request| request.lock_token = Some(token)).await.status, 204);
+    app.who = caller(&["files:read"]);
+    let request = Request { method: "DELETE".into(), rest: "a".into(), ..Request::default() };
+    let refused = serve(&app.files, &app.config, &app.dav, &app.who, request, &mut Sent(None), 100).await;
+    assert_eq!(refused.expect_err("no permission").code(), "E_FORBIDDEN");
+    for bad in ["../x", "a/.env", ".env"] {
+        let request = Request { method: "GET".into(), rest: bad.into(), ..Request::default() };
+        assert!(serve(&app.files, &app.config, &app.dav, &app.who, request, &mut Sent(None), 100).await.is_err(), "{bad}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unfinished_uploads_are_not_shared() {
+    let app = App::new(100);
+    app.files.0.borrow_mut().insert("_uploads/u/i/p0.1".into(), b"x".to_vec());
+    let found = app.send("PROPFIND", "", |request| request.depth = Some("1".into())).await;
+    assert!(!text(&found).contains("_uploads"));
+    app.put("a", b"1").await;
+    for (method, path, to) in [("GET", "_uploads/u/i/p0.1", None), ("COPY", "a", Some("/dav/_uploads/a"))] {
+        let destination = to.map(str::to_owned);
+        let request = Request { method: method.into(), rest: path.into(), destination, ..Request::default() };
+        let refused = serve(&app.files, &app.config, &app.dav, &app.who, request, &mut Sent(None), 100).await;
+        assert_eq!(refused.expect_err("hidden").code(), "E_FORBIDDEN", "{method}");
+    }
+}
+
+#[test]
+fn a_link_gives_the_name_of_its_file_and_needs_the_permission() {
+    assert_eq!(name_of("t=ab&p=a%20b/c.png&e=1&s=x"), "a b/c.png");
+    assert_eq!(name_of("t=ab"), "");
+    assert!(caller(&["files:read"]).needs("files:read").is_ok());
+    assert_eq!(caller(&["files:write"]).needs("files:read").expect_err("no").code(), "E_FORBIDDEN");
+}
+
+#[test]
+fn a_link_serves_one_range_of_the_same_file_only() {
+    let at = |range, if_range| answer_head("a.bin", 10, Some("\"v\""), range, if_range);
+    assert_eq!(at(None, None).0, 200);
+    let (status, headers, span) = at(Some("bytes=2-3"), Some("\"v\""));
+    assert_eq!((status, span), (206, Some((2, 4))));
+    assert!(headers.contains(&("content-range", "bytes 2-3/10".to_owned())));
+    assert_eq!(at(Some("bytes=2-3"), Some("\"old\"")).0, 200);
+    assert_eq!(at(Some("bytes=10-"), None).0, 416);
+}
+
+#[test]
+fn webdav_needs_one_worker() {
+    let about = |workers| Val::list([Val::from("dev"), Val::Int(workers)]);
+    assert!(ready::check(true, &about(1)).is_ok());
+    assert!(ready::check(false, &about(4)).is_ok());
+    assert!(ready::check(true, &about(4)).is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_folder_is_copied_over_and_loses_what_the_source_has_not() {
+    let app = App::new(100);
+    app.put("a/x", b"new").await;
+    app.put("b/x", b"old").await;
+    app.put("b/y", b"gone").await;
+    let done = app.send("COPY", "a", |request| request.destination = Some("/dav/b".into()));
+    assert_eq!(done.await.status, 204);
+    let files = app.files.0.borrow();
+    assert_eq!((&files["b/x"][..], files.contains_key("b/y")), (&b"new"[..], false));
+}
+
+#[test]
+fn a_stored_page_cannot_run_and_ranges_are_one() {
+    let page = headers::download("x.html");
+    assert!(page.iter().any(|(name, _)| *name == "content-disposition"));
+    assert!(page.iter().any(|(name, value)| *name == "content-security-policy" && value.contains("sandbox")));
+    assert!(headers::download("x.png").iter().all(|(name, _)| *name != "content-disposition"));
+    assert_eq!(headers::range(Some("bytes=-2"), 10), Range::Part(8, 10));
+    assert_eq!(headers::range(Some("bytes=10-"), 10), Range::Outside);
+    assert_eq!(headers::range(Some("bytes=0-1,4-5"), 10), Range::Whole);
+}

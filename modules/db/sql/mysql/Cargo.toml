@@ -1,0 +1,26 @@
+[package]
+name = "v2-mysql"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# mysql_async: async on tokio, with TLS by rustls (aws-lc-rs, as PostgreSQL does)
+# and no zlib. LOCAL INFILE has no handler, so the server's request is refused.
+[dependencies]
+mysql_async = { version = "0.37", default-features = false, features = ["default-rustls"] }
+# The same TLS library; its provider is chosen by name, so no other crate of a
+# build can make the choice unclear.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+v2-db = { path = "../../core" }
+v2-migrate = { path = "../../migrate" }
+v2-sdk = { path = "../../../../engine/sdk" }
+v2-schema = { path = "../../../../engine/schema" }
+v2-sql = { path = "../core" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

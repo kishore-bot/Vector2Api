@@ -1,0 +1,28 @@
+[package]
+name = "v2-mongodb"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# compat-3-3-0: the driver refuses to build without it. No SRV names (the settings
+# take a host and a port), so no DNS resolver.
+mongodb = { version = "3.11", default-features = false, features = ["compat-3-3-0", "rustls-tls", "bson-3"] }
+regex = "1"
+serde = "1"
+# float_roundtrip: a number of a JSON field arrives as text and must stay the same.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["time", "sync"] }
+uuid = { version = "1", features = ["v7"] }
+v2-db = { path = "../core" }
+v2-migrate = { path = "../migrate" }
+v2-sdk = { path = "../../../engine/sdk" }
+v2-schema = { path = "../../../engine/schema" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

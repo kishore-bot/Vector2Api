@@ -1,0 +1,20 @@
+[package]
+name = "v2-files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+# One writer of a tenant at a time while its quota is checked.
+tokio = { version = "1", default-features = false, features = ["sync"] }
+percent-encoding = "2"
+# Lock tokens: never guessable.
+getrandom = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync"] }

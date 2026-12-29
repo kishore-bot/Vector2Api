@@ -1,0 +1,264 @@
+//! `vector2 install NAME...`: works out the needs, shows what it adds, installs
+//! the wheels, and edits `pyproject.toml` and `vector.toml` last. When a step
+//! fails, what was installed in this run is removed again.
+
+use std::path::Path;
+
+use super::env::{Env, dist_of, is_dep_of};
+use super::installer::{self, Tool, UV_HINT};
+use super::needs;
+use super::published::Published;
+use crate::catalog::{self, Module};
+use crate::edit::file;
+use crate::edit::project::{self, DEPENDENCIES, DEV_USE, USE};
+use crate::edit::spot::locate;
+
+pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), String> {
+    if names.is_empty() {
+        return Err("name the module to install, for example: vector2 install csv".into());
+    }
+    if let Some(folder) = from
+        && !folder.is_dir()
+    {
+        return Err(format!("--from {} is not a folder. Nothing was changed", folder.display()));
+    }
+    let roots = checked_roots(names)?;
+    let in_use = env.in_use()?;
+    let mut present: Vec<String> = in_use.clone();
+    present.extend(super::env::installed_names(env).iter().filter_map(|m| m.name.map(String::from)));
+    let plan = needs::plan(&roots, catalog::MODULES, &present)?;
+    let to_install: Vec<&Module> = plan
+        .iter()
+        .copied()
+        .filter(|m| m.name.is_some_and(|name| !env.installed(name)))
+        .collect();
+    let to_use: Vec<&Module> = plan
+        .iter()
+        .copied()
+        .filter(|m| m.name.is_some_and(|name| !in_use.iter().any(|u| u == name)))
+        .collect();
+    if to_install.is_empty() && to_use.is_empty() {
+        println!("already installed: {}. Nothing was changed", roots.join(", "));
+        return Ok(());
+    }
+    let published = if from.is_some() { None } else { Published::read(&env.package)? };
+    let pinned = match (from, &published) {
+        (None, Some(list)) => to_install
+            .iter()
+            .filter_map(|module| module.name)
+            .map(|name| list.here(name))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|why| format!("{why}. Nothing was changed"))?,
+        (None, None) if !to_install.is_empty() => {
+            return Err("this vector2 is not a released one, so it knows no address of a module. \
+                        Give the folder with the wheels: vector2 install NAME --from FOLDER. \
+                        Nothing was changed"
+                .into());
+        }
+        _ => Vec::new(),
+    };
+    print_plan(&to_install, &to_use);
+    let py_text = file::read_optional(&env.pyproject())?;
+    let cfg_text = file::read_optional(&env.config())?;
+    let tool = installer::detect();
+    if tool == Tool::Pip {
+        println!("warning: uv was not found, using pip, which is slower. Install uv: https://docs.astral.sh/uv/");
+    }
+    let specs: Vec<String> = to_install.iter().filter_map(|m| m.name).map(dist_of).collect();
+    if !specs.is_empty() {
+        println!("installing with {}...", tool_name(tool));
+        let done = match from {
+            Some(folder) => installer::install(tool, env, &specs, folder),
+            None => installer::install_pinned(tool, env, &pinned),
+        };
+        done.map_err(|error| {
+            let hint = if tool == Tool::Pip { UV_HINT } else { "" };
+            format!("install failed, nothing was changed.\n{error}\n{hint}").trim_end().to_string()
+        })?;
+    }
+    match edit_files(env, &plan, py_text, cfg_text, &to_use, published.as_ref()) {
+        Ok(()) => {
+            report(env, &to_install, &to_use, published.is_some());
+            name_the_database(env, &to_use);
+            Ok(())
+        }
+        Err(error) => {
+            let installed: Vec<String> = to_install.iter().filter_map(|m| m.name).map(dist_of).collect();
+            if installed.is_empty() {
+                return Err(error);
+            }
+            let _ = installer::uninstall(tool, env, &installed);
+            Err(format!("{error}\nthe install was undone"))
+        }
+    }
+}
+
+fn checked_roots(names: &[String]) -> Result<Vec<&str>, String> {
+    names
+        .iter()
+        .map(|name| match catalog::installable(name) {
+            Some(_) => Ok(name.as_str()),
+            None => match catalog::any(name) {
+                Some(part) => Err(format!(
+                    "{name} is a part of {}, not installable on its own. Nothing was changed",
+                    part.folder
+                )),
+                None => Err(format!("unknown module {name}. Run: vector2 list")),
+            },
+        })
+        .collect()
+}
+
+/// A database module does nothing before `vector.toml` says which database.
+fn name_the_database(env: &Env, to_use: &[&Module]) {
+    let Some(kind) = to_use.iter().find(|one| one.gives.contains(&"db.run/1")).map(|one| one.id()) else {
+        return;
+    };
+    let folder = env.config().parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let named = v2_config::Config::open(&folder, "dev", true).is_ok_and(|mut config| config.entry_kinds().iter().any(|one| one.section == "db"));
+    if !named {
+        let name = if kind == "sqlite" { "\nname = \"app.db\"" } else { "" };
+        println!("next: name the database in vector.toml\n[db]\nkind = \"{kind}\"{name}");
+    }
+}
+
+fn print_plan(to_install: &[&Module], to_use: &[&Module]) {
+    for module in to_install {
+        println!("will install {} ({})", module.id(), module.state.word());
+    }
+    for module in to_use {
+        if !to_install.iter().any(|m| m.id() == module.id()) {
+            println!("will add {} to vector.toml (already installed)", module.id());
+        }
+    }
+}
+
+fn tool_name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Uv => "uv",
+        Tool::Pip => "pip",
+    }
+}
+
+/// Writes the new texts of both files. The dependency needs the version that
+/// the installed wheel has, so it is read after the install.
+fn edit_files(
+    env: &Env,
+    plan: &[&Module],
+    py_text: Option<String>,
+    cfg_text: Option<String>,
+    to_use: &[&Module],
+    published: Option<&Published>,
+) -> Result<(), String> {
+    let mut py = py_text.clone();
+    for module in plan {
+        let Some(name) = module.name else { continue };
+        if !env.installed(name) {
+            continue;
+        }
+        let version = env.version_of(name).ok_or_else(|| {
+            format!("{} was installed, but its version cannot be read. Run: vector2 info {name}", module.id())
+        })?;
+        // By address and hash, so that no other tool asks an index for the name.
+        let specs = match published {
+            Some(list) if list.version(name) == Some(version.as_str()) => list.lines(name),
+            _ => vec![format!("{}=={version}", dist_of(name))],
+        };
+        let current = match &py {
+            Some(text) => project::items(text, &DEPENDENCIES)?,
+            None => Vec::new(),
+        };
+        if !current.iter().any(|item| is_dep_of(item, name)) {
+            for spec in &specs {
+                py = Some(project::add(py.as_deref(), &DEPENDENCIES, spec)?);
+            }
+        }
+    }
+    let mut cfg = cfg_text.clone();
+    for module in to_use {
+        let Some(name) = module.name else { continue };
+        let mut text = project::add(cfg.as_deref(), &USE, name)?;
+        // A list of dev of its own would hide the new module in dev.
+        if let Some(own) = locate(&text, &DEV_USE)?
+            && !own.array.elems.iter().any(|one| one.value == name)
+        {
+            text = project::add(Some(&text), &DEV_USE, name)?;
+        }
+        cfg = Some(text);
+    }
+    let changed_py = py != py_text;
+    let changed_cfg = cfg != cfg_text;
+    if changed_py {
+        write_or_delete(&env.pyproject(), py.as_deref())?;
+    }
+    let cfg_result = if changed_cfg {
+        write_or_delete(&env.config(), cfg.as_deref())
+    } else {
+        Ok(())
+    };
+    if let Err(error) = cfg_result {
+        if changed_py {
+            let _ = write_or_delete(&env.pyproject(), py_text.as_deref());
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_or_delete(path: &Path, after: Option<&str>) -> Result<(), String> {
+    match after {
+        Some(text) => file::write_atomic(path, text),
+        None => file::delete(path),
+    }
+}
+
+fn report(env: &Env, to_install: &[&Module], to_use: &[&Module], published: bool) {
+    for module in to_install {
+        let version = env.version_of(module.name.unwrap_or("")).unwrap_or_default();
+        println!("installed {} {version}", module.id());
+    }
+    for module in to_use {
+        if !to_install.iter().any(|m| m.id() == module.id()) {
+            println!("added {} to vector.toml", module.id());
+        }
+    }
+    if env.folder.join("uv.lock").is_file() {
+        let when = if published { "now" } else { "once the module is on your index" };
+        println!("note: uv.lock was not changed. Run `uv lock` {when}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::install;
+    use crate::catalog;
+    use crate::modules::Env;
+
+    /// A failed install must leave both files exactly as they were.
+    #[test]
+    fn a_failed_install_leaves_the_files_alone() {
+        let Some(module) = catalog::MODULES.iter().find(|m| m.name.is_some() && m.state != crate::catalog::State::Planned) else {
+            return;
+        };
+        let Some(name) = module.name else { return };
+        let folder = std::env::temp_dir().join(format!("v2-install-test-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let pyproject = "[project]\r\nname = \"app\"  # keep\r\ndependencies = []";
+        let config = "[app]\nname = \"x\"\n";
+        fs::write(folder.join("pyproject.toml"), pyproject).unwrap();
+        fs::write(folder.join("vector.toml"), config).unwrap();
+        let env = Env {
+            python: PathBuf::from("/no/such/python").display().to_string(),
+            folder: folder.clone(),
+            package: folder.join("no-package"),
+        };
+        let result = install(&env, &[name.to_string()], None);
+        assert!(result.is_err(), "the fake Python must make the install fail");
+        assert_eq!(fs::read_to_string(folder.join("pyproject.toml")).unwrap(), pyproject);
+        assert_eq!(fs::read_to_string(folder.join("vector.toml")).unwrap(), config);
+        let _ = fs::remove_dir_all(&folder);
+    }
+}

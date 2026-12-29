@@ -1,0 +1,15 @@
+# `vector2 format`: formats and cleans Python with ruff's own crates, all in
+# Rust. Settings: the table [format] of vector.format.toml (line, quotes).
+[module]
+name = "format"
+about = "Formats your Python and removes what is not used"
+state = "trial"
+needs = []
+gives = []
+# Programs only: nothing to load or open in an app.
+library = false
+
+[[programs]]
+name = "format"
+about = "Layout, import order, unused imports: format [PATH..] [--check] [--diff] [--stdin NAME] [--json]"
+program = "v2-format"

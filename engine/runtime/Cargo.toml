@@ -1,0 +1,20 @@
+[package]
+name = "v2-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes = "1"
+http = "1"
+ring = "0.17"
+serde = "1"
+serde_json = "1"
+# The channel of a request body that is read while its route runs.
+tokio = { version = "1", default-features = false, features = ["sync"] }
+v2-core = { path = "../core" }
+v2-dpop = { path = "../dpop" }
+v2-router = { path = "../router" }
+v2-schema = { path = "../schema" }
+v2-security = { path = "../security" }

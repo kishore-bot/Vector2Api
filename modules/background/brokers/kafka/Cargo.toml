@@ -1,0 +1,23 @@
+[package]
+name = "v2-kafka"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-brokers = { path = "../core" }
+v2-sdk = { path = "../../../../engine/sdk", features = ["async"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+# librdkafka (C) is built from its source and linked in, with OpenSSL, zlib and
+# zstd, so whoever installs the module needs no system library. `tools/pack`
+# builds the C code as C23.
+rdkafka = { version = "0.40", default-features = false, features = ["tokio", "ssl-vendored", "libz-static", "zstd"] }
+
+# Windows has no `./configure`: the C code is built with CMake there.
+[target.'cfg(windows)'.dependencies]
+rdkafka = { version = "0.40", default-features = false, features = ["cmake-build"] }

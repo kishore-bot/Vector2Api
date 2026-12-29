@@ -1,0 +1,21 @@
+# Checks what coding agents change. Own rules of a project: vector.guard.toml
+# (forbidden_imports, allowed_dependencies, example_folders), read from the last
+# commit. `vector2 guard rules` lists every rule.
+[module]
+name = "guard"
+about = "Reviews changes made by coding agents"
+state = "trial"
+needs = []
+gives = []
+# Programs only: nothing to load or open in an app.
+library = false
+
+[[programs]]
+name = "guard"
+about = "Checks a change: check, gate (before a commit), grant, rules, setup"
+program = "v2-guard"
+
+[[programs]]
+name = "task"
+about = "The files an agent may change now: start, show, end"
+program = "v2-task"

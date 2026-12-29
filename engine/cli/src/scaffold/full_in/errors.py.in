@@ -1,0 +1,7 @@
+from vector2 import NotFound
+
+
+class {{One}}NotFound(NotFound):
+    """There is no {{words}} with this id."""
+
+    code = "E_{{CODE}}_NOT_FOUND"

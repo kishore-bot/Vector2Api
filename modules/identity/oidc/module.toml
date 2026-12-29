@@ -1,0 +1,48 @@
+# Sign-in with an outside OpenID Connect provider (Google, Keycloak, Entra, ...).
+#
+# [oidc]                      # one provider; or [oidc.NAME] with kind = "oidc" each
+# issuer = "https://id.example.com"       # the exact text the provider puts in `iss`
+# audience = "my-api"                     # API mode: tokens must be for this
+# tenant = "main"                         # or tenant_claim = "org_id"
+# Login for a website adds: client_id, redirect_uri, client_secret or client_key
+# and cookie_key (the last three are secrets: `vector2 secrets set oidc.cookie_key`).
+[module]
+name = "oidc"
+about = "Checks tokens of an outside OpenID Connect provider and signs users in with it"
+state = "trial"
+needs = []
+gives = ["identity.verify/1", "oidc.login/1", "oidc.callback/1", "oidc.logout/1"]
+private = ["identity.verify/1", "oidc.login/1", "oidc.callback/1", "oidc.logout/1"]
+secrets = ["client_secret", "client_key", "cookie_key"]
+
+[auth]
+verify = "identity.verify/1"
+cookie = "__Host-access"
+# No secrets: the API description says how one signs in.
+tells = ["issuer", "audience", "client_id", "dpop"]
+
+# Login for a website. Without its settings each of the three answers 404.
+[[routes]]
+method = "GET"
+path = "/auth/oidc/login"
+service = "oidc.login/1"
+public = true
+client = true
+sets_cookies = true
+
+[[routes]]
+method = "GET"
+path = "/auth/oidc/callback"
+service = "oidc.callback/1"
+public = true
+cookies = ["__Host-oidc"]
+client = true
+sets_cookies = true
+
+[[routes]]
+method = "POST"
+path = "/auth/oidc/logout"
+service = "oidc.logout/1"
+headers = ["origin"]
+public = true
+sets_cookies = true

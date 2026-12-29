@@ -1,0 +1,23 @@
+[module]
+name = "nats"
+about = "NATS JetStream for events"
+state = "trial"
+needs = ["events", "db.run/1"]
+# From the vault: `vector2 secrets set nats.password`.
+secrets = ["password", "secret"]
+gives = ["nats.load/1", "nats.ready/1"]
+private = ["nats.load/1", "nats.ready/1"]
+prepare = "nats.load/1"
+# Called once before the port is open. It starts the connection of the process.
+ready = "nats.ready/1"
+# The order is fixed: `brokers/core/src/run.rs` reads them by their place.
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    "events.open/1",
+    "events.publish/1",
+    "events.take/1",
+    "events.finish/1",
+]

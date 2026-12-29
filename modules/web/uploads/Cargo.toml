@@ -1,0 +1,25 @@
+[package]
+name = "v2-uploads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+v2-userdata-contract = { path = "../../connect/userdata/contract" }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+# `Upload-Metadata` is base64.
+base64 = "0.22"
+# The hourly removal of old uploads.
+tokio = { version = "1", default-features = false, features = ["macros", "time"] }
+# The folder of a user is the hash of its name.
+sha2 = "0.11"
+# The number of an upload: never guessable.
+getrandom = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt"] }

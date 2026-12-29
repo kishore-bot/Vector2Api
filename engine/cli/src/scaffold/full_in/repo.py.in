@@ -1,0 +1,31 @@
+from vector2 import repo
+from vector2.db import add, change, db, find, page, remove
+
+from features.{{name}}.dto import New{{One}}, {{One}}Out, {{One}}Page
+from features.{{name}}.model import {{Row}}
+
+
+@repo
+class {{One}}Repo:
+    @db
+    def add(self, new: New{{One}}) -> {{Row}}:
+{{add_row}}
+
+    @db
+    def page(self, size: int, cursor: str | None) -> {{One}}Page:
+        return page({{Row}}, into={{One}}Page, order={{Row}}.id, size=size, cursor=cursor)
+
+    @db
+    def find(self, id: int) -> list[{{One}}Out]:
+        return find({{Row}}, into={{One}}Out, where=[{{Row}}.id == id], limit=1)
+
+    @db
+    def change(self, id: int, new: New{{One}}) -> list[{{One}}Out]:
+{{change_row}}
+        return find({{Row}}, into={{One}}Out, where=[{{Row}}.id == id], limit=1)
+
+    @db
+    def remove(self, id: int) -> list[{{One}}Out]:
+        found = find({{Row}}, into={{One}}Out, where=[{{Row}}.id == id], limit=1)
+        remove({{Row}}, where=[{{Row}}.id == id])
+        return found

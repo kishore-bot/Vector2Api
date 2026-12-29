@@ -1,0 +1,13 @@
+[package]
+name = "v2-fixture-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+v2-db-use = { path = "../../../modules/db/use" }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }

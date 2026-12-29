@@ -1,0 +1,169 @@
+//! The rules of an upload's end, with a provider that only writes down what it was
+//! asked to do.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use bytes::Bytes;
+use tokio::sync::Notify;
+use v2_sdk::Error;
+
+use crate::asker::Asker;
+use crate::backend::{Backend, Fut, Reader, Upload};
+use crate::buffer::Budget;
+use crate::error::{no_file, uncertain};
+use crate::io::Jobs;
+use crate::path::Key;
+use crate::range::Range;
+use crate::settings::{Entries, Kind, Settings};
+use crate::storage::Storage;
+
+/// What the fake provider was asked, and how its commit behaves.
+#[derive(Default)]
+struct Script {
+    log: Mutex<Vec<&'static str>>,
+    fail_commit: Mutex<bool>,
+    /// A commit waits for this when `hold` is set.
+    go_on: Notify,
+    hold: Mutex<bool>,
+}
+
+fn get<T: Copy>(value: &Mutex<T>) -> T {
+    *value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Script {
+    fn note(&self, what: &'static str) {
+        self.log.lock().unwrap_or_else(PoisonError::into_inner).push(what);
+    }
+
+    fn log(&self) -> Vec<&'static str> {
+        self.log.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+thread_local! {
+    /// The script of the test on this thread: `Backend::open` takes no argument for it.
+    static SCRIPT: std::cell::RefCell<Arc<Script>> = std::cell::RefCell::default();
+}
+
+struct Fake(Arc<Script>);
+struct FakeUpload(Arc<Script>);
+
+impl Upload for FakeUpload {
+    fn write(&mut self, _data: Bytes) -> Fut<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn commit(&mut self) -> Fut<'_, ()> {
+        let script = Arc::clone(&self.0);
+        Box::pin(async move {
+            script.note("commit");
+            if get(&script.hold) {
+                script.go_on.notified().await;
+            }
+            if get(&script.fail_commit) {
+                return Err(uncertain());
+            }
+            script.note("committed");
+            Ok(())
+        })
+    }
+
+    fn abort(&mut self) -> Fut<'_, ()> {
+        self.0.note("abort");
+        Box::pin(async { Ok(()) })
+    }
+
+    fn discard(&mut self) {}
+}
+
+impl Backend for Fake {
+    const NAME: &'static str = "fake";
+    const KIND: Kind = Kind::Local;
+    const RELEASE: &'static str = "0";
+
+    fn open(_settings: &Settings, _jobs: Jobs, _budget: Budget) -> Result<Self, Error> {
+        Ok(Self(SCRIPT.with(|script| Arc::clone(&script.borrow()))))
+    }
+
+    fn begin(&self, _key: Key) -> Fut<'_, Box<dyn Upload>> {
+        let upload = FakeUpload(Arc::clone(&self.0));
+        Box::pin(async move { Ok(Box::new(upload) as Box<dyn Upload>) })
+    }
+
+    fn read(&self, _key: Key, _range: Range) -> Fut<'_, Box<dyn Reader>> {
+        Box::pin(async { Err(no_file()) })
+    }
+
+    fn size(&self, _key: Key) -> Fut<'_, Option<u64>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn delete(&self, _key: Key) -> Fut<'_, ()> {
+        Box::pin(async { Err(no_file()) })
+    }
+
+    fn list(&self, _folder: Key, _limit: usize) -> Fut<'_, Vec<(Key, u64)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+fn storage() -> (Storage<Fake>, Arc<Script>) {
+    let script = SCRIPT.with(|script| Arc::clone(&script.borrow()));
+    let storage = Storage::<Fake>::new(Entries::one_for_tests()).expect("storage");
+    (storage, script)
+}
+
+fn caller() -> Option<Asker> {
+    Some(Asker { handle: 1, tenant: "t".to_owned(), user: "u".to_owned(), permissions: Vec::new() })
+}
+
+#[tokio::test]
+async fn a_failed_commit_is_cancelled_and_keeps_its_error() {
+    let (storage, script) = storage();
+    *script.fail_commit.lock().unwrap() = true;
+    let id = storage.begin(&caller(), "", "a.txt").await.unwrap();
+    let error = storage.end(&caller(), "", id, true).await.unwrap_err();
+    assert_eq!(error.code(), "E_UNCERTAIN");
+    // Refused, so the client sees the code and its 502; the upload is still undone.
+    assert_eq!(error.status(), Error::refused("E_UNCERTAIN", "").status());
+    assert_eq!(script.log(), ["commit", "abort"]);
+}
+
+#[tokio::test]
+async fn a_caller_who_leaves_does_not_stop_the_commit() {
+    let (storage, script) = storage();
+    *script.hold.lock().unwrap() = true;
+    let id = storage.begin(&caller(), "", "a.txt").await.unwrap();
+    let end = {
+        let storage = storage.clone();
+        tokio::spawn(async move { storage.end(&caller(), "", id, true).await })
+    };
+    while script.log().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    end.abort();
+    assert!(end.await.is_err());
+    script.go_on.notify_one();
+    while script.log().len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(script.log(), ["commit", "committed"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_upload_is_aborted_without_another_call() {
+    let (storage, script) = storage();
+    let _id = storage.begin(&caller(), "", "a.txt").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(121)).await;
+    assert_eq!(script.log(), ["abort"]);
+}
+
+#[tokio::test]
+async fn stopping_the_module_cancels_what_is_open() {
+    let (storage, script) = storage();
+    let _id = storage.begin(&caller(), "", "a.txt").await.unwrap();
+    drop(storage);
+    assert_eq!(script.log(), ["abort"]);
+}

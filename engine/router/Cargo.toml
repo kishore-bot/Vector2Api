@@ -1,0 +1,11 @@
+[package]
+name = "v2-router"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+http = "1"
+v2-core = { path = "../core" }
+v2-schema = { path = "../schema" }

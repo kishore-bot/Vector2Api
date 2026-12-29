@@ -1,0 +1,13 @@
+[module]
+name = "mail"
+about = "Mail over SMTP: STARTTLS or TLS, AUTH PLAIN or LOGIN over TLS only"
+state = "trial"
+needs = []
+gives = ["mail.send/1", "mail.sent/1"]
+# For the module `testing`: the mails that a test held back.
+private = ["mail.sent/1"]
+secrets = ["password"]
+
+# The class that an app may ask for by type. One [mail] section, so no entries.
+[[provides]]
+type = "vector2.mail:Mailer"

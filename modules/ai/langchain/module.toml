@@ -1,0 +1,12 @@
+# The bridge to LangChain and LangGraph: the one module with Python inside. It
+# needs the package langchain-core only when the app uses `vector2.langchain`.
+[module]
+name = "langchain"
+about = "Bridge to LangChain and LangGraph (the one module with Python inside)"
+state = "trial"
+needs = ["ai"]
+gives = ["langchain.tools/1", "langchain.call/1"]
+# The tools run with the rights of the verified caller.
+caller = true
+# The order is fixed: `src/lib.rs` reads them by their place.
+uses = ["engine.routes/1", "engine.call/1"]

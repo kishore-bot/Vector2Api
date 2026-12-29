@@ -1,0 +1,30 @@
+[module]
+name = "events"
+about = "Events that are stored with your data and delivered later"
+state = "trial"
+needs = ["db.run/1"]
+gives = [
+    "events.open/1", "events.add/1", "events.tail/1", "events.read/1", "events.command/1",
+    "events.load/1", "events.ready/1", "events.publish/1", "events.take/1", "events.finish/1",
+]
+# For the engine and for other Rust modules (brokers) only: the app may not call these.
+private = ["events.load/1", "events.ready/1", "events.publish/1", "events.take/1", "events.finish/1"]
+# The verified caller: its tenant is stored with an event.
+caller = true
+prepare = "events.load/1"
+# Called once before the port is open. It starts the runner of the process.
+ready = "events.ready/1"
+# The order is fixed: `src/core.rs` reads them by their place.
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    "engine.works/1?",
+    "engine.work/1?",
+]
+
+[[commands]]
+name = "events"
+about = "Lists and repairs deliveries of events: list, dead, retry, drop"
+service = "events.command/1"

@@ -1,0 +1,12 @@
+[package]
+name = "v2-jsonrpc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# JSON-RPC 2.0 only: read one message with limits, write results and errors. No
+# knowledge of MCP or any other protocol on top.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }

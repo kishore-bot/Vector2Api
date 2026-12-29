@@ -1,0 +1,48 @@
+[package]
+name = "v2-transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+h3 = { version = "=0.0.9", features = ["i-implement-a-third-party-backend-and-opt-into-breaking-changes"] }
+h3-quinn = { version = "=0.0.12" }
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
+httparse = "=1.10.1"
+tracing = { version = "0.1", features = ["max_level_info"] }
+http = "1"
+# Keeps the debug lines of tungstenite out of the build.
+log = { version = "0.4", features = ["max_level_info"] }
+libc = "0.2"
+# `ring` signs the stateless resets, see `Tls::reset_key`.
+quinn = { version = "=0.11.12", default-features = false, features = ["ring", "runtime-tokio", "rustls-aws-lc-rs"] }
+# Only for a type that quinn does not export.
+quinn-proto = { version = "=0.11.19", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+ring = "0.17"
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+v2-beneath = { path = "../beneath" }
+v2-core = { path = "../core" }
+v2-dpop = { path = "../dpop" }
+v2-runtime = { path = "../runtime" }
+v2-security = { path = "../security" }
+v2-valkey = { path = "../valkey" }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+v2-router = { path = "../router" }
+v2-schema = { path = "../schema" }
+tokio = { version = "1", features = ["rt-multi-thread", "signal", "test-util"] }
+v2-kit = { path = "../../tests/kit" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs", "time"] }

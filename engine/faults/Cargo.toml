@@ -1,0 +1,15 @@
+[package]
+name = "v2-faults"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# What failed in an app, without anything of the app: for `vector2 report`.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+v2-config = { path = "../config" }
+
+[dev-dependencies]
+tempfile = "3"

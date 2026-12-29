@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API</title>
+<style>/*css*/</style>
+</head>
+<body>
+<header>
+<h1 id="title">API</h1>
+<div id="caller">
+<span id="who" role="status"></span>
+<button type="button" id="authorize" aria-haspopup="dialog">Authorize</button>
+<button type="button" id="signout" hidden>Sign out</button>
+</div>
+</header>
+<p id="about"></p>
+<p class="note">For Postman or Bruno: import <a href="openapi.json">openapi.json</a>, or run
+<code>vector2 api export --postman api.json</code> or <code>vector2 api export --bruno api-bruno</code>.</p>
+<input id="find" type="search" placeholder="Find a path or a name" aria-label="Find">
+<main id="list">Reading the description.</main>
+<dialog id="signin" aria-labelledby="signin-title">
+<h2 id="signin-title">Authorize</h2>
+<p class="note">A token that you give here stays in the memory of this page. A reload forgets it.</p>
+<p id="said" role="alert"></p>
+<form id="by-token">
+<label for="token">Token or API key</label>
+<input id="token" type="password" autocomplete="off" spellcheck="false">
+<button type="submit">Use token</button>
+</form>
+<form id="by-password" hidden>
+<label for="username">Name</label>
+<input id="username" autocomplete="username" required>
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="current-password" required>
+<div id="code-row" hidden>
+<label for="code">Code of the second step, if the account has one</label>
+<input id="code" inputmode="numeric" autocomplete="one-time-code">
+</div>
+<button type="submit">Sign in</button>
+</form>
+<div id="by-oidc"></div>
+<div id="by-cookie" hidden>
+<p class="note">With cookies the browser stays signed in after a reload.</p>
+<button type="button" id="leave">Sign out of this browser</button>
+</div>
+<p id="by-dpop" class="note" hidden>A token bound with DPoP needs a signed proof for every request. This page makes
+none: use a tool that does.</p>
+<button type="button" id="close">Close</button>
+</dialog>
+<script>//js</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+[module]
+name = "gcs"
+about = "Google Cloud Storage"
+state = "trial"
+caller = true
+needs = ["storage"]
+# From the vault: `vector2 secrets set storage.credential`.
+secrets = ["credential", "signing_key"]
+gives = [
+    "storage.put/1", "storage.get/1", "storage.size/1", "storage.delete/1", "storage.stat/1", "storage.list/1",
+    "storage.link/1", "storage.begin/1", "storage.write/1", "storage.end/1", "storage.open/1",
+    "storage.read_link/1", "storage.sizes/1", "storage.used/1", "storage.link_stat/1",
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.storage:Storage"
+entry = true

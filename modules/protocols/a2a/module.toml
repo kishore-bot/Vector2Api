@@ -1,0 +1,46 @@
+# Agent2Agent protocol 1.0 (JSON-RPC binding). Only what [a2a] agents, routes and
+# writes name is offered. Every run goes through engine.call/1, so permission,
+# tenant, rate and guards are those of a normal request. It also asks the remote
+# agents of [NAME] tables with kind = "a2a", at their fixed addresses.
+[module]
+name = "a2a"
+about = "Agent to agent calls over A2A, in and out"
+state = "trial"
+needs = []
+gives = ["a2a.http/1", "a2a.card/1", "a2a.ready/1", "a2a.send/1"]
+private = ["a2a.http/1", "a2a.card/1", "a2a.ready/1"]
+# The bearer token of one remote agent.
+secrets = ["token"]
+# The tenant and the user of a task come from the verified caller.
+caller = true
+# Checks every named agent and route before the port is open.
+ready = "a2a.ready/1"
+# The order is fixed: `src/state.rs` reads them by their place.
+uses = [
+    "engine.routes/1",
+    "engine.call/1",
+    "agents.get/1?",
+    "agents.stop/1?",
+    "agents.unfinished/1?",
+    "agents.resume/1?",
+]
+
+# The class that an app may ask for by type: one for each remote agent.
+[[provides]]
+type = "vector2.a2a:Remote"
+entry = true
+
+# Not public: without a valid token the engine answers 401 before the module runs.
+[[routes]]
+method = "POST"
+path = "/a2a"
+service = "a2a.http/1"
+headers = ["content-type", "a2a-version"]
+max_body = 65536
+
+# The agent card is public by the specification. It names only what is offered.
+[[routes]]
+method = "GET"
+path = "/.well-known/agent-card.json"
+service = "a2a.card/1"
+public = true

@@ -1,0 +1,48 @@
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "vector2api"
+version = "2.0.0b2"
+description = "Vector2API: typed Python classes, served by a Rust engine"
+readme = "docs/pypi.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = "==3.15.*"
+keywords = ["api", "framework", "http3", "rust", "async"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Rust",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+    "Typing :: Typed",
+]
+dependencies = [
+    "uvloop==0.24.0; sys_platform == 'linux' or sys_platform == 'darwin'",
+]
+
+[project.urls]
+Documentation = "https://vector2api-docs.vercel.app"
+Repository = "https://github.com/kishore-bot/Vector2Api"
+Issues = "https://github.com/kishore-bot/Vector2Api/issues"
+
+[project.scripts]
+vector2 = "vector2._engine:main"
+vector = "vector2._engine:main"
+
+[dependency-groups]
+dev = ["maturin==1.16.0", "pytest==9.0.3"]
+
+[tool.maturin]
+manifest-path = "engine/python/Cargo.toml"
+module-name = "vector2._engine"
+python-source = "engine/python/python"
+profile = "dist"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]

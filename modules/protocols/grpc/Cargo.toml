@@ -1,0 +1,16 @@
+[package]
+name = "v2-grpc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytes = "1"
+prost-reflect = "=0.16.5"
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["time"] }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }

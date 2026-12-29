@@ -1,0 +1,20 @@
+[package]
+name = "v2-dashboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Pulse in the terminal. It runs `vector2 pulse` and draws; it opens no port and
+# reads no file of the app.
+[[bin]]
+name = "v2-dashboard"
+path = "src/main.rs"
+
+[dependencies]
+# The size of the terminal, on Unix and Windows.
+terminal_size = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
+v2-studio-format = { path = "../../../tools/studio/format" }

@@ -1,0 +1,23 @@
+[package]
+name = "v2-static"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+# Disk reads run on the blocking pool.
+tokio = { version = "1", default-features = false, features = ["rt"] }
+# `openat2`: the check that a file is inside its folder is made while it is opened.
+# The entries `[static.NAME]` arrive as TOML text.
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+v2-beneath = { path = "../../../engine/beneath" }

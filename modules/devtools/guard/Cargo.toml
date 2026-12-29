@@ -1,0 +1,22 @@
+[package]
+name = "v2-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Programs of their own, so they work when the app does not even import. Only
+# this crate holds code that writes a grant or a task.
+[[bin]]
+name = "v2-guard"
+path = "src/main.rs"
+
+[[bin]]
+name = "v2-task"
+path = "src/task_main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+v2-devtools-core = { path = "../core" }

@@ -1,0 +1,311 @@
+"""`vector2 dev`: a save loads only the edited part, and every safety of a fresh
+start stays. Each test runs the real command and reads what it prints."""
+
+import contextlib
+import json
+import os
+import queue
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+linux = pytest.mark.skipif(sys.platform != "linux", reason="templates are forked on Linux only")
+
+_TLS = ssl.create_default_context()
+_TLS.check_hostname = False
+_TLS.verify_mode = ssl.CERT_NONE
+
+
+def feature(name: str, value: str = "1") -> dict[str, str]:
+    unit = name.title()
+    return {
+        f"features/{name}/__init__.py": "",
+        f"features/{name}/api.py": f"class {unit}Error(Exception):\n    pass\n",
+        f"features/{name}/service.py": f"def value() -> str:\n    return '{value}'\n",
+        f"features/{name}/unit.py": f"""
+from vector2 import query, unit
+from features.{name} import service
+from features.{name}.api import {unit}Error
+
+
+@unit
+class {unit}:
+    @query(public=True)
+    async def value(self) -> str:
+        return service.value()
+""",
+    }
+
+
+APP = """
+from vector2 import App, Feature
+
+from features.orders.unit import Orders
+from features.users.unit import Users
+
+app = App(Feature(Orders, name="orders"), Feature(Users, name="users"))
+"""
+
+
+def write(folder: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    write(tmp_path, {"app.py": APP, "vector.toml": "[server]\nhttp_tcp = true\n", "core/__init__.py": "",
+                     "core/names.py": "NAME = 'shop'\n", "features/__init__.py": ""})
+    write(tmp_path, feature("orders"))
+    write(tmp_path, feature("users"))
+    return tmp_path
+
+
+class Dev:
+    def __init__(self, folder: Path, *words: str) -> None:
+        self.folder = folder
+        self.process = subprocess.Popen(
+            [sys.executable, "-u", "-m", "vector2", "dev", "app.py", "--port", "0", *words],
+            cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        )
+        self.lines: queue.Queue[str] = queue.Queue()
+        self.said: list[str] = []
+        self.url = ""
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.process.stdout:
+            self.lines.put(line.rstrip())
+
+    def until(self, *words: str, seconds: float = 30) -> str:
+        """The next line that holds one of the words."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            with contextlib.suppress(queue.Empty):
+                line = self.lines.get(timeout=0.1)
+                self.said.append(line)
+                if line.startswith("ready  "):
+                    self.url = line.split()[1]
+                if any(word in line for word in words):
+                    return line
+        raise AssertionError("not said: " + " or ".join(words) + "\n" + "\n".join(self.said))
+
+    def served(self) -> str:
+        return self.until("ready  ", "reloaded ", "restarted ")
+
+    def get(self, path: str = "/orders/value") -> str:
+        with urllib.request.urlopen(self.url + path, context=_TLS, timeout=10) as reply:
+            return json.loads(reply.read())
+
+    def edit(self, name: str, text: str) -> str:
+        time.sleep(0.6)  # The templates are made after the answer.
+        (self.folder / name).write_text(text)
+        return self.served()
+
+
+@contextlib.contextmanager
+def dev(folder: Path, *words: str, wait: str = "ready  "):
+    running = Dev(folder, *words)
+    try:
+        running.until(wait)
+        yield running
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(running.process.pid, signal.SIGKILL)
+        running.process.wait()
+
+
+def service(value: str) -> str:
+    return f"def value() -> str:\n    return '{value}'\n"
+
+
+def members(pid: int) -> list[int]:
+    """The living processes of the group that `vector2 dev` leads."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with contextlib.suppress(OSError):
+                state, _, group = (entry / "stat").read_text().rsplit(")", 1)[1].split()[:3]
+                if int(group) == pid and state != "Z":
+                    found.append(int(entry.name))
+    return found
+
+
+def descriptors(pid: int) -> int:
+    return len(os.listdir(f"/proc/{pid}/fd"))
+
+
+def gone(pid: int, seconds: float = 10) -> bool:
+    end = time.monotonic() + seconds
+    while members(pid) and time.monotonic() < end:
+        time.sleep(0.05)
+    return not members(pid)
+
+
+@linux
+def test_edits_in_one_feature_and_by_turns(project):
+    with dev(project) as run:
+        for turn, name in enumerate(["orders", "orders", "users", "orders", "users"]):
+            line = run.edit(f"features/{name}/service.py", service(str(turn)))
+            assert name in line, line
+            assert run.get(f"/{name}/value") == str(turn)
+        assert any(line.startswith("reloaded ") for line in run.said), "\n".join(run.said)
+
+
+@linux
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("features/orders/api.py", "class OrdersError(Exception):\n    pass\n"),
+        ("core/names.py", "NAME = 'other'\n"),
+        ("app.py", APP + "\n# again\n"),
+        ("vector.toml", "[server]\nhttp_tcp = true\n# again\n"),
+    ],
+)
+def test_an_edit_of_another_kind_is_served(project, name, text):
+    with dev(project) as run:
+        run.edit(name, text)
+        assert run.get() == "1"
+        run.edit("features/orders/service.py", service("2"))
+        assert run.get() == "2"
+
+
+@linux
+def test_a_syntax_error_keeps_the_old_version_until_it_is_repaired(project):
+    with dev(project) as run:
+        run.edit("features/orders/service.py", service("2"))
+        time.sleep(0.6)
+        (project / "features/orders/service.py").write_text("def value(:\n")
+        run.until("still running")
+        assert run.get() == "2"
+        run.edit("features/orders/service.py", service("3"))
+        assert run.get() == "3"
+
+
+@linux
+def test_the_address_is_shown_after_a_first_start_that_failed(project):
+    (project / "features/orders/service.py").write_text("def value(:\n")
+    with dev(project, wait="Nothing is running") as run:
+        (project / "features/orders/service.py").write_text(service("2"))
+        run.until("ready  ")
+        assert run.get() == "2"
+
+
+@linux
+def test_a_new_a_renamed_and_a_deleted_file(project):
+    with dev(project) as run:
+        (project / "features/orders/more.py").write_text("VALUE = '5'\n")
+        run.served()
+        run.edit("features/orders/service.py", "from features.orders.more import VALUE\n\n\ndef value():\n    return VALUE\n")
+        assert run.get() == "5"
+        time.sleep(0.6)
+        (project / "features/orders/more.py").rename(project / "features/orders/other.py")
+        run.until("still running")
+        run.edit("features/orders/service.py", service("6"))
+        assert run.get() == "6"
+        (project / "features/orders/other.py").unlink()
+        run.served()
+        assert run.get() == "6"
+
+
+@linux
+def test_two_edits_at_once_and_an_edit_during_a_start(project):
+    with dev(project) as run:
+        time.sleep(0.6)
+        (project / "features/orders/service.py").write_text(service("2"))
+        (project / "features/users/service.py").write_text(service("2"))
+        run.served()
+        assert (run.get(), run.get("/users/value")) == ("2", "2")
+        slow = "import time\ntime.sleep(1)\n" + service("3")
+        (project / "features/orders/service.py").write_text(slow)
+        time.sleep(0.3)
+        (project / "features/orders/service.py").write_text(service("4"))
+        run.served()
+        assert run.get() == "4"
+
+
+@linux
+def test_a_class_of_an_api_is_one_class_for_both_features(project):
+    check = """
+from features.users.api import UsersError
+
+
+def value() -> str:
+    from features.users.unit import UsersError as seen
+    return str(seen is UsersError)
+"""
+    with dev(project) as run:
+        run.edit("features/orders/service.py", check)
+        assert run.get() == "True"
+        run.edit("features/orders/service.py", check + "\n# again\n")
+        assert run.get() == "True"
+
+
+@linux
+def test_a_library_with_a_thread_means_full_starts_with_a_line(project, tmp_path_factory, monkeypatch):
+    libraries = tmp_path_factory.mktemp("libraries")
+    (libraries / "threaded.py").write_text(
+        "import threading\nthreading.Thread(target=threading.Event().wait, daemon=True).start()\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(libraries), os.environ.get("PYTHONPATH", "")]))
+    (project / "core/names.py").write_text("import threaded\n")
+    (project / "app.py").write_text("import core.names\n" + APP)
+    with dev(project) as run:
+        run.until("no fast reload: an import started a thread")
+        line = run.edit("features/orders/service.py", service("2"))
+        assert line.startswith("restarted ") and "thread" in line, line
+        assert run.get() == "2"
+
+
+@linux
+def test_full_starts_a_fresh_process(project):
+    with dev(project, "--full") as run:
+        line = run.edit("features/orders/service.py", service("2"))
+        assert line.startswith("restarted ") and "--full" in line, line
+
+
+@linux
+def test_a_hundred_edits_leave_no_process_and_no_descriptor(project):
+    with dev(project) as run:
+        for turn in range(4):
+            run.edit("features/orders/service.py", service(str(turn)))
+        time.sleep(2)
+        processes, open_files = len(members(run.process.pid)), descriptors(run.process.pid)
+        for turn in range(100):
+            (project / "features/orders/service.py").write_text(service(f"n{turn}"))
+            run.served()
+        time.sleep(2)
+        assert run.get() == "n99"
+        assert len(members(run.process.pid)) <= processes
+        assert descriptors(run.process.pid) <= open_files + 2
+
+
+@linux
+@pytest.mark.parametrize("wait", [0.0, 0.05, 1.5])
+def test_ctrl_c_in_each_state_leaves_nothing_and_no_traceback(project, wait):
+    with dev(project) as run:
+        run.edit("features/orders/service.py", service("2"))
+        (project / "features/users/service.py").write_text(service("2"))
+        time.sleep(wait)
+        os.killpg(run.process.pid, signal.SIGINT)
+        run.until("stopped")
+        assert gone(run.process.pid)
+        assert not any("Traceback" in line for line in run.said), "\n".join(run.said)
+
+
+@linux
+def test_a_killed_parent_takes_every_process_with_it(project):
+    with dev(project) as run:
+        run.edit("features/orders/service.py", service("2"))
+        time.sleep(1.5)
+        os.kill(run.process.pid, signal.SIGKILL)
+        assert gone(run.process.pid)

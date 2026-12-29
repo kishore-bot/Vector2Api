@@ -1,0 +1,48 @@
+# AI agents inside the app. `@agent` of `vector2.agents` declares one; its tools
+# are only the ones it names, run with the rights of the user who asks.
+[module]
+name = "agents"
+about = "Agents with tools, approvals and spend limits"
+state = "trial"
+needs = ["ai"]
+gives = [
+    "agents.run/1", "agents.resume/1", "agents.decide/1", "agents.get/1", "agents.waiting/1",
+    "agents.stop/1", "agents.unfinished/1", "agents.forget/1",
+    "agents.remember/1", "agents.notes/1", "agents.forget_note/1", "agents.forget_notes/1",
+    "agents.load/1", "agents.ready/1",
+    "agents.person_export/1", "agents.person_erase/1",
+]
+# Called by the engine only.
+private = ["agents.load/1", "agents.ready/1", "agents.person_export/1", "agents.person_erase/1"]
+# The tenant, the user and the rights come from the verified caller.
+caller = true
+# Called once after all modules are open, for the server and for commands.
+prepare = "agents.load/1"
+# Called once before the port is open. It checks every agent and its tools.
+ready = "agents.ready/1"
+# The order is fixed: `src/core.rs` reads them by their place. Without a database
+# only short runs without approvals work.
+uses = [
+    "engine.routes/1",
+    "engine.call/1",
+    "engine.works/1",
+    "ai.chat/1",
+    "rag.context/1?",
+    { service = "db.load/1?", entry = "database" },
+    { service = "db.run/1?", entry = "database" },
+    { service = "db.begin/1?", entry = "database" },
+    { service = "db.end/1?", entry = "database" },
+    "rag.sources/1?",
+    "engine.about/1",
+    "mcp_client.allowed/1?",
+    "mcp_client.describe/1?",
+    "mcp_client.call/1?",
+    "sandbox.run/1?",
+    "sandbox.permission/1?",
+    "ai.embed/1?",
+    "ai.embedding/1?",
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.agents:Agents"

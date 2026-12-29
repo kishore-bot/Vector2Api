@@ -1,0 +1,32 @@
+[module]
+name = "flags"
+about = "Typed feature flags with audited changes per tenant and user"
+state = "trial"
+needs = ["db.run/1"]
+gives = [
+    "flags.load/1", "flags.declare/1", "flags.ready/1", "flags.check/1", "flags.age/1",
+    "flags.manage/1", "flags.person_export/1", "flags.person_erase/1",
+]
+private = [
+    "flags.load/1", "flags.ready/1", "flags.manage/1",
+    "flags.person_export/1", "flags.person_erase/1",
+]
+caller = true
+prepare = "flags.load/1"
+ready = "flags.ready/1"
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+]
+
+# The module checks flags:manage on the verified caller before parsing the change.
+[[routes]]
+method = "POST"
+path = "/flags"
+service = "flags.manage/1"
+headers = ["content-type"]
+public = false
+max_body = 2048
+rate = "60/minute"

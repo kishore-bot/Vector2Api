@@ -1,0 +1,20 @@
+[package]
+name = "v2-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+bytes = "1"
+http = "1"
+tokio = { version = "1", features = ["sync", "time"] }
+v2-client = { path = "../client" }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "time"] }

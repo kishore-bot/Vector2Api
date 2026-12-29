@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A weak point in security
+    url: https://github.com/kishore-bot/Vector2Api/security/advisories/new
+    about: Private. Only you and the maintainer can read it.
+  - name: The guides
+    url: https://vector2api-docs.vercel.app
+    about: How things work.

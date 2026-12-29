@@ -1,0 +1,11 @@
+[module]
+name = "utcp"
+about = "Experimental UTCP manual export and fixed-origin HTTP tools"
+state = "trial"
+needs = []
+caller = true
+secrets = ["token"]
+gives = ["utcp.tools/1", "utcp.call/1", "utcp.manual/1"]
+
+[[provides]]
+type = "vector2.utcp:Remote"

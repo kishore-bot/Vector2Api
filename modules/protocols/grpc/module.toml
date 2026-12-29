@@ -1,0 +1,21 @@
+# gRPC over HTTP/2 and 3, made from the routes of the app. Every call runs the
+# route through engine.call/1 or engine.open/1, so the checks are those of a
+# request from outside.
+[module]
+name = "grpc"
+about = "gRPC made from the routes of the app"
+state = "trial"
+needs = []
+gives = ["grpc.call/1", "grpc.paths/1", "grpc.prepare/1", "grpc.command/1"]
+private = ["grpc.call/1", "grpc.paths/1", "grpc.prepare/1"]
+uses = ["engine.routes/1", "engine.call/1", "engine.open/1"]
+caller = true
+prepare = "grpc.prepare/1"
+paths = "grpc.paths/1"
+
+# Writes the .proto file. It does not open the web server, so it runs also when
+# the file does not fit the app.
+[[commands]]
+name = "grpc"
+about = "Writes the .proto file of the app: grpc proto"
+service = "grpc.command/1"

@@ -1,0 +1,52 @@
+[package]
+name = "v2-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_engine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytes = "1"
+futures-util = "0.3"
+memchr = "2"
+percent-encoding = "2"
+http = "1"
+pyo3 = "0.30.1"
+ring = "0.17"
+ryu = "1"
+serde_json = "1"
+typed-arena = "2.0.2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+# The sections of vector.toml, for the mounts of module routes.
+toml = { version = "1.2", default-features = false, features = ["parse", "preserve_order", "serde", "std"] }
+v2-circles = { path = "../circles" }
+v2-cli = { path = "../cli" }
+v2-config = { path = "../config" }
+v2-core = { path = "../core" }
+v2-dpop = { path = "../dpop" }
+v2-faults = { path = "../faults" }
+v2-flow = { path = "../flow" }
+v2-abi = { path = "../abi" }
+v2-advisor = { path = "../advisor" }
+v2-inject = { path = "../inject" }
+v2-personal = { path = "../personal" }
+v2-loader = { path = "../loader" }
+v2-router = { path = "../router" }
+v2-runtime = { path = "../runtime" }
+v2-schema = { path = "../schema" }
+v2-sdk = { path = "../sdk" }
+v2-security = { path = "../security" }
+v2-server = { path = "../server" }
+v2-studio-format = { path = "../../tools/studio/format" }
+v2-valkey = { path = "../valkey" }
+v2-transport = { path = "../transport" }
+
+[target.'cfg(windows)'.dependencies]
+v2-beneath = { path = "../beneath" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "process"] }

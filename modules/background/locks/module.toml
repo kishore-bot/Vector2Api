@@ -1,0 +1,19 @@
+[module]
+name = "locks"
+about = "Renewable database leases with fencing numbers"
+state = "trial"
+needs = ["db.run/1"]
+gives = ["locks.load/1", "locks.ready/1", "locks.acquire/1", "locks.renew/1", "locks.release/1"]
+private = ["locks.load/1", "locks.ready/1"]
+caller = true
+prepare = "locks.load/1"
+ready = "locks.ready/1"
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+]
+
+[[provides]]
+type = "vector2.locks:Locks"

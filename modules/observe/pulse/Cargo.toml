@@ -1,0 +1,18 @@
+[package]
+name = "v2-pulse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["sync", "time"] }
+v2-observe-wire = { path = "../wire" }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+v2-agent-journal = { path = "../journal" }
+v2-studio-format = { path = "../../../tools/studio/format" }

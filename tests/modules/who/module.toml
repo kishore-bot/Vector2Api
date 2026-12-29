@@ -1,0 +1,41 @@
+[module]
+name = "who"
+about = "Fixture: says who a token belongs to, answers web paths with cookies, and has start services"
+state = "trial"
+gives = ["identity.verify/1", "who.web/1", "who.prepare/1", "who.ready/1", "who.seen/1"]
+private = ["identity.verify/1"]
+caller = true
+prepare = "who.prepare/1"
+ready = "who.ready/1"
+
+[auth]
+verify = "identity.verify/1"
+cookie = "__Host-access"
+
+[[routes]]
+method = "GET"
+path = "/who/me"
+service = "who.web/1"
+
+[[routes]]
+method = "GET"
+path = "/who/refresh"
+service = "who.web/1"
+public = true
+cookies = ["__Host-refresh"]
+client = true
+
+[[routes]]
+method = "POST"
+path = "/who/refresh"
+service = "who.web/1"
+public = true
+cookies = ["__Host-refresh"]
+
+[[routes]]
+method = "POST"
+path = "/who/login"
+service = "who.web/1"
+public = true
+sets_cookies = true
+rate = "3/minute"

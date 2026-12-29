@@ -1,0 +1,5 @@
+[module]
+name = "hello_cpp"
+about = "Small C++ extension"
+state = "trial"
+gives = ["hello_cpp.say/1"]

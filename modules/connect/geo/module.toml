@@ -1,0 +1,42 @@
+# PostGIS shapes on the app's own tables, and OGC API Features (read) for the
+# collections that the app publishes.
+[module]
+name = "geo"
+about = "Maps: PostGIS shapes and OGC API Features"
+state = "trial"
+needs = ["db.run/1"]
+gives = ["geo.put/1", "geo.get/1", "geo.near/1", "geo.match/1", "geo.entry/1", "geo.ogc/1", "geo.load/1", "geo.ready/1"]
+# Called by the engine only.
+private = ["geo.ogc/1", "geo.load/1", "geo.ready/1"]
+# The tenant of every statement comes from the verified caller.
+caller = true
+prepare = "geo.load/1"
+# Checks the columns of every layer before the port is open.
+ready = "geo.ready/1"
+# The order is fixed: `src/core.rs` reads them by their place.
+uses = [
+    { service = "db.fixed/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.geo:Geo"
+
+# OGC API Features, only when `[geo] ogc` names its path. Not public: every
+# statement needs the tenant of a signed-in caller.
+[[routes]]
+method = "GET"
+path = "/"
+mount = "ogc"
+service = "geo.ogc/1"
+rate = "600/minute"
+max_body = 1
+
+[[routes]]
+method = "GET"
+path = "/{path:*}"
+mount = "ogc"
+service = "geo.ogc/1"
+rate = "600/minute"
+max_body = 1

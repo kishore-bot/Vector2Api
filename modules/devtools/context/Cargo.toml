@@ -1,0 +1,25 @@
+[package]
+name = "v2-context"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The MCP server over stdio. It links no code that can approve anything.
+[[bin]]
+name = "v2-context"
+path = "src/main.rs"
+
+[[bin]]
+name = "v2-decision"
+path = "src/decision_main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+tempfile = "3"
+toml = "1.2"
+v2-agent-journal = { path = "../../observe/journal" }
+v2-devtools-core = { path = "../core" }
+v2-jsonrpc = { path = "../../protocols/jsonrpc" }

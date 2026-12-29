@@ -1,0 +1,26 @@
+[module]
+name = "door"
+about = "Fixture: asks the engine for the app's routes, calls them, and answers a web path"
+state = "trial"
+needs = []
+gives = ["door.routes/1", "door.call/1", "door.act/1", "door.web/1"]
+caller = true
+
+# A class that a test defines itself, to try the injection of module objects.
+[[provides]]
+type = "door_things:Shelf"
+entry = true
+
+# Two methods on one path, so `path` in [door] of vector.toml moves both.
+[[routes]]
+method = "GET"
+path = "/door"
+service = "door.web/1"
+headers = ["x-trace"]
+
+[[routes]]
+method = "POST"
+path = "/door"
+service = "door.web/1"
+public = true
+max_body = 16

@@ -1,0 +1,12 @@
+[package]
+name = "v2-langchain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }

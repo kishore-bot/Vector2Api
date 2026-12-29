@@ -1,0 +1,31 @@
+[package]
+name = "v2-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# For the cloud providers: the shared HTTPS client, their limits and the download reader.
+http = ["dep:v2-client"]
+# A fake server for tests.
+fake-server = ["tokio/net", "tokio/io-util"]
+
+[dependencies]
+v2-client = { path = "../../connect/client", optional = true }
+# Shared blocks of bytes, so that file data is not copied on its way.
+bytes = "1"
+# The SDK for the service table; `async` for the services that wait for a disk or a provider.
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+# The thread pool for disk work, the semaphores that limit it, and the timer for the sweep.
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+# Hashes: tenant folders, signed links, and the signature of a provider.
+sha2 = "0.11"
+hmac = "0.13"
+# Random numbers for uploads, streams and temporary names: never guessable.
+getrandom = "0.4"
+# Percent-encoding of the path inside a link.
+percent-encoding = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "test-util", "net", "io-util"] }

@@ -1,0 +1,9 @@
+[module]
+name = "flow"
+about = "Fixture: gives flows"
+state = "trial"
+needs = []
+gives = [
+    "flow.count/1", "flow.fail/1", "flow.panic/1", "flow.forever/1", "flow.quiet/1", "flow.slow/1",
+    "flow.large/1", "flow.web/1", "flow.dropped/1", "flow.quiets/1",
+]

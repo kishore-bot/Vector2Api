@@ -1,0 +1,8 @@
+# Linked into the guard and the context server.
+[module]
+part = "devtools.core"
+about = "The change, the rules and the findings that the guard and context share"
+state = "trial"
+needs = []
+gives = []
+library = false

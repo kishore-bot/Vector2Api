@@ -1,0 +1,150 @@
+[workspace]
+members = [
+    "engine/abi",
+    "engine/beneath",
+    "engine/schema",
+    "engine/core",
+    "engine/config",
+    "engine/circles",
+    "engine/faults",
+    "engine/personal",
+    "engine/inject",
+    "engine/loader",
+    "engine/router",
+    "engine/dpop",
+    "engine/security",
+    "engine/runtime",
+    "engine/flow",
+    "engine/sdk",
+    "engine/transport",
+    "engine/valkey",
+    "engine/server",
+    "engine/cli",
+    "engine/llm",
+    "engine/advisor",
+    "engine/python",
+    "modules/ai/agents",
+    "modules/ai/evals",
+    "modules/ai/gateway",
+    "modules/ai/langchain",
+    "modules/ai/mcp",
+    "modules/ai/mcp_client",
+    "modules/ai/rag",
+    "modules/ai/sandbox",
+    "modules/background/brokers/core",
+    "modules/background/brokers/nats",
+    "modules/background/brokers/kafka",
+    "modules/background/brokers/rabbitmq",
+    "modules/background/brokers/redis",
+    "modules/protocols/mqtt",
+    "modules/background/events",
+    "modules/background/flags",
+    "modules/background/jobs",
+    "modules/background/locks",
+    "modules/connect/client",
+    "modules/connect/http",
+    "modules/connect/csv",
+    "modules/connect/geo",
+    "modules/connect/mail",
+    "modules/connect/webhooks",
+    "modules/connect/notify",
+    "modules/connect/userdata",
+    "modules/connect/userdata/contract",
+    "modules/connect/payments",
+    "modules/db/core",
+    "modules/devtools/context",
+    "modules/devtools/core",
+    "modules/devtools/format",
+    "modules/devtools/guard",
+    "modules/observe/dashboard",
+    "modules/observe/profiler",
+    "modules/devtools/testing",
+    "modules/db/use",
+    "modules/db/sql/core",
+    "modules/db/sql/postgres",
+    "modules/db/sql/sqlite",
+    "modules/db/sql/mysql",
+    "modules/db/migrate",
+    "modules/db/mongodb",
+    "modules/db/neo4j",
+    "modules/identity/login",
+    "modules/identity/core",
+    "modules/identity/oidc",
+    "modules/identity/roles",
+    "modules/observe/wire",
+    "modules/observe/journal",
+    "modules/observe/pulse",
+    "modules/observe/otel",
+    "modules/protocols/a2a",
+    "modules/protocols/a2ui",
+    "modules/protocols/agui",
+    "modules/protocols/nlweb",
+    "modules/protocols/oasf",
+    "modules/protocols/utcp",
+    "modules/protocols/graphql",
+    "modules/protocols/grpc",
+    "modules/protocols/jsonrpc",
+    "modules/protocols/remote",
+    "modules/storage/core",
+    "modules/storage/files",
+    "modules/storage/local",
+    "modules/storage/s3",
+    "modules/storage/gcs",
+    "modules/storage/azure",
+    "modules/web/compression",
+    "modules/web/languages",
+    "modules/web/openapi",
+    "modules/web/static",
+    "modules/web/uploads",
+    "native/contract",
+    "tests/kit",
+    "tests/modules/silent",
+    "tests/modules/late",
+    "tests/modules/nameless",
+    "tests/modules/short",
+    "tests/modules/old",
+    "tests/modules/panics",
+    "tests/modules/door",
+    "tests/modules/good",
+    "tests/modules/flow",
+    "tests/modules/relay",
+    "tests/modules/store",
+    "tests/modules/who",
+    "tests/modules/who2",
+    "tests/modules/wholate",
+    "tests/modules/work",
+    "tests/modules/stopper",
+    "tests/modules/body",
+    "tests/modules/echo",
+    "bench/release/load",
+    "bench/heavy/load",
+    "tools/pack",
+    "tools/studio/format",
+    "tools/studio/server",
+]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.101"
+version = "2.0.0-beta.2"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+# Files for users: `release` without symbols. No panic = "abort": a panic must
+# become an error at the border of a module and of Python. No target-cpu: the
+# files run on every x86_64.
+[profile.dist]
+inherits = "release"
+debug = "none"
+strip = "symbols"
+
+# The code of `release` with line numbers, for perf.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"

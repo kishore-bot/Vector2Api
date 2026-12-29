@@ -1,0 +1,22 @@
+[package]
+name = "v2-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache", "functions", "hooks"] }
+tokio = { version = "1", features = ["sync", "time"] }
+v2-db = { path = "../../core" }
+v2-migrate = { path = "../../migrate" }
+v2-sdk = { path = "../../../../engine/sdk" }
+v2-schema = { path = "../../../../engine/schema" }
+v2-sql = { path = "../core" }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

@@ -1,0 +1,6 @@
+[module]
+part = "identity.core"
+about = "Verifies signed tokens of an outside provider and keeps its keys"
+state = "trial"
+needs = []
+gives = []

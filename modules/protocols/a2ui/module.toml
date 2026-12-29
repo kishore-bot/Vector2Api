@@ -1,0 +1,6 @@
+[module]
+name = "a2ui"
+about = "Experimental A2UI 1.0 surface data"
+state = "trial"
+needs = []
+gives = ["a2ui.surface/1"]

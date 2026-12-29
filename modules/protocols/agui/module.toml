@@ -1,0 +1,11 @@
+[module]
+name = "agui"
+about = "Experimental AG-UI events for named read-only routes"
+state = "trial"
+needs = []
+gives = ["agui.paths/1", "agui.ready/1", "agui.run/1"]
+private = ["agui.paths/1", "agui.ready/1", "agui.run/1"]
+caller = true
+paths = "agui.paths/1"
+ready = "agui.ready/1"
+uses = ["engine.routes/1", "engine.call/1"]

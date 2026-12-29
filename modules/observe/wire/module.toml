@@ -1,0 +1,6 @@
+[module]
+part = "observe.wire"
+about = "What engine.pulse/1 answers, as types for the monitoring modules"
+state = "trial"
+needs = []
+gives = []

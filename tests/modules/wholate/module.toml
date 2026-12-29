@@ -1,0 +1,8 @@
+[module]
+name = "wholate"
+about = "Fixture: answers who a token belongs to too late, which is a no"
+state = "trial"
+gives = ["identity.verify/1"]
+
+[auth]
+verify = "identity.verify/1"

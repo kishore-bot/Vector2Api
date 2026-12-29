@@ -1,0 +1,6 @@
+[module]
+name = "compression"
+about = "gzip, zstd and brotli answers"
+state = "trial"
+needs = []
+gives = ["web.encode/1", "web.encode_later/1"]

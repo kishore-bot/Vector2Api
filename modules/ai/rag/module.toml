@@ -1,0 +1,39 @@
+[module]
+name = "rag"
+about = "Answers from your own documents, with sources"
+state = "trial"
+needs = ["ai", "db.run/1"]
+gives = [
+    "rag.put/1", "rag.remove/1", "rag.search/1", "rag.context/1", "rag.text/1", "rag.answer/1",
+    "rag.load/1", "rag.ready/1", "rag.sources/1",
+    "rag.person_export/1", "rag.person_erase/1",
+]
+# Called by the engine and by other modules only.
+private = ["rag.load/1", "rag.ready/1", "rag.sources/1", "rag.person_export/1", "rag.person_erase/1"]
+# The tenant of every text comes from the verified caller.
+caller = true
+# Called once after all modules are open, for the server and for commands.
+prepare = "rag.load/1"
+# Called once before the port is open. It checks the stored vectors and starts
+# the runner of queued documents.
+ready = "rag.ready/1"
+# The order is fixed: `src/core.rs` reads them by their place.
+uses = [
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    { service = "db.fixed/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    "ai.embed/1",
+    "ai.chat/1",
+    "jobs.open/1?",
+    "jobs.put/1?",
+    "jobs.take/1?",
+    "jobs.renew/1?",
+    "jobs.finish/1?",
+]
+
+# The class that an app may ask for by type.
+[[provides]]
+type = "vector2.rag:Rag"

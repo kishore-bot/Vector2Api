@@ -1,0 +1,6 @@
+[module]
+part = "protocols.jsonrpc"
+about = "JSON-RPC 2.0 over one request body, linked in by the modules that speak it"
+state = "trial"
+needs = []
+gives = []

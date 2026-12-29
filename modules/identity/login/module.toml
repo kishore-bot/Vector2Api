@@ -1,0 +1,306 @@
+# Passwords, sessions, tokens, API keys, two-step login, passkeys and reset.
+[module]
+name = "login"
+about = "Passwords, tokens, API keys, two-step login and passkeys"
+state = "trial"
+needs = ["db.run/1"]
+gives = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1", "login.create/1",
+         "login.user/1", "login.set_permissions/1", "login.set_enabled/1", "login.delete/1",
+         "login.remove_keys/1", "login.passkeys/1", "login.command/1",
+         "login.person_export/1", "login.person_erase/1"]
+# The person services are for the module `userdata`.
+private = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1",
+           "login.person_export/1", "login.person_erase/1"]
+# `mail.send/1?` first, then the four database services in the order of `Store::open`,
+# then `roles.forget/1?`: without the module `roles` nothing changes.
+uses = [
+    "mail.send/1?",
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+    "roles.forget/1?",
+]
+caller = true
+secrets = ["key", "previous", "data", "previous_data"]
+prepare = "login.load/1"
+ready = "login.ready/1"
+
+[[commands]]
+name = "login"
+about = "rotate-key: a new signing key without a stop"
+service = "login.command/1"
+
+[auth]
+verify = "identity.verify/1"
+cookie = "__Host-access"
+# Work that runs later than its request keeps a direct permission only while the
+# account still has it, and nothing for an account that is gone.
+rights = "auth.rights/1"
+# No secrets: the API description says how one signs in.
+tells = ["cookie", "api_keys", "dpop", "totp"]
+
+[[provides]]
+type = "vector2.login:Accounts"
+
+# Every route is public: the module refuses a missing caller itself. A route that
+# is switched off in vector.toml answers 404. An id is in the query (?id=...),
+# because a module path has no {id}. Only the routes under /auth/web take a cookie:
+# the engine refuses a write with `cookies` from a client without `Origin`.
+
+# The public keys and where they are, for other servers (RFC 7517, RFC 8414).
+# 404 with `publish = false`; the second one also without `issuer`.
+[[routes]]
+method = "GET"
+path = "/.well-known/jwks.json"
+service = "login.http/1"
+public = true
+
+[[routes]]
+method = "GET"
+path = "/.well-known/oauth-authorization-server"
+service = "login.http/1"
+public = true
+
+[[routes]]
+method = "POST"
+path = "/auth/sign-up"
+service = "login.http/1"
+dpop = true
+headers = ["origin", "content-type"]
+public = true
+max_body = 8192
+sets_cookies = true
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/confirm"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/login"
+service = "login.http/1"
+dpop = true
+headers = ["origin", "content-type"]
+public = true
+max_body = 8192
+sets_cookies = true
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/refresh"
+service = "login.http/1"
+dpop = true
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/logout"
+service = "login.http/1"
+dpop = true
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/web/refresh"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+cookies = ["__Host-refresh"]
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/web/logout"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+cookies = ["__Host-refresh"]
+client = true
+
+[[routes]]
+method = "POST"
+path = "/auth/logout-all"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+sets_cookies = true
+client = true
+
+[[routes]]
+method = "POST"
+path = "/auth/password"
+service = "login.http/1"
+dpop = true
+headers = ["origin", "content-type"]
+public = true
+max_body = 8192
+sets_cookies = true
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/password/forgot"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/password/reset"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 8192
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "GET"
+path = "/auth/me"
+service = "login.http/1"
+headers = ["origin"]
+public = true
+
+[[routes]]
+method = "POST"
+path = "/auth/keys"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 16384
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "GET"
+path = "/auth/keys"
+service = "login.http/1"
+headers = ["origin"]
+public = true
+
+[[routes]]
+method = "DELETE"
+path = "/auth/keys"
+service = "login.http/1"
+headers = ["origin"]
+public = true
+
+# Every API key of the caller.
+[[routes]]
+method = "DELETE"
+path = "/auth/keys/all"
+service = "login.http/1"
+headers = ["origin"]
+public = true
+
+[[routes]]
+method = "POST"
+path = "/auth/totp"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/totp/confirm"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/totp/off"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/passkeys/options"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/passkeys"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 32768
+client = true
+
+[[routes]]
+method = "GET"
+path = "/auth/passkeys"
+service = "login.http/1"
+headers = ["origin"]
+public = true
+
+[[routes]]
+method = "DELETE"
+path = "/auth/passkeys"
+service = "login.http/1"
+headers = ["origin"]
+public = true
+
+[[routes]]
+method = "POST"
+path = "/auth/passkeys/login/options"
+service = "login.http/1"
+headers = ["origin", "content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/auth/passkeys/login"
+service = "login.http/1"
+dpop = true
+headers = ["origin", "content-type"]
+public = true
+max_body = 32768
+sets_cookies = true
+client = true
+rate = "60/minute"
