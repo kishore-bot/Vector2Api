@@ -38,6 +38,17 @@ fn each_provider_is_asked_and_read() {
 }
 
 #[test]
+fn effort_reaches_gemini_in_its_own_words() {
+    for (more, level) in [("", Value::Null), ("effort = \"low\"\n", json!("LOW")), ("effort = \"none\"\n", json!("MINIMAL"))] {
+        let (url, seen) = serve(vec![said("gemini", &good(json!([])))]);
+        let app = App::new("gemini", &url, more);
+        assert_eq!(app.ask().error, None);
+        let body: Value = serde_json::from_str(&seen.lock().unwrap()[0].1).unwrap();
+        assert_eq!(body["generationConfig"]["thinkingConfig"]["thinkingLevel"], level, "{body}");
+    }
+}
+
+#[test]
 fn the_same_question_is_answered_from_the_store() {
     let (url, seen) = serve(vec![said("openai", &good(json!([])))]);
     let app = App::new("openai", &url, "");

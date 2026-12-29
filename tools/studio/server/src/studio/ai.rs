@@ -57,9 +57,8 @@ pub fn part(view: &View<'_>) -> Html {
             html.number(status.used).raw(" of ").number(status.limit).raw("</p>");
         }
         None => {
-            html.raw("<p class=\"hint\">Not connected</p></div></div><p class=\"hint\">Everything else works without it. To connect one, add ");
-            html.raw("to vector.toml: [advisor] with provider (openai, anthropic or gemini), model, base_url and ");
-            html.raw("key = \"advisor.key\". Then press Connect an AI, or run vector2 secrets set advisor.key.</p>");
+            html.raw("<p class=\"hint\">Not connected</p></div></div><p class=\"hint\">Everything else works without it. Press Connect an AI ");
+            html.raw("and choose Google Gemini, NVIDIA Nemotron, Anthropic Claude, OpenAI or a model on this computer.</p>");
         }
     }
     html.raw("<div class=\"row\">");

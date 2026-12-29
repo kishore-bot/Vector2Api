@@ -10,6 +10,7 @@ Requests that you start yourself:
 | --- | --- |
 | `vector2 audit` | Names and versions of your packages, to the server of the OSV database |
 | `vector2 install`, `uv`, `pip` | What an installer asks of the package index you use |
+| `vector2 advise` and the assistant of Vector Studio, when you set up an AI | The text that `--show` prints, to the AI in your settings |
 | A module with a service you set up (database, mail, storage, AI provider, broker) | What your app sends, to the address in your settings |
 
 An app that you build with Vector2API handles the data of its own users. What it stores

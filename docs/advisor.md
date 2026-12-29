@@ -15,6 +15,13 @@ vector2 advise --json     # for editors and coding agents
 
 ## Set it up
 
+In VS Code: Vector Studio, tab **Advisor**, **Connect an AI**. Choose Google Gemini,
+NVIDIA Nemotron, Anthropic Claude, OpenAI or a model on this computer, take the model it
+names or type another one, and paste the key. It writes `[advisor]` and keeps the key in
+the secret storage of VS Code. A key of another maker is removed first.
+
+By hand, in `vector.toml`:
+
 ```toml
 [advisor]
 provider = "openai"          # any server of that form; or "anthropic", "gemini"
@@ -22,6 +29,16 @@ model = "nvidia/nemotron-3.5-lightning-30b-a3b"
 base_url = "https://integrate.api.nvidia.com/v1"
 key = "advisor.key"          # the NAME of a secret, never the key
 effort = "low"               # reasoning models: none, low, medium, high
+```
+
+Google Gemini, with a key from [Google AI Studio](https://aistudio.google.com/apikey):
+
+```toml
+[advisor]
+provider = "gemini"
+model = "gemini-3.8-flash"
+key = "advisor.key"
+effort = "low"
 ```
 
 ```bash
@@ -41,7 +58,7 @@ vector2 advise
 | `max_answer` | 4000 | the most tokens of one answer |
 | `timeout` | 60 | seconds for one request |
 | `files` | `[]` | globs of the source files that may be sent, such as `["features/**/*.py"]` |
-| `effort` | unset | sent only to servers of the `openai` form |
+| `effort` | unset | how hard the model thinks: `none`, `low`, `medium` or `high`. For Gemini and servers of the `openai` form; Gemini 3.8 Flash begins at `low`. What it thinks counts in `max_answer` |
 
 A key written in `vector.toml` stops the start. A model on your own computer
 (Ollama, LM Studio, vLLM) takes `base_url = "http://127.0.0.1:11434/v1"` and no
@@ -99,11 +116,13 @@ variables that hold keys, but it is not a sandbox. In `--json` a change has
 Look at the terms of your provider. NVIDIA's trial terms for hosted models (read
 on 28 December 2026) allow testing only, not production, forbid confidential and
 personal data, and allow NVIDIA to use what is sent and answered to improve its
-products. Send only what may be seen.
+products. In the free tier of Gemini (terms read on 29 December 2026) Google uses what is
+sent and answered to improve its products, and people may read it; with billing switched on
+it does not. Send only what may be seen.
 
 ## In VS Code
 
-The tab **Advisor** of Vector Studio has **Connect an AI** (the key goes into
+The tab **Advisor** of Vector Studio has **Connect an AI** (a list of makers; the key goes into
 the secret storage of VS Code and to the program on its standard input),
 **Show what is sent**, **Explain with AI**, the tokens of today, **Check and apply** for a
 proposed change, and the assistant with **Ask**, **Stop** and **New talk**. See [vscode.md](vscode.md).

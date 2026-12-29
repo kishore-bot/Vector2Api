@@ -29,5 +29,5 @@ See [PRIVACY.md](PRIVACY.md).
 
 ## Report a problem
 
-A file that does harm, or that says it is ours and is not: open an
-[issue](https://github.com/kishore-bot/Vector2Api/issues).
+A file that does harm, or that says it is ours and is not: tell us in
+private, as [SECURITY.md](SECURITY.md) says.

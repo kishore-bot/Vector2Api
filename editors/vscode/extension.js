@@ -117,16 +117,53 @@ function activate(context) {
   // standard input, never in a file, a setting or a command line.
   const aiKey = () => `ai key ${vscode.workspace.workspaceFolders?.[0]?.uri}`;
   async function connectAi() {
-    const key = await vscode.window.showInputBox({
-      title: "Connect an AI",
-      prompt: "The key of your AI. Empty removes it. Provider and model are in [advisor] of vector.toml.",
-      password: true,
-      ignoreFocusOut: true,
-    });
-    if (key === undefined) return;
-    if (key.trim()) await context.secrets.store(aiKey(), key.trim());
-    else await context.secrets.delete(aiKey());
-    vscode.window.showInformationMessage(key.trim() ? "The key is kept by VS Code." : "The key is removed.");
+    const title = "Connect an AI";
+    const ignoreFocusOut = true;
+    const say = (text) => vscode.window.showInformationMessage(text);
+    const makers = (await server?.request("v2/ai/makers", {})) ?? [];
+    const picked = await vscode.window.showQuickPick(
+      [
+        ...makers.map((maker) => ({ label: maker.label, detail: maker.detail, maker })),
+        { label: "Only a new key", detail: "vector.toml stays as it is.", maker: undefined },
+        { label: "Remove the key", detail: "vector.toml stays as it is.", maker: null },
+      ],
+      { title, ignoreFocusOut, matchOnDetail: true },
+    );
+    if (!picked) return;
+    const { maker } = picked;
+    if (maker === null) {
+      await context.secrets.delete(aiKey());
+      return say("The key is removed.");
+    }
+    let files = [];
+    if (maker) {
+      const model = await vscode.window.showInputBox({
+        title: maker.label,
+        prompt: "The name of the model",
+        value: maker.model,
+        ignoreFocusOut,
+        validateInput: (text) => (text.trim() ? undefined : "Name a model"),
+      });
+      if (!model) return;
+      const chosen = await server?.request("v2/ai/choose", { maker: maker.id, model });
+      if (!chosen?.files) return vscode.window.showWarningMessage(chosen?.error ?? "Vector Studio does not answer.");
+      files = chosen.files;
+    }
+    let key = "";
+    if (!maker || maker.keys) {
+      const where = maker ? ` It is made at ${maker.keys}` : "";
+      const typed = await vscode.window.showInputBox({ title: maker?.label ?? title, prompt: `The key.${where}`, password: true, ignoreFocusOut });
+      if (!typed?.trim()) return;
+      key = typed.trim();
+    }
+    // The old key goes first: it must never reach the new maker.
+    if (maker) await context.secrets.delete(aiKey());
+    if (files.length && !(await apply({ label: title, files }))) {
+      return vscode.window.showWarningMessage("vector.toml has changed. Save it, then connect again.");
+    }
+    if (key) await context.secrets.store(aiKey(), key);
+    server?.notify("v2/ai/connected", {});
+    say(key ? "Connected. The key is kept by VS Code." : "Connected.");
   }
 
   const nonce = () => randomBytes(16).toString("hex");

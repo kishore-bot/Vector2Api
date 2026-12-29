@@ -28,7 +28,8 @@ pub struct Endpoint<'a> {
     /// For an OpenAI-compatible server that knows only the basic words:
     /// `max_tokens`, and no `response_format`.
     pub plain: bool,
-    /// `reasoning_effort`, sent to such a server only when set.
+    /// How hard the model thinks: `reasoning_effort` for such a server, `thinkingLevel`
+    /// for Gemini. Sent only when set.
     pub effort: Option<&'a str>,
 }
 

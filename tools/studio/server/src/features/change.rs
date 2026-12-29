@@ -18,7 +18,7 @@ use crate::project::files::inside;
 const MOST: u64 = 2 << 20;
 
 /// The text of a file without the mark some editors put first.
-fn read(path: &Path) -> Option<String> {
+pub fn read(path: &Path) -> Option<String> {
     let small = std::fs::metadata(path).is_ok_and(|found| found.len() < MOST);
     let text = small.then(|| std::fs::read_to_string(path).ok()).flatten()?;
     Some(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text))

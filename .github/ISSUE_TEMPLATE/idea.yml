@@ -1,0 +1,10 @@
+name: An idea
+description: Something that is missing
+labels: [enhancement]
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: What do you want to do, and what stops you today?
+    validations:
+      required: true

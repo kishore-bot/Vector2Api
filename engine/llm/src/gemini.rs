@@ -25,6 +25,11 @@ pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) ->
     if let Some(temperature) = plan.temperature {
         config["temperature"] = json!(temperature);
     }
+    // `MINIMAL` is the least; the newest models start at `LOW` and refuse it.
+    if let Some(effort) = route.effort {
+        let level = if effort == "none" { "MINIMAL".to_owned() } else { effort.to_ascii_uppercase() };
+        config["thinkingConfig"] = json!({"thinkingLevel": level});
+    }
     if let Some(text) = &plan.schema {
         config["responseMimeType"] = json!("application/json");
         config["responseJsonSchema"] = schema(text)?;

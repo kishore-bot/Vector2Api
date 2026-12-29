@@ -10,6 +10,7 @@ mod agents;
 mod app_tab;
 mod client;
 mod commands;
+mod connect;
 mod format;
 mod inspect;
 mod logs_tab;

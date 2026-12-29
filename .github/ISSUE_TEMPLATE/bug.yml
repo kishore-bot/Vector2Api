@@ -1,0 +1,21 @@
+name: A mistake
+description: Something does not work as the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "A weak point in security? Please use the [private form](https://github.com/kishore-bot/Vector2Api/security/advisories/new). Do not paste keys or data of people."
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, what did you expect, what came?
+      description: The smallest app that shows it helps most.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version, system and Python
+      placeholder: vector2api 2.0.0b1, Windows 11, Python 3.15.3
+    validations:
+      required: true

@@ -9,6 +9,7 @@ pub mod goto;
 pub mod hover;
 pub mod ignore;
 pub mod lenses;
+pub mod makers;
 pub mod names;
 pub mod problems;
 pub mod suggestions;

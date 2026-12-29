@@ -75,13 +75,13 @@ Debugging, tests, generators, secrets, export, saved requests, scenarios, load t
 
 ## Build from source
 
-The extension holds a program, `vector2-studio`, in `bin/`. Build one package for each system, from the top of the repository:
+You need Rust and [Bun](https://bun.sh) 1.5 or newer. The extension holds a program, `vector2-studio`, in `bin/`. Build one package for each system, from the top of the repository:
 
 ```sh
 cargo build --profile dist -p v2-studio-server --target x86_64-unknown-linux-musl
 mkdir -p editors/vscode/bin
 cp target/x86_64-unknown-linux-musl/dist/vector2-studio editors/vscode/bin/
-cd editors/vscode && npx @vscode/vsce package --target linux-x64
+cd editors/vscode && bunx @vscode/vsce package --no-dependencies --target linux-x64
 ```
 
 Linux programs are built with musl, so they also start on an older distribution. The other systems: `aarch64-unknown-linux-musl` for `linux-arm64`, `x86_64-pc-windows-msvc` for `win32-x64` (the file ends in `.exe`), `aarch64-apple-darwin` for `darwin-arm64`. Keep only one program in `bin/` for each package.

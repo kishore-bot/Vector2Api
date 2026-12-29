@@ -91,6 +91,10 @@ Start as one program and split a feature off later with `vector2 split orders`. 
 | `docs/` | One page for each feature that works |
 | `tests/` | Tests of served apps; Rust tests stand beside the code |
 
+## 🤝 Help and security
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. Report a weak point in private: [SECURITY.md](SECURITY.md).
+
 ## 📄 License
 
 [Apache-2.0](LICENSE)
