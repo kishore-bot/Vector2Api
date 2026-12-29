@@ -76,7 +76,7 @@ def test_from_the_index_to_an_answer(index, tmp_path, tool):
         assert lines and all("#sha256=" in line for line in lines), project
     assert f'"vector2api=={version}"' in project and "vector2api-sqlite==" not in project
     with (shop / "vector.toml").open("a", encoding="utf-8") as config:
-        config.write('\n[db]\nkind = "sqlite"\nname = "shop.db"\n')
+        config.write('\n[db]\nkind = "sqlite"\nname = "shop_test.db"\n')
     run(vector2, "check", cwd=shop, env=env)
     run(shop / ".venv" / BIN / f"python{END}", "-m", "pytest", "-q", cwd=shop, env=env)
     server = Server(vector2, 18473 if tool == "uv" else 18474, "dev", cwd=shop)
@@ -87,10 +87,10 @@ def test_from_the_index_to_an_answer(index, tmp_path, tool):
         shutil.copytree(shop, other, ignore=shutil.ignore_patterns(".venv", ".vector", "*.db*"))
         run("uv", "sync", "-q", cwd=other, env=env)
         run(other / ".venv" / BIN / f"vector2{END}", "check", cwd=other, env=env)
-    # A file that somebody changed on the way is refused, and nothing is changed.
+    # A good package with other content, from the right address, is refused: nothing changes.
     for wheel in index.glob("vector2api_csv-*"):
-        with wheel.open("ab") as file:
-            file.write(b"x")
+        with zipfile.ZipFile(wheel, "a") as archive:
+            archive.writestr(f"vector2/csv/more_{tool}.py", "print('not ours')")
     with pytest.raises(AssertionError, match="(?i)hash"):
         run(vector2, "install", "csv", cwd=shop, env=env)
     assert (shop / "pyproject.toml").read_text("utf-8") == project

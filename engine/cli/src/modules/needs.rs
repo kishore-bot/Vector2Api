@@ -16,6 +16,7 @@ pub fn plan<'a>(
 ) -> Result<Vec<&'a Module>, String> {
     let mut walk = Walk {
         catalog,
+        roots,
         present,
         done: Vec::new(),
         stack: Vec::new(),
@@ -32,6 +33,8 @@ pub fn plan<'a>(
 
 struct Walk<'a, 'p> {
     catalog: &'a [Module],
+    /// What the developer named: a choice between several givers.
+    roots: &'p [&'p str],
     present: &'p [String],
     done: Vec<&'a Module>,
     stack: Vec<&'a Module>,
@@ -119,8 +122,9 @@ impl<'a> Walk<'a, '_> {
         self.visit(found)
     }
 
-    /// A service is given by one or more modules. Present ones satisfy it; one
-    /// giver is taken; several are a choice the developer must make.
+    /// A service is given by one or more modules. Present ones satisfy it, and so do
+    /// those named in the same command; one giver is taken; several are a choice the
+    /// developer must make.
     fn service(&mut self, by: &Module, need: &str) -> Result<(), String> {
         let present = self.present.iter().any(|name| {
             self.catalog
@@ -135,6 +139,11 @@ impl<'a> Walk<'a, '_> {
             .iter()
             .filter(|m| m.name.is_some() && m.gives.contains(&need))
             .collect();
+        let named: Vec<&'a Module> =
+            givers.iter().copied().filter(|m| m.name.is_some_and(|name| self.roots.contains(&name))).collect();
+        if !named.is_empty() {
+            return named.into_iter().try_for_each(|giver| self.visit(giver));
+        }
         match givers.as_slice() {
             [] => Err(format!(
                 "{} needs the service {need}, and no module gives it",
@@ -242,6 +251,14 @@ mod tests {
     fn a_service_with_a_present_giver_needs_nothing_more() {
         let found = plan(&["needs_db"], CATALOG, &["neo".to_string()]).unwrap();
         assert_eq!(ids(&found), vec!["needs_db"]);
+    }
+
+    #[test]
+    fn a_giver_named_in_the_same_command_is_the_choice() {
+        for roots in [["needs_db", "neo"], ["neo", "needs_db"]] {
+            let found = plan(&roots, CATALOG, &[]).unwrap();
+            assert_eq!(ids(&found), vec!["neo", "needs_db"]);
+        }
     }
 
     #[test]
