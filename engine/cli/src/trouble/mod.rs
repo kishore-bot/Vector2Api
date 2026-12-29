@@ -1,7 +1,9 @@
 //! `vector2 report`: what the maker of the engine needs to find a fault or a loss
-//! of speed. It is a text that the developer reads and sends, or not: this command
-//! opens no connection. Nothing of the app is in it, not even the name of a route.
+//! of speed. It is a text that the developer reads and sends, or not: only `--send`
+//! opens a connection, after a typed yes. Nothing of the app is in it, not even the
+//! name of a route.
 
+mod send;
 mod speed;
 mod text;
 
@@ -15,7 +17,7 @@ use v2_faults::{Seen, Whose};
 
 use crate::target::Target;
 
-/// `report [--app FILE] [--flavor F] [--save FILE] [--clear]`.
+/// `report [--app FILE] [--flavor F] [--save FILE | --send | --clear]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trouble {
     pub target: Target,
@@ -23,6 +25,8 @@ pub struct Trouble {
     pub save: Option<PathBuf>,
     /// Forget the kept failures.
     pub clear: bool,
+    /// Send it to the maker, after a yes.
+    pub send: bool,
 }
 
 /// What only the running Python knows.
@@ -147,6 +151,16 @@ pub fn trouble(asked: &Trouble, here: &Here) -> i32 {
                 return 1;
             }
             println!("Written: {}. Nothing was sent.", path.display());
+        }
+        None if asked.send => {
+            println!("{report}");
+            let config = Config::open(&folder, &asked.flavor, true).ok();
+            let address = config.and_then(|config| config.maker_server());
+            if let Err(why) = send::send(&facts, address.as_deref()) {
+                eprintln!("error: {why}: {WHERE}");
+                return 1;
+            }
+            return 0;
         }
         None => println!("{report}\nNothing was sent."),
     }

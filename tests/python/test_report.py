@@ -93,3 +93,51 @@ def test_a_report_of_a_running_app_names_nothing_of_it(tmp_path):
     code, text = run(tmp_path, "--save", "report.md")
     assert code == 0 and (tmp_path / "report.md").read_text("utf-8").startswith("## Report")
     assert run(tmp_path, "--clear")[0] == 0 and not (tmp_path / ".vector/faults/faults.json").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a terminal of this test needs pty")
+@pytest.mark.parametrize(("said", "arrives"), [("yes", True), ("no", False), ("", False)])
+def test_send_needs_a_typed_yes_in_a_terminal(tmp_path, said, arrives):
+    import pty
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = []
+
+    class Maker(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, json.loads(self.rfile.read(int(self.headers["content-length"])))))
+            self.send_response(200)
+            self.send_header("content-length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    maker = HTTPServer(("127.0.0.1", 0), Maker)
+    threading.Thread(target=maker.serve_forever, daemon=True).start()
+    (tmp_path / "app.py").write_text(APP, encoding="utf-8")
+    config = f'[advisor]\nprovider = "vector2"\nbase_url = "http://127.0.0.1:{maker.server_port}/api"\n'
+    (tmp_path / "vector.toml").write_text(config, encoding="utf-8")
+    try:
+        # A program that calls it has no terminal and cannot say yes.
+        code, text = run(tmp_path, "--send")
+        assert code == 1 and "needs a terminal" in text and not seen, text
+        ours, theirs = pty.openpty()
+        os.write(ours, f"I pressed save\n{said}\n".encode())
+        done = subprocess.run([sys.executable, "-m", "vector2", "report", "--send"], cwd=tmp_path, stdin=theirs, capture_output=True, text=True, timeout=60)
+        os.close(ours)
+        os.close(theirs)
+    finally:
+        maker.shutdown()
+    assert done.returncode == 0 and "## Report of Vector2API" in done.stdout, done
+    assert ("Sent. Thank you." in done.stdout) is arrives and ("Nothing was sent." in done.stdout) is not arrives, done
+    assert [(path, form["note"], form["v"]) for path, form in seen] == ([("/api/report", "I pressed save", 1)] if arrives else [])
+
+
+def test_send_is_not_open_without_an_address(tmp_path):
+    (tmp_path / "app.py").write_text(APP, encoding="utf-8")
+    (tmp_path / "vector.toml").write_text('[app]\nname = "x"\n', encoding="utf-8")
+    code, text = run(tmp_path, "--send")
+    assert code == 1 and "not open yet" in text and "issues/new" in text, text

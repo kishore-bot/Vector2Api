@@ -198,6 +198,13 @@ fn parse(table: &Table) -> Result<Option<AdvisorSettings>, StartupError> {
 }
 
 impl Config {
+    /// Our own server, for a report that the developer sends. None: it is not open.
+    /// A test names one on this computer with provider = "vector2".
+    pub fn maker_server(&self) -> Option<String> {
+        let named = self.advisor().ok().flatten().filter(|one| one.hosted).map(|one| one.base_url);
+        named.or_else(|| (!HOSTED.is_empty()).then(|| HOSTED.to_owned()))
+    }
+
     /// `[advisor]`, checked. Without the section it is Vector2 AI, when that is open.
     /// None: no AI.
     ///

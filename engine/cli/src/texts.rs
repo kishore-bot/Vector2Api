@@ -51,10 +51,10 @@ Usage:
   vector2 doctor [--flavor FLAVOR] [--app FILE] [--json]
       Whether this computer can run the app: Python, modules, port, databases,
       certificates, disk. Changes nothing. Exit code 1 on a fault.
-  vector2 report [--flavor FLAVOR] [--app FILE] [--save FILE | --clear]
+  vector2 report [--flavor FLAVOR] [--app FILE] [--save FILE | --send | --clear]
       What failed in the engine and whether it got slower, as a text for its
-      maker. Sends nothing, and names nothing of the app. --clear forgets the
-      kept failures.
+      maker. Names nothing of the app and sends nothing; --send shows it, asks,
+      and sends it after a yes. --clear forgets the kept failures.
   vector2 audit [--app FILE] [--save FILE | --offline FILE]
       Known faults in the packages of the project. Sends their names and versions
       to api.osv.dev, nothing else. Exit code 1 on a fault, 2 when it could not

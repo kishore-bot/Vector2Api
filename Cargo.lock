@@ -6071,6 +6071,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",
+ "v2-advisor",
  "v2-circles",
  "v2-config",
  "v2-core",

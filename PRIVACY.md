@@ -5,8 +5,8 @@ anyone else. This program will not transfer any information to other networked s
 unless specifically requested by the user or the person installing or operating it.
 
 A served app keeps the failures of the engine in `.vector/faults/` on its own computer, without
-messages and values. `vector2 report` shows them to you and sends nothing: what you do with the
-text is up to you. [docs/report.md](docs/report.md) says what is in it.
+messages and values. `vector2 report` shows them to you and sends nothing.
+[docs/report.md](docs/report.md) says what is in it.
 
 Requests that you start yourself:
 
@@ -16,6 +16,7 @@ Requests that you start yourself:
 | `vector2 install`, `uv`, `pip` | What an installer asks of the package index you use |
 | Vector2 AI: `vector2 advise`, the assistant of Vector Studio and the tool `advise`, after your yes (`--allow`) | See below, to our server and from there to Google Gemini |
 | The same with an AI of your own | The text that `--show` prints, to the AI in your settings |
+| `vector2 report --send`, after you typed yes | The text that it printed and your own line of words, to our server at Vercel. It keeps the newest 500 for at most 180 days, without your address |
 | A module with a service you set up (database, mail, storage, AI provider, broker) | What your app sends, to the address in your settings |
 
 ## Vector2 AI

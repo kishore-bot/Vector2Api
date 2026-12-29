@@ -29,6 +29,7 @@ pub struct Doctor {
 #[derive(Default)]
 struct Found {
     clear: bool,
+    send: bool,
     app: Option<String>,
     flavor: Option<String>,
     offline: Option<String>,
@@ -48,8 +49,9 @@ fn read(command: &str, rest: &[String]) -> Result<Found, String> {
             found.json = true;
             continue;
         }
-        if name == "--clear" && command == "report" && inline.is_none() {
-            found.clear = true;
+        if command == "report" && inline.is_none() && (name == "--clear" || name == "--send") {
+            found.clear |= name == "--clear";
+            found.send |= name == "--send";
             continue;
         }
         let slot = match name {
@@ -94,17 +96,17 @@ pub fn parse_audit(rest: &[String]) -> Result<Audit, String> {
 /// The words after `report`.
 ///
 /// # Errors
-/// An unknown option or flavor, or `--clear` with `--save`.
+/// An unknown option or flavor, or two of `--save`, `--send` and `--clear`.
 pub fn parse_report(rest: &[String]) -> Result<Trouble, String> {
     let found = read("report", rest)?;
     let flavor = found.flavor.unwrap_or_else(|| "dev".into());
     if !FLAVORS.contains(&flavor.as_str()) {
         return Err(texts::bad_flavor(&flavor));
     }
-    if found.clear && found.save.is_some() {
-        return Err("--clear forgets the failures and --save writes them. Give only one".into());
+    if [found.clear, found.send, found.save.is_some()].iter().filter(|one| **one).count() > 1 {
+        return Err("give only one of --save, --send and --clear".into());
     }
-    Ok(Trouble { target: target(found.app), flavor, save: found.save.map(PathBuf::from), clear: found.clear })
+    Ok(Trouble { target: target(found.app), flavor, save: found.save.map(PathBuf::from), clear: found.clear, send: found.send })
 }
 
 /// The words after `doctor`.

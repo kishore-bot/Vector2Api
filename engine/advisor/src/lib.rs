@@ -52,6 +52,16 @@ pub struct Args {
     pub check: Option<usize>,
 }
 
+/// One JSON text to our own server, for `vector2 report --send`. Gives the status.
+///
+/// # Errors
+/// It cannot be reached or does not answer.
+pub fn post_json(url: &str, body: &str) -> Result<u16, String> {
+    http::post(url, &[], body.as_bytes(), std::time::Duration::from_secs(15))
+        .map(|answer| answer.status)
+        .map_err(|_| "the server cannot be reached. Nothing was sent".to_owned())
+}
+
 fn input(most: u64) -> Option<String> {
     let mut text = String::new();
     std::io::stdin().take(most).read_to_string(&mut text).ok()?;

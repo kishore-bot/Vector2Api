@@ -66,7 +66,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 
 ## 🤖 AI
 
-- [report.md](report.md): a failure or a loss of speed in the engine, as a text for its maker. Sends nothing.
+- [report.md](report.md): a failure or a loss of speed in the engine, as a text for its maker. Sent only after a typed yes.
 - [advisor.md](advisor.md): why each problem of `check` is bad, ideas, Vector2 AI without a key, or an AI of your choice.
 - [ai.md](ai.md): ask a model, and `@agent`: agents that use your routes, with approvals and limits.
 - [agent-memory.md](agent-memory.md): agents that remember notes about their user.
