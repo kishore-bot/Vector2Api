@@ -91,10 +91,12 @@ jobs:
         run: |
           # A mirror does not always answer.
           for _ in 1 2 3 4; do dnf install -y -q clang-devel cmake perl-IPC-Cmd perl-Time-Piece > /dev/null && break; dnf clean -q metadata; sleep 15; done; command -v cmake > /dev/null
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST"
-          export PATH=/opt/python/cp315-cp315/bin:$HOME/.cargo/bin:$PATH
-          here="-ffile-prefix-map=$HOME/.cargo=cargo -ffile-prefix-map=$PWD=vector2"
-          export CFLAGS="$here" CXXFLAGS="$here" RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=cargo --remap-path-prefix=$PWD=vector2"
+          # Not in the home folder: librdkafka keeps the flags of its build as a text.
+          export RUSTUP_HOME=/tools/rustup CARGO_HOME=/tools/cargo
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST"
+          export PATH=/opt/python/cp315-cp315/bin:/tools/cargo/bin:$PATH
+          here="-ffile-prefix-map=/tools/cargo=cargo -ffile-prefix-map=$PWD=vector2"
+          export CFLAGS="$here" CXXFLAGS="$here" RUSTFLAGS="--remap-path-prefix=/tools/cargo=cargo --remap-path-prefix=$PWD=vector2"
           RUSTFLAGS= cargo build --locked --release -p v2-pack
           at=0
           for one in $(python -I bench/release/tool.py modules .); do
