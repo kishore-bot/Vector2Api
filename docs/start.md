@@ -10,7 +10,7 @@ Python 3.15 on Linux or Windows, x86-64:
 
 ```bash
 uv venv --python 3.15
-uv pip install "vector2api==2.0.0b1"
+uv pip install "vector2api==2.0.0b2"
 ```
 
 This is a test version; [PyPI](https://pypi.org/project/vector2api/#history) shows whether

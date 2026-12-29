@@ -127,7 +127,7 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 rust-version = "1.101"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 publish = false
 
 [profile.release]

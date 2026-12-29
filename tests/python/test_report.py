@@ -136,8 +136,25 @@ def test_send_needs_a_typed_yes_in_a_terminal(tmp_path, said, arrives):
     assert [(path, form["note"], form["v"]) for path, form in seen] == ([("/api/report", "I pressed save", 1)] if arrives else [])
 
 
-def test_send_is_not_open_without_an_address(tmp_path):
+
+def test_without_a_terminal_nothing_goes_to_the_real_server(tmp_path):
     (tmp_path / "app.py").write_text(APP, encoding="utf-8")
     (tmp_path / "vector.toml").write_text('[app]\nname = "x"\n', encoding="utf-8")
     code, text = run(tmp_path, "--send")
-    assert code == 1 and "not open yet" in text and "issues/new" in text, text
+    assert code == 1 and "Nothing was sent" in text and "issues/new" in text, text
+
+
+def test_check_says_that_no_database_is_named(tmp_path):
+    (tmp_path / "app.py").write_text(APP, encoding="utf-8")
+    base = '[app]\nname = "x"\n[modules]\nuse = ["db", "sqlite", "jobs"]\n'
+    check = lambda: subprocess.run([sys.executable, "-m", "vector2", "check"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    (tmp_path / "vector.toml").write_text(base, encoding="utf-8")
+    said = check()
+    assert said.returncode == 1 and 'the module jobs needs a database' in said.stderr and 'kind = "sqlite" and name = "app.db"' in said.stderr, said
+    (tmp_path / "vector.toml").write_text(base + '[db]\nkind = "sqlite"\nname = "app.db"\n', encoding="utf-8")
+    said = check()
+    assert said.returncode == 0, said
+    # Another name for the entry is found too.
+    (tmp_path / "vector.toml").write_text(base + '[db.work]\nkind = "sqlite"\nname = "app.db"\n[jobs]\ndatabase = "work"\n', encoding="utf-8")
+    said = check()
+    assert said.returncode == 0, said

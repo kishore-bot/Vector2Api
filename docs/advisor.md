@@ -16,8 +16,8 @@ vector2 advise --json     # for editors and coding agents
 
 ## Vector2 AI: built in, no key
 
-> Comes with the version after 2.0.0b1. Until it opens, `vector2 advise` says that no AI
-> is set up.
+> Not open yet. Until it is, `vector2 advise` says that no AI is set up, and an
+> [AI of your own](#an-ai-of-your-own) works.
 
 An AI that knows the guides of Vector2API and sees the problems and routes of your app.
 Free, with a limit for each day.

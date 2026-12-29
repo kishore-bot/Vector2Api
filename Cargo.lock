@@ -5933,7 +5933,7 @@ dependencies = [
 
 [[package]]
 name = "v2-a2a"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -5945,7 +5945,7 @@ dependencies = [
 
 [[package]]
 name = "v2-a2ui"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http",
  "serde_json",
@@ -5954,11 +5954,11 @@ dependencies = [
 
 [[package]]
 name = "v2-abi"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 
 [[package]]
 name = "v2-advisor"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -5978,7 +5978,7 @@ dependencies = [
 
 [[package]]
 name = "v2-agent-journal"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -5987,7 +5987,7 @@ dependencies = [
 
 [[package]]
 name = "v2-agents"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "rusqlite",
  "serde",
@@ -6006,7 +6006,7 @@ dependencies = [
 
 [[package]]
 name = "v2-agui"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6015,7 +6015,7 @@ dependencies = [
 
 [[package]]
 name = "v2-ai"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "fastrand",
  "hmac 0.13.0",
@@ -6030,7 +6030,7 @@ dependencies = [
 
 [[package]]
 name = "v2-beneath"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -6039,7 +6039,7 @@ dependencies = [
 
 [[package]]
 name = "v2-brokers"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "futures-util",
@@ -6051,11 +6051,11 @@ dependencies = [
 
 [[package]]
 name = "v2-circles"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 
 [[package]]
 name = "v2-cli"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -6084,7 +6084,7 @@ dependencies = [
 
 [[package]]
 name = "v2-client"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "http",
@@ -6101,7 +6101,7 @@ dependencies = [
 
 [[package]]
 name = "v2-compression"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "brotli",
  "flate2",
@@ -6112,7 +6112,7 @@ dependencies = [
 
 [[package]]
 name = "v2-config"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "ring",
@@ -6126,7 +6126,7 @@ dependencies = [
 
 [[package]]
 name = "v2-context"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6140,7 +6140,7 @@ dependencies = [
 
 [[package]]
 name = "v2-core"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "http",
@@ -6151,7 +6151,7 @@ dependencies = [
 
 [[package]]
 name = "v2-csv"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-schema",
  "v2-sdk",
@@ -6159,7 +6159,7 @@ dependencies = [
 
 [[package]]
 name = "v2-dashboard"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6170,7 +6170,7 @@ dependencies = [
 
 [[package]]
 name = "v2-db"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -6186,7 +6186,7 @@ dependencies = [
 
 [[package]]
 name = "v2-db-use"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-db",
@@ -6195,7 +6195,7 @@ dependencies = [
 
 [[package]]
 name = "v2-devtools-core"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -6211,7 +6211,7 @@ dependencies = [
 
 [[package]]
 name = "v2-dpop"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "ring",
@@ -6221,11 +6221,11 @@ dependencies = [
 
 [[package]]
 name = "v2-evals"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 
 [[package]]
 name = "v2-events"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
@@ -6240,7 +6240,7 @@ dependencies = [
 
 [[package]]
 name = "v2-faults"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6250,7 +6250,7 @@ dependencies = [
 
 [[package]]
 name = "v2-files"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "getrandom 0.4.4",
  "percent-encoding",
@@ -6260,7 +6260,7 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-body"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-sdk",
@@ -6268,7 +6268,7 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-door"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-sdk",
@@ -6276,14 +6276,14 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-echo"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-sdk",
 ]
 
 [[package]]
 name = "v2-fixture-flow"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-sdk",
@@ -6291,7 +6291,7 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-good"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-sdk",
@@ -6299,32 +6299,32 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-late"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-abi",
 ]
 
 [[package]]
 name = "v2-fixture-nameless"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 
 [[package]]
 name = "v2-fixture-old"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-abi",
 ]
 
 [[package]]
 name = "v2-fixture-panics"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-sdk",
 ]
 
 [[package]]
 name = "v2-fixture-relay"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-sdk",
@@ -6332,21 +6332,21 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-short"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-abi",
 ]
 
 [[package]]
 name = "v2-fixture-silent"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-abi",
 ]
 
 [[package]]
 name = "v2-fixture-stopper"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-sdk",
@@ -6354,7 +6354,7 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-store"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-db-use",
  "v2-sdk",
@@ -6362,28 +6362,28 @@ dependencies = [
 
 [[package]]
 name = "v2-fixture-who"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-sdk",
 ]
 
 [[package]]
 name = "v2-fixture-who2"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-sdk",
 ]
 
 [[package]]
 name = "v2-fixture-wholate"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-sdk",
 ]
 
 [[package]]
 name = "v2-fixture-work"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-sdk",
@@ -6391,7 +6391,7 @@ dependencies = [
 
 [[package]]
 name = "v2-flags"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "arc-swap",
  "aws-lc-rs",
@@ -6405,14 +6405,14 @@ dependencies = [
 
 [[package]]
 name = "v2-flow"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "loom",
 ]
 
 [[package]]
 name = "v2-format"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "ruff_db",
  "ruff_diagnostics",
@@ -6433,7 +6433,7 @@ dependencies = [
 
 [[package]]
 name = "v2-geo"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "percent-encoding",
  "serde_json",
@@ -6444,7 +6444,7 @@ dependencies = [
 
 [[package]]
 name = "v2-graphql"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "futures-util",
  "serde_json",
@@ -6455,7 +6455,7 @@ dependencies = [
 
 [[package]]
 name = "v2-grpc"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "prost-reflect",
@@ -6466,7 +6466,7 @@ dependencies = [
 
 [[package]]
 name = "v2-guard"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6476,7 +6476,7 @@ dependencies = [
 
 [[package]]
 name = "v2-heavy-load"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "h3",
@@ -6494,7 +6494,7 @@ dependencies = [
 
 [[package]]
 name = "v2-http"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "http",
@@ -6506,7 +6506,7 @@ dependencies = [
 
 [[package]]
 name = "v2-identity"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -6521,7 +6521,7 @@ dependencies = [
 
 [[package]]
 name = "v2-inject"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-circles",
  "v2-core",
@@ -6529,7 +6529,7 @@ dependencies = [
 
 [[package]]
 name = "v2-jobs"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -6549,7 +6549,7 @@ dependencies = [
 
 [[package]]
 name = "v2-jsonrpc"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6557,7 +6557,7 @@ dependencies = [
 
 [[package]]
 name = "v2-kafka"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "futures-util",
  "rdkafka",
@@ -6568,7 +6568,7 @@ dependencies = [
 
 [[package]]
 name = "v2-kit"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "http",
@@ -6585,14 +6585,14 @@ dependencies = [
 
 [[package]]
 name = "v2-langchain"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-sdk",
 ]
 
 [[package]]
 name = "v2-languages"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "v2-sdk",
@@ -6600,7 +6600,7 @@ dependencies = [
 
 [[package]]
 name = "v2-llm"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde_json",
  "v2-sdk",
@@ -6608,7 +6608,7 @@ dependencies = [
 
 [[package]]
 name = "v2-load"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "h3",
@@ -6626,7 +6626,7 @@ dependencies = [
 
 [[package]]
 name = "v2-loader"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "libloading",
@@ -6640,7 +6640,7 @@ dependencies = [
 
 [[package]]
 name = "v2-locks"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "getrandom 0.4.4",
  "sha2 0.11.3",
@@ -6654,7 +6654,7 @@ dependencies = [
 
 [[package]]
 name = "v2-login"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -6673,7 +6673,7 @@ dependencies = [
 
 [[package]]
 name = "v2-mail"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -6688,7 +6688,7 @@ dependencies = [
 
 [[package]]
 name = "v2-mcp"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -6700,7 +6700,7 @@ dependencies = [
 
 [[package]]
 name = "v2-mcp-client"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -6711,7 +6711,7 @@ dependencies = [
 
 [[package]]
 name = "v2-migrate"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "ring",
  "serde",
@@ -6723,7 +6723,7 @@ dependencies = [
 
 [[package]]
 name = "v2-mongodb"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "futures-util",
  "mongodb",
@@ -6740,7 +6740,7 @@ dependencies = [
 
 [[package]]
 name = "v2-mqtt"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "rumqttc-v5-next",
@@ -6754,7 +6754,7 @@ dependencies = [
 
 [[package]]
 name = "v2-mysql"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "mysql_async",
  "rustls",
@@ -6768,7 +6768,7 @@ dependencies = [
 
 [[package]]
 name = "v2-native-contract"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "cc",
  "v2-abi",
@@ -6777,7 +6777,7 @@ dependencies = [
 
 [[package]]
 name = "v2-nats"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "async-nats",
  "futures-util",
@@ -6789,7 +6789,7 @@ dependencies = [
 
 [[package]]
 name = "v2-neo4j"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "getrandom 0.4.4",
@@ -6804,7 +6804,7 @@ dependencies = [
 
 [[package]]
 name = "v2-nlweb"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6813,7 +6813,7 @@ dependencies = [
 
 [[package]]
 name = "v2-notify"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -6830,7 +6830,7 @@ dependencies = [
 
 [[package]]
 name = "v2-oasf"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "chrono",
  "http",
@@ -6840,7 +6840,7 @@ dependencies = [
 
 [[package]]
 name = "v2-observe-wire"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "v2-sdk",
@@ -6848,7 +6848,7 @@ dependencies = [
 
 [[package]]
 name = "v2-oidc"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -6862,7 +6862,7 @@ dependencies = [
 
 [[package]]
 name = "v2-openapi"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -6873,7 +6873,7 @@ dependencies = [
 
 [[package]]
 name = "v2-otel"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "ring",
  "tokio",
@@ -6884,7 +6884,7 @@ dependencies = [
 
 [[package]]
 name = "v2-pack"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -6896,7 +6896,7 @@ dependencies = [
 
 [[package]]
 name = "v2-payments"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -6915,11 +6915,11 @@ dependencies = [
 
 [[package]]
 name = "v2-personal"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 
 [[package]]
 name = "v2-postgres"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -6938,7 +6938,7 @@ dependencies = [
 
 [[package]]
 name = "v2-profiler"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "rustix",
  "serde",
@@ -6947,7 +6947,7 @@ dependencies = [
 
 [[package]]
 name = "v2-pulse"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6960,7 +6960,7 @@ dependencies = [
 
 [[package]]
 name = "v2-python"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -7001,7 +7001,7 @@ dependencies = [
 
 [[package]]
 name = "v2-rabbitmq"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "futures-util",
  "lapin",
@@ -7013,7 +7013,7 @@ dependencies = [
 
 [[package]]
 name = "v2-rag"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde_json",
  "sha2 0.11.3",
@@ -7026,7 +7026,7 @@ dependencies = [
 
 [[package]]
 name = "v2-redis"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "redis",
  "tokio",
@@ -7037,7 +7037,7 @@ dependencies = [
 
 [[package]]
 name = "v2-remote"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -7061,7 +7061,7 @@ dependencies = [
 
 [[package]]
 name = "v2-roles"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "serde",
@@ -7074,7 +7074,7 @@ dependencies = [
 
 [[package]]
 name = "v2-router"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http",
  "v2-core",
@@ -7083,7 +7083,7 @@ dependencies = [
 
 [[package]]
 name = "v2-runtime"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "http",
@@ -7100,7 +7100,7 @@ dependencies = [
 
 [[package]]
 name = "v2-sandbox"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "libc",
  "tempfile",
@@ -7110,7 +7110,7 @@ dependencies = [
 
 [[package]]
 name = "v2-schema"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "itoa",
  "regex",
@@ -7121,7 +7121,7 @@ dependencies = [
 
 [[package]]
 name = "v2-sdk"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "tokio",
  "v2-abi",
@@ -7130,7 +7130,7 @@ dependencies = [
 
 [[package]]
 name = "v2-security"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http",
  "ring",
@@ -7140,7 +7140,7 @@ dependencies = [
 
 [[package]]
 name = "v2-server"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http",
  "libc",
@@ -7157,14 +7157,14 @@ dependencies = [
 
 [[package]]
 name = "v2-sql"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "v2-db",
 ]
 
 [[package]]
 name = "v2-sqlite"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -7178,7 +7178,7 @@ dependencies = [
 
 [[package]]
 name = "v2-static"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "rustix",
  "tokio",
@@ -7189,7 +7189,7 @@ dependencies = [
 
 [[package]]
 name = "v2-storage"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "getrandom 0.4.4",
@@ -7203,7 +7203,7 @@ dependencies = [
 
 [[package]]
 name = "v2-storage-azure"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -7218,7 +7218,7 @@ dependencies = [
 
 [[package]]
 name = "v2-storage-gcs"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -7234,7 +7234,7 @@ dependencies = [
 
 [[package]]
 name = "v2-storage-local"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bytes",
  "cap-fs-ext",
@@ -7247,7 +7247,7 @@ dependencies = [
 
 [[package]]
 name = "v2-storage-s3"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "hmac 0.13.0",
  "http",
@@ -7260,7 +7260,7 @@ dependencies = [
 
 [[package]]
 name = "v2-studio-format"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -7268,7 +7268,7 @@ dependencies = [
 
 [[package]]
 name = "v2-studio-server"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -7280,7 +7280,7 @@ dependencies = [
 
 [[package]]
 name = "v2-testing"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http",
  "serde",
@@ -7294,7 +7294,7 @@ dependencies = [
 
 [[package]]
 name = "v2-transport"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -7332,7 +7332,7 @@ dependencies = [
 
 [[package]]
 name = "v2-uploads"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.4",
@@ -7345,7 +7345,7 @@ dependencies = [
 
 [[package]]
 name = "v2-userdata"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "serde",
@@ -7358,7 +7358,7 @@ dependencies = [
 
 [[package]]
 name = "v2-userdata-contract"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "serde_json",
  "v2-db-use",
@@ -7367,7 +7367,7 @@ dependencies = [
 
 [[package]]
 name = "v2-utcp"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "http",
  "serde_json",
@@ -7378,7 +7378,7 @@ dependencies = [
 
 [[package]]
 name = "v2-valkey"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "redis",
  "rustls",
@@ -7387,7 +7387,7 @@ dependencies = [
 
 [[package]]
 name = "v2-webhooks"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",

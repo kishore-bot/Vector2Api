@@ -13,6 +13,9 @@ pub const PROVIDERS: [&str; 5] = ["vector2", "openai", "anthropic", "gemini", "o
 /// The address of Vector2 AI. Empty: it is not open yet, and nobody is asked. A released
 /// engine keeps it for ever, so it must be a name that stays ours.
 const HOSTED: &str = "";
+/// Where `vector2 report --send` goes. It needs no AI, so it is open. For ever too: the
+/// project of this name at Vercel is never given up.
+const REPORTS: &str = "https://vector2api-ai.vercel.app/api";
 const KEYS: [&str; 9] = [
     "provider", "model", "base_url", "key", "day_limit", "files", "max_answer", "timeout", "effort",
 ];
@@ -198,11 +201,11 @@ fn parse(table: &Table) -> Result<Option<AdvisorSettings>, StartupError> {
 }
 
 impl Config {
-    /// Our own server, for a report that the developer sends. None: it is not open.
-    /// A test names one on this computer with provider = "vector2".
-    pub fn maker_server(&self) -> Option<String> {
+    /// Our own server, for a report that the developer sends. A test names one on this
+    /// computer with provider = "vector2".
+    pub fn maker_server(&self) -> String {
         let named = self.advisor().ok().flatten().filter(|one| one.hosted).map(|one| one.base_url);
-        named.or_else(|| (!HOSTED.is_empty()).then(|| HOSTED.to_owned()))
+        named.unwrap_or_else(|| REPORTS.to_owned())
     }
 
     /// `[advisor]`, checked. Without the section it is Vector2 AI, when that is open.

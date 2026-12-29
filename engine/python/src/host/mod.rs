@@ -13,6 +13,7 @@ mod catches;
 mod checks;
 mod cancel;
 mod contract;
+mod database_named;
 mod delivery;
 mod direct;
 mod forward;

@@ -43,9 +43,8 @@ fn line(question: &str) -> Option<String> {
     Some(said.trim().chars().filter(|c| !c.is_control()).take(MOST_WORDS).collect())
 }
 
-/// `address`: of the server, without a last `/`. None: it is not open.
-pub(super) fn send(facts: &Facts, address: Option<&str>) -> Result<(), String> {
-    let address = address.ok_or("sending is not open yet. Paste the text into an issue instead")?;
+/// `address`: of the server, without a last `/`.
+pub(super) fn send(facts: &Facts, address: &str) -> Result<(), String> {
     if !std::io::stdin().is_terminal() {
         return Err("--send asks for a yes, so it needs a terminal. Nothing was sent".into());
     }

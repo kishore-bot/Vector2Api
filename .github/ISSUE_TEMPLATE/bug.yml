@@ -16,6 +16,6 @@ body:
     id: version
     attributes:
       label: Version, system and Python
-      placeholder: vector2api 2.0.0b1, Windows 11, Python 3.15.3
+      placeholder: vector2api 2.0.0b2, Windows 11, Python 3.15.3
     validations:
       required: true

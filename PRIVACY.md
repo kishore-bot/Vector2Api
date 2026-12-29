@@ -21,7 +21,7 @@ Requests that you start yourself:
 
 ## Vector2 AI
 
-The built-in AI (from the version after 2.0.0b1) sends nothing before you allow it for an
+The built-in AI is not open yet. When it is, it sends nothing before you allow it for an
 app, on your computer. `vector2 advise --show` prints the whole text at any time.
 
 - **What is sent:** codes, levels, places and texts of the problems that `vector2 check`

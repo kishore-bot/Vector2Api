@@ -155,8 +155,11 @@ pub fn trouble(asked: &Trouble, here: &Here) -> i32 {
         None if asked.send => {
             println!("{report}");
             let config = Config::open(&folder, &asked.flavor, true).ok();
-            let address = config.and_then(|config| config.maker_server());
-            if let Err(why) = send::send(&facts, address.as_deref()) {
+            let Some(address) = config.map(|config| config.maker_server()) else {
+                eprintln!("error: vector.toml cannot be read, so nothing was sent. Paste the text here: {WHERE}");
+                return 1;
+            };
+            if let Err(why) = send::send(&facts, &address) {
                 eprintln!("error: {why}: {WHERE}");
                 return 1;
             }

@@ -16,8 +16,8 @@ vector2 report --clear            # forget the kept failures
 `--send` prints the whole text, asks for a line of your own words, and sends both only when
 you type `yes`. It needs a terminal, so no program and no coding agent can do it for you. It
 goes to the server of the maker of Vector2API, without an account and without your name. The
-server keeps the newest 500 reports for at most 180 days, and no address with them. Until
-that server is open, the command says so; an issue works at any time, but it is public.
+server keeps the newest 500 reports for at most 180 days, and no address with them. An
+issue works too, but it is public.
 
 ## What is in it
 

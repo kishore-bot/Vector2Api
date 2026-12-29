@@ -10,8 +10,7 @@ use pyo3::prelude::*;
 use v2_config::{Config, EntryKind};
 use v2_loader::{DoorSpec, KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
 
-use super::delivery;
-use super::shared_cache::SharedCache;
+use super::{database_named::databases_named, delivery, shared_cache::SharedCache};
 use super::doors::{Engine, place_web, switched};
 use super::verify::MAX_AUTH_MODULES;
 use crate::declare::Provided;
@@ -129,6 +128,7 @@ impl Plan {
             };
             sections[index].1.add_entry(&entry.entry, entry_section(config, entry, &loaded[index])?);
         }
+        databases_named(&loaded, &names, &sections, &entries)?;
         let kinds = kinds_of(&entries);
         let provided = provided_of(&loaded, &names, &entries);
         for (module, (_, section)) in loaded.iter().zip(&sections) {

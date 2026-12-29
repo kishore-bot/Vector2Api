@@ -79,6 +79,7 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
     match edit_files(env, &plan, py_text, cfg_text, &to_use, published.as_ref()) {
         Ok(()) => {
             report(env, &to_install, &to_use, published.is_some());
+            name_the_database(env, &to_use);
             Ok(())
         }
         Err(error) => {
@@ -106,6 +107,19 @@ fn checked_roots(names: &[String]) -> Result<Vec<&str>, String> {
             },
         })
         .collect()
+}
+
+/// A database module does nothing before `vector.toml` says which database.
+fn name_the_database(env: &Env, to_use: &[&Module]) {
+    let Some(kind) = to_use.iter().find(|one| one.gives.contains(&"db.run/1")).map(|one| one.id()) else {
+        return;
+    };
+    let folder = env.config().parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let named = v2_config::Config::open(&folder, "dev", true).is_ok_and(|mut config| config.entry_kinds().iter().any(|one| one.section == "db"));
+    if !named {
+        let name = if kind == "sqlite" { "\nname = \"app.db\"" } else { "" };
+        println!("next: name the database in vector.toml\n[db]\nkind = \"{kind}\"{name}");
+    }
 }
 
 fn print_plan(to_install: &[&Module], to_use: &[&Module]) {

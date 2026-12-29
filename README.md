@@ -12,7 +12,7 @@
 </p>
 
 > [!IMPORTANT]
-> **2.0.0b1 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b1"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
+> **2.0.0b2 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b2"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
 
 ## 🚀 From nothing to a running app
 
@@ -58,7 +58,7 @@ class Notes:
 
 ## ✨ An AI that knows the framework
 
-> Comes with the version after 2.0.0b1.
+> Not open yet: it comes with a later version. The words of the engine and an AI with your own key work today.
 
 `vector2 check` finds what is wrong and says why. **Vector2 AI** explains it for *your* app, and answers questions with the guides of Vector2API in hand. No key, no account.
 
