@@ -15,6 +15,7 @@ use crate::safety::token::Token;
 use crate::studio::answer::{answer, notice};
 use crate::studio::html::Html;
 use crate::studio::log_data::set_zone;
+use crate::studio::pieces::empty;
 use crate::studio::{form, page, request};
 
 /// No `Debug`: it holds the token.
@@ -115,7 +116,11 @@ impl Server {
                     can_call,
                 )
             }
-            None => notice("Choose a route."),
+            None => {
+                let mut html = Html::new();
+                empty(&mut html, "Choose a route to call it.");
+                html
+            }
         }
     }
 

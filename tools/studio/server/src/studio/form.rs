@@ -4,6 +4,7 @@
 use v2_studio_format::{Choice, Field, In, Route, Schema};
 
 use super::html::Html;
+use super::pieces::verb;
 use super::sample_body::sample;
 use crate::features::names::route_id;
 
@@ -131,11 +132,9 @@ pub fn body_fields(schema: &Schema) -> Option<&[Field]> {
 
 pub fn form(route: &Route, identities: &[String], url: &str, can_call: Result<(), &str>) -> Html {
     let mut html = Html::new();
-    html.raw("<h2><span class=\"method\">")
-        .text(&route.method)
-        .raw("</span> ")
-        .text(&route.path)
-        .raw("</h2>");
+    html.raw("<h2>");
+    verb(&mut html, &route.method);
+    html.raw(" ").text(&route.path).raw("</h2>");
     html.raw("<p class=\"hint\">").text(&route.handler);
     if let Some(permission) = &route.permission {
         html.raw(", permission ").text(permission);

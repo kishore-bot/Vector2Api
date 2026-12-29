@@ -4,6 +4,7 @@ use v2_studio_format::{Level, Problem};
 
 use super::drawing;
 use super::html::Html;
+use super::pieces::empty;
 use crate::features::change::{Blocked, FileChange};
 use crate::features::circle::Circle;
 use crate::features::names::short_line;
@@ -118,7 +119,7 @@ fn diff(html: &mut Html, files: &[FileChange]) {
 pub fn detail(advice: Option<&Advice<'_>>) -> Html {
     let mut html = Html::new();
     let Some(advice) = advice else {
-        html.raw("<p class=\"hint\">Choose a suggestion.</p>");
+        empty(&mut html, "Choose a suggestion to see why it matters and how to fix it.");
         return html;
     };
     let problem = advice.problem;

@@ -1,5 +1,6 @@
 //! The part "Database": when `vector2 db rows` is run. Only on a click: a part
-//! that was opened, a table, a page, a tenant or Refresh. Never two at once.
+//! that was opened (with its first plain table), a table, a page, a tenant or
+//! Refresh. Never two at once.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -112,6 +113,9 @@ impl State {
         match got {
             Ok(Got::Tables(tables)) => {
                 self.open = self.open.take().filter(|open| tables.iter().any(|one| one.name == *open));
+                // The first table opens by itself, when its rows may be shown at once.
+                let plain = |one: &&Table| one.tenant.is_none() && !one.personal;
+                self.open = self.open.take().or_else(|| tables.iter().find(plain).map(|one| one.name.clone()));
                 (self.tables, self.trouble, self.relist) = (Some(tables), None, false);
                 self.wanted = self.open.is_some() && !self.needs_tenant();
             }
@@ -208,6 +212,19 @@ mod tests {
 
     fn got(out: &str) -> Result<Got, String> {
         parse(&Done { out: out.into(), ..Done::default() })
+    }
+
+    #[test]
+    fn the_first_table_opens_only_when_it_has_no_personal_data() {
+        let mut state = State { running: Some(1), ..State::default() };
+        state.take(1, got(TABLES));
+        assert!(state.open.is_none() && !state.wanted, "personal");
+        let mut state = State { running: Some(1), ..State::default() };
+        state.take(1, got(&TABLES.replace("true", "false")));
+        assert!(state.open.as_deref() == Some("orders") && state.wanted);
+        let mut state = State { running: Some(1), ..State::default() };
+        state.take(1, got(&TABLES.replace("true", "false").replace("\"tenant\":null", "\"tenant\":\"t\"")));
+        assert!(state.open.is_none() && !state.wanted, "of a tenant");
     }
 
     #[test]

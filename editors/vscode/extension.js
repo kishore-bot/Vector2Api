@@ -99,35 +99,11 @@ function activate(context) {
   };
   const diagnostics = vscode.languages.createDiagnosticCollection("vector2");
   const lensesChanged = new vscode.EventEmitter();
-  const treeChanged = new vscode.EventEmitter();
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
-  let state = { tree: [], suggestions: [] };
   let panel;
-
-  const item = (node) => {
-    const collapsed = node.children.length ? vscode.TreeItemCollapsibleState.Expanded : 0;
-    const made = new vscode.TreeItem(node.label, collapsed);
-    made.description = node.detail;
-    made.tooltip = node.tooltip;
-    made.iconPath = new vscode.ThemeIcon(node.icon);
-    made.contextValue = node.context ?? (node.route ? "route" : "");
-    if (node.file) {
-      const line = Math.max(0, node.line - 1);
-      const selection = new vscode.Range(line, 0, line, 0);
-      made.command = { command: "vscode.open", title: "Open", arguments: [vscode.Uri.parse(node.file), { selection }] };
-    }
-    return made;
-  };
-  const view = (id, key) =>
-    vscode.window.createTreeView(id, {
-      treeDataProvider: {
-        onDidChangeTreeData: treeChanged.event,
-        getChildren: (node) => (node ? node.children : state[key]),
-        getTreeItem: item,
-      },
-    });
-  const tree = view("vector2api.app", "tree");
-  const suggestions = view("vector2api.suggestions", "suggestions");
+  // The tab that a new page opens on, once its script runs.
+  let wanted;
+  let side;
 
   // Identities: the names are kept for the workspace, the tokens in the secret storage.
   const identities = () => context.workspaceState.get("identities", []);
@@ -153,8 +129,41 @@ function activate(context) {
     vscode.window.showInformationMessage(key.trim() ? "The key is kept by VS Code." : "The key is removed.");
   }
 
-  async function openStudio() {
-    if (panel) return panel.reveal();
+  const nonce = () => randomBytes(16).toString("hex");
+
+  // The side panel: the program makes its HTML, a click is one of our commands.
+  const home = {
+    async resolveWebviewView(view) {
+      side = view;
+      view.webview.options = { enableScripts: true, localResourceRoots: [] };
+      view.onDidDispose(() => side === view && (side = undefined));
+      view.webview.onDidReceiveMessage(({ command, value, tab, file, line }) => {
+        if (tab !== undefined) return openStudio(tab);
+        if (COMMANDS.includes(command)) return vscode.commands.executeCommand(`vector2.${command}`, value);
+        const target = file && vscode.Uri.parse(file);
+        if (target?.scheme !== "file") return;
+        const at = new vscode.Position(Math.max(0, line - 1), 0);
+        return vscode.window.showTextDocument(target, { selection: new vscode.Range(at, at) });
+      });
+      await showSide();
+    },
+  };
+  let badge;
+  async function showSide() {
+    const opened = await server?.request("v2/side/open", { nonce: nonce() });
+    if (!side || !opened) return;
+    side.webview.html = opened.html;
+    side.badge = badge;
+  }
+
+  async function openStudio(tab) {
+    const name = typeof tab === "string" && tab ? tab : undefined;
+    if (panel) {
+      panel.reveal();
+      if (name) panel.webview.postMessage({ tab: name });
+      return;
+    }
+    wanted = name;
     panel = vscode.window.createWebviewPanel("vector2.studio", "Vector Studio", vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
@@ -167,6 +176,7 @@ function activate(context) {
     panel.webview.onDidReceiveMessage(async (message) => {
       // Neither a token nor a key is ever taken from the page.
       const { token: _, key: __, identity, ...event } = message;
+      if (event.type === "ready") return wanted && panel?.webview.postMessage({ tab: wanted });
       if (event.type === "ai_connect") return connectAi();
       if (event.type === "ai_ask" || event.type === "chat_ask") event.key = await context.secrets.get(aiKey());
       if (event.type === "send" && identities().includes(identity)) {
@@ -174,7 +184,7 @@ function activate(context) {
       }
       server.notify("v2/studio/event", event);
     });
-    const opened = await server.request("v2/studio/open", { nonce: randomBytes(16).toString("hex") });
+    const opened = await server.request("v2/studio/open", { nonce: nonce() });
     if (panel && opened) panel.webview.html = opened.html;
   }
 
@@ -204,18 +214,14 @@ function activate(context) {
     "v2/effect": (effect) => effects[effect.kind]?.(effect),
     "v2/studio/patch": (patch) => panel?.webview.postMessage(patch),
     "v2/state": (next) => {
-      state = next;
-      tree.message = next.message ?? undefined;
-      suggestions.message = next.note ?? undefined;
-      suggestions.badge = next.badge ?? undefined;
-      vscode.commands.executeCommand("setContext", "vector2.noFormat", next.noFormat);
-      vscode.commands.executeCommand("setContext", "vector2.running", next.app.running);
+      badge = next.badge ?? undefined;
+      if (side) side.badge = badge;
+      side?.webview.postMessage({ side: next.side });
       status.text = `$(${next.app.running ? "debug-start" : "circle-outline"}) Vector2API ${next.flavor}`;
       status.tooltip = [next.version, next.app.url].filter(Boolean).join("\n");
       status.command = "vector2.studio";
       if (next.project) status.show();
       else status.hide();
-      treeChanged.fire(undefined);
     },
     "textDocument/publishDiagnostics": ({ uri, diagnostics: found }) => {
       diagnostics.set(
@@ -269,17 +275,15 @@ function activate(context) {
         if (!result) return;
         vscode.workspace.textDocuments.forEach(open);
         started.notify("initialized", {});
+        showSide();
       });
 
     function ended(why) {
       if (server !== started) return;
       diagnostics.clear();
-      tree.message = "vector2-studio stopped.";
-      state = { tree: [], suggestions: [] };
-      suggestions.message = tree.message;
-      suggestions.badge = undefined;
-      treeChanged.fire(undefined);
       const text = why ? `vector2-studio cannot run: ${why}` : "vector2-studio stopped.";
+      badge = undefined;
+      if (side) [side.badge, side.webview.html] = [undefined, "vector2-studio stopped."];
       vscode.window.showErrorMessage(text, "Start again").then((choice) => choice && server === started && start());
     }
   }
@@ -362,24 +366,18 @@ function activate(context) {
   context.subscriptions.push(
     ...providers,
     diagnostics,
-    tree,
-    suggestions,
     status,
     lensesChanged,
-    treeChanged,
+    vscode.window.registerWebviewViewProvider("vector2api.home", home),
     { dispose: () => [...channels.values()].forEach((one) => one.dispose()) },
-    vscode.commands.registerCommand("vector2.studio", openStudio),
+    vscode.commands.registerCommand("vector2.studio", () => openStudio()),
     vscode.commands.registerCommand("vector2.focusFilter", () => panel?.webview.postMessage({ focus: "filter" })),
     vscode.commands.registerCommand("vector2.setToken", setToken),
     vscode.commands.registerCommand("vector2.removeToken", removeToken),
     vscode.commands.registerCommand("vector2.connectAi", connectAi),
     ...COMMANDS.map((name) =>
       vscode.commands.registerCommand(`vector2.${name}`, (argument) =>
-        // From the tree the argument is its node, from a lens the value itself.
-        server.request("workspace/executeCommand", {
-          command: `vector2.${name}`,
-          arguments: [argument?.route ?? argument?.suggestion ?? argument],
-        }),
+        server.request("workspace/executeCommand", { command: `vector2.${name}`, arguments: [argument] }),
       ),
     ),
     vscode.workspace.onDidOpenTextDocument(open),

@@ -5,10 +5,11 @@
 use v2_studio_format::{PartLine, RequestLine};
 
 use crate::studio::app_data::AppData;
-use crate::studio::app_view::summary;
+use crate::studio::app_view::{cells, summary};
 use crate::studio::html::Html;
 use crate::studio::log_data::{Entry, clock};
 use crate::studio::log_view::row;
+use crate::studio::pieces::empty;
 
 /// The time that is shown, up to the newest request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -91,13 +92,14 @@ pub fn list(data: &AppData, range: Range, chosen: Option<u64>) -> Html {
     time_line(&mut html, &shown, first, end);
     html.raw("<ul>");
     for (number, one) in shown {
-        let (class, text) = summary(one);
         html.raw("<li><button type=\"button\" class=\"quiet row-button\" data-act=\"inspect_request\"");
         html.attr("data-number", &number.to_string()).attr("data-key", &format!("inspect-{number}"));
         if chosen == Some(*number) {
             html.raw(" aria-current=\"true\"");
         }
-        html.raw("><span").attr("class", class).raw(">").text(&text).raw("</span></button></li>");
+        html.raw(">");
+        cells(&mut html, one);
+        html.raw("</button></li>");
     }
     html.raw("</ul>");
     html
@@ -143,7 +145,7 @@ fn parts(html: &mut Html, parts: &[PartLine], total_ms: f64) {
 pub fn one<'a>(request: Option<&RequestLine>, lines: impl Iterator<Item = &'a Entry>) -> Html {
     let mut html = Html::new();
     let Some(request) = request else {
-        html.raw("<p class=\"hint\">Choose a request to see where its time went.</p>");
+        empty(&mut html, "Choose a request to see where its time went.");
         return html;
     };
     html.raw("<h3>").text(&summary(request).1).raw("</h3><dl>");

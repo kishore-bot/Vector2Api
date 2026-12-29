@@ -1,10 +1,5 @@
-// Sends events to the extension and puts in the HTML that comes back.
-// eslint-disable-next-line no-undef
-const api = acquireVsCodeApi();
-const byId = (id) => document.getElementById(id);
-
+// The page of Vector Studio: sends events and puts in the HTML that comes back.
 const tabs = () => [...document.querySelectorAll("[role=tab]")];
-const still = () => document.body.classList.contains("vscode-reduce-motion");
 // The tabs with live numbers, and their pause button.
 const pauses = { app: "apppause", inspect: "inspectpause" };
 const held = new Set();
@@ -35,8 +30,16 @@ function part(step) {
 }
 
 function select(name) {
-  for (const tab of tabs()) {
+  document.body.dataset.tab = name;
+  for (const [at, tab] of tabs().entries()) {
     const chosen = tab.dataset.tab === name;
+    if (chosen) {
+      // The drop behind the tabs glides to the chosen one.
+      tab.parentElement.style.setProperty("--at", at);
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      byId("title").textContent = tab.textContent;
+      byId("about").textContent = tab.dataset.about;
+    }
     tab.setAttribute("aria-selected", String(chosen));
     tab.tabIndex = chosen ? 0 : -1;
     byId(`panel-${tab.dataset.tab}`).hidden = !chosen;
@@ -50,10 +53,54 @@ function select(name) {
   api.postMessage({ type: "tab", name, zone: -new Date().getTimezoneOffset() });
 }
 
+// The rows of a table are sorted, searched and opened here: they are all in the page.
+function sort(button) {
+  const head = button.closest("th");
+  const down = head.getAttribute("aria-sort") === "ascending";
+  const body = head.closest("table").tBodies[0];
+  for (const one of head.parentElement.children) one.removeAttribute("aria-sort");
+  head.setAttribute("aria-sort", down ? "descending" : "ascending");
+  const word = (row) => row.cells[head.cellIndex].textContent;
+  const rows = [...body.rows].sort((a, b) => word(a).localeCompare(word(b), undefined, { numeric: true }));
+  body.append(...(down ? rows.reverse() : rows));
+}
+
+function record(row) {
+  const table = row.closest("table");
+  const aside = row.closest(".beside").querySelector(".record");
+  const same = row.getAttribute("aria-current") === "true";
+  for (const one of table.tBodies[0].rows) one.removeAttribute("aria-current");
+  aside.hidden = same;
+  if (same) return;
+  row.setAttribute("aria-current", "true");
+  const list = document.createElement("dl");
+  for (const [at, cell] of [...row.cells].entries()) {
+    const [name, value] = [document.createElement("dt"), document.createElement("dd")];
+    // Values of the app: always as text.
+    name.textContent = table.tHead.rows[0].cells[at].querySelector("b").textContent;
+    value.textContent = cell.textContent;
+    list.append(name, value);
+  }
+  aside.replaceChildren(list);
+}
+
+addEventListener("input", ({ target }) => {
+  if (!target.dataset.find) return;
+  const words = target.value.toLowerCase();
+  const rows = [...target.closest(".sheet").querySelectorAll("[data-row]")];
+  for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(words);
+  byId("dbcount").textContent = `${rows.filter((row) => !row.hidden).length} of ${rows.length} rows shown`;
+});
+
 // A button, or a part of a drawing: all its data goes along.
 addEventListener("click", (event) => {
   const tab = event.target.closest("[role=tab]");
   if (tab) return select(tab.dataset.tab);
+  const head = event.target.closest("[data-sort]");
+  if (head) return sort(head);
+  const row = event.target.closest("[data-row]");
+  // Marking text in a row does not open it.
+  if (row && !String(getSelection())) return record(row);
   const found = event.target.closest("[data-act]");
   if (!found) return;
   const { act, key, toggle, flip, sure: asks, ...data } = found.dataset;
@@ -107,6 +154,8 @@ addEventListener("keydown", (event) => {
     const tab = all[(next + all.length) % all.length];
     select(tab.dataset.tab);
     tab.focus();
+  } else if (focused?.dataset.row && ["Enter", " "].includes(event.key)) {
+    record(focused);
   } else if (event.key === "F6") {
     part(event.shiftKey ? -1 : 1);
   } else if (command && event.key === "Enter") {
@@ -117,9 +166,10 @@ addEventListener("keydown", (event) => {
     byId("filter").focus();
   } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     const step = event.key === "ArrowDown" ? 1 : -1;
+    if (focused?.dataset.row) return move([...document.querySelectorAll("[data-row]:not([hidden])")], event, step);
     const items = [...document.querySelectorAll("button.item")];
     if (items.includes(focused)) return move(items, event, step);
-    const routes = [...document.querySelectorAll("button.route:not(.item)")];
+    const routes = [...document.querySelectorAll("#routes button.route")];
     const at = routes.indexOf(focused);
     if (at < 0 && focused !== byId("filter")) return;
     routes[at + step]?.focus();
@@ -141,20 +191,6 @@ function append(list, html, limit) {
   if (follow) list.scrollTop = list.scrollHeight;
 }
 
-// A changed region keeps the focus: on the same control, else on the region.
-function put(region, html) {
-  const held = region.contains(document.activeElement) ? document.activeElement : null;
-  const [name, value] = held?.dataset.key
-    ? ["data-key", held.dataset.key]
-    : held?.dataset.route
-      ? ["data-route", held.dataset.route]
-      : ["name", held?.getAttribute("name")];
-  region.innerHTML = html;
-  if (!held) return;
-  const again = value ? region.querySelector(`[${name}="${CSS.escape(value)}"]`) : null;
-  (again ?? region).focus();
-}
-
 addEventListener("message", ({ data }) => {
   if (data.tab) select(data.tab);
   if (data.view) {
@@ -170,6 +206,13 @@ addEventListener("message", ({ data }) => {
     byId(data.focus)?.focus();
   }
   const region = byId(data.region);
+  // The talk follows the answer only while its end is in sight.
+  const chat = region?.closest(".chat");
+  const end = chat && atEnd(chat);
   if (region) put(region, data.html);
+  if (end) chat.scrollTop = chat.scrollHeight;
   if (region && data.follow && !still()) region.scrollTop = region.scrollHeight;
 });
+
+// Only now a tab that was asked for can be chosen.
+api.postMessage({ type: "ready" });

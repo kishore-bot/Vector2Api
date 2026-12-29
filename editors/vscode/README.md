@@ -16,12 +16,13 @@ The extension works with the `vector2` command of the project's own `.venv`. It 
 
 | You get | How |
 | --- | --- |
-| Run, stop, restart the app | Buttons of the Vector2API view. The flavor `dev` uses `vector2 dev` (restarts on each change), `uat` and `release` use `vector2 run` |
+| The side panel (the V at the left): **Open Vector Studio**, the state of the app, its routes and classes, suggestions | `vector2 explain --json`, `vector2 check --json` |
+| Run, stop, restart the app | Buttons of the side panel. The flavor `dev` uses `vector2 dev` (restarts on each change), `uat` and `release` use `vector2 run` |
 | Live log of the app | Output panel, "Vector2API app" |
 | The app ends with the editor | Also when the editor or the extension crashes |
 | The version of `vector2` | Tooltip of the status bar |
 | Problems in the editor after each save, with quick fixes; **Suggestions** and **Advisor** (below) | `vector2 check --json` |
-| Features, routes, contracts and classes in the side bar; lenses **Call**, **Explain**, **Copy as curl** above routes; **Service** and **Used by** above contracts; hover, go to definition and references of a contract | `vector2 explain --json` |
+| Lenses **Call**, **Explain**, **Copy as curl** above routes; **Service** and **Used by** above contracts; hover, go to definition and references of a contract | `vector2 explain --json` |
 | Sending a call from Vector Studio | `vector2 call --json` |
 | App (CPU, memory, details), Logs and Inspect (requests, database, jobs, slow code) in Vector Studio | `vector2 pulse`, `db rows`, `jobs`, `profiler`, each with `--json` |
 
@@ -31,14 +32,14 @@ After you update `vector2`, run **Vector2API: Reload the app**.
 
 ## Suggestions and Advisor
 
-The view **Suggestions** lists what `vector2 check` found: circles first, then personal data, then the rest, each with its file and line. The number on the view counts them.
+The part **Suggestions** of the side panel lists what `vector2 check` found: circles first, then personal data, then the rest, each with its file and line. The number on the V counts them.
 
 | Button | What it does |
 | --- | --- |
 | **Show** | Opens the line |
 | **Fix** | Makes the first change that may be made. Only there when there is one |
-| **Ignore with a reason** | Asks why and writes `# vector2: allow CODE REASON` above the line. Only for warnings about circles, the one kind that reads this comment |
-| **Check**, **Format** (top of the view) | `vector2 check`, `vector2 format`. **Format** needs the module: `vector2 install format` |
+| **Ignore** | Asks why and writes `# vector2: allow CODE REASON` above the line. Only for warnings about circles, the one kind that reads this comment |
+| **Check**, **Format** (beside the title) | `vector2 check`, `vector2 format`. **Format** needs the module: `vector2 install format` |
 
 The tab **Advisor** of Vector Studio shows one suggestion: what, why, the ideas, a drawing of a circle with the step to cut, the change as a diff with **Apply**, and **Copy for my AI agent**.
 

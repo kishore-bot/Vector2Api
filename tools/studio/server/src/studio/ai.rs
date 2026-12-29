@@ -4,6 +4,8 @@
 use v2_studio_format::{Advise, AiStatus};
 
 use super::html::Html;
+use super::markdown::{formatted, inline};
+use super::pieces::waiting;
 use crate::features::change::{Blocked, FileChange};
 
 /// A proposed change, and whether it may be made now.
@@ -34,7 +36,9 @@ fn button(html: &mut Html, act: &'static str, words: &'static str, off: bool) {
 fn list(html: &mut Html, ideas: &[String]) {
     html.raw("<ol>");
     for idea in ideas {
-        html.raw("<li>").text(idea).raw("</li>");
+        html.raw("<li>");
+        inline(html, idea);
+        html.raw("</li>");
     }
     html.raw("</ol>");
 }
@@ -42,30 +46,36 @@ fn list(html: &mut Html, ideas: &[String]) {
 pub fn part(view: &View<'_>) -> Html {
     let mut html = Html::new();
     let status = view.status.filter(|status| status.configured);
-    html.raw("<div class=\"row\">");
-    button(&mut html, "ai_connect", "Connect an AI", view.busy);
-    button(&mut html, "ai_show", "Show what is sent", view.busy || status.is_none());
-    button(&mut html, "ai_ask", "Explain with AI", view.busy || status.is_none());
-    html.raw("</div>");
+    html.raw("<div class=\"who\"><span class=\"orb\" aria-hidden=\"true\"><i></i><i></i><i></i></span><div><h2>Assistant</h2>");
     match status {
         Some(status) => {
-            html.raw("<p class=\"hint\">Model ").text(&status.model).raw(". Tokens of today: ");
-            html.number(status.used).raw(" of ").number(status.limit).raw(".</p>");
+            html.raw("<p class=\"hint\">").text(&status.model).raw("</p></div></div>");
+            let share = status.used as f64 * 100.0 / status.limit.max(1) as f64;
+            html.raw("<svg class=\"meter\" viewBox=\"0 0 100 2\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><rect width=\"100\" height=\"2\"></rect>");
+            html.raw("<rect class=\"full\" height=\"2\"").attr("width", &format!("{:.1}", share.min(100.0)));
+            html.raw("></rect></svg><p class=\"hint\">Tokens of today: ");
+            html.number(status.used).raw(" of ").number(status.limit).raw("</p>");
         }
         None => {
-            html.raw("<p class=\"hint\">No AI is connected. Everything else works without it. To connect one, add ");
+            html.raw("<p class=\"hint\">Not connected</p></div></div><p class=\"hint\">Everything else works without it. To connect one, add ");
             html.raw("to vector.toml: [advisor] with provider (openai, anthropic or gemini), model, base_url and ");
             html.raw("key = \"advisor.key\". Then press Connect an AI, or run vector2 secrets set advisor.key.</p>");
         }
     }
+    html.raw("<div class=\"row\">");
+    button(&mut html, "ai_ask", "Explain with AI", view.busy || status.is_none());
+    button(&mut html, "ai_show", "Show what is sent", view.busy || status.is_none());
+    button(&mut html, "ai_connect", "Connect an AI", view.busy);
+    html.raw("</div>");
     if view.busy {
-        html.raw("<p>Working...</p>");
+        waiting(&mut html, "Working");
     }
     if let Some(note) = view.note {
         html.raw("<p class=\"notice\">").text(note).raw("</p>");
     }
     if let Some((why, ideas)) = view.chosen {
-        html.raw("<h3>AI about the chosen suggestion</h3><p class=\"said\">").text(why).raw("</p>");
+        html.raw("<h3>AI about the chosen suggestion</h3>");
+        formatted(&mut html, why);
         list(&mut html, ideas);
     }
     let Some(answer) = view.answer else {
@@ -75,7 +85,8 @@ pub fn part(view: &View<'_>) -> Html {
         html.raw("<h3>What would be sent. Nothing was sent.</h3><pre>").text(sent).raw("</pre>");
     }
     if !answer.summary.is_empty() {
-        html.raw("<h3>AI</h3><p class=\"said\">").text(&answer.summary).raw("</p>");
+        html.raw("<h3>AI</h3>");
+        formatted(&mut html, &answer.summary);
         list(&mut html, &answer.ideas);
     }
     for (number, offer) in view.offers.iter().enumerate() {

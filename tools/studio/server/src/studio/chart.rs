@@ -29,7 +29,7 @@ fn place(at_ms: u64, value: f64, now_ms: u64, top: f64) -> Option<String> {
     (x >= 0.0).then(|| format!("{x:.1},{y:.1} "))
 }
 
-fn line(html: &mut Html, series: &Series, class: &str, now_ms: u64, top: f64) {
+fn line(html: &mut Html, series: &Series, class: &str, alone: bool, now_ms: u64, top: f64) {
     let mut part = String::new();
     let mut count = 0;
     let mut before = 0;
@@ -38,6 +38,13 @@ fn line(html: &mut Html, series: &Series, class: &str, now_ms: u64, top: f64) {
         if *count == 1 {
             let again = part.clone();
             part.push_str(&again);
+        }
+        if alone && *count > 1 {
+            // The colour under the line, down to zero.
+            let ends = part.split(' ').next().zip(part.trim_end().rsplit(' ').next());
+            if let Some((Some((from, _)), Some((to, _)))) = ends.map(|(a, b)| (a.split_once(','), b.split_once(','))) {
+                html.raw("<polygon class=\"area\"").attr("points", &format!("{from},59 {part}{to},59")).raw("></polygon>");
+            }
         }
         if !part.is_empty() {
             html.raw("<polyline").attr("class", class).attr("points", part.trim_end()).raw("></polyline>");
@@ -90,12 +97,12 @@ pub fn chart(html: &mut Html, chart: &Chart<'_>, now_ms: u64) {
     let top = lines.chain(highest).fold(0.0_f64, f64::max);
     // A flat line of zeros lies at the bottom.
     let top = if top > 0.0 { top } else { 1.0 };
-    let words = format!("now {}, highest {}", say(chart.now), say(highest));
-    html.raw("<figure><figcaption><b>").raw(chart.name).raw("</b> ").text(&words).raw("</figcaption>");
+    html.raw("<figure><figcaption><b>").raw(chart.name).raw("</b> <span class=\"reader\">now </span><strong>");
+    html.text(&say(chart.now)).raw("</strong> <span class=\"hint\">highest ").text(&say(highest)).raw("</span></figcaption>");
     html.raw("<svg viewBox=\"0 0 300 60\" preserveAspectRatio=\"none\" aria-hidden=\"true\"");
     html.raw("><line class=\"axis\" x1=\"0\" y1=\"59\" x2=\"300\" y2=\"59\"></line>");
     for (at, series) in drawn.iter().enumerate() {
-        line(html, series, &format!("series-{at}"), now_ms, top);
+        line(html, series, &format!("series-{at}"), drawn.len() == 1, now_ms, top);
     }
     html.raw("</svg>");
     table(html, chart, &drawn, now_ms);
@@ -140,7 +147,7 @@ mod tests {
         chart(&mut html, &drawn, 21_000);
         let text = html.finish();
         assert_eq!(text.matches("<polyline").count(), 3, "{text}");
-        assert!(!text.contains("style=") && text.contains("now 2.0 ms, highest 4.0 ms"));
+        assert!(!text.contains("style=") && text.contains("<strong>2.0 ms</strong> <span class=\"hint\">highest 4.0 ms</span>"));
         assert!(text.contains("aria-hidden=\"true\"") && text.contains("<td>4.0 ms</td>"), "{text}");
     }
 }

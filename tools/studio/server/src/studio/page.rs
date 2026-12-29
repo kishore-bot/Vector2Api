@@ -4,11 +4,13 @@
 use v2_studio_format::Explain;
 
 use super::html::Html;
+use super::pieces::{MARK, PAINTS, empty, icon, verb};
 use crate::features::names::{route_id, short};
 use crate::features::tree::features;
 
 const SCRIPT: &str = include_str!("page.js");
-const STYLE: &str = include_str!("page.css");
+pub const SHARED: &str = include_str!("shared.js");
+pub const STYLE: &str = include_str!("page.css");
 /// Where the column of the assistant goes. It is no text of the app: that is escaped.
 pub const AI_PLACE: &str = "<!--ai-->";
 
@@ -37,8 +39,9 @@ pub fn routes(explain: &Explain, filter: &str) -> Html {
             shown += 1;
             html.raw("<li><button type=\"button\" class=\"route\" data-act=\"select\"");
             html.attr("data-route", &route_id(route))
-                .raw("><span class=\"method\">");
-            html.text(&route.method).raw("</span> ").text(&route.path);
+                .raw(">");
+            verb(&mut html, &route.method);
+            html.raw(" ").text(&route.path);
             html.raw("<span class=\"hint\"> ")
                 .text(short(&route.handler))
                 .raw("</span></button></li>");
@@ -53,7 +56,7 @@ pub fn routes(explain: &Explain, filter: &str) -> Html {
 
 /// The nonce and the source of the style come from the editor. Characters that
 /// have no place in them are taken out.
-fn clean(value: &str) -> String {
+pub fn clean(value: &str) -> String {
     value
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || "+/=:._-*".contains(*c))
@@ -61,17 +64,30 @@ fn clean(value: &str) -> String {
 }
 
 /// One tab: its id, its name and whether it is shown first.
-fn tab(html: &mut Html, id: &'static str, name: &'static str, first: bool) {
+fn tab(html: &mut Html, id: &'static str, name: &'static str, about: &'static str, first: bool) {
     html.raw("<button type=\"button\" role=\"tab\"")
         .attr("id", &format!("tab-{id}"))
         .attr("data-tab", id)
+        .attr("data-about", about)
         .attr("aria-controls", &format!("panel-{id}"))
         .attr("aria-selected", if first { "true" } else { "false" })
         .attr("tabindex", if first { "0" } else { "-1" })
-        .raw(">")
+        .raw("><span class=\"glyph\">")
+        .raw(icon(id))
+        .raw("</span><span class=\"name\">")
         .raw(name)
-        .raw("</button>");
+        .raw("</span></button>");
 }
+
+/// Name, title and what it is for, of each tab.
+const TABS: [(&str, &str, &str); 6] = [
+    ("routes", "Routes", "Call your app and see the answer"),
+    ("advisor", "Advisor", "What to make better, and an assistant that knows your app"),
+    ("agents", "Agents", "What the AI agents of your app are doing"),
+    ("app", "App", "Processor, memory and requests, live"),
+    ("logs", "Logs", "Every line of your app, as it is written"),
+    ("inspect", "Inspect", "Look into requests, the database, jobs and slow code"),
+];
 
 pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html) -> String {
     let nonce = clean(nonce);
@@ -87,15 +103,18 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
         .attr("nonce", &nonce)
         .raw(">")
         .raw(STYLE)
-        .raw("</style></head><body>");
+        .raw("</style></head><body data-tab=\"routes\"><div class=\"light\" aria-hidden=\"true\"></div>")
+        .raw(PAINTS)
+        .raw("<div class=\"rail\"><span class=\"brand\">")
+        .raw(MARK)
+        .raw("</span>");
     html.raw("<div role=\"tablist\" aria-label=\"Vector Studio\" aria-orientation=\"vertical\">");
-    tab(&mut html, "routes", "Routes", true);
-    tab(&mut html, "advisor", "Advisor", false);
-    tab(&mut html, "agents", "Agents", false);
-    tab(&mut html, "app", "App", false);
-    tab(&mut html, "logs", "Logs", false);
-    tab(&mut html, "inspect", "Inspect", false);
-    html.raw("</div><div id=\"panel-routes\" class=\"panel routes\" role=\"tabpanel\" aria-labelledby=\"tab-routes\">");
+    for (at, (id, name, about)) in TABS.into_iter().enumerate() {
+        tab(&mut html, id, name, about, at == 0);
+    }
+    html.raw("<span class=\"drop\" role=\"presentation\"></span></div></div><header class=\"top\"><h1 id=\"title\">").raw(TABS[0].1);
+    html.raw("</h1><p id=\"about\" class=\"hint\">").raw(TABS[0].2).raw("</p></header>");
+    html.raw("<div id=\"panel-routes\" class=\"panel routes\" role=\"tabpanel\" aria-labelledby=\"tab-routes\">");
     html.raw("<nav aria-label=\"Routes\"><input id=\"filter\" type=\"search\" aria-label=\"Filter routes\"");
     html.raw(" placeholder=\"Filter routes (Ctrl+K)\"><div id=\"routes\">")
         .add(list)
@@ -104,7 +123,8 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
         .add(main)
         .raw("</main>");
     html.raw("<section id=\"answer\" aria-label=\"Answer\" aria-live=\"polite\">");
-    html.raw("<p class=\"hint\">The answer shows here.</p></section></div>");
+    empty(&mut html, "Press Send. The answer shows here.");
+    html.raw("</section></div>");
     html.raw("<div id=\"panel-advisor\" class=\"panel advisor\" role=\"tabpanel\" aria-labelledby=\"tab-advisor\" hidden>");
     html.raw("<nav id=\"advice\" tabindex=\"-1\" aria-label=\"Suggestions\">")
         .add(advice)
@@ -120,6 +140,7 @@ pub fn page(nonce: &str, list: &Html, main: &Html, advice: &Html, detail: &Html)
     html.raw("<script")
         .attr("nonce", &nonce)
         .raw(">")
+        .raw(SHARED)
         .raw(SCRIPT)
         .raw("</script></body></html>");
     html.finish()

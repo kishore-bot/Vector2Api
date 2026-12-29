@@ -4,11 +4,19 @@ The extension in `editors/vscode` runs your app, shows its routes, calls them
 and shows what `vector2 check` found. It uses the `vector2` of the project's
 `.venv`. How to build and install it: [its README](../editors/vscode/README.md).
 
+## The side panel
+
+The V in the bar at the left opens it. At the top stand the state of the app,
+**Open Vector Studio** and **Run app** (or **Stop** and **Restart**), with
+shortcuts to four tabs. Below are the routes, contracts and classes of each
+feature: a press opens the code, and a route also has call, explain and copy as
+curl when you point at it or reach it with Tab.
+
 ## Suggestions
 
-The second view lists the problems by kind, with a number on the view. A line
-has **Show**, **Fix** (only when a change may be made now) and **Ignore with a
-reason** (only for warnings about circles; it writes
+The last part of the side panel lists the problems by kind; their number stands
+on the V. A card has **Show**, **Fix** (only when a change may be made now) and
+**Ignore** (only for warnings about circles; it asks for a reason and writes
 `# vector2: allow CODE REASON` above the line).
 
 The tab **Advisor** of Vector Studio shows one of them with why, the ideas, a
@@ -86,10 +94,12 @@ is open (not while **Pause** is pressed); each read loads the app. **Run again**
 and **Remove** stand on failed jobs only, and **Remove** asks first. Scheduled
 runs are not listed apart.
 
-**Database** shows the tables of the app, their columns and indexes, and the
-newest rows, as `vector2 db rows` gives them ([Database](database.md)). It reads
-when you choose a table and on **Refresh**, and writes nothing. A table with a
-tenant asks for one first; personal data shows only after **Show personal
+**Database** shows the tables of the app at the left and the newest rows of one,
+as `vector2 db rows` gives them ([Database](database.md)). The head of a column
+has its type, and a press on it sorts; the box finds a word in the rows shown; a
+press on a row opens all its values. The first table without a tenant and
+without personal data opens by itself. It reads when you choose a table and on
+**Refresh**, and writes nothing. A table with a tenant asks for one first; personal data shows only after **Show personal
 data**, off again with each table. It reads the database `[db]`,
 and no other `[db.NAME]`.
 

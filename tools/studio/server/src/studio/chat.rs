@@ -1,7 +1,8 @@
-//! The assistant of the tab "Advisor". The model's words are shown as text; only
-//! code blocks and lists get a form, made here. Nothing becomes a link.
+//! The assistant of the tab "Advisor": its talk, its buttons and its box.
 
 use super::html::Html;
+use super::markdown::formatted;
+use super::pieces::waiting;
 
 /// Starting questions about the whole app.
 const STARTS: [(&str, &str); 4] = [
@@ -11,51 +12,8 @@ const STARTS: [(&str, &str); 4] = [
     ("Next step", "What should I do next in this app?"),
 ];
 
-/// Paragraphs, lists and fenced code of an answer.
-pub fn formatted(html: &mut Html, text: &str) {
-    let mut code = false;
-    let mut list = false;
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            if std::mem::take(&mut list) {
-                html.raw("</ul>");
-            }
-            code = !code;
-            html.raw(if code { "<pre>" } else { "</pre>" });
-            continue;
-        }
-        if code {
-            html.text(line).raw("\n");
-            continue;
-        }
-        let trimmed = line.trim_start();
-        let number = trimmed.split_once(". ").filter(|(start, _)| {
-            !start.is_empty() && start.len() < 3 && start.bytes().all(|byte| byte.is_ascii_digit())
-        });
-        let item = ["- ", "* "].iter().find_map(|mark| trimmed.strip_prefix(mark));
-        match item.or(number.map(|(_, rest)| rest)) {
-            Some(item) => {
-                if !std::mem::replace(&mut list, true) {
-                    html.raw("<ul>");
-                }
-                html.raw("<li>").text(item).raw("</li>");
-            }
-            None => {
-                if std::mem::take(&mut list) {
-                    html.raw("</ul>");
-                }
-                if !trimmed.is_empty() {
-                    html.raw("<p>").text(line).raw("</p>");
-                }
-            }
-        }
-    }
-    if list {
-        html.raw("</ul>");
-    }
-    if code {
-        html.raw("</pre>");
-    }
+fn you(html: &mut Html, text: &str) {
+    html.raw("<div class=\"you\"><h4 class=\"reader\">You</h4><p class=\"said\">").text(text).raw("</p></div>");
 }
 
 /// The answered questions, the oldest first.
@@ -63,10 +21,11 @@ pub fn talk(turns: &[(String, String)]) -> Html {
     let mut html = Html::new();
     for (who, text) in turns {
         if who == "user" {
-            html.raw("<h4>You</h4><p class=\"said\">").text(text).raw("</p>");
+            you(&mut html, text);
         } else {
-            html.raw("<h4>AI</h4>");
+            html.raw("<div class=\"ai\"><h4 class=\"reader\">AI</h4>");
             formatted(&mut html, text);
+            html.raw("</div>");
         }
     }
     html
@@ -76,9 +35,15 @@ pub fn talk(turns: &[(String, String)]) -> Html {
 pub fn live(asked: Option<&(String, String)>, sent: Option<&str>) -> Html {
     let mut html = Html::new();
     if let Some((question, answer)) = asked {
-        html.raw("<h4>You</h4><p class=\"said\">").text(question).raw("</p><h4>AI</h4>");
-        formatted(&mut html, answer);
-        html.raw("<p class=\"hint\">Answering...</p>");
+        you(&mut html, question);
+        html.raw("<div class=\"ai\"><h4 class=\"reader\">AI</h4>");
+        if answer.is_empty() {
+            waiting(&mut html, "Thinking");
+        } else {
+            formatted(&mut html, answer);
+            html.raw("<p class=\"reader\">Answering</p>");
+        }
+        html.raw("</div>");
     }
     if let Some(sent) = sent {
         html.raw("<h4>What would be sent. Nothing was sent.</h4><pre>").text(sent).raw("</pre>");
@@ -110,12 +75,13 @@ pub fn controls(ready: bool, running: bool, chosen: Option<&str>) -> Html {
     html.raw("<div class=\"row\">");
     button(&mut html, "chat_stop", "chat_stop", "Stop", !running);
     button(&mut html, "chat_new", "chat_new", "New talk", running);
-    html.raw("</div><div class=\"row\">");
+    html.raw("</div><div class=\"row chips\">");
     let off = running || !ready;
     if let Some(chosen) = chosen {
         ask_button(&mut html, "Explain this", &format!("Explain this problem: {chosen}"), off);
         ask_button(&mut html, "How do I fix it?", &format!("How do I fix this problem: {chosen}"), off);
     }
+    html.raw("</div><div class=\"row chips starts\">");
     for (words, question) in STARTS {
         ask_button(&mut html, words, question, off);
     }
@@ -127,12 +93,12 @@ pub fn controls(ready: bool, running: bool, chosen: Option<&str>) -> Html {
 pub fn frame(controls: &Html, talk: &Html, live: &Html) -> String {
     let mut html = Html::new();
     html.raw("<section id=\"ai\" tabindex=\"-1\" aria-label=\"AI\">").add(controls).raw("</section>");
-    html.raw("<div id=\"talk\" tabindex=\"-1\" role=\"log\" aria-label=\"Talk\" aria-live=\"polite\">");
+    html.raw("<div class=\"chat\"><div id=\"talk\" tabindex=\"-1\" role=\"log\" aria-label=\"Talk\" aria-live=\"polite\">");
     html.add(talk).raw("</div><div id=\"live\" tabindex=\"-1\" aria-label=\"Answer that is coming\">");
-    html.add(live).raw("</div><form id=\"ask\" data-ask=\"1\"><label for=\"question\">Ask about your app</label>");
-    html.raw("<textarea id=\"question\" name=\"question\" rows=\"3\" maxlength=\"4000\" required></textarea>");
-    html.raw("<div class=\"row\"><button type=\"submit\">Ask (Ctrl+Enter)</button>");
-    html.raw("<button type=\"submit\" data-send=\"chat_show\">Show what would be sent</button></div></form>");
+    html.add(live).raw("</div></div><form id=\"ask\" class=\"composer\" data-ask=\"1\"><label class=\"reader\" for=\"question\">Ask about your app</label>");
+    html.raw("<textarea id=\"question\" name=\"question\" rows=\"2\" maxlength=\"4000\" placeholder=\"Ask about your app\" required></textarea>");
+    html.raw("<div class=\"row\"><button type=\"submit\" class=\"text\" data-send=\"chat_show\">Show what would be sent</button>");
+    html.raw("<button type=\"submit\" class=\"send\" aria-label=\"Ask\" title=\"Ask (Ctrl+Enter)\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 19V5M6 11l6-6 6 6\"></path></svg></button></div></form>");
     html.finish()
 }
 

@@ -15,6 +15,8 @@ use crate::project::files::inside;
 use crate::project::{Project, Vector2, argv};
 use crate::read;
 use crate::run::tool::{self, Done, NOT_STARTED, Spec};
+use crate::studio::html::Html;
+use crate::studio::side::{self, Side};
 
 impl Server {
     pub(super) fn open_project(&mut self) {
@@ -242,19 +244,38 @@ impl Server {
         nodes
     }
 
+    /// The side panel as it is now.
+    fn side(&self) -> Html {
+        let (message, note) = (self.message(), self.suggestion_note());
+        let project = self.project.as_ref().and_then(|project| project.root.file_name());
+        let project = project.map(|name| name.to_string_lossy());
+        let app = self.serving.address();
+        let (suggestions, _) = self.suggestion_tree();
+        side::view(&Side {
+            running: self.serving.running(),
+            url: app.map(|app| app.0),
+            project: project.as_deref(),
+            flavor: argv::flavor(&self.settings.flavor),
+            message: message.as_deref(),
+            tree: &self.shown_tree(),
+            suggestions: &suggestions,
+            note: note.as_deref(),
+            format: !self.missing.contains_key("format"),
+        })
+    }
+
+    pub(super) fn side_open(&self, nonce: &str) -> Value {
+        json!({"html": side::page(nonce, &self.side())})
+    }
+
     pub(super) fn push_state(&mut self) {
-        let message = self.message();
-        let (suggestions, count) = self.suggestion_tree();
+        let (_, count) = self.suggestion_tree();
         let badge = (count > 0).then(|| {
             json!({"value": count, "tooltip": format!("{count} suggestion(s)")})
         });
         let state = json!({
-            "message": message,
-            "tree": self.shown_tree(),
-            "suggestions": suggestions,
+            "side": self.side().finish(),
             "badge": badge,
-            "note": self.suggestion_note(),
-            "noFormat": self.missing.contains_key("format"),
             "project": self.project.is_some(),
             "app": self.serving.state(),
             "version": self.version,

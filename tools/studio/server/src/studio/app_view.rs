@@ -7,6 +7,7 @@ use super::app_data::AppData;
 use super::chart::{Chart, chart};
 use super::html::Html;
 use super::log_data::clock;
+use super::pieces::verb;
 
 /// The numbers are old after this.
 const STALE_MS: u64 = 5000;
@@ -48,7 +49,7 @@ pub fn panel(html: &mut Html) {
 }
 
 fn fact(html: &mut Html, name: &'static str, value: &str) {
-    html.raw("<div><dt>").raw(name).raw("</dt><dd>").text(value).raw("</dd></div>");
+    html.raw("<div class=\"fact\"><dt>").raw(name).raw("</dt><dd>").text(value).raw("</dd></div>");
 }
 
 fn span(seconds: u64) -> String {
@@ -62,7 +63,8 @@ pub fn details(all: &Details) -> Html {
     }
     let count = |value: Option<usize>| value.map_or_else(|| "-".to_owned(), |value| value.to_string());
     html.raw("<dl>");
-    fact(&mut html, "State", if all.running { "running" } else { "not running" });
+    html.raw("<div class=\"fact\"><dt>State</dt><dd class=\"state\"><i").attr("class", if all.running { "on" } else { "off" });
+    html.raw("></i>").raw(if all.running { "running" } else { "not running" }).raw("</dd></div>");
     fact(&mut html, "Address", all.url.as_deref().unwrap_or("-"));
     fact(&mut html, "Flavor", all.flavor);
     fact(&mut html, "vector2", &all.vector2);
@@ -154,6 +156,19 @@ pub fn summary(one: &RequestLine) -> (&'static str, String) {
     (class, text)
 }
 
+/// One request of a list, in columns.
+pub fn cells(html: &mut Html, one: &RequestLine) {
+    let class = summary(one).0;
+    verb(html, one.method.as_deref().unwrap_or("-"));
+    html.raw(" <span class=\"path\">").text(one.route.as_deref().unwrap_or("(no route)")).raw("</span> <span");
+    html.attr("class", &format!("status {class}")).raw(">");
+    html.text(&one.status.map_or_else(|| "-".to_owned(), |status| status.to_string())).raw("</span> <span class=\"took\">");
+    html.text(&milliseconds(one.time_ms)).raw("</span>");
+    if one.slow {
+        html.raw(" <span class=\"warn\">slow</span>");
+    }
+}
+
 pub fn requests(data: &AppData) -> Html {
     let mut html = Html::new();
     html.raw("<h3>Requests</h3><p class=\"hint\">Pulse keeps errors and slow requests; every request only with ");
@@ -164,16 +179,18 @@ pub fn requests(data: &AppData) -> Html {
     }
     html.raw("<ul>");
     for (count, one) in data.requests.iter().rev() {
-        let (class, text) = summary(one);
         html.raw("<li>");
         match &one.request_id {
             Some(id) => {
                 html.raw("<button type=\"button\" class=\"quiet row-button\" data-act=\"app_request\"");
-                html.attr("data-id", id).attr("data-key", &format!("request-{count}")).raw("><span");
-                html.attr("class", class).raw(">").text(&text).raw("</span></button>");
+                html.attr("data-id", id).attr("data-key", &format!("request-{count}")).raw(">");
+                cells(&mut html, one);
+                html.raw("</button>");
             }
             None => {
-                html.raw("<span").attr("class", &format!("row-button {class}")).raw(">").text(&text).raw("</span>");
+                html.raw("<span class=\"row-button\">");
+                cells(&mut html, one);
+                html.raw("</span>");
             }
         }
         html.raw("</li>");

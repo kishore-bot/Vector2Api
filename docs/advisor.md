@@ -18,7 +18,7 @@ vector2 advise --json     # for editors and coding agents
 ```toml
 [advisor]
 provider = "openai"          # any server of that form; or "anthropic", "gemini"
-model = "nvidia/nemotron-3-super-120b-a12b"
+model = "nvidia/nemotron-3.5-lightning-30b-a3b"
 base_url = "https://integrate.api.nvidia.com/v1"
 key = "advisor.key"          # the NAME of a secret, never the key
 effort = "low"               # reasoning models: none, low, medium, high
