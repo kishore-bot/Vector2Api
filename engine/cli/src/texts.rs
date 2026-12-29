@@ -22,6 +22,9 @@ Usage:
       --graph prints what needs what as a Mermaid graph, circles marked.
       Importing runs the app's code: check trusted code only.
   vector2 advise [TARGET] [--flavor FLAVOR] [--show] [--json] [--ask QUESTION] [--check N]
+                 [--allow | --forbid]
+      What is wrong, why, and the ways out. An AI adds to it when you allow it:
+      --show prints what would be sent, --allow says yes to the built-in one.
   vector2 explain [TARGET] [--flavor FLAVOR] [--json]
       What the app is made of, every way into it and who may enter. No port,
       no database.

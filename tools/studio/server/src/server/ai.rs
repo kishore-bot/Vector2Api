@@ -30,7 +30,7 @@ pub(super) struct Ai {
 }
 
 impl Server {
-    /// `what`: `--status`, `--show` or nothing, which asks the model.
+    /// `what`: `--status`, `--allow`, `--forbid`, `--show` or nothing, which asks the model.
     pub(super) fn run_advise(&mut self, what: Option<&'static str>, key: Option<Token>) {
         // Opening the page again must not stop a question that runs.
         if self.ai.busy {
@@ -121,6 +121,10 @@ impl Server {
             note: self.ai.note.as_deref(),
         };
         part(&view)
+    }
+
+    pub(super) fn ai_open(&self) -> bool {
+        self.ai.status.as_ref().is_some_and(|status| status.open)
     }
 
     pub(super) fn ai_ready(&self) -> bool {

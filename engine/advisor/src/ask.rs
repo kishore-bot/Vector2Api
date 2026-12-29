@@ -8,6 +8,7 @@ use v2_llm::kind::Kind;
 use v2_llm::plan::{Item, Plan, Role};
 use v2_llm::{Built, Endpoint, build_chat, read_chat};
 
+use crate::hosted;
 use crate::http::{Failure, Piece, Response, post, stream};
 use crate::reader::Reader;
 
@@ -15,9 +16,11 @@ use crate::reader::Reader;
 pub(crate) struct Request {
     pub url: String,
     pub body: Vec<u8>,
-    headers: Vec<(&'static str, String)>,
-    kind: Kind,
-    time: Duration,
+    pub headers: Vec<(&'static str, String)>,
+    pub kind: Kind,
+    pub time: Duration,
+    /// It goes to Vector2 AI in its own form.
+    pub hosted: bool,
 }
 
 pub(crate) struct Answered {
@@ -72,6 +75,7 @@ pub(crate) fn build(
         headers: auth,
         kind,
         time: Duration::from_secs(settings.timeout),
+        hosted: false,
     })
 }
 
@@ -127,6 +131,9 @@ fn cut(stop: &str) -> bool {
 }
 
 pub(crate) fn send(request: &Request) -> Result<Answered, Refused> {
+    if request.hosted {
+        return hosted::send(request, &mut |_| {});
+    }
     let mut once = || post(&request.url, &request.headers, &request.body, request.time);
     let response: Response = twice(&mut once, |answer| answer.status).map_err(failed)?;
     if response.status != 200 {
@@ -138,6 +145,9 @@ pub(crate) fn send(request: &Request) -> Result<Answered, Refused> {
 /// As `send`, but each part of the text goes to `told` as it comes. A server that
 /// does not stream answers in one part.
 pub(crate) fn send_streamed(request: &Request, told: &mut dyn FnMut(&str)) -> Result<Answered, Refused> {
+    if request.hosted {
+        return hosted::send(request, told);
+    }
     let mut reader = Reader::new(request.kind);
     let mut raw = Vec::new();
     let mut once = || {

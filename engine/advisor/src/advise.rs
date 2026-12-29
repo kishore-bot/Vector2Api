@@ -9,14 +9,18 @@ use crate::answer::{self, Answer, Proposed};
 use crate::ask::{Request, build, send};
 use crate::project::Engine;
 use crate::store::Store;
-use crate::{Args, change, files, prompt};
+use crate::{Args, change, files, hosted, prompt};
 
 fn status(settings: Option<&AdvisorSettings>, store: &Store) -> AiStatus {
     let Some(settings) = settings else {
-        return AiStatus::default();
+        return AiStatus { open: AdvisorSettings::open(), ..AiStatus::default() };
     };
+    let asks = settings.hosted && !hosted::allowed(store, settings);
     AiStatus {
-        configured: true,
+        configured: !asks,
+        hosted: settings.hosted,
+        open: settings.hosted || AdvisorSettings::open(),
+        notice: asks.then(|| hosted::notice(settings)),
         provider: settings.provider.clone(),
         model: settings.model.clone(),
         key: settings.key.clone(),
@@ -27,6 +31,10 @@ fn status(settings: Option<&AdvisorSettings>, store: &Store) -> AiStatus {
 
 /// The key: the one given on standard input, else the secret of the vault.
 pub(crate) fn key(args: &Args, settings: &AdvisorSettings, given: Option<String>) -> Result<Option<String>, String> {
+    // A key of the developer is for the maker they chose, never for us.
+    if settings.hosted {
+        return Ok(None);
+    }
     let given = given.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
     let key = match (given, &settings.key) {
         (Some(key), _) => Some(key),
@@ -93,6 +101,12 @@ impl<'a> Context<'a> {
         let config = Config::open(&args.folder, &args.flavor, true).map_err(|error| error.to_string())?;
         let settings = config.advisor().map_err(|error| error.to_string())?;
         let store = Store::open(&args.folder)?;
+        if let Some(yes) = args.allow {
+            let ours = settings.as_ref().filter(|one| one.hosted);
+            let ours = ours.ok_or("Vector2 AI is not used here: another AI is set up, it is off, or it is not open yet")?;
+            hosted::allow(&store, ours, yes)?;
+            out.notes.push(if yes { "Vector2 AI is allowed for this app on this computer." } else { "Vector2 AI is not allowed any more." }.into());
+        }
         out.status = status(settings.as_ref(), &store);
         Ok((settings, store))
     }
@@ -102,7 +116,7 @@ impl<'a> Context<'a> {
         hide_vault(args);
         let engine = Engine { python: &args.python, target: &args.target, flavor: &args.flavor };
         let problems = engine.check(&args.folder, false)?;
-        let app = settings.as_ref().and_then(|_| engine.explain(&args.folder));
+        let app = settings.as_ref().filter(|_| out.status.configured || args.show).and_then(|_| engine.explain(&args.folder));
         let globs = settings.as_ref().map_or(&[][..], |one| &one.files);
         let sent = files::allowed(&args.folder, globs, &mut out.notes);
         Ok(Self { args, settings, store, engine, problems, app, sent })
@@ -187,7 +201,7 @@ pub fn advise(args: &Args, given: Option<String>) -> Advise {
 }
 
 fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), String> {
-    if args.status {
+    if args.status || args.allow.is_some() {
         return Context::settings(args, out).map(|_| ());
     }
     if let Some(number) = args.check {
@@ -206,6 +220,13 @@ fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), Stri
         out.notes.push("No AI is set up. These are the words of the engine; add [advisor] to vector.toml for more.".into());
         return Ok(());
     };
+    if let Some(notice) = out.status.notice.as_ref().filter(|_| !args.show) {
+        out.notes.push(format!("{notice}\nSee it first: vector2 advise --show. Allow it: vector2 advise --allow"));
+        return Ok(());
+    }
+    if settings.hosted {
+        return ask_ours(&context, settings, args.show, out);
+    }
     let asked = problems.len().min(prompt::MOST_PROBLEMS);
     let form = prompt::schema().to_string();
     let question = prompt::question(&args.folder, problems, context.app.as_ref(), &context.sent);
@@ -225,7 +246,36 @@ fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), Stri
     }
     let answer = ask(&context.store, settings, &request, asked, &mut out.notes);
     out.status.used = context.store.used();
-    let answer = answer?;
+    take(&context, answer?, out);
+    Ok(())
+}
+
+/// Vector2 AI explains the problems. When it cannot, the words of the engine stay.
+fn ask_ours(context: &Context<'_>, settings: &AdvisorSettings, show: bool, out: &mut Advise) -> Result<(), String> {
+    let data = prompt::data(&context.args.folder, &context.problems, context.app.as_ref(), &[]);
+    let request = hosted::request(settings, data, &[], "");
+    let body = String::from_utf8_lossy(&request.body);
+    if show {
+        out.sent = Some(format!("POST {}\n{body}", request.url));
+        return Ok(());
+    }
+    if context.problems.is_empty() {
+        return Ok(());
+    }
+    if redact::redact(&body) != body {
+        return Err("the text to send holds a secret, so nothing was sent. Look with --show".into());
+    }
+    let asked = context.problems.len().min(prompt::MOST_PROBLEMS);
+    let answer = ask(&context.store, settings, &request, asked, &mut out.notes);
+    out.status.used = context.store.used();
+    match answer {
+        Ok(answer) => take(context, answer, out),
+        Err(why) => out.notes.push(why),
+    }
+    Ok(())
+}
+
+fn take(context: &Context<'_>, answer: Answer, out: &mut Advise) {
     for said in &answer.problems {
         if let Some(one) = out.problems.get_mut(said.n - 1) {
             one.why.clone_from(&said.why);
@@ -234,6 +284,5 @@ fn fill(args: &Args, given: Option<String>, out: &mut Advise) -> Result<(), Stri
     }
     out.summary.clone_from(&answer.summary);
     out.ideas.clone_from(&answer.ideas);
-    out.changes = changes(&context, answer, &mut out.notes);
-    Ok(())
+    out.changes = changes(context, answer, &mut out.notes);
 }

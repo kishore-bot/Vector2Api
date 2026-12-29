@@ -10,6 +10,8 @@ pub(crate) struct Answer {
     pub summary: String,
     pub problems: Vec<Said>,
     pub ideas: Vec<String>,
+    /// Vector2 AI sees no files, so it proposes none.
+    #[serde(default)]
     pub changes: Vec<Proposed>,
 }
 

@@ -23,7 +23,7 @@ fn both_eras_of_the_protocol() {
     let answer = ask(modern("server/discover")).expect("answer");
     assert_eq!(answer["result"]["resultType"], "complete");
     let answer = ask(modern("tools/list")).expect("answer");
-    assert_eq!(answer["result"]["tools"].as_array().map(Vec::len), Some(8));
+    assert_eq!(answer["result"]["tools"].as_array().map(Vec::len), Some(9));
     let old = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": { "protocolVersion": "2025-06-18" } });
     assert_eq!(ask(old).expect("answer")["result"]["protocolVersion"], "2025-06-18");

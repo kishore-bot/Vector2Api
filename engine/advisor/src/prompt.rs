@@ -121,12 +121,16 @@ fn problem(number: usize, problem: &Problem, root: &Path) -> Value {
 }
 
 /// The message of the user: one JSON value.
-pub(crate) fn question(
+pub(crate) fn question(root: &Path, problems: &[Problem], app: Option<&Explain>, files: &[(String, String)]) -> String {
+    data(root, problems, app, files).to_string()
+}
+
+pub(crate) fn data(
     root: &Path,
     problems: &[Problem],
     app: Option<&Explain>,
     files: &[(String, String)],
-) -> String {
+) -> Value {
     let problems: Vec<Value> = problems
         .iter()
         .take(MOST_PROBLEMS)
@@ -150,7 +154,7 @@ pub(crate) fn question(
         .iter()
         .map(|(name, text)| json!({"name": name, "text": clean(text, root)}))
         .collect();
-    json!({"problems": problems, "routes": routes, "files": files}).to_string()
+    json!({"problems": problems, "routes": routes, "files": files})
 }
 
 #[cfg(test)]

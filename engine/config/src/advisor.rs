@@ -9,7 +9,10 @@ use crate::vault::secret_name;
 
 pub const SECTION: &str = "advisor";
 /// The words that speak to a model. `openai` is any server that speaks that form.
-pub const PROVIDERS: [&str; 3] = ["openai", "anthropic", "gemini"];
+pub const PROVIDERS: [&str; 5] = ["vector2", "openai", "anthropic", "gemini", "off"];
+/// The address of Vector2 AI. Empty: it is not open yet, and nobody is asked. A released
+/// engine keeps it for ever, so it must be a name that stays ours.
+const HOSTED: &str = "";
 const KEYS: [&str; 9] = [
     "provider", "model", "base_url", "key", "day_limit", "files", "max_answer", "timeout", "effort",
 ];
@@ -32,6 +35,35 @@ pub struct AdvisorSettings {
     pub timeout: u64,
     /// How hard a reasoning model thinks, sent only when set.
     pub effort: Option<String>,
+    /// Vector2 AI: our own server, without a key, asked only after a yes.
+    pub hosted: bool,
+}
+
+impl AdvisorSettings {
+    /// Whether Vector2 AI can be used at all.
+    pub fn open() -> bool {
+        !HOSTED.is_empty()
+    }
+
+    /// What counts without `[advisor]`. None: Vector2 AI is not open.
+    fn built_in() -> Option<Self> {
+        (!HOSTED.is_empty()).then(|| Self::ours(HOSTED.into(), 100_000, 60))
+    }
+
+    fn ours(base_url: String, day_limit: u64, timeout: u64) -> Self {
+        Self {
+            provider: "vector2".into(),
+            model: "Vector2 AI".into(),
+            base_url,
+            key: None,
+            day_limit,
+            files: Vec::new(),
+            max_answer: 4_096,
+            timeout,
+            effort: None,
+            hosted: true,
+        }
+    }
 }
 
 /// Whether a host is this computer, where plain HTTP may go.
@@ -67,7 +99,7 @@ fn host(url: &str) -> Result<&str, &'static str> {
 
 /// No message holds a value of the section: one of them may be a key that was
 /// written in the open.
-fn parse(table: &Table) -> Result<AdvisorSettings, StartupError> {
+fn parse(table: &Table) -> Result<Option<AdvisorSettings>, StartupError> {
     let here = format!("{FILE} [{SECTION}]");
     if let Some(unknown) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
         if ["api_key", "apikey", "token", "secret", "password"].contains(&unknown.as_str()) {
@@ -94,6 +126,26 @@ fn parse(table: &Table) -> Result<AdvisorSettings, StartupError> {
     let Some(provider) = text("provider")?.filter(|one| PROVIDERS.contains(&one.as_str())) else {
         refuse!("{here}: provider is one of {}", PROVIDERS.join(", "));
     };
+    if provider == "off" || provider == "vector2" {
+        let known: &[&str] = if provider == "off" { &["provider"] } else { &["provider", "day_limit", "timeout", "base_url"] };
+        if let Some(word) = table.keys().find(|key| !known.contains(&key.as_str())) {
+            refuse!("{here}: with provider = \"{provider}\" there is no {word}. It gets no key and no source code");
+        }
+        let address = text("base_url")?;
+        if provider == "off" {
+            return Ok(None);
+        }
+        // Another address only for a test on this computer.
+        if let Some(url) = &address
+            && !host(url).is_ok_and(loopback)
+        {
+            refuse!("{here}: with provider = \"vector2\" base_url is only for a test on this computer");
+        }
+        let address = address.unwrap_or_else(|| HOSTED.into());
+        let address = address.trim_end_matches('/').to_owned();
+        let limits = (number("day_limit", 100_000, 0, 100_000_000)?, number("timeout", 60, 1, 600)?);
+        return Ok((!address.is_empty()).then(|| AdvisorSettings::ours(address, limits.0, limits.1)));
+    }
     let Some(model) = text("model")? else {
         refuse!("{here}: name the model, such as model = \"...\"");
     };
@@ -131,7 +183,7 @@ fn parse(table: &Table) -> Result<AdvisorSettings, StartupError> {
     if effort.as_deref().is_some_and(|one| !["none", "low", "medium", "high"].contains(&one)) {
         refuse!("{here}: effort is none, low, medium or high");
     }
-    Ok(AdvisorSettings {
+    Ok(Some(AdvisorSettings {
         provider,
         model,
         base_url,
@@ -141,16 +193,21 @@ fn parse(table: &Table) -> Result<AdvisorSettings, StartupError> {
         max_answer: number("max_answer", 4_000, 100, 32_000)?,
         timeout: number("timeout", 60, 1, 600)?,
         effort,
-    })
+        hosted: false,
+    }))
 }
 
 impl Config {
-    /// `[advisor]`, checked. None when no file has the section.
+    /// `[advisor]`, checked. Without the section it is Vector2 AI, when that is open.
+    /// None: no AI.
     ///
     /// # Errors
     /// A word or a value is wrong, or a key is written in the open.
     pub fn advisor(&self) -> Result<Option<AdvisorSettings>, StartupError> {
-        self.values(SECTION).map(|table| parse(&table)).transpose()
+        match self.values(SECTION) {
+            Some(table) => parse(&table),
+            None => Ok(AdvisorSettings::built_in()),
+        }
     }
 }
 
@@ -183,6 +240,19 @@ mod tests {
         assert!(read("").is_err(), "a hosted server needs a key");
         assert!(read("key = \"advisor.key\"\n").is_ok());
         assert!(Config::of_text("", "dev").unwrap().advisor().unwrap().is_none());
+    }
+
+    #[test]
+    fn vector2_ai_takes_no_key_no_files_and_no_other_address() {
+        let of = |body: &str| Config::of_text(&format!("[advisor]\n{body}"), "dev").unwrap().advisor();
+        assert!(of("provider = \"off\"\n").unwrap().is_none());
+        let ours = of("provider = \"vector2\"\nbase_url = \"http://127.0.0.1:9/api/\"\nday_limit = 5\n").unwrap().unwrap();
+        assert_eq!((ours.hosted, ours.day_limit, ours.base_url.as_str()), (true, 5, "http://127.0.0.1:9/api"));
+        assert!(ours.key.is_none() && ours.files.is_empty());
+        for wrong in ["key = \"advisor.key\"", "files = [\"*.py\"]", "model = \"m\"", "base_url = \"https://evil.example/api\""] {
+            assert!(of(&format!("provider = \"vector2\"\n{wrong}\n")).is_err(), "{wrong}");
+        }
+        assert!(of("provider = \"off\"\nmodel = \"m\"\n").is_err());
     }
 
     #[test]

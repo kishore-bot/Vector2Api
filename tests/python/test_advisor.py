@@ -77,6 +77,7 @@ def test_advise_shows_asks_and_keeps_the_key_out(tmp_path):
         said = subprocess.run([sys.executable, "-m", "vector2", "advise", "--ask", "why?", "--key-stdin"],
                               cwd=tmp_path, input="not-a-real-key-91", capture_output=True, text=True, timeout=120)
         assert said.returncode == 0 and "open to all" in said.stdout, said
+        assert "No problem found" not in said.stdout, "nobody looked"
         assert "release" in run(tmp_path, "advise", "--flavor", "release")["error"]
     finally:
         server.shutdown()

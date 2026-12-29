@@ -5,7 +5,8 @@ Every problem of `vector2 check --json` says why it is bad and how to get out:
 no key are needed, and it works offline.
 
 An AI can add to it: it explains the problems together and gives ideas for your
-app. It never decides a fact, and nothing is asked unless you ask.
+app. It never decides a fact, and nothing is asked unless you ask. Take the built-in
+one, or [an AI of your own](#an-ai-of-your-own).
 
 ```bash
 vector2 advise            # the problems of check, and what the AI says
@@ -13,7 +14,46 @@ vector2 advise --show     # exactly what would be sent; sends nothing
 vector2 advise --json     # for editors and coding agents
 ```
 
-## Set it up
+## Vector2 AI: built in, no key
+
+> Comes with the version after 2.0.0b1. Until it opens, `vector2 advise` says that no AI
+> is set up.
+
+An AI that knows the guides of Vector2API and sees the problems and routes of your app.
+Free, with a limit for each day.
+
+```bash
+vector2 advise --show     # what would be sent; sends nothing
+vector2 advise --allow    # yes, for this app on this computer
+vector2 advise            # the problems, explained for your app
+vector2 advise --ask "how do I let only admins delete an order?"
+vector2 advise --forbid   # take the yes back
+```
+
+- **It waits for your yes.** Without it nothing is sent. The yes is kept in `.vector/`,
+  not in `vector.toml`, so nobody says it for somebody else.
+- **What goes out:** the problems of `check`, your routes (path, handler, permission) and
+  your questions, to our server, which asks Google Gemini. Never source code, rows, bodies,
+  secrets or keys. [PRIVACY.md](../PRIVACY.md) has the whole list.
+- **The limit of the day** is shared by everybody. When it is used up, or without a
+  network, the words of the engine stay, and an AI of your own goes on.
+- **It proposes no change of a file**, because it sees none. For that use an AI of your own.
+- **Off for everybody who works on the app:** `provider = "off"` in `[advisor]`.
+- Never in the flavor `release`, and never in a served app.
+
+### For your coding agent
+
+```bash
+vector2 install context
+```
+
+`vector2 context` is an MCP server over standard input and output for Claude Code, Cursor
+and others. Its tool `advise` asks the AI that you allowed, or your own one, and brings
+back causes and ideas for this app; `problems` gives the words of the engine without an
+AI. An agent cannot say the yes: it is told to ask you. `advise` imports the app, as
+`vector2 check` does; the other tools never run it.
+
+## An AI of your own
 
 In VS Code: Vector Studio, tab **Advisor**, **Connect an AI**. Choose Google Gemini,
 NVIDIA Nemotron, Anthropic Claude, OpenAI or a model on this computer, take the model it
@@ -50,7 +90,7 @@ vector2 advise
 
 | Setting | Default | What it is |
 | --- | --- | --- |
-| `provider` | (needed) | `openai`, `anthropic` or `gemini`: the form that the server speaks |
+| `provider` | `vector2` | `openai`, `anthropic` or `gemini`: the form that the server speaks. `vector2`: the built-in one, with only `day_limit` and `timeout`. `off`: none |
 | `model` | (needed) | its name at that server |
 | `base_url` | the maker of that form | any address; plain `http` only to this computer |
 | `key` | none | a name starting `advisor.`; a server on this computer needs none |
@@ -64,7 +104,7 @@ A key written in `vector.toml` stops the start. A model on your own computer
 (Ollama, LM Studio, vLLM) takes `base_url = "http://127.0.0.1:11434/v1"` and no
 key: nothing leaves the computer.
 
-## What is sent
+## What is sent to an AI of your own
 
 Codes, levels, files, lines, the texts of problems that name only your classes
 and paths, and the routes (method, path, handler, permission). Of a Python error
@@ -124,8 +164,7 @@ it does not. Send only what may be seen.
 
 The tab **Advisor** of Vector Studio has **Connect an AI** (a list of makers; the key goes into
 the secret storage of VS Code and to the program on its standard input),
-**Show what is sent**, **Explain with AI**, the tokens of today, **Check and apply** for a
+**Allow Vector2 AI**, **Show what is sent**, **Explain with AI**, the tokens of today, **Check and apply** for a
 proposed change, and the assistant with **Ask**, **Stop** and **New talk**. See [vscode.md](vscode.md).
 
-For coding agents the tool `problems` of the [context server](mcp.md) gives
-`why` and `ideas` of the last check.
+For coding agents: [above](#for-your-coding-agent).

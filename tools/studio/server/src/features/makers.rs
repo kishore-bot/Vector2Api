@@ -9,6 +9,8 @@ use toml::{Table, Value};
 
 /// The words that belong to a maker. The others in `[advisor]` are the developer's.
 const WORDS: [&str; 5] = ["provider", "model", "base_url", "key", "effort"];
+/// These too would be refused with Vector2 AI: it sees no files.
+const NOT_BUILT_IN: [&str; 2] = ["files", "max_answer"];
 
 #[derive(Debug, Serialize)]
 pub struct Maker {
@@ -20,6 +22,8 @@ pub struct Maker {
     pub model: &'static str,
     /// Where a key is made. Empty: no key is needed.
     pub keys: &'static str,
+    /// Nothing more to ask.
+    pub ready: bool,
     #[serde(skip)]
     provider: &'static str,
     #[serde(skip)]
@@ -28,6 +32,19 @@ pub struct Maker {
     effort: &'static str,
 }
 
+/// Needs no key and no name of a model, only a yes. Offered when it is open.
+pub const BUILT_IN: Maker = Maker {
+    id: "vector2",
+    label: "Vector2 AI",
+    detail: "Built in and free, no key. It knows the guides. You are asked before anything is sent.",
+    model: "",
+    keys: "",
+    ready: true,
+    provider: "vector2",
+    base_url: "",
+    effort: "",
+};
+
 pub const MAKERS: [Maker; 5] = [
     Maker {
         id: "gemini",
@@ -35,6 +52,7 @@ pub const MAKERS: [Maker; 5] = [
         detail: "Has a free tier. There, Google may read what is sent and use it for its products.",
         model: "gemini-3.8-flash",
         keys: "https://aistudio.google.com/apikey",
+        ready: false,
         provider: "gemini",
         base_url: "",
         effort: "low",
@@ -45,6 +63,7 @@ pub const MAKERS: [Maker; 5] = [
         detail: "Has a free trial, for tests only. NVIDIA may use what is sent for its products.",
         model: "nvidia/nemotron-3.5-lightning-30b-a3b",
         keys: "https://build.nvidia.com/settings/api-keys",
+        ready: false,
         provider: "openai",
         base_url: "https://integrate.api.nvidia.com/v1",
         effort: "low",
@@ -55,6 +74,7 @@ pub const MAKERS: [Maker; 5] = [
         detail: "Paid by use.",
         model: "claude-sonnet-5-6",
         keys: "https://platform.claude.com/settings/keys",
+        ready: false,
         provider: "anthropic",
         base_url: "",
         effort: "",
@@ -65,6 +85,7 @@ pub const MAKERS: [Maker; 5] = [
         detail: "Paid by use.",
         model: "",
         keys: "https://platform.openai.com/api-keys",
+        ready: false,
         provider: "openai",
         base_url: "",
         effort: "",
@@ -75,6 +96,7 @@ pub const MAKERS: [Maker; 5] = [
         detail: "Ollama at port 11434. No key, and nothing leaves the computer.",
         model: "",
         keys: "",
+        ready: false,
         provider: "openai",
         base_url: "http://127.0.0.1:11434/v1",
         effort: "",
@@ -98,7 +120,7 @@ fn is_header(line: &str) -> bool {
 /// What choosing `maker` with `model` changes in `text`. None: it is there already.
 pub fn choose(text: &str, flavor: &str, maker: &Maker, model: &str) -> Result<Option<Change>, String> {
     let model = model.trim();
-    if model.is_empty() || model.len() > 200 || model.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if maker.ready != model.is_empty() || model.len() > 200 || model.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("The name of a model has 1 to 200 characters and no spaces.".into());
     }
     let before: Table = text.parse().map_err(|_| "vector.toml cannot be read. Correct it first.".to_owned())?;
@@ -107,7 +129,10 @@ pub fn choose(text: &str, flavor: &str, maker: &Maker, model: &str) -> Result<Op
         return Err(format!("[flavors.{flavor}.advisor] in vector.toml counts for this flavor. Change it there."));
     }
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines = vec![format!("provider = \"{}\"", maker.provider), format!("model = {}", serde_json::Value::from(model))];
+    let mut lines = vec![format!("provider = \"{}\"", maker.provider)];
+    if !maker.ready {
+        lines.push(format!("model = {}", serde_json::Value::from(model)));
+    }
     if !maker.base_url.is_empty() {
         lines.push(format!("base_url = \"{}\"", maker.base_url));
     }
@@ -147,6 +172,12 @@ pub fn choose(text: &str, flavor: &str, maker: &Maker, model: &str) -> Result<Op
             (text.len()..text.len(), format!("{gap}{space}[advisor]{end}{ours_now}"))
         }
     };
+    if maker.ready
+        && let Some(Value::Table(own)) = before.get("advisor")
+        && let Some(word) = NOT_BUILT_IN.iter().find(|word| own.contains_key(**word))
+    {
+        return Err(format!("Vector2 AI gets no source code. Take {word} out of [advisor] in vector.toml first."));
+    }
     // The proof: only our words changed, and everything else says what it said.
     let after = format!("{}{new}{}", &text[..span.start], &text[span.end..]);
     let mut expected = before;
@@ -191,6 +222,15 @@ mod tests {
         assert!(!text.replace("\r\n", "").contains('\n'));
         let local = changed(&text, "local", "qwen3");
         assert!(!local.contains("key =") && local.contains("127.0.0.1"), "{local}");
+    }
+
+    #[test]
+    fn vector2_ai_needs_nothing_and_takes_no_files() {
+        let from = "[advisor]\nprovider = \"gemini\"\nmodel = \"g\"\nkey = \"advisor.key\"\nday_limit = 7\n";
+        let (span, new) = choose(from, "dev", &super::BUILT_IN, "").expect("fits").expect("a change");
+        assert_eq!(format!("{}{new}{}", &from[..span.start], &from[span.end..]), "[advisor]\nprovider = \"vector2\"\nday_limit = 7\n");
+        assert!(choose(from, "dev", &super::BUILT_IN, "m").is_err());
+        assert!(choose("[advisor]\nfiles = [\"*.py\"]\n", "dev", &super::BUILT_IN, "").unwrap_err().contains("files"));
     }
 
     #[test]

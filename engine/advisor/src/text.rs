@@ -7,7 +7,8 @@ fn plain(text: &str) -> String {
     text.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
 }
 
-pub(crate) fn told(answer: &Advise) -> String {
+/// `looked`: the app was checked, so no problem is an answer too.
+pub(crate) fn told(answer: &Advise, looked: bool) -> String {
     let mut out = Vec::new();
     if let Some(sent) = &answer.sent {
         out.push(sent.clone());
@@ -48,7 +49,7 @@ pub(crate) fn told(answer: &Advise) -> String {
         if answer.changes.iter().any(|change| !change.checked) {
             out.push("Read it first. `vector2 advise --check N` runs it in a copy and checks it.".into());
         }
-        if answer.problems.is_empty() && answer.changes.is_empty() && answer.summary.is_empty() && answer.error.is_none() && answer.answer.is_empty() {
+        if looked && answer.problems.is_empty() && answer.changes.is_empty() && answer.summary.is_empty() && answer.error.is_none() {
             out.push("No problem found.".into());
         }
     }

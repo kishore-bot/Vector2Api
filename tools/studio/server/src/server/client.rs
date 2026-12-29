@@ -102,7 +102,7 @@ impl Server {
                 self.command(text_of(params, "/command"), &argument);
                 Value::Null
             }
-            "v2/ai/makers" => json!(crate::features::makers::MAKERS),
+            "v2/ai/makers" => self.makers(),
             "v2/ai/choose" => self.choose_ai(params),
             "v2/side/open" => self.side_open(text_of(params, "/nonce")),
             "v2/studio/open" => self.studio_open(text_of(params, "/nonce")),

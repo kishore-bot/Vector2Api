@@ -1,4 +1,5 @@
-# The MCP server over stdio for coding agents. It runs no code of the app and
+# The MCP server over stdio for coding agents. It runs no code of the app, but for the
+# tool `advise`, which starts `vector2 advise` when an agent asks. It
 # writes only docs/decisions/ (the tool `decide`) and, in .vector/pulse/agents/
 # of the app, which tool was asked (for Vector Studio).
 [module]

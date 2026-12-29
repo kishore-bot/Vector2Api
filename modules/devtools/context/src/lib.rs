@@ -1,5 +1,6 @@
 //! `vector2 context`: the MCP server over standard input and output for coding
-//! agents. It reads the files of the project and never runs them. The one thing
+//! agents. It reads the files of the project and never runs them itself; only the
+//! tool `advise` starts `vector2 advise`, which imports the app. The one thing
 //! it writes on request is a decision, in `docs/decisions/`; it also notes which
 //! tool was asked in `.vector/pulse/agents/` of the app.
 
@@ -8,6 +9,7 @@
 #[macro_use]
 mod quiet;
 
+mod advise;
 mod asked;
 mod cli;
 mod decisions;

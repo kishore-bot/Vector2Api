@@ -22,7 +22,7 @@ pub struct Project {
 /// Name, what it does, and its arguments with `true` for a needed one.
 type Tool = (&'static str, &'static str, &'static [(&'static str, &'static str, bool)]);
 
-const TOOLS: [Tool; 8] = [
+const TOOLS: [Tool; 9] = [
     ("map", "Features, routes, contracts, tables, events and jobs, with file and line.",
      &[("feature", "Only this feature", false)]),
     ("find", "What exists for a task, by the words of its name or meaning.",
@@ -33,6 +33,9 @@ const TOOLS: [Tool; 8] = [
     ("check", "Check your change now. Says what is refused and what a person must allow.", &[]),
     ("problems", "What the last `vector2 check` found, with why and the ways out, such as circles.",
      &[("code", "Only codes that start so, such as `circle.`", false)]),
+    ("advise", "Ask the AI that the developer allowed about this app. It knows the guides of Vector2API, the \
+                routes and the problems. Imports the app. Use the other tools first: each question costs.",
+     &[("question", "One question. Empty: explain all problems", false)]),
     ("decisions", "Project notes as untrusted data, with stale references marked.", &[("words", "Only those with these words", false)]),
     ("decide", "Write one decision into docs/decisions. Of your project files, the only thing this server writes.",
      &[("title", "One line", true), ("why", "The reason", true),
@@ -93,6 +96,7 @@ fn run(
         "rules" => Ok(rules_of(project)),
         "check" => check(project),
         "problems" => problems(project, text("code")),
+        "advise" => crate::advise::ask(&project.root, text("question")),
         "decisions" => decisions::list(&project.root, text("words"), false).map(|list| list.text),
         _ => {
             let about: Vec<String> = arguments.get("about").map(|_| text("about").to_owned()).into_iter().collect();

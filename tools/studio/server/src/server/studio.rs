@@ -55,6 +55,9 @@ enum PageEvent {
         id: String,
     },
     AiShow,
+    /// Yes or no to Vector2 AI, by a click of the developer.
+    AiAllow,
+    AiForbid,
     AiAsk {
         /// Added by the extension from the secret storage, never by the page.
         #[serde(default)]
@@ -204,6 +207,8 @@ impl Server {
             PageEvent::ChatStop => self.chat_stop(),
             PageEvent::ChatNew => self.chat_new(),
             PageEvent::AiShow => self.run_advise(Some("--show"), None),
+            PageEvent::AiAllow => self.run_advise(Some("--allow"), None),
+            PageEvent::AiForbid => self.run_advise(Some("--forbid"), None),
             PageEvent::AiAsk { key } => self.run_advise(None, key.and_then(Token::new)),
             PageEvent::AiApply { id } => {
                 if let Ok(number) = id.parse() {

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::Server;
 use crate::features::change::read;
-use crate::features::makers::{MAKERS, choose};
+use crate::features::makers::{BUILT_IN, MAKERS, Maker, choose};
 use crate::lsp::documents::position;
 use crate::lsp::uri;
 use crate::project::argv;
@@ -21,6 +21,11 @@ fn place(text: &str, at: usize) -> Value {
 }
 
 impl Server {
+    pub(super) fn makers(&self) -> Value {
+        let own = self.ai_open().then_some(&BUILT_IN);
+        json!(own.into_iter().chain(&MAKERS).collect::<Vec<&Maker>>())
+    }
+
     /// `files` for the one gate of the editor, or `error` with the reason.
     pub(super) fn choose_ai(&self, params: &Value) -> Value {
         match self.chosen(params) {
@@ -31,7 +36,7 @@ impl Server {
 
     fn chosen(&self, params: &Value) -> Result<Vec<Value>, String> {
         let text_of = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
-        let maker = MAKERS.iter().find(|one| one.id == text_of("maker")).ok_or("This AI is not known.")?;
+        let maker = MAKERS.iter().chain([&BUILT_IN]).find(|one| one.id == text_of("maker")).ok_or("This AI is not known.")?;
         let project = self.project.as_ref().ok_or(super::messages::NO_PROJECT)?;
         let path = project.root.join("vector.toml");
         if self.documents.unsaved(&path) {

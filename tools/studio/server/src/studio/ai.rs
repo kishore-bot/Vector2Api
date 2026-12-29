@@ -45,6 +45,8 @@ fn list(html: &mut Html, ideas: &[String]) {
 
 pub fn part(view: &View<'_>) -> Html {
     let mut html = Html::new();
+    let notice = view.status.and_then(|status| status.notice.as_deref());
+    let hosted = view.status.is_some_and(|status| status.hosted);
     let status = view.status.filter(|status| status.configured);
     html.raw("<div class=\"who\"><span class=\"orb\" aria-hidden=\"true\"><i></i><i></i><i></i></span><div><h2>Assistant</h2>");
     match status {
@@ -56,15 +58,25 @@ pub fn part(view: &View<'_>) -> Html {
             html.raw("></rect></svg><p class=\"hint\">Tokens of today: ");
             html.number(status.used).raw(" of ").number(status.limit).raw("</p>");
         }
+        None if notice.is_some() => {
+            html.raw("<p class=\"hint\">Vector2 AI, waiting for your yes</p></div></div><p>").text(notice.unwrap_or_default()).raw("</p>");
+        }
         None => {
             html.raw("<p class=\"hint\">Not connected</p></div></div><p class=\"hint\">Everything else works without it. Press Connect an AI ");
             html.raw("and choose Google Gemini, NVIDIA Nemotron, Anthropic Claude, OpenAI or a model on this computer.</p>");
         }
     }
     html.raw("<div class=\"row\">");
-    button(&mut html, "ai_ask", "Explain with AI", view.busy || status.is_none());
-    button(&mut html, "ai_show", "Show what is sent", view.busy || status.is_none());
-    button(&mut html, "ai_connect", "Connect an AI", view.busy);
+    if notice.is_some() {
+        button(&mut html, "ai_allow", "Allow Vector2 AI", view.busy);
+    } else {
+        button(&mut html, "ai_ask", "Explain with AI", view.busy || status.is_none());
+    }
+    button(&mut html, "ai_show", "Show what is sent", view.busy || (status.is_none() && notice.is_none()));
+    button(&mut html, "ai_connect", if hosted { "Use another AI" } else { "Connect an AI" }, view.busy);
+    if hosted && status.is_some() {
+        button(&mut html, "ai_forbid", "Stop using it", view.busy);
+    }
     html.raw("</div>");
     if view.busy {
         waiting(&mut html, "Working");
@@ -137,6 +149,16 @@ mod tests {
         let text = part(&View { answer: Some(&answer), offers, ..View::default() }).finish();
         assert!(text.contains("Not checked yet. Read it first.") && text.contains(">Check and apply<"), "{text}");
         assert!(!text.contains("<t>"));
+    }
+
+    #[test]
+    fn vector2_ai_asks_first_and_can_be_stopped() {
+        let waits = AiStatus { hosted: true, notice: Some("goes to <ai>".into()), ..AiStatus::default() };
+        let text = part(&View { status: Some(&waits), ..View::default() }).finish();
+        assert!(text.contains("goes to &lt;ai&gt;") && text.contains("ai_allow") && !text.contains("ai_ask") && !text.contains("disabled"), "{text}");
+        let runs = AiStatus { hosted: true, configured: true, model: "Vector2 AI".into(), limit: 9, ..AiStatus::default() };
+        let text = part(&View { status: Some(&runs), ..View::default() }).finish();
+        assert!(text.contains("ai_ask") && text.contains("ai_forbid") && !text.contains("ai_allow"), "{text}");
     }
 
     #[test]

@@ -3,15 +3,15 @@
 //! after the check passed in a copy.
 
 use serde::Deserialize;
-use v2_config::redact;
+use v2_config::{AdvisorSettings, redact};
 use v2_llm::plan::Role;
 use v2_studio_format::{Advise, FORMAT};
 
 use crate::advise::{Context, changes, key};
 use crate::answer::{Answer, Proposed};
-use crate::ask::{build, send_streamed};
+use crate::ask::{Request, build, send_streamed};
 use crate::filter::{self, Filter};
-use crate::{Args, prompt};
+use crate::{Args, hosted, prompt};
 
 /// The most messages of a talk that go along, and their bytes.
 const MOST_TURNS: usize = 20;
@@ -83,6 +83,19 @@ fn messages(context: &Context<'_>, talk: &Talk) -> Vec<(Role, String)> {
     all
 }
 
+/// The same talk in the form of Vector2 AI: no source code, and none of our prompts.
+fn ours(context: &Context<'_>, settings: &AdvisorSettings, talk: &Talk) -> Request {
+    let root = &context.args.folder;
+    let data = prompt::data(root, &context.problems, context.app.as_ref(), &[]);
+    let word = |role| if role == Role::Assistant { "assistant" } else { "user" };
+    let turns: Vec<(String, String)> = recent(&talk.talk)
+        .into_iter()
+        .map(|(role, text)| (word(role).to_owned(), prompt::clean(&text, root).chars().take(4_000).collect()))
+        .collect();
+    let question: String = prompt::clean(talk.question.trim(), root).chars().take(2_000).collect();
+    hosted::request(settings, data, &turns, &question)
+}
+
 /// `told` gets the shown text of the answer, part by part.
 pub fn chat(args: &Args, talk: &Talk, told: &mut dyn FnMut(&str)) -> Advise {
     let mut out = Advise { format: FORMAT, ..Advise::default() };
@@ -99,18 +112,24 @@ fn fill(args: &Args, talk: &Talk, told: &mut dyn FnMut(&str), out: &mut Advise) 
     }
     let context = Context::open(args, out)?;
     let Some(settings) = &context.settings else {
-        return Err("no AI is connected. Add [advisor] to vector.toml (see docs/advisor.md) and \
+        return Err("no AI is connected. Choose one with Connect an AI in Vector Studio, or add [advisor] to vector.toml (see docs/advisor.md) and \
                     store the key with `vector2 secrets set advisor.key`"
             .into());
     };
-    let turns = messages(&context, talk);
+    if let Some(notice) = out.status.notice.as_ref().filter(|_| !args.show) {
+        return Err(format!("{notice}\nAllow it: vector2 advise --allow"));
+    }
+    let make = |key: Option<&str>| match settings.hosted {
+        true => Ok(ours(&context, settings, talk)),
+        false => build(settings, key, messages(&context, talk), None, true),
+    };
     if args.show {
-        let request = build(settings, Some("not-sent"), turns, None, true)?;
+        let request = make(Some("not-sent"))?;
         out.sent = Some(format!("POST {}\n{}", request.url, String::from_utf8_lossy(&request.body)));
         return Ok(());
     }
     let key = key(args, settings, talk.key.clone())?;
-    let request = build(settings, key.as_deref(), turns, None, true)?;
+    let request = make(key.as_deref())?;
     let body = String::from_utf8_lossy(&request.body);
     if redact::redact(&body) != body {
         return Err("the text to send holds a secret, so nothing was sent. Look with --show".into());

@@ -56,6 +56,26 @@ class Notes:
         return find(Note, where=[Note.title == title], order=Note.id, limit=10)
 ```
 
+## ✨ An AI that knows the framework
+
+> Comes with the version after 2.0.0b1.
+
+`vector2 check` finds what is wrong and says why. **Vector2 AI** explains it for *your* app, and answers questions with the guides of Vector2API in hand. No key, no account.
+
+```bash
+vector2 advise --allow
+vector2 advise --ask "why is my /report route slow and open to everybody?"
+```
+
+| | |
+| --- | --- |
+| 🧑‍💻 **For you** | In the terminal and in [Vector Studio](docs/vscode.md) inside VS Code |
+| 🤖 **For your coding agent** | The tool `advise` over MCP, for Claude Code, Cursor and others |
+| 🔒 **Asks first** | Nothing is sent before your yes. Never source code, rows or secrets. [Privacy](PRIVACY.md) |
+| 🔁 **Your choice** | Gemini, Nemotron, Claude, OpenAI, a model on your own computer, or none |
+
+More in [the advisor guide](docs/advisor.md).
+
 ## ⚡ How a request travels
 
 <p align="center">

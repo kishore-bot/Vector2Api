@@ -33,6 +33,7 @@ pub(super) fn advise_command(py: Python<'_>, asked: Advise) -> i32 {
         json: asked.json,
         show: asked.show,
         status: asked.status,
+        allow: asked.allow,
         key_stdin: asked.key_stdin,
         ask: asked.ask,
         talk_stdin: asked.talk_stdin,

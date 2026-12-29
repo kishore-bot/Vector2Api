@@ -137,14 +137,14 @@ function activate(context) {
     }
     let files = [];
     if (maker) {
-      const model = await vscode.window.showInputBox({
+      const model = maker.ready ? "" : await vscode.window.showInputBox({
         title: maker.label,
         prompt: "The name of the model",
         value: maker.model,
         ignoreFocusOut,
         validateInput: (text) => (text.trim() ? undefined : "Name a model"),
       });
-      if (!model) return;
+      if (!model && !maker.ready) return;
       const chosen = await server?.request("v2/ai/choose", { maker: maker.id, model });
       if (!chosen?.files) return vscode.window.showWarningMessage(chosen?.error ?? "Vector Studio does not answer.");
       files = chosen.files;

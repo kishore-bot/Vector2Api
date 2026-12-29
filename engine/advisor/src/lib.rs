@@ -9,6 +9,7 @@ mod change;
 mod chat;
 mod filter;
 mod files;
+mod hosted;
 mod http;
 mod known;
 mod project;
@@ -39,6 +40,8 @@ pub struct Args {
     pub show: bool,
     /// Only the settings and the tokens of today.
     pub status: bool,
+    /// The yes or no to Vector2 AI for this app, on this computer.
+    pub allow: Option<bool>,
     /// The key comes on standard input, for an editor that keeps it.
     pub key_stdin: bool,
     /// One question to the assistant.
@@ -81,13 +84,12 @@ fn talk(args: &Args) -> i32 {
         };
         let _ = out.flush();
     };
-    let mut answer = chat(args, &talk, &mut told);
+    let answer = chat(args, &talk, &mut told);
     if args.json {
         println!("\n{}", serde_json::to_string(&answer).unwrap_or_default());
     } else {
         println!();
-        answer.answer.clear();
-        println!("{}", text::told(&answer));
+        println!("{}", text::told(&answer, false));
         if let Some(error) = &answer.error {
             eprintln!("error: {error}");
         }
@@ -109,7 +111,7 @@ pub fn run(args: &Args) -> i32 {
     if args.json {
         println!("\n{}", serde_json::to_string(&answer).unwrap_or_default());
     } else {
-        println!("{}", text::told(&answer));
+        println!("{}", text::told(&answer, args.allow.is_none() && !args.status));
         if let Some(error) = &answer.error {
             eprintln!("error: {error}");
         }

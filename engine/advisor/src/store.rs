@@ -81,6 +81,22 @@ impl Store {
         self.0.join(format!("answer-{hash}.txt"))
     }
 
+    /// The yes to Vector2 AI, as it was given.
+    pub fn consent(&self) -> Option<Value> {
+        serde_json::from_str(&fs::read_to_string(self.0.join("allowed.json")).ok()?).ok()
+    }
+
+    /// None takes it back.
+    pub fn keep_consent(&self, given: Option<Value>) -> Result<(), String> {
+        let path = self.0.join("allowed.json");
+        let done = match given {
+            Some(given) => replace(&path, &given.to_string(), 0o600),
+            None if path.exists() => fs::remove_file(&path),
+            None => Ok(()),
+        };
+        done.map_err(|error| format!("cannot write .vector/advisor: {error}"))
+    }
+
     /// The changes of the last answer, for `advise --check N`.
     pub fn keep_changes(&self, text: &str) {
         // Without it `--check` says that there is none.

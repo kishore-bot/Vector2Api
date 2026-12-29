@@ -52,6 +52,15 @@ pub struct AiStatus {
     pub used: u64,
     #[serde(default)]
     pub limit: u64,
+    /// It is Vector2 AI, which needs no key.
+    #[serde(default)]
+    pub hosted: bool,
+    /// Vector2 AI is open, so it can be chosen.
+    #[serde(default)]
+    pub open: bool,
+    /// Vector2 AI waits for a yes: what a person reads before it.
+    #[serde(default)]
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
