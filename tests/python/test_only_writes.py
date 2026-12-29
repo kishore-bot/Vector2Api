@@ -173,6 +173,12 @@ async def test_a_written_row_must_fit_the_rule(serving):
         assert await ask(f"/give/{id}/bob/secret") == 403
         assert await ask(f"/give/{id}/bob/open") is None
         assert await ask(f"/give/{id}/ann/back") == 404
+        # A hidden row answers as one that is not there, else its number could be found out.
+        for owner in ("ann", "bob"):
+            assert await ask(f"/move/{id}/{owner}") is None
+            assert await ask(f"/move/999999999/{owner}") is None
+        for number in (id, 999999999):
+            assert await ask("/lines", {"lines": [{"id": number, "owner_id": "ann"}]}) == 404
         assert await every() == ["bob:open", "ann:c", "ann:d"]
 
 

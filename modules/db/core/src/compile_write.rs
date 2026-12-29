@@ -89,7 +89,7 @@ pub(crate) fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
                 Key::Given { op: at, column, many }
             }
         };
-        b.written.push((*model, key));
+        b.written.push((*model, key, None));
     }
     b.produced[index] = Some(Produced {
         op: at,
@@ -177,12 +177,12 @@ pub(crate) fn change(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         let row = b.key_of_change(*model, wheres)?;
         b.seal_puts(*model, &mut puts, row)?;
     }
+    let mut named = None;
     if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
         // `restrict` refuses a change that names no row.
         let key = b.model(*model)?.key;
         let value = key_in(wheres, key).ok_or_else(|| b.fail("internal: a ruled change names no row"))?;
-        let slot = b.field_slot(*model, key, value)?;
-        b.written.push((*model, Key::One(slot)));
+        named = Some(b.field_slot(*model, key, value)?);
     }
     // A change locks its rows first, so two requests lock the same rows in the
     // same order (the lock is the same as the one a read takes).
@@ -197,6 +197,9 @@ pub(crate) fn change(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         },
         Some(*model),
     );
+    if let Some(slot) = named {
+        b.written.push((*model, Key::One(slot), Some(op)));
+    }
     changed(b, index, op);
     Ok(())
 }
@@ -260,7 +263,8 @@ pub(crate) fn save(b: &mut Build<'_>, step: &Step) -> Res<()> {
     b.seal_puts(*model, &mut puts, key_slot)?;
     let key_name = b.field_name(*model, owner.key)?;
     if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
-        b.written.push((*model, Key::One(key_slot)));
+        // A row that is not there, or hidden, has ended the call before.
+        b.written.push((*model, Key::One(key_slot), None));
     }
     match version {
         Some(value) => {

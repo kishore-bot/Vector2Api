@@ -222,8 +222,9 @@ pub enum Need {
     Changed,
     /// The number in this column of the first row is above zero.
     Positive { column: u16 },
-    /// The first two numbers of the first row are the same.
-    Alike,
+    /// The first two numbers of the first row are the same, or the statement `unless`
+    /// changed no row.
+    Alike { unless: Option<usize> },
     /// No more rows than this came back.
     AtMost(usize),
     /// As many rows as the list in this slot is long.

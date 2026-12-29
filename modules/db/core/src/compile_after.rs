@@ -73,7 +73,7 @@ impl Build<'_> {
 
     /// Asks every rule about the rows in [`Build::written`].
     pub(crate) fn ask_after(&mut self) -> Res<()> {
-        for (model, key) in std::mem::take(&mut self.written) {
+        for (model, key, unless) in std::mem::take(&mut self.written) {
             let Some(after) = self.after.iter().find(|after| after.model == model) else { continue };
             let owner = self.model(model)?;
             let kind = self.field(model, owner.key)?.kind;
@@ -100,7 +100,7 @@ impl Build<'_> {
             );
             self.must(
                 counts,
-                Need::Alike,
+                Need::Alike { unless },
                 Failure::Refused(Refusal {
                     code: "E_FORBIDDEN".into(),
                     message: format!("you may not write these values to {}", owner.name).into(),

@@ -44,7 +44,7 @@ pub(crate) fn set_many(b: &mut Build<'_>, step: &Step) -> Res<()> {
     written.remove(0);
 
     if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
-        b.written.push((*model, Key::Many(keys)));
+        b.written.push((*model, Key::Many(keys), None));
     }
     let filter = b.scope(*model, wheres)?;
     let of_keys = Filter::In { field: owner.key, slot: keys };

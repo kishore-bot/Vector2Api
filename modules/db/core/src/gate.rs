@@ -126,7 +126,8 @@ pub fn expect<R: Rows>(expect: &Expect, results: &[Option<R>], slots: &[Datum]) 
         Need::Positive { column } => {
             !rows.is_empty() && matches!(rows.get(0, usize::from(column))?, Datum::Int(number) if number > 0)
         }
-        Need::Alike => match (rows.is_empty(), rows.get(0, 0), rows.get(0, 1)) {
+        Need::Alike { unless: Some(op) } if results.get(op).and_then(Option::as_ref).is_some_and(|rows| rows.count() == 0) => true,
+        Need::Alike { .. } => match (rows.is_empty(), rows.get(0, 0), rows.get(0, 1)) {
             (false, Ok(Datum::Int(all)), Ok(Datum::Int(held))) => all == held,
             _ => return Err(Fault::Broken("a statement did not give its two numbers".into())),
         },

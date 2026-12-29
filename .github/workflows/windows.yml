@@ -71,6 +71,8 @@ jobs:
             at=$((at + 1))
             [ $((at % 4)) = "${{ matrix.part }}" ] || continue
             target/release/v2-pack "$one" --out wheels || { echo "::error::$one"; failed=1; }
+            # No server here, but the C library is loaded and takes every setting.
+            [ "$one" != kafka ] || cargo test --profile dist -p v2-kafka || { echo "::error::tests of kafka"; failed=1; }
           done
           ls wheels | wc -l
           exit ${failed:-0}

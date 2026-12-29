@@ -85,8 +85,10 @@ pub struct Build<'a> {
     pub links: &'a [(ModelId, Cond)],
     /// The rules on the rows that the plan writes.
     pub after: &'a [After],
-    /// The rows that such a rule is asked about when every step has run.
-    pub(crate) written: Vec<(ModelId, Key)>,
+    /// The rows that such a rule is asked about when every step has run. With the
+    /// `change` that names its row: when it changed none, the row may be one that the
+    /// caller cannot see, and nothing may say that it is there.
+    pub(crate) written: Vec<(ModelId, Key, Option<usize>)>,
     /// The list of an `add(..., each=...)` while its values are read.
     pub item: Option<Source>,
     pub tenant_used: bool,

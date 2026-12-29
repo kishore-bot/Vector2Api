@@ -279,12 +279,19 @@ async fn a_written_row_that_the_rule_does_not_hold_for_is_undone() {
         Step::Add { model: ROW, values: owner(arg(0)), each: None },
         Step::Add { model: ROW, values: owner(Value::Item { path: vec![0] }), each: Some(arg(0)) },
         Step::Save { model: ROW, key: arg(0), wheres: Vec::new(), set: owner(arg(1)), version: None },
-        Step::Count { model: ROW, wheres: Vec::new() },
+        Step::Count { model: ROW, wheres: vec![Cond::Compare { field: FieldId(1), sign: Sign::Equal, value: Value::Const(Datum::Text("ann".into())) }] },
+        Step::Change { model: ROW, wheres: vec![Cond::Compare { field: FieldId(0), sign: Sign::Equal, value: arg(0) }], set: owner(arg(1)) },
+        Step::Find { model: ROW, wheres: vec![Cond::Compare { field: FieldId(1), sign: Sign::Equal, value: Value::Const(Datum::Text("bob".into())) }], order: Vec::new(), limit: None, lock: false },
     ];
     let plans: Vec<Plan> = steps
         .into_iter()
         .map(|step| {
-            let answer = if matches!(step, Step::Count { .. }) { Answer::Value(Value::Counted(v2_db::plan::StepId(0))) } else { Answer::Nothing };
+            let first = v2_db::plan::StepId(0);
+            let answer = match step {
+                Step::Count { .. } => Answer::Value(Value::Counted(first)),
+                Step::Find { .. } => Answer::Column { step: first, field: FieldId(0) },
+                _ => Answer::Nothing,
+            };
             Plan { name: "p".into(), steps: vec![step], answer }
         })
         .collect();
@@ -306,6 +313,14 @@ async fn a_written_row_that_the_rule_does_not_hold_for_is_undone() {
     assert_eq!(run(1, &[rows(&[])]).await, "ok");
     assert_eq!(run(2, &[Datum::Int(1), text("ann")]).await, "ok");
     assert_eq!(run(2, &[Datum::Int(1), text("bob")]).await, "no");
+    assert_eq!(run(4, &[Datum::Int(1), text("bob")]).await, "no");
+    // A row of somebody else answers as one that is not there.
+    db.run_ruled(0, None, None, 0, &[text("bob")], true, &Rights::Unruled).await.expect("a row of bob");
+    let last = db.run_ruled(5, None, None, 0, &[], true, &Rights::Unruled).await.expect("read");
+    let v2_db::reply::Out::Json(last) = last else { panic!("no JSON") };
+    let last: i64 = String::from_utf8(last).unwrap().trim_matches(['[', ']']).parse().unwrap();
+    assert_eq!(run(4, &[Datum::Int(last), text("ann")]).await, "ok");
+    assert_eq!(run(4, &[Datum::Int(last + 1000), text("ann")]).await, "ok");
     let all = db.run_ruled(3, None, None, 0, &[], true, &Rights::Unruled).await.expect("counted");
-    assert!(matches!(all, v2_db::reply::Out::Json(json) if json == b"3"), "only the three good rows are there");
+    assert!(matches!(all, v2_db::reply::Out::Json(json) if json == b"3"), "the three good rows of ann are there");
 }

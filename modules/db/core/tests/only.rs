@@ -140,7 +140,7 @@ fn a_written_row_is_asked_about_also_without_a_caller() {
             let (program, _) = compile_linked(&catalog(), &out.plan, &[vec![]], 0, &out.extras, None, false).unwrap();
             let Some(Op::Counts { marks, .. }) = program.ops.last() else { panic!("{:?}", program.ops) };
             assert_eq!(marks.len(), 2);
-            assert_eq!(program.trips.last().unwrap().expects.last().unwrap().need, Need::Alike);
+            assert!(matches!(program.trips.last().unwrap().expects.last().unwrap().need, Need::Alike { .. }));
         }
     }
     let why = restrict(&catalog(), &plan(vec![named(FieldId(1))]), &rules_on(TASK), 1, false).unwrap_err();
