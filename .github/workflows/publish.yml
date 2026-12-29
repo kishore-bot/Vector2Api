@@ -16,7 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish
+  # A run of 1.0.0 waits for ever in the group `publish`.
+  group: publish-2
   cancel-in-progress: false
 
 env:
