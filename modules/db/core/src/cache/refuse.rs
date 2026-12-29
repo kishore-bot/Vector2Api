@@ -67,6 +67,7 @@ fn has_open(source: &Source) -> bool {
         | Source::Actor
         | Source::Caller(_)
         | Source::Prior { .. }
+        | Source::Priors { .. }
         | Source::Changed { .. }
         | Source::NewKey { .. } => false,
     }

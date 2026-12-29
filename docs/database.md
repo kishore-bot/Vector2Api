@@ -447,7 +447,8 @@ compared with text or uuid columns.
 - Several rules on one model, and several rule sets, must all hold.
 - Without a user, no comparison with the caller holds.
 - A `@state` has no caller: reading a ruled model there is an error.
-- `add` does not check the new row against the rule.
+- A row that is written must fit the rule too, or its `after`: else 403, and nothing
+  is stored ([roles.md](roles.md)).
 - Refused at the start: a `remove` that would delete or change rows of a ruled
   model through `on_delete`, `put` on a ruled model, and fixed SQL that names a
   ruled table.

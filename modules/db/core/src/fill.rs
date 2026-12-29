@@ -140,6 +140,14 @@ pub fn eval<R: Rows>(
             let value = rows.get(0, usize::from(*column))?;
             Ok(if *span { as_span(value) } else { value })
         }
+        Source::Priors { op, column } => {
+            let rows = results
+                .get(*op)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| Fault::Broken("a value reads a statement that gave nothing".into()))?;
+            let found = (0..rows.len()).map(|row| rows.get(row, usize::from(*column))).collect::<Result<Vec<_>, _>>()?;
+            Ok(Datum::List(found.into()))
+        }
         Source::Math { op, left, right } => {
             let a = eval(left, ctx, slots, results)?;
             let b = eval(right, ctx, slots, results)?;

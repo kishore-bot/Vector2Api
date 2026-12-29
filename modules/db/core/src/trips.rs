@@ -69,7 +69,7 @@ fn cannot_fail(source: &Source, start: usize) -> bool {
 /// Whether a value comes from a statement at `start` or after it.
 fn reads(source: &Source, start: usize) -> bool {
     match source {
-        Source::Prior { op, .. } | Source::Changed { op } => *op >= start,
+        Source::Prior { op, .. } | Source::Priors { op, .. } | Source::Changed { op } => *op >= start,
         Source::Math { left, right, .. } => reads(left, start) || reads(right, start),
         Source::Items { of, .. }
         | Source::Repeat { of, .. }

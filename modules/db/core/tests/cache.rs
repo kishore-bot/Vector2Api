@@ -90,7 +90,7 @@ fn another_user_under_only_never_gets_the_answer() {
     let fake = Fake::default();
     fake.reads(1);
     let mine = Cond::Compare { field: FieldId(1), sign: Sign::Equal, value: Value::Caller(CallerPart::User) };
-    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: NOTE, cond: mine }], sets: vec![1] };
+    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: NOTE, cond: mine, after: None }], sets: vec![1] };
     let mut db = Db::new_ruled(fake.clone(), NoPause, catalog(), &plans()[..2], &rules, Limits::default()).unwrap();
     db.keep_answers(NOTES, 60).unwrap();
     db.keep_answers(TASKS, 60).unwrap();
@@ -243,7 +243,7 @@ fn a_ruled_plan_without_the_eighth_item_is_refused_also_with_a_kept_answer() {
     let fake = Fake::default();
     fake.reads(1);
     let mine = Cond::Compare { field: FieldId(1), sign: Sign::Equal, value: Value::Caller(CallerPart::User) };
-    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: NOTE, cond: mine }], sets: vec![1] };
+    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: NOTE, cond: mine, after: None }], sets: vec![1] };
     let mut db = Db::new_ruled(fake.clone(), NoPause, catalog(), &plans()[..1], &rules, Limits::default()).unwrap();
     db.keep_answers(NOTES, 60).unwrap();
     let ask = |rights: Rights| block_on(db.run_ruled(NOTES, None, Some(Datum::Int(1)), 1_000, &[], true, &rights));

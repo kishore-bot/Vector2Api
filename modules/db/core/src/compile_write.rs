@@ -9,7 +9,8 @@ use crate::driver::Fault;
 use crate::failure::Failure;
 use crate::model::{FieldId, Kind, Made, ModelId};
 use crate::plan::{Sign, Step, Value};
-use crate::program::{Need, Source};
+use crate::compile_after::{key_in, Key};
+use crate::program::{column_of, Need, Source};
 use crate::compile_step::and_wheres;
 
 pub(crate) fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
@@ -43,7 +44,20 @@ pub(crate) fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     complete_row(b, index, *model, &mut written, like, &given)?;
     let owned = b.owned(&written, *model, many)?;
     b.seal_new(*model, &mut written, many)?;
-    let give = b.needed[index].clone();
+    let mut give = b.needed[index].clone();
+    // The rows are found again by a key that is made here, else by the one that the
+    // database gives back: a key from the code may be empty.
+    let owner = b.model(*model)?;
+    let asked = b.asks_new(*model);
+    let made = b.field(*model, owner.key)?;
+    let made = if made.made == Some(Made::Key) && made.kind == Kind::Uuid {
+        written.iter().find(|(field, _)| *field == owner.key).map(|(_, slot)| *slot)
+    } else {
+        None
+    };
+    if asked && made.is_none() && !give.contains(&owner.key) {
+        give.push(owner.key);
+    }
     let (op, shape) = if many {
         (
             Op::InsertMany {
@@ -66,6 +80,17 @@ pub(crate) fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         )
     };
     let at = b.push_op(op, Some(*model));
+    if asked {
+        let key = match made {
+            Some(slot) if many => Key::Many(slot),
+            Some(slot) => Key::One(slot),
+            None => {
+                let column = column_of(&give, owner.key).ok_or_else(|| b.fail("internal: a new row gives no key"))?;
+                Key::Given { op: at, column, many }
+            }
+        };
+        b.written.push((*model, key));
+    }
     b.produced[index] = Some(Produced {
         op: at,
         column: 0,
@@ -152,6 +177,13 @@ pub(crate) fn change(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         let row = b.key_of_change(*model, wheres)?;
         b.seal_puts(*model, &mut puts, row)?;
     }
+    if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
+        // `restrict` refuses a change that names no row.
+        let key = b.model(*model)?.key;
+        let value = key_in(wheres, key).ok_or_else(|| b.fail("internal: a ruled change names no row"))?;
+        let slot = b.field_slot(*model, key, value)?;
+        b.written.push((*model, Key::One(slot)));
+    }
     // A change locks its rows first, so two requests lock the same rows in the
     // same order (the lock is the same as the one a read takes).
     b.lock(*model, filter.clone());
@@ -227,6 +259,9 @@ pub(crate) fn save(b: &mut Build<'_>, step: &Step) -> Res<()> {
     let owned = b.owned(&slots_of(&puts), *model, false)?;
     b.seal_puts(*model, &mut puts, key_slot)?;
     let key_name = b.field_name(*model, owner.key)?;
+    if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
+        b.written.push((*model, Key::One(key_slot)));
+    }
     match version {
         Some(value) => {
             let Some(version_field) = owner.version else {

@@ -7,7 +7,7 @@ use crate::compile::Build;
 use crate::error::Res;
 use crate::model::{FieldId, ModelId};
 use crate::op::{Put, Slot};
-use crate::plan::{Cond, Sign, Value};
+use crate::plan::Cond;
 use crate::program::Source;
 use crate::seal::Column;
 
@@ -76,12 +76,7 @@ impl Build<'_> {
     /// field is for that one row.
     pub(crate) fn key_of_change(&mut self, model: ModelId, wheres: &[Cond]) -> Res<Slot> {
         let owner = self.model(model)?;
-        let found = wheres.iter().find_map(|cond| match cond {
-            Cond::Compare { field, sign: Sign::Equal, value } if *field == owner.key && !matches!(value, Value::Column(_)) => {
-                Some(value)
-            }
-            _ => None,
-        });
+        let found = crate::compile_after::key_in(wheres, owner.key);
         let Some(value) = found else {
             return Err(self.fail(format!(
                 "a change of an encrypted field is bound to one row: put {} == the key into where=, or use save",

@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use crate::driver::{Driver, Fault};
-use crate::model::{Catalog, FieldId, ModelId};
-use crate::plan::{Cond, Plan};
+use crate::model::{Catalog, FieldId};
+use crate::plan::Plan;
 use crate::ready::Variant;
 
 /// The most `optional(...)` of a plan whose variants are all made at startup.
@@ -24,7 +24,7 @@ pub const MAX_KEPT: usize = 256;
 pub(crate) struct Recipe {
     pub plan: Plan,
     pub needed: Vec<Vec<FieldId>>,
-    pub links: Vec<(ModelId, Cond)>,
+    pub extras: crate::compile::Extras,
     /// The first statement of the plan, when it writes an audited model.
     pub opens: Option<std::sync::Arc<str>>,
     /// [`Driver::locks_while_reading`] of the database.
@@ -99,7 +99,7 @@ impl<D: Driver> Variants<D> {
             .ok_or_else(|| broken(format!("variant {number} was not made")))?;
         let mask = (number & ((1 << self.optional) - 1)) as u64;
         let (program, _) =
-            crate::compile::compile_linked(cat, &recipe.plan, &recipe.needed, mask, &recipe.links, recipe.opens.as_deref(), recipe.one_lock)
+            crate::compile::compile_linked(cat, &recipe.plan, &recipe.needed, mask, &recipe.extras, recipe.opens.as_deref(), recipe.one_lock)
                 .map_err(|error| broken(format!("{error:?}")))?;
         let variant = Box::new(Variant::new(program));
         // A call that loses this race may keep one more than the limit.

@@ -5,6 +5,7 @@
 
 use crate::check_plan::MAX_SET;
 use crate::compile::Build;
+use crate::compile_after::Key;
 use crate::datum::Datum;
 use crate::driver::Fault;
 use crate::error::Res;
@@ -42,6 +43,9 @@ pub(crate) fn set_many(b: &mut Build<'_>, step: &Step) -> Res<()> {
     b.seal_new(*model, &mut written, true)?;
     written.remove(0);
 
+    if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
+        b.written.push((*model, Key::Many(keys)));
+    }
     let filter = b.scope(*model, wheres)?;
     let of_keys = Filter::In { field: owner.key, slot: keys };
     let keyed = Filter::All(vec![filter.clone(), of_keys]);

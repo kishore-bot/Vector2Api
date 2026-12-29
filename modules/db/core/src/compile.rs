@@ -11,6 +11,8 @@ use crate::error::{Error, Res};
 use crate::failure::Failure;
 use crate::model::{Catalog, FieldId, ModelId};
 use crate::plan::{Answer, Cond, Plan, Refusal};
+pub use crate::compile_after::After;
+use crate::compile_after::Key;
 use crate::program::{Expect, Gate, Need, Program, Reply, Source, Trip, DEFAULT_ROWS, MAX_OPS, MAX_SLOTS};
 
 /// One `optional(...)`: the argument and the path to its value.
@@ -81,6 +83,10 @@ pub struct Build<'a> {
     pub counts: Vec<Option<usize>>,
     /// The conditions of `only` on rows that a written link points to.
     pub links: &'a [(ModelId, Cond)],
+    /// The rules on the rows that the plan writes.
+    pub after: &'a [After],
+    /// The rows that such a rule is asked about when every step has run.
+    pub(crate) written: Vec<(ModelId, Key)>,
     /// The list of an `add(..., each=...)` while its values are read.
     pub item: Option<Source>,
     pub tenant_used: bool,
@@ -114,6 +120,8 @@ impl<'a> Build<'a> {
             last_write: vec![None; cat.models.len()],
             counts: vec![None; cat.models.len()],
             links: &[],
+            after: &[],
+            written: Vec::new(),
             item: None,
             tenant_used: false,
             odd_not: false,
@@ -203,7 +211,7 @@ impl<'a> Build<'a> {
 
     fn reads_open(&self, src: &Source) -> bool {
         match src {
-            Source::Prior { op, .. } | Source::Changed { op } => self.op_trip.get(*op) == Some(&self.trips.len()),
+            Source::Prior { op, .. } | Source::Priors { op, .. } | Source::Changed { op } => self.op_trip.get(*op) == Some(&self.trips.len()),
             Source::Math { left, right, .. } => self.reads_open(left) || self.reads_open(right),
             Source::Items { of, .. }
             | Source::Repeat { of, .. }
@@ -391,17 +399,27 @@ pub fn slots_of(puts: &[(FieldId, Put)]) -> Vec<(FieldId, Slot)> {
 
 /// Compiles one variant of the plan: the `mask` says which `optional(...)` are left out.
 pub fn compile(cat: &Catalog, plan: &Plan, needed: &[Vec<FieldId>], mask: u64) -> Res<Compiled> {
-    compile_linked(cat, plan, needed, mask, &[], None, false)
+    compile_linked(cat, plan, needed, mask, &Extras::default(), None, false)
 }
 
-/// [`compile`] with the conditions of `only` on the targets of written links.
+/// What the rules of `only` add to a plan beside the conditions of its steps.
+#[derive(Clone, Debug, Default)]
+pub struct Extras {
+    /// The conditions on the rows that a written link may point to. The compiler
+    /// adds them to the owner check of the link.
+    pub links: Vec<(ModelId, Cond)>,
+    /// At most one for each model.
+    pub after: Vec<After>,
+}
+
+/// [`compile`] with the parts of the rules of `only`.
 /// `one_lock` is [`crate::driver::Driver::locks_while_reading`].
 pub fn compile_linked(
     cat: &Catalog,
     plan: &Plan,
     needed: &[Vec<FieldId>],
     mask: u64,
-    links: &[(ModelId, Cond)],
+    extras: &Extras,
     opens: Option<&str>,
     one_lock: bool,
 ) -> Res<Compiled> {
@@ -409,7 +427,8 @@ pub fn compile_linked(
     crate::needed::with_keys(cat, plan, &mut needed);
     let needed = needed.as_slice();
     let mut build = Build::new(cat, plan, needed, mask);
-    build.links = links;
+    build.links = &extras.links;
+    build.after = &extras.after;
     build.one_lock = one_lock;
     if let Some(sql) = opens {
         // In the first trip, so it costs a statement and no trip.
@@ -420,6 +439,7 @@ pub fn compile_linked(
     for (index, step) in plan.steps.iter().enumerate() {
         crate::compile_step::step(&mut build, index, step)?;
     }
+    build.ask_after()?;
     let reply = build.answer(&plan.answer)?;
     build.finish(reply)
 }

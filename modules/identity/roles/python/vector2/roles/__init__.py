@@ -43,7 +43,8 @@ the rules of the calls. A permission that cannot wait for the next refresh is
 which costs three queries, and two more for each stored role of the caller.
 
 `only(self, row: Model, user: Caller)` says which rows a permission sees. It is
-read once and put into the plans. It counts for the routes and the work that name
+read once and put into the plans. A row that a call writes must fit it too, or fit
+`after(self, row: Model, user: Caller)` when the class has one. It counts for the routes and the work that name
 the permission in `allow=` (docs/roles.md says where it does not).
 """
 
@@ -158,6 +159,8 @@ def rule(*permissions: Can):
         only = hasattr(cls, "only")
         if not only and not inspect.isfunction(getattr(cls, "allow", None)):
             raise StartupError(f"@rule goes on a class with a method allow or only, not on {cls.__name__}")
+        if hasattr(cls, "after") and not only:
+            raise StartupError(f"{cls.__name__}.after says what a row must be once it is written; it needs a method only beside it")
         if only:
             from vector2.db.rules import read
 

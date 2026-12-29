@@ -56,6 +56,58 @@ class OwnTasks:
 
 A class may have `allow` and `only`. The row that `allow` gets is filtered too.
 
+### Rules about attributes
+
+Roles say what a kind of user may do (RBAC). A rule decides with what is true about
+the user, the row and the request (ABAC). Keep attributes of users in a model of your
+own, and let the rule look there:
+
+```python
+@rule(DocCan.READ)
+class DepartmentDocs:
+    def only(self, doc: Doc, user: Caller) -> bool:
+        return doc.department.in_(find(Staff.department, where=[Staff.user_id == user.user_id]))
+```
+
+The database answers this in the same statement as the read. `allow` can use anything
+that can be injected, such as a clock, and the values of the body:
+
+```python
+@rule(OrderCan.REFUND)
+class SmallRefund:
+    def allow(self, user: Caller, order: Order, body: Refund) -> bool:
+        return body.amount <= order.total
+```
+
+### Rows that are written: `after`
+
+A row that a call writes must fit `only` too. With `OwnTasks`, a user who adds a
+task for somebody else, or gives a task away, gets a 403 and nothing is stored.
+
+Some writes rightly move a row out of sight. Then say with `after` what a written
+row must be. It takes the place of `only` for written rows:
+
+```python
+@rule(TaskCan.MINE)
+class OwnTasks:
+    def only(self, task: Task, user: Caller) -> bool:
+        return task.owner_id == user.user_id
+
+    def after(self, task: Task, user: Caller) -> bool:
+        return task.team_id.in_(find(Member.team_id, where=[Member.user_id == user.user_id]))
+```
+
+Here the owner may hand a task over, but only inside a team of theirs. `return True`
+lets every value be written.
+
+- The database is asked about the stored rows, when the `@db` function has done all
+  its steps and before anything is final. One row that does not fit undoes the call.
+- A write of columns that the rule does not read asks nothing.
+- It costs one more statement for each `@db` function that writes such columns.
+- `after` reads what `only` may read, on the same model.
+- Refused at the start: `after` without `only`, and a `change` of such columns in
+  rows that it does not name. Name one row by its key, use `set_many`, or add `after`.
+
 Name every rule in the one `Access`, and write the member in `allow=`
 (`allow=TaskCan.MINE`), not its text:
 
@@ -90,7 +142,6 @@ only models without a rule. It ends with an error that names the method.
 
 Also good to know:
 
-- `add` does not check the new row against the rule.
 - The `allow=` of a step such as `@paid` gives no rows: put the same permission
   on the route.
 - A live `@session` keeps the permissions of the caller from when it was opened.
@@ -112,5 +163,21 @@ class Team:
     async def give(self, user: str, role: str) -> None:
         await self.access.give(user, role)
 ```
+
+A role can end by itself:
+
+```python
+await self.access.give(user, Auditor, until=datetime(2027, 1, 15, tzinfo=UTC))
+await self.access.ends(user, Auditor)   # when, or None
+```
+
+- From that moment the role counts no more, on every worker. While the database cannot
+  be read it can last up to twice `refresh` longer, as every change of roles.
+- Nobody gives a role for longer than they have its permissions themselves. An admin
+  until Friday makes no admin until Saturday, and puts no such permission into a
+  stored role.
+- An admin role that ends does not count as the admin that a tenant must keep.
+- Giving the role again moves the end; without `until` it has none any more.
+- The time needs a zone and must be still to come.
 
 The permissions and the roles of the code stay in the code.

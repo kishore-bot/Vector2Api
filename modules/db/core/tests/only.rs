@@ -6,10 +6,13 @@ mod common;
 use std::sync::Arc;
 
 use common::{arg, block_on, Fake};
+use v2_db::compile::compile_linked;
 use v2_db::datum::Datum;
 use v2_db::db::{Db, Limits};
 use v2_db::model::{Catalog, Field, FieldId, Kind, Model, ModelId, OnDelete, Reference};
+use v2_db::op::Op;
 use v2_db::plan::{Answer, CallerPart, Cond, Plan, Sign, Step, Sum, Value};
+use v2_db::program::Need;
 use v2_db::restrict::restrict;
 use v2_db::retry::NoPause;
 use v2_db::rules::{Caller, Rights, Rule, Rules};
@@ -44,7 +47,7 @@ fn mine(part: CallerPart) -> Cond {
 }
 
 fn rules_on(model: ModelId) -> Rules {
-    Rules { list: vec![Rule { name: "Mine".into(), model, cond: mine(CallerPart::User) }], sets: vec![1] }
+    Rules { list: vec![Rule { name: "Mine".into(), model, cond: mine(CallerPart::User), after: None }], sets: vec![1] }
 }
 
 fn plan(steps: Vec<Step>) -> Plan {
@@ -116,10 +119,40 @@ fn inner_rows_get_their_rule_also_under_not() {
 fn a_link_to_a_ruled_row_is_checked_and_a_delete_that_cascades_into_one_is_refused() {
     let add = Step::Add { model: NOTE, values: vec![(FieldId(1), arg(0))], each: None };
     let out = restrict(&catalog(), &plan(vec![add]), &rules_on(TASK), 1, false).unwrap();
-    assert_eq!(out.links.len(), 1);
+    assert_eq!(out.extras.links.len(), 1);
     let remove = Step::Remove { model: TASK, wheres: vec![] };
     let why = restrict(&catalog(), &plan(vec![remove]), &rules_on(NOTE), 1, false).unwrap_err();
     assert!(why.contains("Note"), "{why}");
+}
+
+#[test]
+fn a_written_row_is_asked_about_also_without_a_caller() {
+    let add = Step::Add { model: TASK, values: vec![(FieldId(1), arg(0))], each: None };
+    let named = |field| Step::Change {
+        model: TASK,
+        wheres: vec![Cond::Compare { field, sign: Sign::Equal, value: arg(1) }],
+        set: vec![(FieldId(1), arg(0))],
+    };
+    for nobody in [false, true] {
+        for step in [add.clone(), named(FieldId(0))] {
+            let out = restrict(&catalog(), &plan(vec![step]), &rules_on(TASK), 1, nobody).unwrap();
+            assert_eq!(out.applied, 1);
+            let (program, _) = compile_linked(&catalog(), &out.plan, &[vec![]], 0, &out.extras, None, false).unwrap();
+            let Some(Op::Counts { marks, .. }) = program.ops.last() else { panic!("{:?}", program.ops) };
+            assert_eq!(marks.len(), 2);
+            assert_eq!(program.trips.last().unwrap().expects.last().unwrap().need, Need::Alike);
+        }
+    }
+    let why = restrict(&catalog(), &plan(vec![named(FieldId(1))]), &rules_on(TASK), 1, false).unwrap_err();
+    assert!(why.contains("def after"), "{why}");
+    // A column that the rule does not read, and a rule that lets every row be written.
+    let mut rules = rules_on(TASK);
+    rules.list[0].after = Some(Cond::All(vec![]));
+    for step in [add, named(FieldId(1))] {
+        let out = restrict(&catalog(), &plan(vec![step]), &rules, 1, false).unwrap();
+        let (program, _) = compile_linked(&catalog(), &out.plan, &[vec![]], 0, &out.extras, None, false).unwrap();
+        assert!(!program.ops.iter().any(|op| matches!(op, Op::Counts { .. })));
+    }
 }
 
 #[test]
@@ -199,7 +232,7 @@ fn without_a_user_an_empty_list_of_permissions_gives_no_row_under_not() {
 fn two_sets_in_one_call_give_both_conditions() {
     let mut rules = rules_on(TASK);
     let other = Cond::Compare { field: FieldId(0), sign: Sign::Greater, value: Value::Const(Datum::Int(5)) };
-    rules.list.push(Rule { name: "Late".into(), model: TASK, cond: other });
+    rules.list.push(Rule { name: "Late".into(), model: TASK, cond: other, after: None });
     rules.sets.push(2);
     let find = plan(vec![Step::Find { model: TASK, wheres: vec![], order: vec![], limit: None, lock: false }]);
     let fake = Fake::default();

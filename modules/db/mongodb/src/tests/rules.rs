@@ -29,10 +29,10 @@ fn op_of(step: Step) -> Op {
     // `tasks.n` is one of the `n` of the members that have the number of the tenant.
     let mine = Cond::Compare { field: FieldId(1), sign: Sign::Equal, value: Value::Caller(CallerPart::Tenant) };
     let cond = Cond::InRows { field: FieldId(1), model: ModelId(1), take: FieldId(1), wheres: vec![mine] };
-    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: ModelId(0), cond }], sets: vec![1] };
+    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: ModelId(0), cond, after: None }], sets: vec![1] };
     let plan = Plan { name: "p".into(), steps: vec![step], answer: Answer::Nothing };
     let ruled = restrict(&three(), &plan, &rules, 1, false).expect("restricted");
-    let (program, _) = compile_linked(&three(), &ruled.plan, &fields(&ruled.plan), 0, &ruled.links, None, false).expect("compiled");
+    let (program, _) = compile_linked(&three(), &ruled.plan, &fields(&ruled.plan), 0, &ruled.extras, None, false).expect("compiled");
     program.ops.last().expect("a statement").clone()
 }
 

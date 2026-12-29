@@ -20,6 +20,7 @@ mod check_module;
 pub mod check_plan;
 pub mod check_value;
 pub mod compile;
+mod compile_after;
 mod compile_lock;
 mod compile_put;
 mod compile_row;

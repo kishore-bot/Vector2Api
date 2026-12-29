@@ -25,6 +25,8 @@ pub struct Rule {
     pub name: Box<str>,
     pub model: ModelId,
     pub cond: Cond,
+    /// What a row must be once it is written. None: `cond` counts for it too.
+    pub after: Option<Cond>,
 }
 
 /// The rules of an app and its rule sets. A set is the rules of one permission;
@@ -96,7 +98,7 @@ impl Rules {
     /// The values of a caller that the rules of `mask` read.
     #[must_use]
     pub fn reads_of(&self, mask: u64) -> u8 {
-        self.picked(mask).fold(0, |found, rule| found | reads(&rule.cond))
+        self.picked(mask).fold(0, |found, rule| found | reads(&rule.cond) | rule.after.as_ref().map_or(0, reads))
     }
 
     /// The rules whose bit is set in `mask`.
@@ -115,10 +117,12 @@ impl Rules {
             if cat.models.get(usize::from(rule.model.0)).is_none() {
                 return Err(Error::new(at, format!("model {} does not exist", rule.model.0)));
             }
-            allowed(cat, rule.model, &rule.cond, &at)?;
-            let ctx = Ctx { cat, steps: &[], index: 0, rule: true, at };
-            let mut givens = 0;
-            check_wheres(&ctx, rule.model, std::slice::from_ref(&rule.cond), &mut givens)?;
+            for cond in std::iter::once(&rule.cond).chain(&rule.after) {
+                allowed(cat, rule.model, cond, &at)?;
+                let ctx = Ctx { cat, steps: &[], index: 0, rule: true, at: at.clone() };
+                let mut givens = 0;
+                check_wheres(&ctx, rule.model, std::slice::from_ref(cond), &mut givens)?;
+            }
         }
         Ok(())
     }
@@ -173,7 +177,8 @@ fn allowed(cat: &Catalog, model: ModelId, cond: &Cond, at: &str) -> Res<()> {
     }
 }
 
-/// The fifth value of `db.load/1`: `[[name, model, condition], ...], [[rule, ...], ...]`.
+/// The fifth value of `db.load/1`: `[[name, model, condition, after], ...], [[rule, ...], ...]`.
+/// `after` is a condition or NULL.
 ///
 /// # Errors
 /// The form is wrong, or there are too many rules.
@@ -182,11 +187,15 @@ pub fn decode(raw: &Val) -> Res<Rules> {
     let f = fields(raw, 2, AT)?;
     let mut rules = Rules::default();
     for cell in list(&f[0], AT)? {
-        let item = fields(cell, 3, AT)?;
+        let item = fields(cell, 4, AT)?;
         rules.list.push(Rule {
             name: text(&item[0], AT)?.into(),
             model: ModelId(id(&item[1], AT)?),
             cond: decode_cond(&item[2], 0)?,
+            after: match &item[3] {
+                Val::Null => None,
+                cond => Some(decode_cond(cond, 0)?),
+            },
         });
     }
     if rules.list.len() > MAX_RULES {

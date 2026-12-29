@@ -139,6 +139,11 @@ pub enum Source {
         /// The value is a duration, kept as a whole number of microseconds.
         span: bool,
     },
+    /// The values of a column in every row that a statement gave, as a list.
+    Priors {
+        op: usize,
+        column: u16,
+    },
     Math {
         op: Math,
         left: Box<Self>,
@@ -217,6 +222,8 @@ pub enum Need {
     Changed,
     /// The number in this column of the first row is above zero.
     Positive { column: u16 },
+    /// The first two numbers of the first row are the same.
+    Alike,
     /// No more rows than this came back.
     AtMost(usize),
     /// As many rows as the list in this slot is long.

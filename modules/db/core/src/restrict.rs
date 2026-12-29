@@ -2,6 +2,8 @@
 //! and condition is named here without a wildcard, so a new kind of step does not
 //! compile until somebody has decided what a rule does with it.
 
+use crate::compile::{After, Extras};
+use crate::compile_after::key_in;
 use crate::model::{Catalog, Model, ModelId, OnDelete};
 use crate::plan::{CallerPart, Cond, Plan, Step, Value};
 use crate::rules::Rules;
@@ -10,9 +12,8 @@ use crate::rules::Rules;
 #[derive(Debug)]
 pub struct Restricted {
     pub plan: Plan,
-    /// The conditions on the rows that a written link may point to. The compiler
-    /// adds them to the owner check of the link.
-    pub links: Vec<(ModelId, Cond)>,
+    /// What the compiler adds beside the conditions of the steps.
+    pub extras: Extras,
     /// Which rules the plan uses; 0 means that no rule changes it.
     pub applied: u64,
 }
@@ -23,7 +24,7 @@ struct Scope<'a> {
     mask: u64,
     /// The caller is missing: every comparison with it must give no rows.
     nobody: bool,
-    links: Vec<(ModelId, Cond)>,
+    extras: Extras,
     applied: u64,
 }
 
@@ -33,12 +34,12 @@ struct Scope<'a> {
 /// # Errors
 /// The plan does something that cannot carry a rule. The text says what to change.
 pub fn restrict(cat: &Catalog, plan: &Plan, rules: &Rules, mask: u64, nobody: bool) -> Result<Restricted, String> {
-    let mut scope = Scope { cat, rules, mask, nobody, links: Vec::new(), applied: 0 };
+    let mut scope = Scope { cat, rules, mask, nobody, extras: Extras::default(), applied: 0 };
     let mut out = plan.clone();
     for step in &mut out.steps {
         scope.step(step)?;
     }
-    Ok(Restricted { plan: out, links: scope.links, applied: scope.applied })
+    Ok(Restricted { plan: out, extras: scope.extras, applied: scope.applied })
 }
 
 impl Scope<'_> {
@@ -89,6 +90,39 @@ impl Scope<'_> {
         }
     }
 
+    /// The rules on the rows that a step wrote: what `after` says, or `only` itself
+    /// where a rule has no `after`. `set` are the written columns, None for a new row.
+    /// True when a rule must be asked about them.
+    fn after(&mut self, model: ModelId, set: Option<&[(crate::model::FieldId, Value)]>) -> bool {
+        let known = self.extras.after.iter().position(|after| after.model == model);
+        let at = known.unwrap_or_else(|| {
+            let mut all = Vec::new();
+            // Read before a missing caller takes the comparisons away.
+            let mut fields = Vec::new();
+            for rule in self.rules.picked(self.mask).filter(|rule| rule.model == model) {
+                let cond = rule.after.as_ref().unwrap_or(&rule.cond);
+                crate::compile_after::fields_of(cond, &mut fields);
+                all.push(if self.nobody { without_caller(cond, false) } else { cond.clone() });
+            }
+            let new = !all.iter().all(|cond| matches!(cond, Cond::All(items) if items.is_empty()));
+            self.extras.after.push(After { model, cond: Cond::All(all), fields, new });
+            self.extras.after.len() - 1
+        });
+        let after = &self.extras.after[at];
+        let asked = match set {
+            None => after.new,
+            Some(set) => set.iter().any(|(field, _)| after.fields.contains(field)),
+        };
+        if asked {
+            for (place, rule) in self.rules.list.iter().enumerate() {
+                if self.mask & (1 << place) != 0 && rule.model == model {
+                    self.applied |= 1 << place;
+                }
+            }
+        }
+        asked
+    }
+
     /// A written link may only point to a row that the caller sees.
     fn links(&mut self, model: ModelId, written: &[(crate::model::FieldId, Value)]) -> Result<(), String> {
         for (field, _) in written {
@@ -97,11 +131,11 @@ impl Scope<'_> {
                 continue;
             };
             let target = reference.model;
-            if self.links.iter().any(|(known, _)| *known == target) {
+            if self.extras.links.iter().any(|(known, _)| *known == target) {
                 continue;
             }
             for cond in self.of(target) {
-                self.links.push((target, cond));
+                self.extras.links.push((target, cond));
             }
         }
         Ok(())
@@ -149,17 +183,32 @@ impl Scope<'_> {
             | Step::Count { model, wheres }
             | Step::Group { model, wheres, .. }
             | Step::Page { model, wheres, .. } => self.wheres(*model, wheres),
-            Step::Add { model, values, .. } => self.links(*model, values)?,
+            Step::Add { model, values, .. } => {
+                self.after(*model, None);
+                self.links(*model, values)?;
+            }
             Step::Change { model, wheres, set } => {
                 self.wheres(*model, wheres);
+                let owner = self.model(*model)?;
+                let (name, key) = (owner.name.clone(), owner.key);
+                if self.after(*model, Some(set)) && key_in(wheres, key).is_none() {
+                    return Err(format!(
+                        "it changes columns of {name} that a rule with only reads, in rows that it does not name, so the rule cannot be asked about them afterwards. Name one row (where={name}.{} == ...), use set_many, or say with def after(...) in the rule what a written row must be",
+                        self.model(*model)?.field(key).name
+                    ));
+                }
                 self.links(*model, set)?;
             }
-            Step::Save { model, wheres, set, .. } => {
+            Step::Save { model, wheres, set, .. } | Step::SetMany { model, wheres, set, .. } => {
                 self.wheres(*model, wheres);
+                self.after(*model, Some(set));
                 self.links(*model, set)?;
             }
-            Step::Take { model, wheres, set, .. } | Step::SetMany { model, wheres, set, .. } => {
+            Step::Take { model, wheres, set, .. } => {
                 self.wheres(*model, wheres);
+                if self.after(*model, Some(set)) {
+                    return Err(format!("take on {} cannot follow its rule with only: it changes columns that the rule reads", self.model(*model)?.name));
+                }
                 self.links(*model, set)?;
             }
             Step::Remove { model, wheres } => {
