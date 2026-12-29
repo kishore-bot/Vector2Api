@@ -1,0 +1,15 @@
+name: Report of the engine
+description: A failure or a loss of speed, with the text of `vector2 report`
+labels: [report]
+body:
+  - type: textarea
+    id: report
+    attributes:
+      label: The text of `vector2 report`
+      description: Read it before you paste it. This page is public.
+    validations:
+      required: true
+  - type: textarea
+    id: before
+    attributes:
+      label: What did you do before it happened? Does it come back?

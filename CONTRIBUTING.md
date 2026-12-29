@@ -6,7 +6,8 @@ Thank you for helping. Small changes are the easiest to take.
 
 - **A weak point in security?** Not here: [SECURITY.md](SECURITY.md).
 - **A mistake?** Open an [issue](https://github.com/kishore-bot/Vector2Api/issues) with a
-  small app that shows it, what you expected and what came.
+  small app that shows it, what you expected and what came. For a failure or a loss of speed
+  of the engine, add the text of [`vector2 report`](docs/report.md).
 - **A new feature?** Open an issue first, so that nobody works for nothing.
 
 ## Set up

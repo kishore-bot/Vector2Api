@@ -6,6 +6,7 @@ members = [
     "engine/core",
     "engine/config",
     "engine/circles",
+    "engine/faults",
     "engine/personal",
     "engine/inject",
     "engine/loader",

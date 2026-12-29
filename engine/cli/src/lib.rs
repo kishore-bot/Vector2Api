@@ -33,6 +33,7 @@ mod supervise;
 mod target;
 mod templates;
 pub mod texts;
+mod trouble;
 mod version;
 mod watch;
 
@@ -51,6 +52,7 @@ pub use link::{
 pub use modules::{Env as ModuleEnv, Job};
 pub use target::Target;
 pub use texts::VERSION;
+pub use trouble::{Here, Trouble, trouble};
 pub use version::REACH_VARIABLE;
 pub use watch::{Stamp, stamp};
 #[cfg(target_os = "linux")]

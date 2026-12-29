@@ -13,6 +13,7 @@ use v2_abi::Answer;
 use crate::bridge::answers::{module_error, to_python};
 use crate::bridge::made::{Held, Maker};
 use crate::bridge::wake::Wake;
+use super::faults;
 use super::log_line;
 
 /// Answers and log lines come on other threads; the loop reads them on its own
@@ -42,6 +43,9 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 
 /// A line of a module, on any thread. It never waits for Python.
 pub(super) fn log_line(level: u32, line: &str) {
+    if level == v2_abi::level::ERROR {
+        faults::of_line(line);
+    }
     if let (true, Some(wake)) = (LISTENING.load(Relaxed), WAKE.get()) {
         let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
         if logged.len() < LINES {

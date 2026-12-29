@@ -6074,6 +6074,7 @@ dependencies = [
  "v2-circles",
  "v2-config",
  "v2-core",
+ "v2-faults",
  "v2-loader",
  "v2-server",
  "v2-studio-format",
@@ -6234,6 +6235,16 @@ dependencies = [
  "v2-db-use",
  "v2-loader",
  "v2-sdk",
+]
+
+[[package]]
+name = "v2-faults"
+version = "2.0.0-beta.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "v2-config",
 ]
 
 [[package]]
@@ -6971,6 +6982,7 @@ dependencies = [
  "v2-config",
  "v2-core",
  "v2-dpop",
+ "v2-faults",
  "v2-flow",
  "v2-inject",
  "v2-loader",

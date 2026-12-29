@@ -21,6 +21,7 @@ mod dpop_key;
 mod doors;
 mod encoder;
 mod events_list;
+mod faults;
 mod gated;
 mod hooked;
 mod languages;

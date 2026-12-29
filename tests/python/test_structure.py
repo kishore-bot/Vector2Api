@@ -24,7 +24,7 @@ LAYERS = [
     {"v2-abi", "v2-beneath", "v2-circles", "v2-dpop", "v2-flow", "v2-personal", "v2-schema", "v2-valkey"},
     {"v2-core", "v2-sdk"},
     {"v2-config", "v2-inject", "v2-llm", "v2-router", "v2-security"},
-    {"v2-advisor", "v2-loader", "v2-runtime"},
+    {"v2-advisor", "v2-faults", "v2-loader", "v2-runtime"},
     {"v2-transport"},
     {"v2-server"},
     {"v2-cli"},

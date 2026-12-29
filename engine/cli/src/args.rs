@@ -4,7 +4,8 @@
 use v2_config::FLAVORS;
 
 use crate::args_advise::{Advise, parse_advise};
-use crate::args_checks::{Audit, Doctor, parse_audit, parse_doctor};
+use crate::args_checks::{Audit, Doctor, parse_audit, parse_doctor, parse_report};
+use crate::trouble::Trouble;
 use crate::args_config::parse_config;
 use crate::args_modules::{parse_modules, parse_secrets};
 use crate::args_new::{NewApp, NewFeature, Reshape, parse_new, parse_reshape};
@@ -89,6 +90,8 @@ pub enum Command {
     Reshape(Reshape),
     /// `install`, `remove`, `list`, `info`: the modules of the app.
     Modules(Job),
+    /// `report`: failures and speed, for the maker of the engine. Sends nothing.
+    Trouble(Trouble),
     /// `secrets set|list|remove`: the vault of the app.
     Secrets(Action),
     /// `config show|explain|diff|check`: the settings and where they come from.
@@ -166,6 +169,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "advise" => Ok(Command::Advise(parse_advise(rest)?)),
         "audit" => Ok(Command::Audit(parse_audit(rest)?)),
         "doctor" => Ok(Command::Doctor(parse_doctor(rest)?)),
+        "report" => Ok(Command::Trouble(parse_report(rest)?)),
         other if other.starts_with('-') => Err(texts::unknown_command(other)),
         other => named(other, rest),
     }
@@ -390,7 +394,7 @@ mod tests {
 
     #[test]
     fn engine_words_never_become_named_commands() {
-        for word in ["_child", "advise", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "run", "secrets", "split"] {
+        for word in ["_child", "advise", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "report", "run", "secrets", "split"] {
             assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
         }
     }

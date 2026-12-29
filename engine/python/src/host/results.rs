@@ -15,6 +15,7 @@ use v2_security::Verified;
 
 use crate::bridge::encode::Encoder;
 use crate::declare::check_header;
+use super::faults;
 use super::once::Stored;
 use super::out;
 use super::named;
@@ -212,6 +213,7 @@ impl Server {
         {
             return Err(error);
         }
+        faults::of_error(py, &error);
         self.event_loop
             .failed
             .call1(py, (name, error.into_value(py), id))?;

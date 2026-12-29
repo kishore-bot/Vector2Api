@@ -4,6 +4,10 @@ Vector2API sends no usage data, no crash reports and no statistics to its author
 anyone else. This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or operating it.
 
+A served app keeps the failures of the engine in `.vector/faults/` on its own computer, without
+messages and values. `vector2 report` shows them to you and sends nothing: what you do with the
+text is up to you. [docs/report.md](docs/report.md) says what is in it.
+
 Requests that you start yourself:
 
 | What you do | What is sent, and to whom |

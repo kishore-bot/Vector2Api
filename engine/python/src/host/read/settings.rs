@@ -102,6 +102,9 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
         config.refuse_unused().map_err(from_core)?;
     }
     clean_logs(py, server.log, &config.flavor)?;
+    if !checking::active() {
+        v2_faults::serve(&config.folder);
+    }
     Ok(Settings {
         name: app.name,
         server,

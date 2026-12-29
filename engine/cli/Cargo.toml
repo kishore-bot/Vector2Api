@@ -19,6 +19,7 @@ ring = "0.17"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 v2-circles = { path = "../circles" }
 v2-config = { path = "../config" }
+v2-faults = { path = "../faults" }
 v2-valkey = { path = "../valkey" }
 v2-server = { path = "../server" }
 v2-studio-format = { path = "../../tools/studio/format" }

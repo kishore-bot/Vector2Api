@@ -89,6 +89,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         // Its exit codes are its own: 2 is "could not check".
         Command::Audit(asked) => return v2_cli::audit(&asked),
         Command::Doctor(asked) => return doctor_command(py, &asked),
+        Command::Trouble(asked) => return report_command(py, &asked),
         Command::Child(child) => child_process(py, child),
         #[cfg(target_os = "linux")]
         Command::Template(child) => template::template_process(py, &child),
@@ -166,6 +167,25 @@ fn doctor_command(py: Python<'_>, asked: &v2_cli::Doctor) -> i32 {
             1
         }
     }
+}
+
+/// `vector2 report`. The app is not imported into this process.
+fn report_command(py: Python<'_>, asked: &v2_cli::Trouble) -> i32 {
+    let python = py.import("sys").and_then(|sys| sys.getattr("executable")?.extract());
+    let python = match python {
+        Ok(python) => python,
+        Err(error) => {
+            error.print(py);
+            return 1;
+        }
+    };
+    let version = py.version_info();
+    let here = v2_cli::Here {
+        python,
+        version: format!("{}.{}.{}", version.major, version.minor, version.patch),
+        engine: v2_cli::VERSION.into(),
+    };
+    py.detach(|| v2_cli::trouble(asked, &here))
 }
 
 /// `vector2 secrets set|list|remove`: the vault of the app folder.
@@ -247,6 +267,7 @@ fn folder_of(command: &Command) -> Option<PathBuf> {
         | Command::Version
         | Command::Audit(_)
         | Command::Doctor(_)
+        | Command::Trouble(_)
         | Command::New(_)
         | Command::Modules(_)
         | Command::Secrets(_)

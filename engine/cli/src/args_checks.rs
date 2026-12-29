@@ -6,6 +6,7 @@ use v2_config::FLAVORS;
 
 use crate::target::Target;
 use crate::texts;
+use crate::trouble::Trouble;
 
 /// `audit [--app FILE] [--offline FILE | --save FILE]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub struct Doctor {
 
 #[derive(Default)]
 struct Found {
+    clear: bool,
     app: Option<String>,
     flavor: Option<String>,
     offline: Option<String>,
@@ -46,11 +48,15 @@ fn read(command: &str, rest: &[String]) -> Result<Found, String> {
             found.json = true;
             continue;
         }
+        if name == "--clear" && command == "report" && inline.is_none() {
+            found.clear = true;
+            continue;
+        }
         let slot = match name {
             "--app" => &mut found.app,
-            "--flavor" if command == "doctor" => &mut found.flavor,
+            "--flavor" if command != "audit" => &mut found.flavor,
             "--offline" if command == "audit" => &mut found.offline,
-            "--save" if command == "audit" => &mut found.save,
+            "--save" if command != "doctor" => &mut found.save,
             _ => return Err(texts::unknown_option(name, command)),
         };
         let value = match inline {
@@ -83,6 +89,22 @@ pub fn parse_audit(rest: &[String]) -> Result<Audit, String> {
         offline: found.offline.map(PathBuf::from),
         save: found.save.map(PathBuf::from),
     })
+}
+
+/// The words after `report`.
+///
+/// # Errors
+/// An unknown option or flavor, or `--clear` with `--save`.
+pub fn parse_report(rest: &[String]) -> Result<Trouble, String> {
+    let found = read("report", rest)?;
+    let flavor = found.flavor.unwrap_or_else(|| "dev".into());
+    if !FLAVORS.contains(&flavor.as_str()) {
+        return Err(texts::bad_flavor(&flavor));
+    }
+    if found.clear && found.save.is_some() {
+        return Err("--clear forgets the failures and --save writes them. Give only one".into());
+    }
+    Ok(Trouble { target: target(found.app), flavor, save: found.save.map(PathBuf::from), clear: found.clear })
 }
 
 /// The words after `doctor`.
