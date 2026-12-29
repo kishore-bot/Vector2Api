@@ -63,8 +63,8 @@ jobs:
           MODULES: ${{ needs.version.outputs.trained }}
         run: |
           # shellcheck disable=SC2086
-          TOOLS=$HOME/tools JOBS=4 V2_RELEASE_WORK=$HOME/work bash bench/release/release.sh "$GITHUB_SHA" "$HOME/out" $MODULES
-          mkdir wheels && cp "$HOME"/out/vector2api*.whl wheels/
+          TOOLS=$HOME/tools JOBS=4 V2_RELEASE_WORK=$HOME/v2-work bash bench/release/release.sh "$GITHUB_SHA" "$HOME/v2-out" $MODULES
+          mkdir wheels && cp "$HOME"/v2-out/vector2api*.whl wheels/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-trained
@@ -89,7 +89,8 @@ jobs:
         env:
           TRAINED: ${{ needs.version.outputs.trained }}
         run: |
-          dnf install -y -q clang-devel cmake perl-IPC-Cmd perl-Time-Piece > /dev/null
+          # A mirror does not always answer.
+          for _ in 1 2 3 4; do dnf install -y -q clang-devel cmake perl-IPC-Cmd perl-Time-Piece > /dev/null && break; dnf clean -q metadata; sleep 15; done; command -v cmake > /dev/null
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST"
           export PATH=/opt/python/cp315-cp315/bin:$HOME/.cargo/bin:$PATH
           here="-ffile-prefix-map=$HOME/.cargo=cargo -ffile-prefix-map=$PWD=vector2"

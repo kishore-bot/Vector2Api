@@ -36,7 +36,13 @@ flags() { # count|pgo
 case ${1:?} in
 setup)
     if command -v dnf >/dev/null; then
-        dnf install -y -q clang-devel cmake perl-IPC-Cmd perl-Time-Piece >/dev/null
+        # A mirror does not always answer.
+        for _ in 1 2 3 4; do
+            dnf install -y -q clang-devel cmake perl-IPC-Cmd perl-Time-Piece >/dev/null && break
+            dnf clean -q metadata
+            sleep 15
+        done
+        command -v cmake >/dev/null
     else
         apt-get -qq update
         DEBIAN_FRONTEND=noninteractive apt-get -qq install -y cmake libclang-dev >/dev/null
