@@ -248,6 +248,8 @@ def test_a_database_answers(release, shop):
     assert release.get("/shop/items", *JSON, *jar, "-d", tea) == (200, tea.encode())
     status, body = release.get("/shop/items", *JSON, "-d", tea)
     assert status == 409 and b'"name"' in body
+    # The user is told; the log of the app has no error for it.
+    assert '"ERROR"' not in release.text(), release.text()[-2000:]
     assert json.loads(release.get("/shop/items")[1])[0]["lasts"] == "PT1H30M"
     assert release.get("/shop/cart", *jar)[1] == b'{"names":["tea"]}'
     foreign = ("-H", "origin: https://evil.example", "-H", "content-type: application/json")

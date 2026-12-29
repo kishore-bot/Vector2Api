@@ -145,7 +145,7 @@ impl<B: Backend> Glue<B> {
         let mut db = Db::new_audited(driver, TokioPause, catalog, plans, rules, audit, limits)?;
         db.set_cache_bytes(bytes);
         let host = self.inner.host;
-        db.set_log(Arc::new(move |text: &str| host.log(Level::Error, text)));
+        db.set_log(Arc::new(move |level: Level, text: &str| host.log(level, text)));
         if let Some((current, old)) = B::encryption_keys(&self.inner.settings, name) {
             let keys = Keys::parse(&current, old.as_deref())
                 .map_err(|text| Error::refused("bad_settings", format!("the database entry {name:?}: {text}")))?;

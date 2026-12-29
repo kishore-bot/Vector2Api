@@ -19,6 +19,7 @@ use v2_db::model::{FieldId, Kind, ModelId, Unique};
 use v2_db::plan::{Answer, Cond, Order, Plan, Refusal, Sign, Step, StepId, Test, Value};
 use v2_db::reply::Out;
 use v2_db::retry::NoPause;
+use v2_sdk::Level;
 
 fn text(value: &str) -> Datum {
     Datum::Text(Arc::from(value))
@@ -121,11 +122,11 @@ fn a_taken_value_is_named_by_its_fields_and_logged() {
     let set = vec![(FieldId(2), arg(1))];
     let plans = [quiet("save", vec![Step::Save { wheres: Vec::new(), model: ModelId(0), key: arg(0), set, version: None }])];
     let mut db = Db::new(fake.clone(), NoPause, cat, &plans, Limits::default()).expect("opens");
-    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let lines = Arc::new(Mutex::new(Vec::<(Level, String)>::new()));
     let sink = lines.clone();
-    db.set_log(Arc::new(move |line: &str| {
+    db.set_log(Arc::new(move |level: Level, line: &str| {
         if let Ok(mut all) = sink.lock() {
-            all.push(line.to_string());
+            all.push((level, line.to_string()));
         }
     }));
     fake.fail_next_update(Fault::Taken { rule: "tasks_tenant_id_title_key".into() });
@@ -136,9 +137,15 @@ fn a_taken_value_is_named_by_its_fields_and_logged() {
     let (code, message) = refused_with(failed);
     assert_eq!(code, "E_CONFLICT");
     assert_eq!(message, "title is taken");
-    let logged = lines.lock().map(|all| all.join("\n")).unwrap_or_default();
-    assert!(logged.contains("tasks_tenant_id_title_key"), "the database text goes to the host log: {logged}");
+    let logged = std::mem::take(&mut *lines.lock().expect("the log"));
+    let [(level, line)] = logged.as_slice() else { panic!("one line: {logged:?}") };
+    assert!(line.contains("tasks_tenant_id_title_key"), "the database text goes to the host log: {line}");
+    assert_eq!(*level, Level::Info, "a taken value is no trouble of the database");
     assert!(!message.contains("_key"), "the client never sees the rule name");
+    fake.fail_next_update(Fault::Broken("disk full".into()));
+    assert!(run(&db, 0, Some(1), &[Datum::Int(1), text("dup")]).is_err());
+    let logged = std::mem::take(&mut *lines.lock().expect("the log"));
+    assert!(matches!(logged.as_slice(), [(Level::Error, line)] if line.contains("disk full")), "{logged:?}");
 }
 
 #[test]

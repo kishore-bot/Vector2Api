@@ -5,6 +5,8 @@
 
 use std::time::Instant;
 
+use v2_sdk::Level;
+
 use crate::db::Db;
 use crate::driver::{Driver, Fault};
 use crate::failure::Failure;
@@ -34,17 +36,21 @@ fn model_of(op: &Op) -> Option<ModelId> {
 }
 
 impl<D: Driver, P: Pause> Db<D, P> {
-    /// Writes the text to the log of the host, if there is one.
+    /// Writes the text to the log of the host as an error, if there is one.
     pub(crate) fn log_text(&self, text: &str) {
+        self.log_at(Level::Error, text);
+    }
+
+    fn log_at(&self, level: Level, text: &str) {
         if let Some(sink) = &self.log {
-            sink(text);
+            sink(level, text);
         }
     }
 
     /// The log of a fault. An outage of the database is not one line a request.
     fn log_of(&self, fault: &Fault) {
         if !matches!(fault, Fault::Unavailable(_)) {
-            self.log_text(&format!("{fault:?}"));
+            self.log_at(level_of(fault), &format!("{fault:?}"));
         } else if let Some(line) = self.outage.lost(&format!("{fault:?}"), Instant::now()) {
             self.log_text(&line);
         }
@@ -79,6 +85,18 @@ impl<D: Driver, P: Pause> Db<D, P> {
             (Fault::Taken { rule }, Some(model)) => taken(model, &rule),
             (other, _) => mark::of_fault(&self.catalog, op, other),
         }
+    }
+}
+
+/// A value that is taken, a row that is not there and a row that others still use
+/// are answers to what the client sent, not trouble of the database: the client is
+/// told, and an app that works as planned has no error in its log. A value that a
+/// column refuses is told too, but the types of the app could have caught it.
+fn level_of(fault: &Fault) -> Level {
+    match fault {
+        Fault::Taken { .. } | Fault::Missing { .. } | Fault::InUse { .. } => Level::Info,
+        Fault::Column { .. } => Level::Warn,
+        _ => Level::Error,
     }
 }
 

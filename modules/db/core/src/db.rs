@@ -42,7 +42,7 @@ impl Default for Limits {
 }
 
 /// Where the database text of a fault goes: the log of the host.
-pub type Sink = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+pub type Sink = std::sync::Arc<dyn Fn(v2_sdk::Level, &str) + Send + Sync>;
 
 /// The plans of one owner (the app, or one module) on one database. The driver with
 /// its pool and the open transactions are shared by all owners of the database.
