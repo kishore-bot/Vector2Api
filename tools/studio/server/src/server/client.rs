@@ -11,8 +11,9 @@ use crate::lsp::message::{self, Incoming, METHOD_NOT_FOUND};
 use crate::lsp::uri;
 use crate::project::files::inside;
 
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 14] = [
     "vector2.run",
+    "vector2.debug",
     "vector2.stop",
     "vector2.restart",
     "vector2.check",
@@ -152,6 +153,8 @@ impl Server {
                     self.reload();
                 }
             }
+            "v2/debug/package" => self.debugging.package = Some(text_of(params, "/path").into()),
+            "v2/debug/ended" => self.debugger_left(params["session"].as_u64()),
             "v2/ai/connected" => self.run_advise(Some("--status"), None),
             "v2/studio/event" => self.studio_event(params),
             "textDocument/didOpen" => {
@@ -205,7 +208,8 @@ impl Server {
             return Vec::new();
         };
         let can_call = !self.missing.contains_key("call");
-        features::lenses::lenses(explain, &file, text, can_call)
+        let dev = crate::project::argv::flavor(&self.settings.flavor) == "dev";
+        features::lenses::lenses(explain, &file, text, can_call, dev)
     }
 
     fn hover(&self, params: &Value) -> Value {

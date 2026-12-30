@@ -6,11 +6,12 @@ const vscode = require("vscode");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const path = require("node:path");
+const { attach, ownsF5, packageOf, stopAt } = require("./debugger");
 const { apply, range } = require("./edits");
 
 const SELECTOR = [{ scheme: "file", language: "python" }];
 const COMMANDS = [
-  ...["run", "stop", "restart", "check", "refresh", "setup", "explain", "curl", "call", "goto", "format"],
+  ...["run", "debug", "stop", "restart", "check", "refresh", "setup", "explain", "curl", "call", "goto", "format"],
   ...["suggestion.show", "suggestion.fix", "suggestion.ignore"],
 ];
 let server;
@@ -245,7 +246,11 @@ function activate(context) {
     if (panel && opened) panel.webview.html = opened.html;
   }
 
+  const debuggerLeft = (session) => server?.notify("v2/debug/ended", { session });
+
   const effects = {
+    breakpoint: (effect) => stopAt(location(effect.location)),
+    debug: (effect) => attach(effect, debuggerLeft),
     studio: () => openStudio(),
     goto: ({ location: found }) => {
       const target = location(found);
@@ -277,6 +282,7 @@ function activate(context) {
       status.text = `$(${next.app.running ? "debug-start" : "circle-outline"}) Vector2API ${next.flavor}`;
       status.tooltip = [next.version, next.app.url].filter(Boolean).join("\n");
       status.command = "vector2.studio";
+      ownsF5(next.project);
       if (next.project) status.show();
       else status.hide();
     },
@@ -333,6 +339,7 @@ function activate(context) {
         vscode.workspace.textDocuments.forEach(open);
         started.notify("initialized", {});
         showSide();
+        packageOf().then((path) => path && server?.notify("v2/debug/package", { path }));
       });
 
     function ended(why) {
@@ -437,6 +444,7 @@ function activate(context) {
         server.request("workspace/executeCommand", { command: `vector2.${name}`, arguments: [argument] }),
       ),
     ),
+    vscode.debug.onDidTerminateDebugSession(({ configuration }) => configuration.vector2 && debuggerLeft(configuration.vector2)),
     vscode.workspace.onDidOpenTextDocument(open),
     vscode.workspace.onDidChangeTextDocument(({ document }) => {
       if (synced(document)) {

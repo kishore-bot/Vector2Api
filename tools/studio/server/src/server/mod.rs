@@ -11,6 +11,7 @@ mod app_tab;
 mod client;
 mod commands;
 mod connect;
+mod debugging;
 mod format;
 mod inspect;
 mod logs_tab;
@@ -113,6 +114,7 @@ pub struct Server {
     /// Words this `vector2` does not have, with the text for the developer.
     missing: HashMap<&'static str, String>,
     serving: Serving,
+    debugging: debugging::Debugging,
     agents: agents::AgentsTab,
     tabs: tabs::Tabs,
     app_tab: app_tab::AppTab,
@@ -130,7 +132,8 @@ pub struct Server {
     /// Runs `advise`; a model may take minutes.
     advisor_program: Worker<Spec>,
     explainer: Worker<Spec>,
-    caller: Worker<(Spec, Option<Token>)>,
+    /// The last value: how many seconds it may take.
+    caller: Worker<(Spec, Option<Token>, u64)>,
 }
 
 fn worker(events: SyncSender<Event>, limit: u64, done: fn(Done) -> Event) -> Worker<Spec> {
@@ -150,8 +153,8 @@ impl Server {
     fn new(out: Box<dyn Write>, events: SyncSender<Event>) -> Self {
         let called = events.clone();
         let caller = Worker::new(
-            move |(spec, token): (Spec, Option<Token>), old: &dyn Fn() -> bool| {
-                let result = tool::to_end(&spec, Duration::from_secs(60), old);
+            move |(spec, token, limit): (Spec, Option<Token>, u64), old: &dyn Fn() -> bool| {
+                let result = tool::to_end(&spec, Duration::from_secs(limit), old);
                 let result = result.unwrap_or_else(|error| Done {
                     errors: error.to_string(),
                     ..Done::default()
@@ -189,6 +192,7 @@ impl Server {
             marked: HashSet::new(),
             missing: HashMap::new(),
             serving: Serving::default(),
+            debugging: Default::default(),
             agents: Default::default(),
             tabs: Default::default(),
             app_tab: Default::default(),

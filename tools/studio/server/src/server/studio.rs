@@ -267,6 +267,9 @@ impl Server {
             .spec(args)
             .ok_or_else(|| self.message().unwrap_or_default())?;
         spec.input = request.body;
+        if self.debugging.on {
+            spec.args.push(format!("--wait={}", super::debugging::LOOK));
+        }
         if let Some(token) = &token {
             spec.env.push(("VECTOR_TOKEN", token.secret().to_string()));
         }
@@ -286,7 +289,9 @@ impl Server {
 
     pub(super) fn send_call(&mut self, spec: Spec, token: Option<Token>) {
         self.patch("answer", notice("Sending..."));
-        self.caller.give((spec, token));
+        // A little more than the command waits itself.
+        let limit = if self.debugging.on { u64::from(super::debugging::LOOK) + 60 } else { 60 };
+        self.caller.give((spec, token, limit));
     }
 
     pub(super) fn called(&mut self, done: &Done, token: Option<&Token>) {

@@ -103,6 +103,7 @@ impl Server {
         if argv::flavor(&self.settings.flavor) == "dev" {
             spec.env.push(("VECTOR2_DEV_LOG", "json-info".to_owned()));
         }
+        self.with_debugger(&mut spec);
         // What was missing may be there now.
         self.missing.remove("pulse");
         self.app_tab.pulse_off = false;
@@ -148,6 +149,9 @@ impl Server {
                 let (text, plain) = (entry.text(), entry.level.is_none());
                 let message = entry.message.clone();
                 self.log("app", &text);
+                if plain {
+                    self.debugger_line(&message);
+                }
                 if plain && (message.starts_with("reloaded ") || message.starts_with("restarted ")) {
                     self.app_tab.reload = Some((message.clone(), log_data::now_ms()));
                     // The new version may have `[pulse]` on.
@@ -169,6 +173,7 @@ impl Server {
             Told::Ended(code) => {
                 self.log("app", &format!("stopped (code {code})"));
                 self.logs.log.mark(format!("App stopped (code {code})"));
+                self.debugging.stopped();
                 self.serving.app = None;
                 self.serving.url = None;
                 self.serving.pulse = None;
