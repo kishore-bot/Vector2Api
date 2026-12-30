@@ -50,7 +50,7 @@ setup)
     python=/opt/python/cp315-cp315/bin/python
     [ -x "$python" ] || python=$(command -v python3.15) || { echo "this image has no Python 3.15" >&2; exit 1; }
     "$python" -m venv /opt/build
-    /opt/build/bin/pip install -q maturin==1.16.0
+    /opt/build/bin/pip install -q --require-hashes --only-binary :all: -r /src/bench/release/tools/maturin.txt
     ;;
 tools)
     lock=$(sha256sum Cargo.lock)

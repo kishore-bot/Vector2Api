@@ -18,7 +18,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${REPO:-$(dirname "$(dirname "$HERE")")}
 TOOLS=${TOOLS:-$HOME/vector2/tools}
 BASE=${V2_RELEASE_WORK:-$HOME/vector2/release}
-BUILD_IMAGE=${BUILD_IMAGE:-quay.io/pypa/manylinux_2_28_x86_64}
+# The same as in publish.yml.
+BUILD_IMAGE=${BUILD_IMAGE:-quay.io/pypa/manylinux_2_28_x86_64@sha256:277f0f39fe27975b3e40beaab66f459089f574bd0429b84baa319052a9fada8a}
 RUN_IMAGE=${RUN_IMAGE:-docker.io/library/python:3.15.3-trixie}
 PG_IMAGE=${PG_IMAGE:-docker.io/library/postgres:18.7-trixie}
 MANYLINUX=${MANYLINUX:-manylinux_2_28}
