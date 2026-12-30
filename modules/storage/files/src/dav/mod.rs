@@ -1,6 +1,7 @@
 //! `files.dav/1`: WebDAV class 1 and 2 (RFC 4918) over storage, as 1.0.0 had it.
 //! Folders are virtual: a folder is there while a file is in it.
 
+mod case;
 mod locks;
 mod path;
 mod read;

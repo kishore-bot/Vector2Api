@@ -137,6 +137,70 @@ fn webdav_needs_one_worker() {
     assert!(ready::check(true, &about(4)).is_err());
 }
 
+/// What is on the disk, as `name=text`.
+fn disk(app: &App) -> Vec<String> {
+    let files = app.files.0.borrow();
+    files.iter().map(|(name, data)| format!("{name}={}", String::from_utf8_lossy(data))).collect()
+}
+
+async fn to(app: &App, method: &str, from: &str, into: &str, overwrite: Option<&str>) -> i64 {
+    app.send(method, from, |request| {
+        request.destination = Some(format!("/dav/{into}"));
+        request.overwrite = overwrite.map(str::to_owned);
+    })
+    .await
+    .status
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_name_may_change_only_its_case_and_nothing_is_lost() {
+    for folds in [true, false] {
+        for overwrite in [None, Some("T"), Some("F")] {
+            let app = App::new(1000);
+            app.files.2.set(folds);
+            app.put("a.txt", b"one").await;
+            assert_eq!(to(&app, "MOVE", "a.txt", "A.txt", overwrite).await, 201, "{folds} {overwrite:?}");
+            assert_eq!(disk(&app), ["A.txt=one"], "{folds} {overwrite:?}");
+            app.put("Dir/x", b"1").await;
+            app.put("Dir/in/y", b"2").await;
+            assert_eq!(to(&app, "MOVE", "Dir", "dir", overwrite).await, 201, "{folds} {overwrite:?}");
+            assert_eq!(disk(&app), ["A.txt=one", "dir/in/y=2", "dir/x=1"], "{folds} {overwrite:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_copy_onto_another_case_of_the_name_loses_nothing() {
+    let app = App::new(1000);
+    app.files.2.set(true);
+    app.put("a.txt", b"one").await;
+    app.put("Dir/x", b"1").await;
+    // One file on this disk: it cannot be there twice.
+    assert_eq!(to(&app, "COPY", "a.txt", "A.txt", None).await, 403);
+    assert_eq!(to(&app, "COPY", "Dir", "dir", None).await, 403);
+    assert_eq!(disk(&app), ["Dir/x=1", "a.txt=one"]);
+    // Where the disk tells them apart, they are two.
+    app.files.2.set(false);
+    assert_eq!(to(&app, "COPY", "a.txt", "A.txt", None).await, 201);
+    app.put("A.txt", b"two").await;
+    assert_eq!(to(&app, "MOVE", "a.txt", "A.txt", Some("F")).await, 412);
+    assert_eq!(to(&app, "MOVE", "a.txt", "A.txt", None).await, 204);
+    assert_eq!(disk(&app), ["A.txt=one", "Dir/x=1"]);
+}
+
+/// A folder that is the source in another case, or lies in it, is the source.
+#[tokio::test(flavor = "current_thread")]
+async fn a_folder_does_not_go_into_itself_in_another_case() {
+    let app = App::new(1000);
+    app.files.2.set(true);
+    app.put("Dir/x", b"1").await;
+    for method in ["MOVE", "COPY"] {
+        assert_eq!(to(&app, method, "Dir", "dir/new", None).await, 403, "{method}");
+        assert_eq!(to(&app, method, "Dir/x", "dir", None).await, 403, "{method}");
+    }
+    assert_eq!(disk(&app), ["Dir/x=1"]);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_folder_is_copied_over_and_loses_what_the_source_has_not() {
     let app = App::new(100);
