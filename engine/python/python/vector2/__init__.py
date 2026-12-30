@@ -4,7 +4,7 @@ from vector2._engine import (
     App, Caller, ClientAddress, CookieSession, Feature, Flow, LastEventId, Request, Secret, Send, Server, Session, Stats, combine,
     contract, merge,
 )
-from vector2._scopes import together
+from vector2._scopes import scope, together
 from vector2.after import on_success
 from vector2.answer import Accepted, Created, Header, IsSuccess, MessageText, NoContent, Ok, Plain, Wrapped
 from vector2.forms import Form, MaxSize, Types, Upload
@@ -31,6 +31,6 @@ __all__ = [
     "Redirect", "Reply", "Request", "Schemes", "Secret", "Send", "Server", "Session", "SessionClosed", "SetCookie",
     "StartupError", "Stats", "Text", "TooLarge", "Types", "Unauthorized", "Unavailable", "Uncertain", "Upload",
     "Url", "VectorError", "Wrapped", "around", "blocking", "combine", "command", "contract", "cpu", "event", "guard", "merge", "on", "on_error", "on_start",
-    "on_stop", "on_success", "provider", "query", "raw", "repo", "service", "session", "settings", "state", "stream",
+    "on_stop", "on_success", "provider", "query", "raw", "repo", "scope", "service", "session", "settings", "state", "stream",
     "together", "unit", "versioned",
 ]

@@ -266,7 +266,7 @@ async def nested(call, enter, writes, check, flows=False):
     if writes and gathering.get():
         call.close()
         raise VectorError(
-            "together() takes reads: a @command of a contract has a transaction of its own, which would "
+            "together() and scope() take only reads: a @command of a contract has a transaction of its own, which would "
             "stay when another call fails. Await the command alone."
         )
     # A command of a contract commits for itself, so its events leave with it.

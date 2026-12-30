@@ -81,7 +81,7 @@ async def send(call, body):
     """One method of a contract of another service."""
     if call.writes and gathering.get():
         raise errors.VectorError(
-            "together() takes reads: a @command of a contract has a transaction of its own. Await it alone."
+            "together() and scope() take only reads: a @command of a contract has a transaction of its own. Await it alone."
         )
     asked = _asked(call, body)
     if call.flows:

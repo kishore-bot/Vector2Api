@@ -28,7 +28,7 @@ async def run(
     if writer is not None and scope is not None and scope.writes is False:
         raise VectorError(f"{writer} writes, and it was called by a @query, which only reads: use @command")
     if writer is not None and gathering.get():
-        raise VectorError(f"{writer} writes, and together() takes only reads: await it alone")
+        raise VectorError(f"{writer} writes, and together() and scope() take only reads: await it alone")
     tenant = context.tenant.get()
     if needs_tenant and tenant is None:
         raise Forbidden("this request has no tenant, so the database cannot be used for it")

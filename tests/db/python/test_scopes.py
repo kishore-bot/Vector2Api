@@ -160,7 +160,7 @@ def test_a_write_inside_together_is_refused_and_ends_nothing(engine) -> None:
 
     async def main() -> None:
         async with context.around("a", True, None):
-            with pytest.raises(VectorError, match=r"together\(\) takes only reads"):
+            with pytest.raises(VectorError, match=r"together\(\) and scope\(\) take only reads"):
                 await together(write())
             # Outside of it the same call works.
             await write()
