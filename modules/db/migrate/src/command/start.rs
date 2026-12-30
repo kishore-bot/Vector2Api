@@ -28,8 +28,13 @@ pub(super) async fn run<S: Sql, D: Database>(sql: &mut S, job: &Job<'_, D>) -> R
         )));
     }
     let steps = job.d.module_steps(sql, &job.options.module_steps).await?;
-    if count == revisions.len() && open.is_empty() && steps.is_empty() && !job.d.unfinished(sql).await? {
-        return Ok((DONE, String::new()));
+    if count == revisions.len() && open.is_empty() && steps.is_empty() {
+        // Every file here is applied, so what stopped half way is of a newer release:
+        // these files cannot end it, and it is not less there than one that ended.
+        return Ok(match job.d.unfinished(sql).await? {
+            true => (WARNS, stopped()),
+            false => (DONE, String::new()),
+        });
     }
     if !(job.words.apply || job.options.at_start) {
         let steps: Vec<String> = steps.iter().map(|step| format!("module step {}/{}", step.owner, step.name)).collect();
@@ -77,6 +82,13 @@ async fn migrate<S: Sql, D: Database>(
         },
         Err(error) => Err(error),
     }
+}
+
+fn stopped() -> String {
+    "warning: a migration of a newer version of the app began on this database and did not end. \
+     The files here are older and all applied. Starting. The newer version goes on with it: \
+     repair what it named, then run vector2 migrate with its files"
+        .into()
 }
 
 fn ahead(extra: usize) -> (i64, String) {

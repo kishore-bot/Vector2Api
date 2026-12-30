@@ -488,6 +488,43 @@ fn digest(text: &str) -> &str {
     text.split_whitespace().skip_while(|word| *word != "--approve").nth(1).expect("a digest")
 }
 
+/// The new release stops in its migration, and the old one is put back: its files end
+/// before the one that stopped. It must serve, as it does after one that ended.
+#[test]
+fn the_release_before_a_migration_that_stopped_starts_with_a_warning() {
+    let app = App::new();
+    let options = Options::default();
+    let mut server = Server::default();
+    migrate(&app, &mut server).expect("first");
+    server.fail = Some(("orders_status_idx".into(), "stopped".into()));
+    let new = || mongo(mongo_with_status());
+    assert!(with(&app, &mut server, new(), &["migrate"], "dev", &options).is_err());
+    assert_eq!((server.history.len(), server.marks.len()), (1, 1));
+
+    // The new release itself is behind and says so.
+    let (code, text) = with(&app, &mut server, new(), &["start"], "release", &options).expect("answered");
+    assert!(code == 3 && text.contains("0002_"), "{code} {text}");
+
+    let folder = app.folder.join("migrations");
+    let newest = std::fs::read_dir(&folder).expect("files").map(|one| one.expect("file").path());
+    let newest: Vec<_> = newest.filter(|path| path.to_string_lossy().contains("0002_")).collect();
+    assert!(!newest.is_empty());
+    let kept: Vec<_> = newest.iter().map(|path| (path, std::fs::read(path).expect("read"))).collect();
+    newest.iter().for_each(|path| std::fs::remove_file(path).expect("removed"));
+    for words in [&["start"][..], &["start", "--migrate"]] {
+        let before = (server.history.len(), server.indexes.len(), server.marks.len());
+        let (code, text) = with(&app, &mut server, mongo(wanted()), words, "release", &options).expect("answered");
+        assert_eq!(code, 4, "{words:?} {text}");
+        assert!(text.starts_with("warning: ") && text.contains("did not end"), "{text}");
+        assert_eq!((server.history.len(), server.indexes.len(), server.marks.len()), before, "nothing is changed");
+    }
+
+    // The repaired new release goes on from there.
+    kept.iter().for_each(|(path, text)| std::fs::write(path, text).expect("written"));
+    with(&app, &mut server, new(), &["migrate"], "dev", &options).expect("goes on");
+    assert_eq!((server.history.len(), server.indexes.len(), server.marks.len()), (2, 3, 0));
+}
+
 #[test]
 fn mongodb_rolls_an_index_back() {
     let app = App::new();
