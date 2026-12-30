@@ -88,12 +88,27 @@ pub struct Limits {
     /// How long an idle connection stays open: between HTTP/1.1 requests, and
     /// on HTTP/2 and QUIC. Zero turns the idle limit off.
     pub idle_timeout: Duration,
+    /// After this time a TCP connection takes no new request. What runs on it ends
+    /// as it would, and then the connection is closed.
+    pub connection_lifetime: Duration,
     /// From the first byte until the handler must have answered.
     pub request_deadline: Duration,
     /// How long a client may take to read one response.
     pub write_timeout: Duration,
     /// How long a graceful stop waits for running requests.
     pub drain: Duration,
+}
+
+impl Limits {
+    /// How often a live stream in which nothing happens sends its quiet line: well
+    /// before the idle limit ends it. Without that limit the line still comes, for
+    /// the proxies on the way.
+    pub(crate) fn quiet_pause(&self) -> Duration {
+        match self.idle_timeout {
+            idle if idle.is_zero() => Duration::from_secs(10),
+            idle => idle / 3,
+        }
+    }
 }
 
 impl Default for Limits {
@@ -112,6 +127,7 @@ impl Default for Limits {
             max_body_bytes: 1024 * 1024,
             handshake_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(30),
+            connection_lifetime: Duration::from_secs(15 * 60),
             request_deadline: Duration::from_secs(30),
             write_timeout: Duration::from_secs(10),
             drain: Duration::from_secs(10),

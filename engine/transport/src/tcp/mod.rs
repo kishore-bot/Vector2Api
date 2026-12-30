@@ -31,7 +31,6 @@ use crate::protocol::Protocols;
 use crate::session::Sessions;
 use crate::{Limits, Report, Running, Stats, Tls};
 
-const CONNECTION_LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// At most one refusal line per period, however many connections are refused.
 const REFUSAL_LOG_PERIOD: Duration = Duration::from_secs(60);
 const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
@@ -334,19 +333,11 @@ async fn connection(socket: TcpStream, state: Arc<State>, peer: IpAddr) {
     let Ok(Ok(tls)) = tls else {
         return;
     };
-    let leaving = timeout(CONNECTION_LIFETIME, async {
-        if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
-            http2::h2_connection(tls, state.clone(), peer).await;
-            None
-        } else if state.peers_only {
-            None
-        } else {
-            http1::h1_connection(tls, state.clone(), peer).await
-        }
-    })
-    .await;
-    // Outside the lifetime of a connection: a session lasts as long as its client.
-    if let Ok(Some(leaving)) = leaving {
+    if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
+        http2::h2_connection(tls, state.clone(), peer).await;
+    } else if !state.peers_only
+        && let Some(leaving) = http1::h1_connection(tls, state.clone(), peer).await
+    {
         http1::live(leaving, &state).await;
     }
 }

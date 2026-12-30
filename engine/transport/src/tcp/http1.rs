@@ -15,13 +15,13 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_rustls::server::TlsStream;
 use v2_security::edge::add_missing;
 
 use super::body::TcpBody;
 use super::io::{WriteDeadline, replay};
-use super::{CONNECTION_LIFETIME, State};
+use super::State;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::live::Opening;
 use crate::websocket;
@@ -102,9 +102,9 @@ pub(super) async fn h1_connection(
     });
     // Between requests, the wait for the next request head is `idle_timeout`
     // (Hyper arms its header timer whenever it waits for a head). Zero turns
-    // idle off, so the connection lives until `CONNECTION_LIFETIME`.
+    // idle off, so the connection lives until `connection_lifetime`.
     let head_wait = match limits.idle_timeout {
-        idle if idle.is_zero() => CONNECTION_LIFETIME,
+        idle if idle.is_zero() => limits.connection_lifetime,
         idle => idle,
     };
     let mut builder = http1::Builder::new();
@@ -121,11 +121,16 @@ pub(super) async fn h1_connection(
         let mut conn = pin!(conn);
         let mut stop = state.stop.clone();
         let mut draining = false;
+        let mut lifetime = pin!(sleep(limits.connection_lifetime));
         loop {
             tokio::select! {
                 result = conn.as_mut() => break result,
                 // A drain lets the current request finish, then closes.
                 _ = stop.changed(), if !draining => {
+                    draining = true;
+                    conn.as_mut().graceful_shutdown();
+                }
+                () = lifetime.as_mut(), if !draining => {
                     draining = true;
                     conn.as_mut().graceful_shutdown();
                 }

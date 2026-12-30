@@ -86,6 +86,7 @@ pub fn limits(from: &LimitSettings) -> Limits {
         max_body_bytes: from.max_body_bytes,
         handshake_timeout: from.handshake_timeout,
         idle_timeout: from.idle_timeout,
+        connection_lifetime: Limits::default().connection_lifetime,
         request_deadline: from.request_deadline,
         write_timeout: from.write_timeout,
         drain: from.drain,

@@ -48,8 +48,9 @@ new tus.Upload(file, {
 
 The server reads a part as it arrives, so a chunk size is not needed: the whole
 file may come in one `PATCH`. It is stored in segments of 8 MiB, and after a cut
-the client goes on where the last stored byte is. Over HTTP/1.1 and HTTP/2 one
-connection lives 15 minutes at most; a longer upload is cut there and resumed.
+the client goes on where the last stored byte is. A connection
+of HTTP/1.1 or HTTP/2 takes no new request after 15 minutes; an upload that runs then
+goes on to its end.
 
 ## Settings
 
