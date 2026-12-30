@@ -24,6 +24,10 @@ pub struct PulseSettings {
     pub health: bool,
     /// Also keep the texts of agent runs, redacted and cut. Only in `dev`.
     pub agent_texts: bool,
+    /// A caller on this computer reads the numbers without the permission. Only `dev`
+    /// does so by itself: a proxy on the same computer that adds no header looks like
+    /// such a caller, and with it everybody behind it.
+    pub local: bool,
 }
 
 impl Config {
@@ -38,6 +42,8 @@ impl Config {
             max_len: 64,
             unique: false,
         };
+        let dev = self.flavor == "dev";
+        let local = if dev { "true" } else { "false" };
         let fields = vec![
             optional("enabled", Type::Bool, "false"),
             optional("sample_every", number(0, 1_000_000), "0"),
@@ -47,6 +53,7 @@ impl Config {
             optional("metrics", Type::Bool, "false"),
             optional("health", Type::Bool, "false"),
             optional("agent_texts", Type::Bool, "false"),
+            optional("local", Type::Bool, local),
             optional("permission", TEXT, "\"pulse.read\""),
             // The module `pulse` reads this one too.
             optional("ready_timeout", number(1, 60), "2"),
@@ -61,6 +68,7 @@ impl Config {
             metrics: values.flag().unwrap_or(false),
             health: values.flag().unwrap_or(false),
             agent_texts: values.flag().unwrap_or(false),
+            local: values.flag().unwrap_or(dev),
         };
         if settings.agent_texts && self.flavor != "dev" {
             refuse!(
@@ -95,6 +103,18 @@ mod tests {
         for flavor in ["uat", "release"] {
             let refused = Config::of_text(text, flavor).and_then(|mut config| config.pulse());
             assert!(refused.is_err(), "{flavor}");
+        }
+    }
+
+    #[test]
+    fn a_caller_on_this_computer_is_trusted_in_dev_only_unless_the_file_says_so() {
+        let local = |text: &str, flavor: &str| {
+            Config::of_text(text, flavor).and_then(|mut config| config.pulse()).expect("reads").local
+        };
+        for (flavor, usual) in [("dev", true), ("uat", false), ("release", false)] {
+            assert_eq!(local("", flavor), usual, "{flavor}");
+            assert!(local("[pulse]\nlocal = true\n", flavor), "{flavor}");
+            assert!(!local("[pulse]\nlocal = false\n", flavor), "{flavor}");
         }
     }
 

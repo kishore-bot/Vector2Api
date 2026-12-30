@@ -19,7 +19,8 @@ fn plain(status: i64, body: &str) -> Reply {
     answer(status, "text/plain; charset=utf-8", body.to_owned(), None)
 }
 
-/// Who may read `/metrics`: a caller on this computer, or one with the permission.
+/// Who may read `/metrics`: one with the permission, or with `[pulse] local` a caller
+/// on this computer.
 /// `permissions` is `None` without a verified caller. `Err` is the status of the refusal.
 pub(crate) fn allowed(local: bool, permissions: Option<&[&str]>, wanted: &str) -> Result<(), i64> {
     match permissions {

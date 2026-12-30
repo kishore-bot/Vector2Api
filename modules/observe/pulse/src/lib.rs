@@ -8,6 +8,7 @@
 //! metrics = true        # GET /metrics, Prometheus text
 //! health = true         # GET /healthz (the process lives) and /readyz (the databases answer)
 //! permission = "pulse.read"
+//! local = false         # true: a caller on this computer needs no permission (usual in dev only)
 //! ```
 //!
 //! Each worker reads `engine.pulse/1`, keeps numbers in buckets of fixed size and
