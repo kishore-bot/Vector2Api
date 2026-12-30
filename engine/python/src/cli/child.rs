@@ -10,9 +10,10 @@ use pyo3::types::{PyCFunction, PyDict, PyTuple};
 use v2_cli::{Child, Gate, Reader, Writer};
 
 use super::commands::run_dev_commands;
+use super::debugging;
 use super::load::load;
 use super::{Failed, Outcome, loaded, say_circle, set_flavor};
-use crate::host::Server;
+use crate::host::{Server, switch_debug_on};
 
 /// The link to `vector2 dev` that the environment names. It is read once and
 /// removed, so no program that the app starts gets it.
@@ -47,6 +48,14 @@ pub(super) fn version(py: Python<'_>, child: &Child, reader: Reader, writer: Wri
 fn started(py: Python<'_>, child: &Child, mut reader: Reader, writer: Writer) -> Outcome {
     let writer = Arc::new(Mutex::new(writer));
     set_flavor(py, "dev")?;
+    if let Some(debug) = child.debug {
+        // Before the switch: without the package the old version stays.
+        debugging::installed(py)?;
+        switch_debug_on();
+        if debug.wait {
+            debugging::open(py, debug)?;
+        }
+    }
     let app = load(py, &child.target).inspect_err(|failed| say_circle(py, failed, &child.target))?;
     // Read before the dev commands, which may import more.
     let record = loaded::record(py, &child.target);
@@ -68,6 +77,15 @@ fn started(py: Python<'_>, child: &Child, mut reader: Reader, writer: Writer) ->
     let Some(port) = py.detach(|| v2_cli::wait_go(&mut reader)) else {
         return Ok(0);
     };
+    // Now: the version before this one has ended and left the port.
+    if let Some(debug) = child.debug.filter(|debug| !debug.wait) {
+        match debugging::open(py, debug) {
+            Ok(()) => {}
+            // The version before this one is gone: better no debugger than no app.
+            Err(Failed::Say(why)) => eprintln!("warning: {why}. This version runs without a debugger"),
+            Err(other) => return Err(other),
+        }
+    }
     let gate: Arc<Gate<Py<Server>>> = Arc::new(Gate::default());
     let ready = {
         let (writer, gate) = (writer.clone(), gate.clone());
@@ -90,6 +108,7 @@ fn started(py: Python<'_>, child: &Child, mut reader: Reader, writer: Writer) ->
                 else {
                     return;
                 };
+                debugging::say_routes();
                 let _ = say(&writer, &format!("ready {url}"));
                 // A stop must reach the server while the rest is read.
                 gate.attach(server.unbind(), stop_server);

@@ -14,6 +14,7 @@ mod checks;
 mod cancel;
 mod contract;
 mod database_named;
+mod debug;
 mod delivery;
 mod direct;
 mod forward;
@@ -65,6 +66,7 @@ mod workers;
 #[path = "workers_none.rs"]
 mod workers;
 
+pub(crate) use debug::{routes as debugged_routes, switch_on as switch_debug_on};
 pub(crate) use log_line::json_line;
 pub(crate) use tag::Tag;
 pub(crate) use app::{App, seal};

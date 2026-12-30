@@ -23,6 +23,7 @@ mod edit;
 pub mod modules;
 pub mod programs;
 pub mod scaffold;
+pub mod debug;
 pub mod dev;
 mod doctor;
 mod link;

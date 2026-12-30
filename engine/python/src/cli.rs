@@ -6,6 +6,7 @@ mod advise;
 mod call;
 mod check;
 mod child;
+mod debugging;
 pub(crate) mod commands;
 mod explain;
 mod jobs;
@@ -363,6 +364,9 @@ fn run(py: Python<'_>, serve: Serve) -> Outcome {
 
 /// `vector2 dev`: the parent. It only runs the supervisor, without the GIL.
 fn dev(py: Python<'_>, serve: Serve) -> Outcome {
+    if serve.debug.is_some() {
+        debugging::installed(py)?;
+    }
     let python: String = py.import("sys")?.getattr("executable")?.extract()?;
     let plan = v2_cli::Plan {
         python,
@@ -373,6 +377,7 @@ fn dev(py: Python<'_>, serve: Serve) -> Outcome {
         service: None,
         features: Vec::new(),
         full: serve.full,
+        debug: serve.debug,
     };
     let code = py.detach(move || v2_cli::dev::run(plan));
     // The supervisor has taken Ctrl+C and stopped. The signal also reached the

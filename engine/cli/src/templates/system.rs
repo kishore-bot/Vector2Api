@@ -105,7 +105,7 @@ impl Templates {
                 self.finish().await;
                 continue;
             }
-            if record.files.is_empty() || plan.full {
+            if record.files.is_empty() || plan.full || plan.debug.is_some() {
                 break;
             }
             if let Some((_, had)) = &self.off

@@ -41,6 +41,10 @@ pub fn command(plan: &Plan, word: &str, link: &str) -> Command {
     if let Some(host) = &plan.host {
         command.arg("--host").arg(host);
     }
+    if let Some(debug) = plan.debug {
+        // The debugger would warn that Python's own frozen modules hide breakpoints.
+        command.args(debug.words()).env("PYDEVD_DISABLE_FILE_VALIDATION", "1");
+    }
     command.env(VARIABLE, link).env(FLAVOR_VARIABLE, "dev");
     if let Some(service) = &plan.service {
         command

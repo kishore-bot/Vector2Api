@@ -96,6 +96,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 
 - [tools.md](tools.md): `vector2 new`, `split`, `join`, `explain` and `call`.
 - [dev.md](dev.md): `vector2 dev`, which loads only the edited feature again.
+- [debugger.md](debugger.md): breakpoints in your app, with VS Code and others.
 - [circles.md](circles.md): chains that come back to their start, found and explained.
 - [check.md](check.md): `vector2 check` and its JSON.
 - [format.md](format.md): `vector2 format`, layout and unused imports.

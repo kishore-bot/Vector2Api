@@ -130,7 +130,9 @@ async fn forked(plan: &Plan, state: &mut State) -> Result<(Version, Made), Made>
     };
     // A version that was given up may have written the bytecode of the old file.
     forget_bytecode(&plan.folder, &batch.changes);
-    let why = if plan.full {
+    let why = if plan.debug.is_some() {
+        "--debug".into()
+    } else if plan.full {
         "--full".into()
     } else if state.failed >= FORKS {
         state.failed = 0;
@@ -142,7 +144,7 @@ async fn forked(plan: &Plan, state: &mut State) -> Result<(Version, Made), Made>
         }
     };
     let why = choose::settings_change(&batch.changes).map_or(why.clone(), |file| {
-        if plan.full { file } else { format!("{file}; {why}") }
+        if plan.full || plan.debug.is_some() { file } else { format!("{file}; {why}") }
     });
     Err(Made::Fresh(why))
 }
@@ -191,6 +193,13 @@ async fn round(plan: &Arc<Plan>, events: &mut Events, state: &mut State) -> Resu
 /// Starts a new version, and lets it take over when it has loaded.
 async fn swap(plan: &Arc<Plan>, events: &mut Events, state: &mut State) -> Result<(), Break> {
     let began = std::time::Instant::now();
+    // `--debug-wait`: the new version opens the port before it loads the app.
+    if plan.debug.is_some_and(|debug| debug.wait)
+        && let Some(mut previous) = state.current.take()
+    {
+        previous.stop().await;
+        state.ready = false;
+    }
     // Asking a template for a fork is short and is not given up half way. A
     // fresh start may take long, so a change or a stop ends its wait.
     let (mut new, made) = match forked(plan, state).await {
