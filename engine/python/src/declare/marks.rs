@@ -82,6 +82,31 @@ pub(crate) struct OperationMark<'py> {
     pub fresh: Option<String>,
 }
 
+impl OperationMark<'_> {
+    /// Whether anything stands in the brackets of `@query(...)`. A new option of a
+    /// mark goes in here too, so that a contract does not take it and do nothing.
+    pub fn has_options(&self) -> PyResult<bool> {
+        Ok(self.path.is_some()
+            || self.public
+            || self.allow.is_some()
+            || self.streams
+            || self.essential
+            || self.etag
+            || self.rate.is_some()
+            || self.adaptive.is_some()
+            || self.share
+            || self.session
+            || self.raw
+            || self.once
+            || !self.lock.is(pyo3::types::PyEllipsis::get(self.lock.py()))
+            || self.success.is_some()
+            || self.errors.is_truthy()?
+            || self.answer.is_some()
+            || self.fresh.is_some()
+            || !["GET", "POST"].contains(&&*self.method))
+    }
+}
+
 #[derive(FromPyObject)]
 pub(crate) struct VersionMark<'py> {
     pub number: Bound<'py, PyAny>,
