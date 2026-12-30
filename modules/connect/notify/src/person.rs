@@ -58,7 +58,7 @@ const SOURCES: &[Source] = &[
         ],
     },
     Source {
-        table: "notify text and push messages",
+        table: "notify mail, text and push messages",
         kept: "",
         page: SENT_OF,
         drop: Some(DROP_SENT),

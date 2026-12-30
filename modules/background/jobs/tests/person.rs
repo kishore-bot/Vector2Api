@@ -9,11 +9,12 @@ mod common;
 use common::{App, Options, job, open, text};
 use v2_abi::{Cell, Value};
 
-/// A job of a module for an hour from now.
+/// A job of a module for an hour from now that names a user. The jobs of `notify`
+/// name none: it keeps what names a person in its own tables.
 fn put(app: &App, tenant: &str, user: &str) {
     let none = Cell::list(&[]).expect("short");
     let job = [
-        text("notify/send"),
+        text("reports/send"),
         Cell::bytes(b"{}").expect("short"),
         Cell::int(3600),
         Cell::NULL,

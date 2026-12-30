@@ -146,14 +146,18 @@ work_seconds = 60                # the time limit of one marked method
 | jobs | jobs, batches, sagas | the same, once a batch or saga has ended; a waiting job of another module only forgets the user | |
 | agents | runs, spend | the same | |
 | rag | queued documents | the name of who queued them | the documents are the tenant's |
-| notify | preferences, notices, SMS and push messages | the same; a message that waits is then not sent | |
+| notify | preferences, notices, mail, SMS and push messages | the same; a message that waits is then not sent | |
 | payments | payments | nothing; with `[payments] keep_days` the names go when that time is over | a record of charges |
 | uploads | files of unfinished uploads | the same | finished files belong to the app |
 
 The rows of your own models are covered by their marks, above.
 
 Not searched, because nothing names a user: stored events, webhook bodies, rag
-documents, MQTT and broker inboxes. Login attempts are counted under a hash of a
-name or address and go by themselves. A mail of `notify` that still waits keeps
-its address and text in a job that names no user. With several services, a report covers the
+documents, MQTT and broker inboxes. One exception stays behind: with the way
+`webhook` of `notify`, the stored event of a notice holds the user id, title and
+text. It is not erased; it goes when it is older than `[webhooks] keep_days`
+(30 by default). Login attempts are counted under a hash of a
+name or address and go by themselves. A mail job of `notify` that was put by an
+earlier release keeps its address and text, with no user, until `[jobs]` removes it
+(`keep`, `keep_dead`); such a mail is not sent once its notice is erased. With several services, a report covers the
 service that was asked.
