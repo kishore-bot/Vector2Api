@@ -81,12 +81,6 @@ pub(crate) async fn start(state: &State, account: &Account, key: Option<&str>) -
     open(state, account, state.now(), key).await
 }
 
-/// A new session that does not count as a recent login: not every proof that the
-/// account asks for was given.
-pub(crate) async fn start_unproven(state: &State, account: &Account, key: Option<&str>) -> Result<Tokens, Fault> {
-    open(state, account, 0, key).await
-}
-
 async fn open(state: &State, account: &Account, authenticated: i64, key: Option<&str>) -> Result<Tokens, Fault> {
     let now = state.now();
     state.store.prune_sessions(&account.id, now).await?;

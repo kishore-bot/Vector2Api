@@ -49,7 +49,7 @@ async fn link(rig: &Rig) -> String {
 
 async fn make_key(rig: &Rig, account: &Account) -> Secret {
     let new = NewKey { name: "script", permissions: &[], expires_in: "" };
-    let made = api_keys::create(&rig.state, &caller(account), &password(PASSWORD), new, None).await;
+    let made = api_keys::create(&rig.state, &caller(account), &password(PASSWORD), "", new, None).await;
     made.expect("key").0
 }
 
@@ -102,7 +102,7 @@ fn create_and_reset_at_once_leave_no_key() {
             let who = caller(&ann);
             let (given, fresh) = (password(PASSWORD), password(NEW));
             let (_, done) = tokio::join!(
-                api_keys::create(&rig.state, &who, &given, new, None),
+                api_keys::create(&rig.state, &who, &given, "", new, None),
                 reset::reset(&rig.state, &code, &fresh, None)
             );
             done.expect("set");

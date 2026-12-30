@@ -54,10 +54,10 @@ impl FactorStore for Memory {
         self.step(move |d| d.recovery.remove(&(user.to_owned(), id.to_owned())))
     }
 
-    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, ()> {
+    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, bool> {
         self.guarded(user, epoch, move |d| {
-            d.totp.remove(user);
             d.recovery.retain(|(u, _)| u != user);
+            d.totp.remove(user).is_some()
         })
     }
 

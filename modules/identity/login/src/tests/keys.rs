@@ -15,7 +15,7 @@ async fn key(rig: &Rig, owner: &Account, permissions: &[&str], expires_in: &str)
     let permissions: Vec<String> = permissions.iter().map(|p| (*p).to_owned()).collect();
     let new = NewKey { name: "script", permissions: &permissions, expires_in };
     let password = Secret::new(PASSWORD.into());
-    api_keys::create(&rig.state, &caller(owner), &password, new, None).await.expect("key").0
+    api_keys::create(&rig.state, &caller(owner), &password, "", new, None).await.expect("key").0
 }
 
 fn texts(items: &[&str]) -> Val {

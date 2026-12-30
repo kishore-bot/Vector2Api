@@ -147,6 +147,8 @@ pub(crate) struct Removed {
 pub(crate) struct NewSecret<'a> {
     pub(crate) secret: &'a str,
     pub(crate) uri: &'a str,
+    pub(crate) api_keys: usize,
+    pub(crate) passkeys: usize,
 }
 
 #[derive(Serialize)]

@@ -11,6 +11,7 @@
 //! api_keys = true
 //! totp = true                    # needs the secret login.data
 //! passkeys = "shop.example.com"
+//! change_mails = true            # tell the owner when the login changes
 //! reset_url = "https://shop.example.com/reset"      # needs mail
 //! confirm_mail = true            # with confirm_url; needs mail
 //! access = "15m"
@@ -100,6 +101,7 @@ impl Module for Login {
         Service::later("login.person_export/1", services::person::person_export),
         Service::later("login.person_erase/1", services::person::person_erase),
         Service::later("login.remove_keys/1", services::app::remove_keys),
+        Service::later("login.stop_two_step/1", services::app::stop_two_step),
         Service::later("login.passkeys/1", services::app::passkeys),
     ];
 

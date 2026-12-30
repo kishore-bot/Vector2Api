@@ -14,7 +14,7 @@ fn password() -> Secret {
     Secret::new(PASSWORD.into())
 }
 
-async fn options(rig: &Rig, who: &Account, given: &str) -> Result<Challenge, Fault> {
+pub(super) async fn options(rig: &Rig, who: &Account, given: &str) -> Result<Challenge, Fault> {
     register_options(&rig.state, &caller(who), &password(), given, None).await
 }
 
@@ -23,7 +23,7 @@ async fn refusal(rig: &Rig, who: &Account, given: &str) -> Option<Fault> {
 }
 
 /// The answer of a device with attestation "none", which signs nothing.
-async fn add(rig: &Rig, who: &Account, asked: &Challenge, device: u8) -> Result<(), Fault> {
+pub(super) async fn add(rig: &Rig, who: &Account, asked: &Challenge, device: u8) -> Result<(), Fault> {
     let client = format!(
         "{{\"type\":\"webauthn.create\",\"challenge\":\"{}\",\"origin\":\"{ORIGIN}\"}}",
         asked.challenge
@@ -152,7 +152,7 @@ fn a_challenge_ends_with_a_new_password() {
         let ann = rig.account("ann", &[]).await;
         let asked = options(&rig, &ann, "").await.expect("challenge");
         let next = Secret::new("another good password".into());
-        sign_in::change_password(&rig.state, &caller(&ann), &password(), &next, None, None).await.expect("changed");
+        sign_in::change_password(&rig.state, &caller(&ann), &password(), &next, "", None, None).await.expect("changed");
         assert!(add(&rig, &ann, &asked, 1).await.is_err());
     });
 }

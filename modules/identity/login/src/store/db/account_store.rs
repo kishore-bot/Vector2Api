@@ -11,7 +11,7 @@ use super::rows;
 use super::sessions as s;
 use super::tables::*;
 use super::users as u;
-use crate::store::{Account, AccountStore, Ended, EndedSession, Reset, Rotated, Session, Step};
+use crate::store::{Account, AccountStore, Ended, EndedSession, Reset, Rotated, Session, Step, Stopped};
 
 fn joined(words: &[String]) -> Param {
     words.join(" ").into()
@@ -161,6 +161,26 @@ impl AccountStore for DbStore {
             match done.await {
                 Ok(()) => Ok(true),
                 Err(error) if reason(&error) == Reason::Conflict => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+
+    fn stop_two_step<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<Stopped>> {
+        Box::pin(async move {
+            let done = self.database.transaction(async |transaction| {
+                let args = [id.into(), tenant.into(), until.into()];
+                let on: i64 = transaction.run(u::STOP_TWO_STEP, None, &args).await?.value()?;
+                // The row is locked by now: this is the epoch that was written.
+                let account = transaction.run(u::USER_BY_ID, None, &[id.into()]).await?;
+                Ok((on, account))
+            });
+            match done.await {
+                Ok((on, account)) => {
+                    let epoch = rows::accounts(account)?.pop().map(|account| account.epoch);
+                    Ok(epoch.map(|epoch| Stopped { epoch, was_on: on > 0 }))
+                }
+                Err(error) if reason(&error) == Reason::Conflict => Ok(None),
                 Err(error) => Err(error.into()),
             }
         })

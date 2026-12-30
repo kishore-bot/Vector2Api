@@ -47,7 +47,7 @@ fn an_old_session_and_a_new_password_end_refreshing() {
         let token = rig.log_in("ann").await.refresh;
         let old = Secret::new(PASSWORD.into());
         let new = Secret::new("another long password".into());
-        let fresh = sign_in::change_password(&rig.state, &super::helpers::caller(&ann), &old, &new, None, None)
+        let fresh = sign_in::change_password(&rig.state, &super::helpers::caller(&ann), &old, &new, "", None, None)
             .await
             .expect("changed");
         assert!(session::refresh(&rig.state, token.expose(), None).await.is_err(), "the other session ended");

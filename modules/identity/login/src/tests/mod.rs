@@ -6,15 +6,18 @@ mod memory;
 mod webauthn_vectors;
 
 mod admin;
+mod admin_two_step;
 mod ends;
 mod cleaning;
 mod dpop;
 mod challenges;
+mod code_for_changes;
 mod races;
 mod tables;
 mod keys;
 mod limited;
 mod lock;
+mod notices;
 mod passkey_code;
 mod passkeys;
 mod publish;

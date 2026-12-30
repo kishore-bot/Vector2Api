@@ -21,8 +21,11 @@ What the ready routes answer about ways into an account:
   `{"api_keys_ended": int, "passkeys": [{"id", "name", "added", "last_used"}]}`
   (times in seconds since 1970, `last_used` 0 for never). The passkeys stay; a
   mail lists them too.
-- With two-step login on, `POST /auth/passkeys/options` needs `code` beside
-  `password`, as `POST /auth/login` does: a passkey logs in without a code.
+- With two-step login on, `POST /auth/keys`, `POST /auth/password` and
+  `POST /auth/passkeys/options` need `code` beside the password, as
+  `POST /auth/login` does.
+- `POST /auth/totp` says what logs in without a code: `{"secret", "uri",
+  "api_keys": int, "passkeys": int}`.
 - `POST /auth/password` keeps the API keys and says how many there are, in
   `api_keys`. `DELETE /auth/keys/all` removes all of the caller: `{"removed": int}`.
 - A reset, a password change, "log out everywhere", switching off and deleting
@@ -109,6 +112,14 @@ class Accounts:
     async def remove_keys(self, id: str, *, tenant: str | None = None) -> int:
         """Removes every API key of the account. Gives how many there were."""
         return await _ask("login.remove_keys/1", (tenant, id), int)
+
+    async def stop_two_step(self, id: str, *, tenant: str | None = None) -> None:
+        """Switches two-step login off for a person who is locked out: the secret and
+        the recovery codes go, and every session ends. API keys and passkeys stay.
+
+        When somebody else knows the password, let the person reset it first.
+        """
+        await _ask("login.stop_two_step/1", (tenant, id))
 
     async def passkeys(self, id: str, *, tenant: str | None = None) -> list[Passkey]:
         """The passkeys of the account, such as to show them to support staff."""

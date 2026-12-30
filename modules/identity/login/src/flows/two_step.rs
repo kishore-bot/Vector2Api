@@ -1,9 +1,12 @@
 //! Two-step login with codes of an authenticator app (TOTP).
 
+use std::sync::Arc;
+
 use crate::crypto;
 use crate::fault::{FAILED_LOGIN, Fault};
 use crate::flows::gate::{Gate, address_mark};
-use crate::flows::sign_in::proven;
+use crate::flows::notices::{self, Change};
+use crate::flows::sign_in::{CODE_NEEDED, proven};
 use crate::flows::{Caller, full_account, own};
 use crate::rules::seal::Sealer;
 use crate::rules::totp;
@@ -18,6 +21,10 @@ pub(crate) struct NewSecret {
     /// Shown once: typed into the app, or read as a QR code from `uri`.
     pub(crate) secret: Secret,
     pub(crate) uri: Secret,
+    /// What logs in without a code, now and later: a person who switches this on
+    /// after a theft looks at them.
+    pub(crate) api_keys: usize,
+    pub(crate) passkeys: usize,
 }
 
 fn sealer(state: &State) -> Result<&Sealer, Fault> {
@@ -75,6 +82,21 @@ pub(crate) async fn prove(
     gate.right(&*state.store).await
 }
 
+/// While two-step login is on, what gives a new way into the account asks a code
+/// too: a stolen access token and the password must not be enough. The password is
+/// checked before, so a wrong one uses no code up. `false`: two-step is off.
+pub(crate) async fn demand(state: &State, account: &Account, code: &str, address: Option<&str>) -> Result<bool, Fault> {
+    if !is_on(state, &account.id).await? {
+        return Ok(false);
+    }
+    if code.is_empty() {
+        return Err(Fault::Forbidden(CODE_NEEDED));
+    }
+    let known = address.map(address_mark).is_some_and(|mark| account.known.contains(&mark));
+    prove(state, account, code, address, known).await?;
+    Ok(true)
+}
+
 pub(crate) async fn start(
     state: &State,
     caller: &Caller,
@@ -84,6 +106,12 @@ pub(crate) async fn start(
     full_account(caller)?;
     let sealer = sealer(state)?;
     let account = proven(state, caller, password, address).await?;
+    // Only what is switched on in this app can log in.
+    let api_keys = if state.config.api_keys { state.store.keys_of(&account.id).await?.len() } else { 0 };
+    let passkeys = match state.config.passkeys.is_empty() {
+        true => 0,
+        false => state.store.passkeys_of(&account.id).await?.len(),
+    };
     let secret = zeroize::Zeroizing::new(crypto::random::<{ totp::SECRET_BYTES }>()?);
     let sealed = sealer.seal(secret.as_slice(), &belongs(&account.id))?;
     if !state.store.start_totp(&account.id, account.epoch, &sealed).await? {
@@ -92,12 +120,14 @@ pub(crate) async fn start(
     Ok(NewSecret {
         secret: Secret::new(totp::base32(secret.as_slice())),
         uri: Secret::new(totp::uri(secret.as_slice(), &state.config.name, &account.username)),
+        api_keys,
+        passkeys,
     })
 }
 
 /// Turns it on with a first code. Gives the recovery codes.
 pub(crate) async fn confirm(
-    state: &State,
+    state: &Arc<State>,
     caller: &Caller,
     code: &str,
     address: Option<&str>,
@@ -120,12 +150,13 @@ pub(crate) async fn confirm(
     if !state.store.enable_totp(&account.id, account.epoch, &row.sealed, step, &ids).await? {
         return Err(WRONG);
     }
+    notices::changed(state, &account, Change::TwoStepOn);
     gate.right(&*state.store).await?;
     Ok(codes)
 }
 
 pub(crate) async fn stop(
-    state: &State,
+    state: &Arc<State>,
     caller: &Caller,
     password: &Secret,
     code: &str,
@@ -134,8 +165,13 @@ pub(crate) async fn stop(
     full_account(caller)?;
     sealer(state)?;
     let account = proven(state, caller, password, address).await?;
-    if is_on(state, &account.id).await? {
+    let on = is_on(state, &account.id).await?;
+    if on {
         prove(state, &account, code, address, false).await?;
     }
-    Ok(state.store.remove_totp(&account.id, account.epoch).await?)
+    // Of two calls, one removes it and tells.
+    if state.store.remove_totp(&account.id, account.epoch).await? && on {
+        notices::changed(state, &account, Change::TwoStepOff);
+    }
+    Ok(())
 }

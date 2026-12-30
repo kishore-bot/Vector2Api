@@ -7,6 +7,7 @@ needs = ["db.run/1"]
 gives = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1", "login.create/1",
          "login.user/1", "login.set_permissions/1", "login.set_enabled/1", "login.delete/1",
          "login.remove_keys/1", "login.passkeys/1", "login.command/1",
+         "login.stop_two_step/1",
          "login.person_export/1", "login.person_erase/1"]
 # The person services are for the module `userdata`.
 private = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1",

@@ -23,7 +23,7 @@ pub(crate) use accounts::AccountStore;
 pub(crate) use factors::FactorStore;
 pub(crate) use keys::KeyStore;
 pub(crate) use signing::{SigningKey, SigningStore};
-pub(crate) use records::{Account, Added, ApiKey, Ended, EndedSession, Once, Passkey, Purpose, Reset, Rotated, Session, Totp};
+pub(crate) use records::{Account, Added, ApiKey, Ended, EndedSession, Once, Passkey, Purpose, Reset, Rotated, Session, Stopped, Totp};
 
 use crate::fault::Fault;
 

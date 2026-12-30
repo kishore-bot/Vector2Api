@@ -1,5 +1,7 @@
 //! Who am I, and the API keys.
 
+use std::sync::Arc;
+
 use crate::fault::Fault;
 use crate::flows::{api_keys, own};
 use crate::state::State;
@@ -7,7 +9,7 @@ use crate::web::reply::Web;
 use crate::web::request::Request;
 use crate::web::{answers, bodies, caller};
 
-pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> Result<Web, Fault> {
+pub(crate) async fn answer(state: &Arc<State>, request: &Request<'_>, path: &str) -> Result<Web, Fault> {
     match (request.method, path) {
         ("GET", "me") => {
             let caller = caller::caller(request)?;
@@ -23,7 +25,8 @@ pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> 
                 expires_in: &body.expires_in,
             };
             let address = request.address.as_deref();
-            let (key, row) = api_keys::create(state, &caller, &body.password, new, address).await?;
+            let (password, code) = (&body.password, body.code.expose());
+            let (key, row) = api_keys::create(state, &caller, password, code, new, address).await?;
             Web::json(200, &answers::CreatedKey { key: key.expose(), info: answers::KeyInfo::of(&row) })
         }
         ("GET", "keys") if state.config.api_keys => {
