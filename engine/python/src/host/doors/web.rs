@@ -98,7 +98,7 @@ fn method_of(spec: &WebRoute) -> PyResult<Method> {
 }
 
 /// The name a module asks for to learn that a request came from this computer.
-const LOCAL: &str = "vector-local";
+pub(super) const LOCAL: &str = "vector-local";
 
 /// A text cell; a text too long for a cell is NULL, which the service sees as missing.
 pub(super) fn text(value: &str) -> Cell<'_> {

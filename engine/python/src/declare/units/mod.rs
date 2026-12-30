@@ -99,6 +99,16 @@ impl<'py> Handler<'_, 'py> {
                  route takes no CookieSession"
             );
         }
+        if let (Some(door), Some(out)) = (&door, &out)
+            && (out.file || out.download)
+        {
+            stop!(
+                "{place}: a step of the module {} around the route has to read the whole answer, and a File or a \
+                 Download goes out in pieces: it would run and then answer 500. Give back a link to the file, such \
+                 as one of Storage, or bytes with -> Annotated[bytes, Media(...)].",
+                door.module
+            );
+        }
         let form = inputs.sources.iter().find_map(|one| match one {
             Source::Form(form) => Some(form.clone()),
             _ => None,

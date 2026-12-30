@@ -45,7 +45,8 @@ POST /answers
 The engine asks the module before the handler and tells it after. A request is checked
 first, so a wrong one costs nothing. Every way to the route passes this step: a call of
 a module, such as a tool of an agent, has no payment header and is answered with 402.
-A `@paid` route cannot be a stream or have `etag=True`. Without `rate=` of its own it
+A `@paid` route cannot be a stream, answer a `File` or a `Download`, or have
+`etag=True`: to sell a file, answer a link to it. Without `rate=` of its own it
 takes 600 requests a minute from one caller, and a body of at most 64 KiB. The handler
 has `work_seconds` to end; a slower one is not settled.
 

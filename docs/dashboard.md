@@ -16,6 +16,18 @@ It shows requests each second, 5xx and 4xx answers, slow ones, percentiles,
 requests in flight, memory, the processor (100 % is one core), the routes (slowest p95 first) and the kept
 requests. Ctrl+C quits.
 
+## The numbers for Prometheus: `/metrics`
+
+With the module `pulse` in use and `metrics = true` in `[pulse]`, `GET /metrics`
+gives the numbers of all workers. It needs a token with the permission
+`pulse.read` (`permission` in `[pulse]` changes the name). So do the names of the
+databases in `/readyz`.
+
+In `dev` a caller on this computer needs no token. In `uat` and `release` it does: a
+proxy on the same computer that adds no `X-Forwarded-For` looks like such a caller,
+and with it everybody on the internet. When only your own programs reach the port of
+the app, `local = true` in `[pulse]` lets them read without a token.
+
 ## Where the numbers come from
 
 The dashboard loads no app and opens no port. It runs two commands:
