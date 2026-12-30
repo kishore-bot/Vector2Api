@@ -261,4 +261,27 @@ GET /greetings/read -> 200 "fake"
 `replace=` must match exactly one provider. One that matches nothing stops the
 app with `must match exactly one`.
 
+## Lazy imports
+
+Python 3.15 has `lazy import`: a module is loaded when its name is used first. Use it
+for a large library that few requests need:
+
+```python
+lazy import pandas as pd
+
+@unit
+class Reports:
+    @query
+    def total(self) -> int:
+        return int(pd.read_csv("sales.csv")["sum"].sum())   # pandas is loaded here
+```
+
+- Files of the app are loaded at the start all the same, also behind a lazy name: the
+  engine must see every service. `lazy` before them gains nothing and breaks nothing.
+- A lazy library that is not installed stops the start, with the file and the line.
+- The first request that uses the library waits for it, and so do the other requests of
+  that worker. Use it in a method with [`@on(blocking)`](threads.md), or not at all for
+  what every request needs.
+- `python -X lazy_imports=all` works too.
+
 Back to [handlers.md](handlers.md).

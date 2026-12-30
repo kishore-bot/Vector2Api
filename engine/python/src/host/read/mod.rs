@@ -22,7 +22,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use v2_inject::Provider;
 
-use crate::declare::{PyWorld, Tools, check_error_classes};
+use crate::declare::{PyWorld, Tools, check_error_classes, load_app};
 use super::app::App;
 
 #[allow(clippy::too_many_arguments)] // The keywords of `App`.
@@ -37,6 +37,8 @@ pub(super) fn app<'py>(
     json_names: Option<&str>,
 ) -> PyResult<App> {
     let py = arguments.py();
+    // First: what is read below looks at the modules of the app.
+    load_app(py)?;
     let mut setup = setup::setup(py, config, tokens)?;
     let layout = layout::layout(arguments, provide, &mut setup)?;
 

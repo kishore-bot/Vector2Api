@@ -8,6 +8,7 @@ use pyo3::types::{PyBytes, PyDict};
 use v2_cli::Target;
 
 use super::Failed;
+use crate::declare::load_names;
 use crate::host::App;
 
 /// Imports the app named by `target`. Errors leave nothing half loaded behind.
@@ -141,6 +142,8 @@ fn load_module<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny
 /// The one App of the module, or the one named by `:name`.
 fn find_app<'py>(module: &Bound<'py, PyAny>, target: &Target) -> Result<Bound<'py, App>, Failed> {
     let source = &target.source;
+    // `lazy from shop.main import app`: the App is behind a name that nobody used yet.
+    load_names(module)?;
     if let Some(name) = &target.name {
         let found = module
             .getattr(name.as_str())

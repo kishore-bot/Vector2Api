@@ -88,6 +88,7 @@ pub(crate) use once::Sent;
 pub(crate) use raw_in::RawIn;
 pub(crate) use out::{DownloadOut, FileAsk, FileOut};
 pub(crate) use steps::Steps;
+pub(crate) use watch::Libraries;
 pub(crate) use who::verified;
 pub(crate) use server::Server;
 pub(crate) use stats::Stats;

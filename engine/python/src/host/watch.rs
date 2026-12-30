@@ -158,9 +158,8 @@ struct Watch {
     /// Identity of the asyncio thread, as `sys._current_frames` keys it.
     thread: u64,
     limit: Duration,
-    /// The folder of `vector2`, and the standard library. Frames there are skipped.
-    ours: String,
-    stdlib: String,
+    /// Frames there are skipped.
+    libraries: Libraries,
     reports: Reports,
 }
 
@@ -175,15 +174,7 @@ impl Watch {
             .import("threading")?
             .call_method0("get_ident")?
             .extract()?;
-        let file: String = py.import("vector2")?.getattr("__file__")?.extract()?;
-        let ours = Path::new(&file)
-            .parent()
-            .map(|folder| folder.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let stdlib: String = py
-            .import("sysconfig")?
-            .call_method1("get_path", ("stdlib",))?
-            .extract()?;
+        let libraries = Libraries::of(py)?;
         let beat = Py::new(py, Beat { flag: flag.clone() })?;
         Ok(Self {
             flag,
@@ -191,8 +182,7 @@ impl Watch {
             beat,
             thread,
             limit,
-            ours,
-            stdlib,
+            libraries,
             reports: Reports::default(),
         })
     }
@@ -244,7 +234,7 @@ impl Watch {
         while let Some(current) = frame {
             let code = current.getattr("f_code").ok()?;
             let file: String = code.getattr("co_filename").ok()?.extract().ok()?;
-            if !is_library(&file, &self.ours, &self.stdlib) {
+            if !self.libraries.has(&file) {
                 let name: String = code.getattr("co_qualname").ok()?.extract().ok()?;
                 let line: Option<u32> = current.getattr("f_lineno").ok()?.extract().ok()?;
                 return Some(format!("{name} ({file}:{})", line.unwrap_or(0)));
@@ -271,6 +261,29 @@ impl Watch {
                 .and_then(|logging| logging.call_method1("getLogger", ("vector2",)))
                 .and_then(|log| log.call_method1("warning", (message,)));
         });
+    }
+}
+
+/// Which files are no code of the app.
+pub(crate) struct Libraries {
+    /// The folder of `vector2`.
+    ours: String,
+    stdlib: String,
+}
+
+impl Libraries {
+    pub(crate) fn of(py: Python<'_>) -> PyResult<Self> {
+        let file: String = py.import("vector2")?.getattr("__file__")?.extract()?;
+        let ours = Path::new(&file)
+            .parent()
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let stdlib = py.import("sysconfig")?.call_method1("get_path", ("stdlib",))?.extract()?;
+        Ok(Self { ours, stdlib })
+    }
+
+    pub(crate) fn has(&self, file: &str) -> bool {
+        is_library(file, &self.ours, &self.stdlib)
     }
 }
 
