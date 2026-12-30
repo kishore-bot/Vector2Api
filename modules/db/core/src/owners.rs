@@ -7,14 +7,20 @@ use crate::model::{Catalog, ModelId};
 /// What only the tables of modules start with.
 const MODULE_PREFIX: &str = "v2_";
 
+/// Without case: some databases take `V2_x` and `v2_x` for one name.
+fn of_module(table: &str) -> bool {
+    table.get(..MODULE_PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(MODULE_PREFIX))
+}
+
+/// Whether these are tables of the app. Only they have a policy of row security.
+pub(crate) fn of_app(catalog: &Catalog) -> bool {
+    catalog.models.iter().any(|model| !of_module(&model.table))
+}
+
 /// A module table starts with `v2_`, and no table of the app does.
 pub(crate) fn names_fit(owner: &str, catalog: &Catalog) -> Res<()> {
     for model in &catalog.models {
-        // Without case: some databases take `V2_x` and `v2_x` for one name.
-        let marked = model
-            .table
-            .get(..MODULE_PREFIX.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(MODULE_PREFIX));
+        let marked = of_module(&model.table);
         let wrong = match (owner.is_empty(), marked) {
             (true, true) => "starts with v2_, which is kept for the tables of modules; rename it",
             (false, false) => "is a module table, so its name starts with v2_; rename it",

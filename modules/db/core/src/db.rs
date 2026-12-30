@@ -67,8 +67,8 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) statement: Duration,
     /// The keys of the encrypted fields. None when the entry has no key.
     pub(crate) keys: Option<Arc<Keys>>,
-    /// The plans of the app. Only its tables have a policy of row security: many
-    /// modules work for all tenants.
+    /// Plans over tables of the app. Only they have a policy of row security: many
+    /// modules work for all tenants. It follows from the names of the tables.
     pub(crate) own: bool,
 }
 
@@ -100,6 +100,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let driver = Arc::new(driver);
         let cache = Cache::new(cache::DEFAULT_BYTES, limits.statement);
         let compiled = compiled(&*driver, &catalog, plans, rules, audit, &cache)?;
+        let own = crate::owners::of_app(&catalog);
         Ok(Self {
             cache,
             driver,
@@ -114,7 +115,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: limits.statement,
             keys: None,
-            own: false,
+            own,
         })
     }
 
@@ -147,6 +148,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         P: Clone,
     {
         let compiled = compiled(&*self.driver, &catalog, plans, rules, audit, &self.cache)?;
+        let own = crate::owners::of_app(&catalog);
         Ok(Self {
             cache: Arc::clone(&self.cache),
             driver: Arc::clone(&self.driver),
@@ -161,7 +163,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: self.statement,
             keys: self.keys.clone(),
-            own: false,
+            own,
         })
     }
 

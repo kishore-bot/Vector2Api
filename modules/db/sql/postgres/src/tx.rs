@@ -99,7 +99,8 @@ impl PgTx {
                 number = value.to_string();
                 &number
             }
-            Datum::Null => "",
+            // The policy would hide every row, and the call would succeed.
+            Datum::Null => return Err(Fault::Broken("a table with a tenant is used and no tenant is bound".into())),
             _ => return Err(Fault::Form("the tenant must be text, UUID or an integer".into())),
         };
         if let Some(bound) = &self.tenant {

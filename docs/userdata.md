@@ -40,6 +40,8 @@ class Invoice(Model, tenant=True):
 - Rows that are only marked as deleted (`Deleted`) are shown and really removed.
   Rules of `only` do not count. `@cached` answers of the tables are cleared.
   Encrypted fields are shown open to the person.
+- With `row_security = true` (PostgreSQL) these statements bind the tenant as
+  the other work of the app does.
 - Every statement holds the tenant of the request and the exact user, compared
   again in Rust. Rows that point to others go first.
 - Every database entry with models of the app is asked. A table is named

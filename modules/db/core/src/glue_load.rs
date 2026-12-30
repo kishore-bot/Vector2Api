@@ -106,7 +106,6 @@ impl<B: Backend> Glue<B> {
             steps.extend(B::own_steps(&self.inner.settings, name, &catalog)?);
         }
         let mut db = self.open_or_join(name, shared, catalog, &plans, &rules, audit.as_ref())?;
-        db.own = owner.is_empty();
         if let Some(kept) = f.get(5) {
             for pair in list(kept, AT)? {
                 let pair = fields(pair, 2, AT)?;
