@@ -167,6 +167,7 @@ impl MqttSettings {
         }
         let config = Config::from_pairs(Mqtt::NAME, Mqtt::KEYS, rest)?;
         Mqtt::check(&config)?;
+        config.own_name("group", !(config.receive.is_empty() && senders.is_empty()))?;
         Ok(Self { config, senders, workers, retries, flavor })
     }
 }

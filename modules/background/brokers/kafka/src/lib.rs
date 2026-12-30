@@ -5,7 +5,7 @@
 //! after that answer. Messages are read by a consumer group without auto commit:
 //! an offset is committed only when everything before it was stored.
 //!
-//! `[kafka]`: `group` (the consumer group, "vector2") and `sasl` ("plain",
+//! `[kafka]`: `group` (the consumer group: "vector2" in dev, else to be set) and `sasl` ("plain",
 //! "scram-sha-256" or "scram-sha-512") beside the settings of all brokers.
 
 mod link;
@@ -22,6 +22,7 @@ impl Driver for Kafka {
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
     const INBOX: &'static str = "v2_kafka_inbox";
     const KEYS: &'static [&'static str] = &["group", "sasl"];
+    const GROUP: Option<&'static str> = Some("group");
     type Link = link::KafkaLink;
 
     fn check(config: &Config) -> Result<(), Error> {

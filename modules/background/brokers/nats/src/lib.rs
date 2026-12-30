@@ -4,8 +4,8 @@
 //! the stream answered with its receipt. Messages are read by one durable pull
 //! consumer with explicit acks. The stream itself is made by whoever runs NATS.
 //!
-//! `[nats]`: `stream` (the stream of `receive`) and `consumer` (the durable name,
-//! "vector2") beside the settings of all brokers.
+//! `[nats]`: `stream` (the stream of `receive`) and `consumer` (the durable name:
+//! "vector2" in dev, else to be set) beside the settings of all brokers.
 
 mod link;
 
@@ -21,6 +21,7 @@ impl Driver for Nats {
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
     const INBOX: &'static str = "v2_nats_inbox";
     const KEYS: &'static [&'static str] = &["stream", "consumer"];
+    const GROUP: Option<&'static str> = Some("consumer");
     type Link = link::NatsLink;
 
     fn check(config: &Config) -> Result<(), Error> {

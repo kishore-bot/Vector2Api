@@ -153,7 +153,8 @@ same again after a restart, so the broker keeps what was not acknowledged for
 - Without `client_id` it is made from the machine name and the app folder. Set
   `client_id` to another value on each machine that has the same two, or the
   broker disconnects one for the other, again and again.
-- Two apps on one broker that must both get a topic need two values of `group`.
+- Two apps on one broker that must both get a topic need two values of `group`. So
+  outside `dev` an app that receives must set it.
 - A container often gets a new machine name each time, and has a temp folder of
   its own. Give each replica a fixed `client_id` of its own.
 - A process removes the subscriptions of an earlier version when it connects
@@ -172,7 +173,7 @@ The settings of all [brokers](brokers.md) (TLS is on; `ca_file`, `max_open`,
 ```toml
 [mqtt]
 # client_id = "shop-web-1"
-group = "vector2"
+group = "shop"            # the name of this app; "vector2" in dev without it
 session_expiry = "86400"  # 60 to 604800 seconds, in quotes
 workers = 8               # methods at once in one process
 retries = 5
