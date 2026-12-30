@@ -12,6 +12,7 @@ use common::*;
 use neo4rs::{ConfigBuilder, Graph, Query};
 use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Driver, Fault, Rows};
+use v2_db::model::OnDelete;
 use v2_db::op::{Filter, Op, Owned, Put, Slot};
 use v2_db::plan::Sign;
 use v2_neo4j::{NeoDriver, wanted};
@@ -139,6 +140,37 @@ fn unique_owner_and_cascade_work_as_on_postgres() {
         let mut stream = server.graph.execute(count).await.expect("counts");
         let row = stream.next().await.expect("answers").expect("one row");
         assert_eq!(row.get::<i64>("c0").ok(), Some(0), "the tasks go with their project");
+    });
+}
+
+/// The relationship was made while the model said `cascade`. Now it says something else.
+#[test]
+fn a_delete_follows_the_model_of_now() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    block_on(async {
+        for rule in [OnDelete::Restrict, OnDelete::SetNull] {
+            let Some(server) = server().await else { return };
+            let id = write(&server, &add_project(), &[Datum::Int(1), text("Alpha")]).await;
+            let id = id.expect("adds").expect("gives its key");
+            write(&server, &add_task(), &[Datum::Int(1), id, text("x")]).await.expect("adds");
+            let mut changed = catalog();
+            let links = changed.models.iter_mut().flat_map(|model| model.fields.iter_mut());
+            links.filter_map(|field| field.refers.as_mut()).for_each(|link| link.on_delete = rule);
+
+            let delete = Op::Delete { model: PROJECTS, filter: of_tenant() };
+            let prepared = server.driver.prepare(&changed, &delete).expect("prepares");
+            let mut tx = server.driver.begin(WRITE).await.expect("begins");
+            let done = server.driver.run(&mut tx, &prepared, &[Datum::Int(1)]).await.map(drop);
+            match &done {
+                Ok(()) => server.driver.commit(tx).await.expect("commits"),
+                Err(_) => server.driver.rollback(tx).await.expect("rolls back"),
+            }
+            assert_eq!(done, if rule == OnDelete::Restrict { Err(Fault::InUse { rule: "vt2_tasks".into() }) } else { Ok(()) });
+            let count = Query::new("MATCH (n:`vt2_tasks`) RETURN count(n) AS c0".to_owned());
+            let mut stream = server.graph.execute(count).await.expect("counts");
+            let row = stream.next().await.expect("answers").expect("one row");
+            assert_eq!(row.get::<i64>("c0").ok(), Some(1), "{rule:?}: the task stays");
+        }
     });
 }
 
