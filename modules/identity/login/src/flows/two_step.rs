@@ -9,7 +9,7 @@ use crate::rules::seal::Sealer;
 use crate::rules::totp;
 use crate::secret::Secret;
 use crate::state::State;
-use crate::store::Totp;
+use crate::store::{Account, Totp};
 
 const WRONG: Fault = Fault::Forbidden("The code is wrong.");
 
@@ -57,6 +57,22 @@ pub(crate) async fn check_code(state: &State, user: &str, code: &str) -> Result<
         Some(step) => Ok(state.store.use_totp_step(user, step).await?),
         None => Ok(false),
     }
+}
+
+/// Uses the code up, behind the lock of the codes. A wrong or used code and a
+/// locked account give the same answer.
+pub(crate) async fn prove(
+    state: &State,
+    account: &Account,
+    code: &str,
+    address: Option<&str>,
+    known: bool,
+) -> Result<(), Fault> {
+    let mut gate = Gate::codes(&account.username, address, known);
+    if !gate.enter(&*state.store, state.now()).await? || !check_code(state, &account.id, code).await? {
+        return Err(Fault::Forbidden(FAILED_LOGIN));
+    }
+    gate.right(&*state.store).await
 }
 
 pub(crate) async fn start(
@@ -119,11 +135,7 @@ pub(crate) async fn stop(
     sealer(state)?;
     let account = proven(state, caller, password, address).await?;
     if is_on(state, &account.id).await? {
-        let mut gate = Gate::codes(&account.username, address, false);
-        if !gate.enter(&*state.store, state.now()).await? || !check_code(state, &account.id, code).await? {
-            return Err(Fault::Forbidden(FAILED_LOGIN));
-        }
-        gate.right(&*state.store).await?;
+        prove(state, &account, code, address, false).await?;
     }
     Ok(state.store.remove_totp(&account.id, account.epoch).await?)
 }

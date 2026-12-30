@@ -21,6 +21,8 @@ What the ready routes answer about ways into an account:
   `{"api_keys_ended": int, "passkeys": [{"id", "name", "added", "last_used"}]}`
   (times in seconds since 1970, `last_used` 0 for never). The passkeys stay; a
   mail lists them too.
+- With two-step login on, `POST /auth/passkeys/options` needs `code` beside
+  `password`, as `POST /auth/login` does: a passkey logs in without a code.
 - `POST /auth/password` keeps the API keys and says how many there are, in
   `api_keys`. `DELETE /auth/keys/all` removes all of the caller: `{"removed": int}`.
 - A reset, a password change, "log out everywhere", switching off and deleting

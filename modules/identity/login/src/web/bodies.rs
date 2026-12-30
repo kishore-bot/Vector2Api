@@ -76,6 +76,15 @@ pub(crate) struct Password {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct PasswordMaybeCode {
+    pub(crate) password: Secret,
+    /// Needed with two-step login: of the app, or a recovery code.
+    #[serde(default)]
+    pub(crate) code: Secret,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct KeyRequest {
     pub(crate) name: String,
     pub(crate) password: Secret,

@@ -2,10 +2,11 @@
 
 use crate::crypto;
 use crate::fault::Fault;
+use crate::flows::gate::address_mark;
 use crate::flows::session::{self, Tokens};
-use crate::flows::sign_in::proven;
+use crate::flows::sign_in::{CODE_NEEDED, proven};
 use crate::flows::sign_up::take;
-use crate::flows::{Caller, full_account, own};
+use crate::flows::{Caller, full_account, own, two_step};
 use crate::rules::webauthn::{self, Credential, Site};
 use crate::secret::Secret;
 use crate::state::State;
@@ -71,18 +72,34 @@ async fn challenge(
     Ok(Challenge { challenge, rp_id: state.config.passkeys.clone(), user_id: user.to_owned() })
 }
 
-/// The challenge for a new passkey. The password is asked, so a stolen access
-/// token cannot add one.
+/// The challenge for a new passkey. The password is asked, and with two-step
+/// login a code too: a passkey logs in without one, so a stolen access token and
+/// the password must not be enough to add it.
 pub(crate) async fn register_options(
     state: &State,
     caller: &Caller,
     password: &Secret,
+    code: &str,
     address: Option<&str>,
 ) -> Result<Challenge, Fault> {
     on(state)?;
     full_account(caller)?;
     let account = proven(state, caller, password, address).await?;
-    challenge(state, &account.id, Purpose::Register, account.epoch, None).await
+    let purpose = registration(state, &account.id).await?;
+    if purpose == Purpose::RegisterCoded {
+        if code.is_empty() {
+            return Err(Fault::Forbidden(CODE_NEEDED));
+        }
+        let known = address.map(address_mark).is_some_and(|mark| account.known.contains(&mark));
+        two_step::prove(state, &account, code, address, known).await?;
+    }
+    challenge(state, &account.id, purpose, account.epoch, None).await
+}
+
+/// What a challenge for a new passkey of this account is for. `register` asks
+/// again, so one that was given without a code ends when two-step is turned on.
+async fn registration(state: &State, user: &str) -> Result<Purpose, Fault> {
+    Ok(if two_step::is_on(state, user).await? { Purpose::RegisterCoded } else { Purpose::Register })
 }
 
 pub(crate) async fn register(
@@ -102,7 +119,8 @@ pub(crate) async fn register(
     }
     let client = webauthn::decode(client_data).ok_or(REFUSED)?;
     let signed = webauthn::challenge_of(&client).ok_or(REFUSED)?;
-    let once = take(state, &signed, Purpose::Register).await?;
+    let purpose = registration(state, &account.id).await?;
+    let once = take(state, &signed, purpose).await?;
     let once = once.filter(|once| once.user == account.id && once.epoch == account.epoch).ok_or(REFUSED)?;
     let attestation = webauthn::decode(attestation).ok_or(REFUSED)?;
     let made = webauthn::registration(&client, &attestation, &signed, &site(state)).ok_or(REFUSED)?;

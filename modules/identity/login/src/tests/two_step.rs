@@ -26,7 +26,7 @@ pub(super) fn code(secret: &[u8], rig: &Rig) -> String {
 }
 
 /// Ann with two-step login on: her secret and recovery codes.
-async fn turned_on(rig: &Rig) -> (Account, Vec<u8>, Vec<Secret>) {
+pub(super) async fn turned_on(rig: &Rig) -> (Account, Vec<u8>, Vec<Secret>) {
     let ann = rig.account("ann", &[]).await;
     let password = Secret::new(PASSWORD.into());
     let new = two_step::start(&rig.state, &caller(&ann), &password, None).await.expect("secret");
@@ -36,7 +36,7 @@ async fn turned_on(rig: &Rig) -> (Account, Vec<u8>, Vec<Secret>) {
     (ann, secret, codes)
 }
 
-async fn attempt(rig: &Rig, given: &str) -> Result<(), Fault> {
+pub(super) async fn attempt(rig: &Rig, given: &str) -> Result<(), Fault> {
     let password = Secret::new(PASSWORD.into());
     sign_in::log_in(&rig.state, "ann", &password, given, None, None).await.map(drop)
 }

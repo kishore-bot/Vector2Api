@@ -42,8 +42,9 @@ pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> 
         }
         ("POST", "passkeys/options") if keys => {
             let caller = caller::caller(request)?;
-            let body: bodies::Password = bodies::read(request)?;
-            challenge(&passkeys::register_options(state, &caller, &body.password, address).await?)
+            let body: bodies::PasswordMaybeCode = bodies::read(request)?;
+            let (password, code) = (&body.password, body.code.expose());
+            challenge(&passkeys::register_options(state, &caller, password, code, address).await?)
         }
         ("POST", "passkeys") if keys => {
             let caller = caller::caller(request)?;

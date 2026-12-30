@@ -15,6 +15,7 @@ mod tables;
 mod keys;
 mod limited;
 mod lock;
+mod passkey_code;
 mod passkeys;
 mod publish;
 mod reset;
