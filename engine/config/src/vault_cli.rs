@@ -1,4 +1,5 @@
-//! `vector2 secrets`: make the key of a flavor, then set, list and remove its secrets.
+//! `vector2 secrets`: make the key of a flavor, set, list and remove its secrets, and
+//! give it a new key.
 //!
 //! It uses the vault of `vault.rs`: the names are in `secrets.toml`, the values
 //! are sealed, and the key of the flavor is in `.vector/keys/`. Only names are
@@ -20,6 +21,10 @@ pub enum Action {
     Set { name: String, flavor: String },
     List { flavor: String },
     Remove { name: String, flavor: String },
+    /// A new key for the flavor. The old one stays for reading until `Retire`.
+    Rotate { flavor: String },
+    /// Removes the old keys.
+    Retire { flavor: String },
     /// The certificates of `[services.NAME]`. The caller of `run` makes them:
     /// this crate has no certificate library.
     Services { flavor: String },
@@ -33,6 +38,8 @@ pub fn run(action: &Action, folder: &Path) -> Result<String, String> {
         Action::Set { name, flavor } => set(folder, name, flavor),
         Action::List { flavor } => list(folder, flavor),
         Action::Remove { name, flavor } => remove(folder, name, flavor),
+        Action::Rotate { flavor } => rotate(folder, flavor),
+        Action::Retire { flavor } => retire(folder, flavor),
         Action::Services { .. } => Err("secrets services is run by vector2 itself".into()),
     }
 }
@@ -72,6 +79,38 @@ fn init(folder: &Path, flavor: &str) -> Result<String, String> {
          Never commit it",
         path.display()
     ))
+}
+
+/// Says which files the servers need, and in which order.
+fn rotate(folder: &Path, flavor: &str) -> Result<String, String> {
+    check_flavor(flavor)?;
+    let mut vault = open(folder, flavor)?;
+    if !vault.key_file().exists() {
+        return Err(no_key(&vault, flavor));
+    }
+    let (path, count) = vault.rotate().map_err(|error| error.to_string())?;
+    Ok(format!(
+        "made a new key for {flavor}: {}\nIt seals {count} secret(s) of {SECRETS_FILE} again. The old key still opens \
+         them: {}\nKeep a copy of both files and never commit them. Bring both, with {SECRETS_FILE}, to every server \
+         and start it again. Then run `vector2 secrets retire --flavor {flavor}`",
+        path.display(),
+        vault.old_keys_file().display()
+    ))
+}
+
+fn retire(folder: &Path, flavor: &str) -> Result<String, String> {
+    check_flavor(flavor)?;
+    let vault = open(folder, flavor)?;
+    if !vault.key_file().exists() {
+        return Err(no_key(&vault, flavor));
+    }
+    Ok(match vault.retire().map_err(|error| error.to_string())? {
+        0 => format!("there is no old key for {flavor}. Nothing was changed"),
+        count => format!(
+            "removed {count} old key(s) of {flavor} here: {}\nRemove that file on every server too",
+            vault.old_keys_file().display()
+        ),
+    })
 }
 
 /// Seals `value` under `name` in the vault of `flavor`. Split from `set`, so
@@ -175,6 +214,31 @@ mod tests {
         assert_eq!(list(folder.path(), "dev").unwrap(), "mail.password");
         remove(folder.path(), "mail.password", "dev").unwrap();
         assert_eq!(list(folder.path(), "dev").unwrap(), "");
+    }
+
+    #[test]
+    fn a_new_key_opens_the_values_and_the_old_one_goes_at_the_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let go = |action| run(&action, folder.path());
+        let (rotate, retire) = (Action::Rotate { flavor: "dev".into() }, Action::Retire { flavor: "dev".into() });
+        assert!(go(rotate.clone()).unwrap_err().contains("vector2 secrets init --flavor dev"));
+        assert!(go(retire.clone()).unwrap_err().contains("vector2 secrets init --flavor dev"));
+        init_dev(folder.path()).unwrap();
+        store(folder.path(), "mail.password", "dev", "a-long-test-value").unwrap();
+        let (key, old) = (folder.path().join(".vector/keys/dev.key"), folder.path().join(".vector/keys/dev.retired"));
+        let before = std::fs::read_to_string(&key).unwrap();
+        let text = go(rotate).unwrap();
+        let after = std::fs::read_to_string(&key).unwrap();
+        assert_ne!(before, after);
+        for secret in [&before, &after] {
+            assert!(!text.contains(secret.trim().rsplit(':').next().unwrap()), "a key is never shown");
+        }
+        assert!(text.contains("1 secret(s)") && text.contains("vector2 secrets retire --flavor dev"), "{text}");
+        assert!(old.exists());
+        assert!(go(retire.clone()).unwrap().contains("removed 1 old key(s)"));
+        assert!(!old.exists());
+        assert_eq!(Vault::open(folder.path(), "dev").unwrap().get("mail.password").unwrap(), "a-long-test-value");
+        assert!(go(retire).unwrap().contains("Nothing was changed"));
     }
 
     fn init_dev(folder: &std::path::Path) -> Result<String, String> {

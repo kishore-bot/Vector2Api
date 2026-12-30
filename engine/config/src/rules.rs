@@ -58,7 +58,9 @@ pub const CONFIG_INVALID: Rule = rule("config.invalid", [Refuse, Refuse, Refuse]
 pub const CORS_ANY_ORIGIN: Rule = rule("web.cors_any_origin", [Fine, Fine, Refuse]);
 pub const SECRET_UNREADABLE: Rule = rule("secrets.unreadable", [Refuse, Refuse, Refuse]);
 pub const WEAK_SECRET: Rule = rule("keys.weak_secret", [Warn, Refuse, Refuse]);
-pub const OLD_KEY: Rule = rule("keys.old_key", [Warn, Refuse, Refuse]);
+/// Told, never refused: an app that ran yesterday must start again today, and the
+/// time of a file also changes with a copy.
+pub const OLD_KEY: Rule = rule("keys.old_key", [Warn, Warn, Warn]);
 pub const OLD_KEYS_KEPT: Rule = rule("secrets.old_keys_kept", [Warn, Warn, Warn]);
 
 impl Rule {
@@ -233,7 +235,7 @@ fn check_vault(findings: &mut Findings<'_>, vault: &Vault) {
             OLD_KEY,
             &format!("{flavor} key"),
             key.display().to_string(),
-            format!("the key is {days} days old. Run `vector2 secrets rotate --flavor {flavor}`"),
+            format!("the key is {days} days old. Make a new one with `vector2 secrets rotate --flavor {flavor}`"),
         );
     }
     // A served release app never opens the key of the advisor.
