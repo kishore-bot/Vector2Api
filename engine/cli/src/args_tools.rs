@@ -37,6 +37,8 @@ pub struct Call {
     pub target: Target,
     pub flavor: String,
     pub json: bool,
+    /// `--wait SECONDS`: for the whole answer.
+    pub wait: Option<u32>,
 }
 
 #[derive(Default)]
@@ -49,6 +51,7 @@ struct Found {
     headers: Vec<(String, String)>,
     cookies: Vec<(String, String)>,
     form: Vec<String>,
+    wait: Option<String>,
 }
 
 fn read(command: &str, rest: &[String]) -> Result<Found, String> {
@@ -98,6 +101,7 @@ fn read(command: &str, rest: &[String]) -> Result<Found, String> {
             "--app" => &mut found.app,
             "--flavor" => &mut found.flavor,
             "--url" if command == "call" => &mut found.url,
+            "--wait" if command == "call" => &mut found.wait,
             _ => return Err(texts::unknown_option(name, command)),
         };
         let value = match inline {
@@ -176,7 +180,12 @@ pub fn parse_call(rest: &[String]) -> Result<Call, String> {
         });
         Asked::Handler { name: first.clone(), values: values.collect::<Result<_, _>>()? }
     };
+    let seconds = |text: String| {
+        let read = text.parse().ok().filter(|seconds| (1..=86_400).contains(seconds));
+        read.ok_or_else(|| format!("--wait needs seconds from 1 to 86400, not {text:?}"))
+    };
     Ok(Call {
+        wait: found.wait.map(seconds).transpose()?,
         asked,
         headers: found.headers,
         cookies: found.cookies,
@@ -218,6 +227,8 @@ mod tests {
         let token = ["GET", "/a", "--header", "Authorization: x"].map(String::from);
         assert!(parse_call(&token).unwrap_err().contains("VECTOR_TOKEN"));
         assert!(parse_call(&words("GET a")).is_err());
+        assert_eq!(parse_call(&words("GET /a --wait 600")).expect("ok").wait, Some(600));
+        assert!(parse_call(&words("GET /a --wait 0")).is_err());
         assert!(parse_call(&words("Orders.get 1")).is_err());
         assert!(parse_call(&words("GET /a --token t")).unwrap_err().contains("VECTOR_TOKEN"));
     }

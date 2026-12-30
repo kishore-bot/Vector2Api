@@ -189,7 +189,7 @@ echo '{"item": "tea"}' | VECTOR_TOKEN=... vector2 call POST /orders --url https:
 "body": "...", "cut": false}`. Any status is an answer (exit code 0); `error` is
 set when none came (exit code 1). A body over 1 MiB is cut; over 8 MiB it is an
 error. So is an answer that does not end within 60 s, such as a stream that never
-ends. A `GET` or `HEAD` does not read standard input.
+ends; `--wait 600` waits longer, such as for a look with the [debugger](debugger.md). A `GET` or `HEAD` does not read standard input.
 
 ## For writers of modules
 

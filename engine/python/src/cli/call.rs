@@ -102,7 +102,7 @@ fn answer(py: Python<'_>, asked: &Call) -> Result<Answer, Failed> {
     if !cookies.is_empty() {
         headers.push(("cookie".to_owned(), cookies.join("; ")));
     }
-    let request = Request { method, path, content_type, body, token, ca, key, headers };
+    let request = Request { method, path, content_type, body, token, ca, key, headers, wait: asked.wait };
     match (&asked.url, app) {
         (Some(url), _) => py.detach(|| send(url, &request)).map_err(Failed::Say),
         (None, Some(app)) => served(py, &app, request),

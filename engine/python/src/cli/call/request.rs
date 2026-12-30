@@ -13,8 +13,8 @@ use v2_studio_format::{Call as Answer, FORMAT, Header};
 
 use super::dpop;
 
-/// How long the whole request may take.
-const LIMIT: Duration = Duration::from_secs(60);
+/// How long the whole request may take, without `--wait`.
+const LIMIT: u32 = 60;
 /// The most bytes that are read of an answer, and that are shown of it.
 const MOST_READ: usize = 8 << 20;
 const MOST_SHOWN: usize = 1 << 20;
@@ -32,6 +32,8 @@ pub(super) struct Request {
     pub key: Option<ClientKey>,
     /// Those of `--header` and `--cookie`.
     pub headers: Vec<(String, String)>,
+    /// `--wait`, in seconds.
+    pub wait: Option<u32>,
 }
 
 fn encoded(text: &str, keep_slash: bool) -> String {
@@ -178,15 +180,17 @@ pub(super) fn send(url: &str, request: &Request) -> Result<Answer, String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
+    let seconds = request.wait.unwrap_or(LIMIT);
+    let limit = Duration::from_secs(seconds.into());
     let start = Instant::now();
     let exchange = |made| {
         runtime
-            .block_on(v2_transport::call_bounded(made, Some(ca), LIMIT, MOST_READ))
+            .block_on(v2_transport::call_bounded(made, Some(ca), limit, MOST_READ))
             .map_err(|error| match error.kind() {
                 ErrorKind::TimedOut => format!(
                     "no whole answer within {} s. Is the server running at {url}? A stream that \
                      never ends cannot be read by call",
-                    LIMIT.as_secs()
+                    seconds
                 ),
                 _ => format!("no answer: {error}"),
             })
