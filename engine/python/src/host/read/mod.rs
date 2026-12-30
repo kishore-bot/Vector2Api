@@ -114,6 +114,7 @@ pub(super) fn app<'py>(
         flavor,
         server: settings.server,
         limits: settings.limits,
+        pools: settings.pools,
         shared_rates: settings.shared_rates,
         headers: settings.headers,
         fresh: settings.fresh,

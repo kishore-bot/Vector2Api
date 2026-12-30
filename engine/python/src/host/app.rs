@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
+use v2_config::{Config, EventLoop, LimitSettings, PoolSettings, ServerSettings, Shape};
 use v2_security::AccessTable;
 
+use crate::bridge::pools;
 use crate::cli::commands::at_start_runs;
 use crate::declare::{StateMethod, StoredCode};
 
@@ -65,6 +66,7 @@ pub(crate) struct App {
     pub(super) flavor: String,
     pub(super) server: ServerSettings,
     pub(super) limits: LimitSettings,
+    pub(super) pools: PoolSettings,
     /// `[limits] rates = "redis"`.
     pub(super) shared_rates: Option<SharedRates>,
     pub(super) headers: Vec<(&'static str, String)>,
@@ -362,6 +364,8 @@ impl App {
 
     /// The values that are made before the application serves.
     fn _steps(&self) -> Steps {
+        // Before a start hook, which may use them.
+        pools::open(self.pools);
         Steps::of_app(self.start.clone())
     }
 

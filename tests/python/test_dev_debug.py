@@ -18,7 +18,7 @@ from debug_client import Busy, Debugger  # noqa: E402
 from test_dev_reload import dev  # noqa: E402
 
 APP = """
-from vector2 import App, query, unit
+from vector2 import App, blocking, on, query, unit
 
 
 @unit
@@ -32,6 +32,12 @@ class Orders:
     def plain(self, id: int) -> int:
         triple = id * 3
         return triple  # stop: plain
+
+    @query(public=True)
+    @on(blocking)
+    def slow(self, id: int) -> int:
+        four = id * 4
+        return four  # stop: slow
 
 
 app = App(Orders)
@@ -91,9 +97,11 @@ def test_breakpoints_stop_and_a_long_look_costs_no_request(project: Path) -> Non
     with dev(project, "--debug", str(port)) as running:
         assert any(f"debugger  waiting on 127.0.0.1:{port}" in line for line in running.said), running.said
         with debugger(port) as one:
-            assert one.attach(project / "app.py", line_of(APP, "stop: one"), line_of(APP, "stop: plain")) == [True] * 2
+            assert one.attach(project / "app.py", line_of(APP, "stop: one"), line_of(APP, "stop: plain"),
+                              line_of(APP, "stop: slow")) == [True] * 3
             running.until("debugger  connected")
-            for path, name, value, answer in [("/orders/one", "one", "double", 10), ("/orders/plain", "plain", "triple", 15)]:
+            for path, name, value, answer in [("/orders/one", "one", "double", 10), ("/orders/plain", "plain", "triple", 15),
+                                              ("/orders/slow", "slow", "four", 20)]:
                 thread, box = asked(running, f"{path}?id=5")
                 stopped, function, values = one.stopped()
                 assert (function, values["id"], values[value]) == (name, "5", str(answer))

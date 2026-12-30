@@ -37,7 +37,8 @@ stream sends its headers before most of its lines, so it may have none.
 
 ## What has an id
 
-- A request, with all the tasks and `asyncio.to_thread` calls that it starts.
+- A request, with all the tasks and `@on(...)` and `asyncio.to_thread` calls
+  that it starts.
 - A stream and a `@session`: one id for the whole of it.
 - A job, a listener, `@on_message` and other work that a module runs: an id of
   its own, the one the module gave the run when it gave one.

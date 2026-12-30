@@ -13,8 +13,8 @@ use crate::file::{Config, FILE, json};
 use crate::settings::LimitSettings;
 
 /// The sections whose settings and defaults the engine knows itself.
-pub(super) const ENGINE: [&str; 8] =
-    ["app", "server", "limits", "cors", "compression", "security", "pulse", "shape"];
+pub(super) const ENGINE: [&str; 9] =
+    ["app", "server", "limits", "cors", "compression", "security", "pools", "pulse", "shape"];
 /// The environment variable that wins over a setting.
 const ENVIRONMENT: [(&str, &str); 1] = [("server.loop", "VECTOR_LOOP")];
 

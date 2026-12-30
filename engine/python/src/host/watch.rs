@@ -260,8 +260,8 @@ impl Watch {
             return;
         }
         let message = format!(
-            "{place} held up all requests for at least {} ms. Move the slow call into a function \
-             that runs with asyncio.to_thread, or into a process pool for a calculation.",
+            "{place} held up all requests for at least {} ms. Put the slow call into a method \
+             with @on(blocking), or @on(cpu) for a calculation, and await it.",
             held.as_millis()
         );
         Python::attach(|py| {

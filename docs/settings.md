@@ -165,6 +165,12 @@ slow_step = 0.1              # calls that block longer are logged; 0 turns this 
 `max_memory`, `tenant_inflight` and `tenant_rate` have no default: they are off.
 
 ```toml
+[pools]
+blocking = 32                # threads of @on(blocking), see threads.md
+cpu = 8                      # and of @on(cpu); the default is the number of cores
+```
+
+```toml
 [security]
 headers = true               # the headers below on every answer
 hsts_seconds = 31536000      # 0 in dev, one year otherwise

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -13,6 +14,7 @@ use super::delivery::{answer_value, listen, ready};
 use super::modules::{current, not_private, target};
 use crate::bridge::answers::module_error;
 use crate::bridge::cells::Args;
+use crate::bridge::pools;
 use crate::flows::{ModuleFlow, Scope};
 
 /// Calls a service that answers at once, and returns the value. A later answer is
@@ -65,6 +67,9 @@ pub(crate) fn module_ask<'py>(
     returns: Option<Bound<'py, PyAny>>,
     entry: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
+    if pools::here() {
+        return Err(PyRuntimeError::new_err(pools::NO_LOOP));
+    }
     // Kept: the import and the lookup were made at every `@db` call.
     static LOOP: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     let running = LOOP.import(py, "asyncio", "get_running_loop")?.call0()?;

@@ -2,9 +2,10 @@
 once, when it is made, and serves it from Rust. Python only declares."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
+from typing import Any
 
 from vector2.answer import Header
 
@@ -31,6 +32,8 @@ __all__ = [
     "test_run",
     "time_micros",
     "module_flow",
+    "on_pool",
+    "pool_run",
     "remote_asker",
     "remote_asker_end",
     "remote_served",
@@ -307,6 +310,10 @@ def module_call(service: str, args: tuple[object, ...], returns: type | None = N
 def module_ask(service: str, args: tuple[object, ...], returns: type | None = None, entry: str = "") -> Awaitable[object]:
     """Calls a service of an installed module that may answer later. Awaiting it
     gives the value, or raises `ModuleError`. Needs a running asyncio loop."""
+
+
+def on_pool(pool: object) -> Callable[..., Any]: ...
+def pool_run[T](pool: str, function: Callable[..., T], args: tuple[object, ...], named: dict[str, object] | None) -> Awaitable[T]: ...
 
 
 class TypedJson[T]:

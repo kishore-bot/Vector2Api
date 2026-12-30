@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use pyo3::prelude::*;
-use v2_config::{Config, LimitSettings, LogForm, ServerSettings};
+use v2_config::{Config, LimitSettings, LogForm, PoolSettings, ServerSettings};
 use v2_inject::Provider;
 use v2_router::Origin;
 
@@ -25,6 +25,7 @@ pub(super) struct Settings {
     pub(super) name: String,
     pub(super) server: ServerSettings,
     pub(super) limits: LimitSettings,
+    pub(super) pools: PoolSettings,
     pub(super) shared_rates: Option<SharedRates>,
     pub(super) headers: Vec<(&'static str, String)>,
     pub(super) fresh: Vec<(String, u32)>,
@@ -55,6 +56,7 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     let app = config.app().map_err(from_core)?;
     let server = config.server().map_err(from_core)?;
     let limits = debug::limits(config.limits(LimitSettings::default()).map_err(from_core)?);
+    let pools = config.pools().map_err(from_core)?;
     let shared_rates = SharedRates::read(&mut config, limits.shared_rates)?;
     let security = config.security().map_err(from_core)?;
     let dpop = dpop::asked(&mut config, &security)?;
@@ -110,6 +112,7 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
         name: app.name,
         server,
         limits,
+        pools,
         shared_rates,
         headers,
         fresh,

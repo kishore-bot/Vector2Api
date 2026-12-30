@@ -8,6 +8,7 @@ from vector2.after import on_success
 from vector2.answer import Accepted, Created, Header, IsSuccess, MessageText, NoContent, Ok, Plain, Wrapped
 from vector2.forms import Form, MaxSize, Types, Upload
 from vector2.outs import Download, File, Html, Media, Redirect, Reply, SetCookie, Text
+from vector2.pools import blocking, cpu, on
 from vector2.declare import (
     Inject, command, event, on_start, on_stop, provider, query, raw, repo, service, session, settings, state, stream, unit, versioned,
 )
@@ -28,7 +29,7 @@ __all__ = [
     "NoContent", "NotFound", "Ok", "Pattern", "Plain", "Problem", "Query", "Range", "Rate", "RateLimited",
     "Redirect", "Reply", "Request", "Schemes", "Secret", "Send", "Server", "Session", "SessionClosed", "SetCookie",
     "StartupError", "Stats", "Text", "TooLarge", "Types", "Unauthorized", "Unavailable", "Uncertain", "Upload",
-    "Url", "VectorError", "Wrapped", "around", "command", "contract", "event", "guard", "on_error", "on_start",
+    "Url", "VectorError", "Wrapped", "around", "blocking", "command", "contract", "cpu", "event", "guard", "on", "on_error", "on_start",
     "on_stop", "on_success", "provider", "query", "raw", "repo", "service", "session", "settings", "state", "stream",
     "together", "unit", "versioned",
 ]

@@ -4,11 +4,13 @@ only Python can wait."""
 import asyncio
 import contextlib
 import contextvars
+import functools
 import inspect
 import logging
 from collections.abc import Awaitable
 from typing import overload
 
+from vector2._engine import pool_run
 from vector2.errors import DeadlineExceeded, Forbidden, VectorError
 
 log = logging.getLogger("vector2")
@@ -151,3 +153,12 @@ async def together(*calls, seconds=None):
 
 async def _result(call):
     return await call
+
+
+def in_pool(pool, function):
+    """What stands in place of a method with `@on(...)`: it waits for the thread."""
+    @functools.wraps(function)
+    async def run(*args, **kwargs):
+        return await pool_run(pool, function, args, kwargs or None)
+
+    return run
