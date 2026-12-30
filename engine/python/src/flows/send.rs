@@ -67,7 +67,7 @@ fn sending<'py>(event: &Event, item: &Bound<'py, PyAny>) -> PyResult<Option<Boun
 }
 
 fn encoded(encoder: &Encoder, event: &Event, item: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-    let json = encoder.encode(item)?;
+    let json = encoder.encode_as(item, event.promise.as_ref())?;
     if json.len() > ITEM_MAX {
         return Err(PyRuntimeError::new_err(format!(
             "one {} has {} bytes as JSON and may have {ITEM_MAX}: send an id, and let the reader \

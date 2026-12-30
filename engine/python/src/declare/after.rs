@@ -247,6 +247,7 @@ impl<'py> Method<'_, 'py> {
             args,
             needs: Request::default(),
             waits: true,
+            answer: None,
         };
         Ok(WorkDraft::handed(method, unit, asked))
     }

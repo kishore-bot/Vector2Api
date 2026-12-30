@@ -5,13 +5,14 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple, PyType};
+use pyo3::types::{PyDict, PyString, PyTuple, PyType};
 use v2_inject::{From, NodeId, Request, Want};
 use v2_schema::Type;
 
-use super::tools::{Parameter, type_name};
+use super::tools::{Parameter, Tools, type_name};
 use super::units::{Wiring, refuse_provided};
 use super::work::{Given, Method, This, WorkArg, WorkDraft, WorkInfo, WorkMethod};
+use crate::bridge::promise::Promise;
 use crate::errors::stop;
 use crate::values::{Caller, is_class};
 
@@ -27,8 +28,8 @@ pub(crate) enum Passed {
 /// The errors that one method takes, and where it counts.
 pub(crate) struct Takes {
     pub classes: Vec<Py<PyAny>>,
-    /// The status of an answer that is a dataclass of the app.
-    pub status: Option<u16>,
+    /// `status=`, and what of a dataclass of the app goes out with it.
+    pub own: Option<(u16, Arc<Promise>)>,
     /// The feature of the class. None: for all routes of the app.
     pub feature: Option<u32>,
 }
@@ -71,6 +72,10 @@ impl<'py> Method<'_, 'py> {
         let function = self.function(false)?;
         let hints = tools.hints(&function, &place)?;
         tools.check_answer(&hints, &place)?;
+        let own = match status {
+            Some(status) => Some((status, declared(tools, &hints, &place)?)),
+            None => None,
+        };
         let mut asked = Vec::new();
         if matches!(this, This::Node) {
             let want = Want {
@@ -124,7 +129,7 @@ impl<'py> Method<'_, 'py> {
         }
         let takes = Takes {
             classes: classes.iter().map(Bound::unbind).collect(),
-            status,
+            own,
             feature: self.provider.feature,
         };
         let waits = tools.is_coroutine(&function)?;
@@ -149,11 +154,28 @@ impl<'py> Method<'_, 'py> {
                 args,
                 needs: Request::default(),
                 waits,
+                answer: None,
             },
             this,
             asked,
             allow: None,
         }
+    }
+}
+
+/// What a method with `status=` answers: only the fields of the dataclass that
+/// its return type names.
+fn declared<'py>(tools: &Tools<'py>, hints: &Bound<'py, PyDict>, place: &str) -> PyResult<Arc<Promise>> {
+    let promise = match hints.get_item("return")? {
+        Some(hint) => Promise::of(tools, &hint, place)?,
+        None => None,
+    };
+    match promise.filter(Promise::names_class) {
+        Some(promise) => Ok(Arc::new(promise)),
+        None => stop!(
+            "{place} has status=, and its return type names no dataclass. Name the one that it gives back, \
+             such as -> Problem or -> Problem | VectorError, or remove status=."
+        ),
     }
 }
 

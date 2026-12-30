@@ -160,7 +160,7 @@ impl Sink {
     /// reads it from here on.
     fn hand(&self, value: &Bound<'_, PyAny>, asker: Option<&Bound<'_, Asker>>) -> PyResult<()> {
         self.check_owner()?;
-        let taken = flows::take(value, asker.map(Bound::get))?;
+        let taken = flows::take(value, asker.map(Bound::get), self.promise.as_deref())?;
         if let Some(reply) = self.unopened() {
             let _ = reply.send(Answer::Flow(Box::new(taken), self.events));
         }
