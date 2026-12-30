@@ -4,7 +4,7 @@ use v2_db_use::{Arg, Col, Fun, Function, Table, Tenant, add, change, count, find
 
 pub(crate) const PREFS: &str = "v2_notify_prefs";
 pub(crate) const NOTICES: &str = "v2_notify_notices";
-/// One SMS or push to one receiver.
+/// One mail, SMS or push to one receiver.
 pub(crate) const DELIVERIES: &str = "v2_notify_deliveries";
 
 pub(crate) const TENANT: Col = Col::text("tenant");
@@ -35,6 +35,8 @@ pub(crate) const READ: Fun = Fun("read");
 /// Over one tenant at a time, as each call is.
 pub(crate) const CLEAN: Fun = Fun("clean");
 pub(crate) const QUEUE: Fun = Fun("queue");
+/// Whether a notice is still there, for a mail job of an earlier release.
+pub(crate) const NOTICE_THERE: Fun = Fun("notice_there");
 pub(crate) const QUEUED: Fun = Fun("queued");
 pub(crate) const DELIVERY: Fun = Fun("delivery");
 pub(crate) const STEP: Fun = Fun("step");
@@ -111,6 +113,9 @@ pub(crate) fn functions() -> Vec<Function> {
             .gives(&[WAYS]),
         Function::new(FOUND, &[A_USER, A_KEY])
             .then(find(NOTICES).when(USER.eq(A_USER)).when(KEY.eq(A_KEY)).limit(1))
+            .gives(&[ID]),
+        Function::new(NOTICE_THERE, &[A_ID])
+            .then(find(NOTICES).when(ID.eq(A_ID)).limit(1))
             .gives(&[ID]),
         Function::new(RECENT, &[A_USER, A_TIME])
             .then(count(NOTICES).when(USER.eq(A_USER)).when(MADE.gt(A_TIME)))

@@ -57,6 +57,9 @@ A text message or a push goes out **at most once**. It is tried again (8 times)
 only when the provider surely did not take it. When the provider may have it
 (no answer, a server error, a stopped process) it is not sent again.
 
+A mail is the same, but for a stopped process: it is then sent again, with the same
+Message-ID, so a user can get it twice.
+
 ## Dead numbers and tokens
 
 ```python
@@ -74,5 +77,9 @@ user from the verified caller.
 In the flavor `dev` only, `sms_url`, `push_url` and `push_token_url` may name a
 server on this computer. In every other flavor the addresses are fixed.
 
-A receiver, title and text stay in the database until the message has ended;
-then only a refused receiver stays. `userdata` exports and erases these rows.
+An address or receiver, title and text stay in the database until the message has
+ended; then only a refused receiver stays. The job holds only the id of the message.
+After an update, mails queued by the earlier release still go out, unless their
+notice is gone. Update all processes together: an older one cannot read the new jobs. `userdata` exports and erases these rows. The webhook event of a notice is
+not one of them: it holds the user id, title and text until `[webhooks] keep_days`
+is over.

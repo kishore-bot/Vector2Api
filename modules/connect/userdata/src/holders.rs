@@ -37,6 +37,31 @@ pub(crate) struct Modules {
     notes: Vec<String>,
 }
 
+/// What a report says of the stored data that no erase searches, by the modules
+/// of the app.
+pub(crate) fn unsearched(notify: bool, events: bool, webhooks: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if notify {
+        notes.push(
+            "notify: a mail job from before the update keeps its address and text, with no user, until [jobs] \
+             removes it (keep, keep_dead). It is not sent after this erase.",
+        );
+    }
+    if events {
+        notes.push("events: stored event bodies name no user field, so they are not searched.");
+    }
+    if webhooks && notify {
+        // `notify` puts the user, the title and the text into the event of a notice.
+        notes.push(
+            "webhooks: stored bodies are not searched. The events of notices (notify) hold the user id, title and \
+             text; they stay until they are older than [webhooks] keep_days (30 by default).",
+        );
+    } else if webhooks {
+        notes.push("webhooks: stored bodies name no user field, so they are not searched.");
+    }
+    notes.into_iter().map(str::to_owned).collect()
+}
+
 pub(crate) fn modules(uses: Uses) -> Result<Modules, Error> {
     let mut held = Vec::new();
     let mut notes: Vec<String> = [
@@ -58,15 +83,9 @@ pub(crate) fn modules(uses: Uses) -> Result<Modules, Error> {
             _ => {}
         }
     }
-    if held.iter().any(|one| one.name == "notify") {
-        notes.push("notify: a mail that still waits keeps its address and text in a job with no user.".into());
-    }
-    if uses.maybe_ask(EVENTS)?.is_some() {
-        notes.push("events: stored event bodies name no user field, so they are not searched.".into());
-    }
-    if uses.maybe_ask(WEBHOOKS)?.is_some() {
-        notes.push("webhooks: stored bodies name no user field, so they are not searched.".into());
-    }
+    let notify = held.iter().any(|one| one.name == "notify");
+    let (events, webhooks) = (uses.maybe_ask(EVENTS)?.is_some(), uses.maybe_ask(WEBHOOKS)?.is_some());
+    notes.extend(unsearched(notify, events, webhooks));
     Ok(Modules { held, notes })
 }
 

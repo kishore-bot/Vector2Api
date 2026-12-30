@@ -66,9 +66,14 @@ async fn policies_restrict_updates_and_clear_the_binding_on_commit_and_rollback(
     let protected_query = select(&protected);
     let global_query = select(&global);
     let begin = Begin { writes: false, limit: settings.statement };
+    // A call that needs a tenant and has none is an error, never "no rows".
+    let mut transaction = crate::tx::PgTx::new(lease().await, begin, settings.statement);
+    assert!(transaction.bind_tenant(&Datum::Null).await.is_err());
+    transaction.rollback().await.expect("rollback without a tenant");
     for (tenant, expected, commit) in [(Some("a"), Some(1), true), (None, None, false), (Some("b"), Some(2), false), (None, None, true)] {
         let mut transaction = crate::tx::PgTx::new(lease().await, begin, settings.statement);
-        let tenant = tenant.map_or(Datum::Null, |tenant| Datum::Text(tenant.into()));
+        // The empty text is what a session without a tenant holds: the policy hides all.
+        let tenant = Datum::Text(tenant.unwrap_or("").into());
         transaction.bind_tenant(&tenant).await.expect("bind tenant");
         let rows = transaction.run(&protected_query, &[]).await.expect("tenant-scoped read");
         assert_eq!(rows.len(), usize::from(expected.is_some()));

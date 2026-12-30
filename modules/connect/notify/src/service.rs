@@ -142,7 +142,7 @@ async fn sent(core: &Core, asked: Asked) -> Result<Sent, Error> {
         if matches!(done, Sent::New(_)) {
             let args: [Param; 2] = [notice.user.into(), before.into()];
             core.store.run(CLEAN, Some(transaction), Some(&asked.tenant), &args).await?;
-            if core.phones.sms.is_some() || core.phones.push.is_some() {
+            if core.mail.is_some() || core.phones.sms.is_some() || core.phones.push.is_some() {
                 core.store.run(CLEAN_SENT, Some(transaction), Some(&asked.tenant), &args).await?;
             }
         }
