@@ -1,10 +1,13 @@
 //! Log in with a password, and change it.
 
+use std::sync::Arc;
+
 use v2_sdk::Level;
 
 use crate::fault::{FAILED_LOGIN, Fault};
 use crate::flows::ended::{ended, keep_until};
 use crate::flows::gate::{Gate, address_mark};
+use crate::flows::notices::{self, Change};
 use crate::flows::session::{self, Tokens};
 use crate::flows::{Caller, full_account, own, two_step};
 use crate::rules::{password, username};
@@ -110,30 +113,31 @@ pub(crate) async fn proven(
     Ok(account)
 }
 
-/// Ends every session, and starts a new one for this device. API keys stay: the
-/// answer says how many there are, so that a website can offer to remove them.
+/// Ends every session, and starts a new one for this device. API keys and passkeys
+/// stay: the answer says how many keys there are, so that a website can offer to
+/// remove them. With two-step login a code is asked too.
 pub(crate) async fn change_password(
-    state: &State,
+    state: &Arc<State>,
     caller: &Caller,
     old: &Secret,
     new: &Secret,
+    code: &str,
     address: Option<&str>,
     key: Option<&str>,
 ) -> Result<Tokens, Fault> {
     full_account(caller)?;
     password::check_policy(new.expose())?;
     let mut account = proven(state, caller, old, address).await?;
+    two_step::demand(state, &account, code, address).await?;
     let next = state.hashing.hash(new, state.cost()).await?;
     if !state.store.set_password(&account.id, account.epoch, &next, keep_until(state)).await? {
         return Err(Fault::Conflict("The account changed at the same moment. Try again."));
     }
     account.epoch += 1;
     ended(state, &account.id, account.epoch);
-    // With two-step login the old password alone is not a whole login.
-    let mut tokens = match two_step::is_on(state, &account.id).await? {
-        true => session::start_unproven(state, &account, key).await?,
-        false => session::start(state, &account, key).await?,
-    };
+    notices::changed(state, &account, Change::PasswordChanged);
+    // Every proof that the account asks for was given: this counts as a login.
+    let mut tokens = session::start(state, &account, key).await?;
     if state.config.api_keys {
         // The password is changed already: a count that fails is only left out.
         match state.store.keys_of(&account.id).await {

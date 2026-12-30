@@ -2,7 +2,7 @@
 
 use super::{Memory, broken};
 use crate::members::Memberships;
-use crate::store::{Account, AccountStore, Ended, EndedSession, Reset, Rotated, Session, Step};
+use crate::store::{Account, AccountStore, Ended, EndedSession, Reset, Rotated, Session, Step, Stopped};
 
 impl AccountStore for Memory {
     fn add_account<'a>(&'a self, account: &'a Account) -> Step<'a, bool> {
@@ -171,6 +171,18 @@ impl AccountStore for Memory {
                 members.forget(tenant, id, None).await?;
             }
             Ok(found)
+        })
+    }
+
+    fn stop_two_step<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<Stopped>> {
+        self.step(move |d| {
+            let a = d.accounts.get_mut(id).filter(|a| a.tenant == tenant)?;
+            a.epoch += 1;
+            let epoch = a.epoch;
+            d.end(id, epoch, until);
+            d.recovery.retain(|(user, _)| user != id);
+            let was_on = d.totp.remove(id).is_some_and(|row| row.enabled);
+            Some(Stopped { epoch, was_on })
         })
     }
 

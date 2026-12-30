@@ -160,6 +160,14 @@ pub(crate) struct Ended {
     pub(crate) until: i64,
 }
 
+/// What an admin who switched two-step login off did.
+pub(crate) struct Stopped {
+    /// The new epoch of the account.
+    pub(crate) epoch: i64,
+    /// It was on, and is off now.
+    pub(crate) was_on: bool,
+}
+
 /// What a password reset did.
 pub(crate) struct Reset {
     pub(crate) keys_ended: i64,

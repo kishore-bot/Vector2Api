@@ -60,6 +60,9 @@ pub(crate) struct Refresh {
 pub(crate) struct PasswordChange {
     pub(crate) old: Secret,
     pub(crate) new: Secret,
+    /// Needed with two-step login: of the app, or a recovery code.
+    #[serde(default)]
+    pub(crate) code: Secret,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +91,9 @@ pub(crate) struct PasswordMaybeCode {
 pub(crate) struct KeyRequest {
     pub(crate) name: String,
     pub(crate) password: Secret,
+    /// Needed with two-step login: of the app, or a recovery code.
+    #[serde(default)]
+    pub(crate) code: Secret,
     #[serde(default)]
     pub(crate) permissions: Vec<String>,
     #[serde(default)]

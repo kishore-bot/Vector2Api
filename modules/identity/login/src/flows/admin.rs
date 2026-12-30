@@ -2,9 +2,12 @@
 //! The tenant is the one of the request that runs, or given by the app outside a
 //! request. Nothing here trusts a value of a client.
 
+use std::sync::Arc;
+
 use crate::fault::Fault;
 use crate::flows::api_keys::renew;
 use crate::flows::ended::{ended, keep_until};
+use crate::flows::notices::{self, Change};
 use crate::flows::sign_up::account;
 use crate::flows::{Caller, full_account};
 use crate::rules::{password, permission, tenant, username};
@@ -114,5 +117,21 @@ pub(crate) async fn delete(state: &State, tenant: &str, id: &str) -> Result<(), 
     }
     ended(state, id, i64::MAX);
     renew(state).await;
+    Ok(())
+}
+
+/// Switches two-step login off for a person who is locked out, or whose secret a
+/// thief made.
+/// Ends every session too, so whoever switched it on is out. API keys and
+/// passkeys stay. Not an error when it was off already. Works with `totp = false`,
+/// for those who turned it on before.
+pub(crate) async fn stop_two_step(state: &Arc<State>, tenant: &str, id: &str) -> Result<(), Fault> {
+    let account = user(state, tenant, id).await?;
+    let stopped = state.store.stop_two_step(tenant, &account.id, keep_until(state)).await?;
+    let stopped = stopped.ok_or(Fault::NotFound)?;
+    ended(state, &account.id, stopped.epoch);
+    if stopped.was_on {
+        notices::changed(state, &account, Change::TwoStepOffByAdmin);
+    }
     Ok(())
 }

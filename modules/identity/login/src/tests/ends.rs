@@ -50,7 +50,7 @@ fn each_end_refuses_the_older_tokens_here_and_elsewhere() {
                 2 => admin::delete(&rig.state, "acme", &account.id).await.expect("gone"),
                 _ => {
                     let (old, new) = (Secret::new(PASSWORD.into()), Secret::new("another long password".into()));
-                    let fresh = sign_in::change_password(&rig.state, &caller(&account), &old, &new, None, None)
+                    let fresh = sign_in::change_password(&rig.state, &caller(&account), &old, &new, "", None, None)
                         .await
                         .expect("changed");
                     assert!(good(&rig, &fresh.access), "the new token counts");
@@ -98,9 +98,9 @@ fn a_change_of_password_says_how_many_keys_stay() {
         let ann = rig.account("ann", &[]).await;
         let password = Secret::new(PASSWORD.into());
         let new = api_keys::NewKey { name: "script", permissions: &[], expires_in: "" };
-        api_keys::create(&rig.state, &caller(&ann), &password, new, None).await.expect("key");
+        api_keys::create(&rig.state, &caller(&ann), &password, "", new, None).await.expect("key");
         let next = Secret::new("another long password".into());
-        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &password, &next, None, None).await;
+        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &password, &next, "", None, None).await;
         assert_eq!(tokens.expect("changed").api_keys, Some(1));
         assert_eq!(api_keys::remove_all(&rig.state, &caller(&ann)).await, Ok(1));
         assert!(rig.store.data().keys.is_empty());

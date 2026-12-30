@@ -22,7 +22,8 @@ pub(crate) trait FactorStore {
     /// `false`: this step or a newer one was used.
     fn use_totp_step<'a>(&'a self, user: &'a str, step: i64) -> Step<'a, bool>;
     fn use_recovery<'a>(&'a self, user: &'a str, id: &'a str) -> Step<'a, bool>;
-    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, ()>;
+    /// `false`: there was no secret.
+    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, bool>;
 
     /// A code of a user. `false`: there are `most` live ones of this purpose.
     fn add_code<'a>(&'a self, code: &'a Once, most: i64, now: i64) -> Step<'a, bool>;

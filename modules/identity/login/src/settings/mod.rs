@@ -48,6 +48,8 @@ pub struct Config {
     /// The host that passkeys belong to; empty: passkeys are off.
     pub(crate) passkeys: String,
     pub(crate) confirm_mail: bool,
+    /// A mail to the owner when the login of an account changes.
+    pub(crate) change_mails: bool,
     pub(crate) reset_url: Option<String>,
     pub(crate) confirm_url: Option<String>,
     /// The `aud` of the tokens and the issuer of the authenticator app.

@@ -1,10 +1,12 @@
 //! Passkeys: challenges that work once, and the stored public keys.
 
+use std::sync::Arc;
+
 use crate::crypto;
 use crate::fault::Fault;
-use crate::flows::gate::address_mark;
+use crate::flows::notices::{self, Change};
 use crate::flows::session::{self, Tokens};
-use crate::flows::sign_in::{CODE_NEEDED, proven};
+use crate::flows::sign_in::proven;
 use crate::flows::sign_up::take;
 use crate::flows::{Caller, full_account, own, two_step};
 use crate::rules::webauthn::{self, Credential, Site};
@@ -85,14 +87,8 @@ pub(crate) async fn register_options(
     on(state)?;
     full_account(caller)?;
     let account = proven(state, caller, password, address).await?;
-    let purpose = registration(state, &account.id).await?;
-    if purpose == Purpose::RegisterCoded {
-        if code.is_empty() {
-            return Err(Fault::Forbidden(CODE_NEEDED));
-        }
-        let known = address.map(address_mark).is_some_and(|mark| account.known.contains(&mark));
-        two_step::prove(state, &account, code, address, known).await?;
-    }
+    let coded = two_step::demand(state, &account, code, address).await?;
+    let purpose = if coded { Purpose::RegisterCoded } else { Purpose::Register };
     challenge(state, &account.id, purpose, account.epoch, None).await
 }
 
@@ -103,7 +99,7 @@ async fn registration(state: &State, user: &str) -> Result<Purpose, Fault> {
 }
 
 pub(crate) async fn register(
-    state: &State,
+    state: &Arc<State>,
     caller: &Caller,
     name: &str,
     client_data: &str,
@@ -126,7 +122,7 @@ pub(crate) async fn register(
     let made = webauthn::registration(&client, &attestation, &signed, &site(state)).ok_or(REFUSED)?;
     let passkey = Passkey {
         id: crypto::hex(&crypto::sha256(&made.id)),
-        user: account.id,
+        user: account.id.clone(),
         name: name.to_owned(),
         algorithm: made.algorithm,
         public_key: crypto::hex(&made.public_key),
@@ -136,7 +132,10 @@ pub(crate) async fn register(
     };
     // The epoch of the challenge: a password reset since then refuses it.
     match state.store.add_passkey(&passkey, once.epoch, MOST_PASSKEYS).await? {
-        Added::Yes => Ok(passkey),
+        Added::Yes => {
+            notices::changed(state, &account, Change::PasskeyAdded);
+            Ok(passkey)
+        }
         Added::Taken => Err(Fault::Conflict("This passkey is registered already.")),
         Added::Full => Err(Fault::Conflict("A user has at most 20 passkeys.")),
     }
@@ -149,13 +148,14 @@ pub(crate) async fn list(state: &State, caller: &Caller) -> Result<Vec<Passkey>,
     Ok(state.store.passkeys_of(&account.id).await?)
 }
 
-pub(crate) async fn remove(state: &State, caller: &Caller, id: &str) -> Result<(), Fault> {
+pub(crate) async fn remove(state: &Arc<State>, caller: &Caller, id: &str) -> Result<(), Fault> {
     on(state)?;
     full_account(caller)?;
     let account = own(state, caller).await?;
     if id.len() > 64 || !state.store.remove_passkey(&account.id, id).await? {
         return Err(Fault::NotFound);
     }
+    notices::changed(state, &account, Change::PasskeyRemoved);
     Ok(())
 }
 

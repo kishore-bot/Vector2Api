@@ -68,9 +68,10 @@ impl FactorStore for DbStore {
         Box::pin(async move { self.done(f::USE_RECOVERY, &[user.into(), id.into()]).await })
     }
 
-    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, ()> {
+    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, bool> {
         Box::pin(async move {
-            self.call(f::REMOVE_TOTP, &[user.into(), epoch.into()]).await.map(drop).map_err(guarded_error)
+            let answer = self.call(f::REMOVE_TOTP, &[user.into(), epoch.into()]).await.map_err(guarded_error)?;
+            Ok(answer.count()? > 0)
         })
     }
 

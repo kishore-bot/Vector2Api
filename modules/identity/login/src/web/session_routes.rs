@@ -78,7 +78,8 @@ pub(crate) async fn answer(state: &Arc<State>, request: &Request<'_>, path: &str
             let caller = caller::caller(request)?;
             let body: bodies::PasswordChange = bodies::read(request)?;
             let key = caller::key(&state.config, request)?;
-            let tokens = sign_in::change_password(state, &caller, &body.old, &body.new, address, key).await?;
+            let code = body.code.expose();
+            let tokens = sign_in::change_password(state, &caller, &body.old, &body.new, code, address, key).await?;
             answers::tokens(state, request, &tokens)
         }
         "password/forgot" => {

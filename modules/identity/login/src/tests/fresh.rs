@@ -33,21 +33,23 @@ fn a_refresh_keeps_the_time_of_the_login_and_a_new_login_moves_it() {
 }
 
 #[test]
-fn a_new_password_counts_as_a_login_only_without_a_second_step() {
+fn a_new_password_counts_as_a_login() {
     run(async {
         let rig = rig(&[]);
         let ann = rig.account("ann", &[]).await;
         let new = Secret::new("another horse battery".into());
         let old = Secret::new(PASSWORD.into());
         rig.pass(10);
-        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &old, &new, None, None).await.expect("changed");
+        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &old, &new, "", None, None).await.expect("changed");
         assert_eq!(login_time(&rig, &tokens), Val::Int(START + 10));
 
         let ben = rig.account("ben", &[]).await;
         let started = two_step::start(&rig.state, &caller(&ben), &old, None).await.expect("started");
-        let code = code(&unbase32(started.secret.expose()), &rig);
-        two_step::confirm(&rig.state, &caller(&ben), &code, None).await.expect("on");
-        let tokens = sign_in::change_password(&rig.state, &caller(&ben), &old, &new, None, None).await.expect("changed");
-        assert_eq!(login_time(&rig, &tokens), Val::Null, "the code was not given");
+        let app = unbase32(started.secret.expose());
+        two_step::confirm(&rig.state, &caller(&ben), &code(&app, &rig), None).await.expect("on");
+        rig.pass(crate::rules::totp::PERIOD);
+        let now = code(&app, &rig);
+        let tokens = sign_in::change_password(&rig.state, &caller(&ben), &old, &new, &now, None, None).await.expect("changed");
+        assert_eq!(login_time(&rig, &tokens), Val::Int(rig.state.now()), "password and code were given");
     });
 }

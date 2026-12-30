@@ -1,11 +1,14 @@
 //! API keys of a user, managed by the user after a login, never by a key.
 
+use std::sync::Arc;
+
 use v2_sdk::Level;
 
 use crate::crypto;
 use crate::fault::Fault;
+use crate::flows::notices::{self, Change};
 use crate::flows::sign_in::proven;
-use crate::flows::{Caller, full_account, own};
+use crate::flows::{Caller, full_account, own, two_step};
 use crate::rules::{api_key, duration};
 use crate::secret::Secret;
 use crate::state::State;
@@ -39,9 +42,10 @@ fn on(state: &State) -> Result<(), Fault> {
 
 /// The key is shown only now; its hash is stored.
 pub(crate) async fn create(
-    state: &State,
+    state: &Arc<State>,
     caller: &Caller,
     password: &Secret,
+    code: &str,
     new: NewKey<'_>,
     address: Option<&str>,
 ) -> Result<(Secret, ApiKey), Fault> {
@@ -60,6 +64,8 @@ pub(crate) async fn create(
     };
     let account = proven(state, caller, password, address).await?;
     let cap = api_key::cap(new.permissions, &account.permissions)?;
+    // Last: a request that is refused for another reason uses no code up.
+    two_step::demand(state, &account, code, address).await?;
     let (key, digest) = api_key::issue()?;
     let row = ApiKey {
         id: crypto::random_id::<16>()?,
@@ -75,6 +81,7 @@ pub(crate) async fn create(
     if !state.store.add_key(&row, account.epoch, api_key::MOST_PER_USER).await? {
         return Err(Fault::Conflict("A user has at most 20 keys. Remove one first."));
     }
+    notices::changed(state, &account, Change::KeyMade);
     renew(state).await;
     Ok((key, row))
 }

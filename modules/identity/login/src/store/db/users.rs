@@ -18,6 +18,7 @@ pub(super) const SET_PERMISSIONS: Fun = Fun("set_permissions");
 pub(super) const ENABLE: Fun = Fun("enable");
 pub(super) const DISABLE: Fun = Fun("disable");
 pub(super) const DELETE_USER: Fun = Fun("delete_user");
+pub(super) const STOP_TWO_STEP: Fun = Fun("stop_two_step");
 
 const WHO: Arg = Arg::text("who");
 const OF: Arg = Arg::text("tenant");
@@ -104,6 +105,17 @@ fn ending() -> Vec<Function> {
             .then(new_epoch())
             .then(ended(row("after", EPOCH)))
             .gives_value(row("after", EPOCH)),
+        // By an admin, so no epoch and no `enabled` is asked. Gives 1 when it was on.
+        Function::new(STOP_TWO_STEP, &[WHO, OF, KEPT])
+            .then(change(USERS).when(ID.eq(WHO)).when(TENANT.eq(OF)).set(EPOCH.set(EPOCH.plus(1))).named("changed"))
+            .then(found("changed"))
+            .then(new_epoch())
+            .then(ended(row("after", EPOCH)))
+            .then(remove(RECOVERY).when(USER_ID.eq(WHO)))
+            .then(remove(TOTP).when(ID.eq(WHO)).when(ENABLED.eq(true)).named("on"))
+            // A secret that waits for its first code goes too.
+            .then(remove(TOTP).when(ID.eq(WHO)))
+            .gives_value(counted("on")),
         // Sessions, keys, two-step data, recovery codes and passkeys go with it.
         Function::new(DELETE_USER, &[WHO, OF, KEPT])
             .then(remove(USERS).when(ID.eq(WHO)).when(TENANT.eq(OF)).named("changed"))

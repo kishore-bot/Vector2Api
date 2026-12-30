@@ -4,7 +4,7 @@
 //! transaction. `until` is how long that row counts.
 
 use crate::members::Memberships;
-use super::{Account, Ended, EndedSession, Reset, Rotated, Session, Step};
+use super::{Account, Ended, EndedSession, Reset, Rotated, Session, Step, Stopped};
 
 pub(crate) trait AccountStore {
     /// `false`: the name is taken.
@@ -49,6 +49,11 @@ pub(crate) trait AccountStore {
         until: i64,
         members: Option<&'a dyn Memberships>,
     ) -> Step<'a, bool>;
+
+    /// An admin switches two-step login off, all or nothing: the secret and the
+    /// recovery codes go and the epoch goes up, also for an account that is off.
+    /// `None`: no such account of this tenant.
+    fn stop_two_step<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<Stopped>>;
 
     fn add_session<'a>(&'a self, session: &'a Session) -> Step<'a, ()>;
     /// The stored hash of the newest refresh token of a session, and after a point

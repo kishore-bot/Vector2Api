@@ -28,9 +28,9 @@ impl Mails {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// The code after `#token=` of the last mail.
+    /// The code after `#token=` of the last mail with a link.
     pub(super) fn code(&self) -> String {
-        let (_, text) = self.all().pop().expect("a mail");
+        let (_, text) = self.all().into_iter().rfind(|(_, text)| text.contains("#token=")).expect("a mail");
         let after = text.split("#token=").nth(1).expect("a link");
         after.split_whitespace().next().expect("a code").to_owned()
     }
@@ -66,6 +66,8 @@ pub(super) struct Rig {
     pub(super) store: Arc<Memory>,
     pub(super) mails: Mails,
     pub(super) forgotten: Forgotten,
+    /// What was written to the log of the app.
+    pub(super) lines: Arc<Mutex<Vec<String>>>,
     clock: Arc<AtomicI64>,
 }
 
@@ -97,15 +99,20 @@ pub(super) fn list(items: &[&str]) -> Val {
 
 /// Everything switched on; `change` adds or replaces settings.
 pub(super) fn rig(change: &[(&str, Val)]) -> Rig {
-    worker(change, Arc::default(), Arc::new(AtomicI64::new(START)))
+    worker(change, Arc::default(), Arc::new(AtomicI64::new(START)), true)
+}
+
+/// An app without the module `mail`.
+pub(super) fn rig_without_mail() -> Rig {
+    worker(&[("reset_url", Val::Null)], Arc::default(), Arc::new(AtomicI64::new(START)), false)
 }
 
 /// Another worker of the same app: the same database and the same clock.
 pub(super) fn second(first: &Rig, change: &[(&str, Val)]) -> Rig {
-    worker(change, first.store.clone(), first.clock.clone())
+    worker(change, first.store.clone(), first.clock.clone(), true)
 }
 
-fn worker(change: &[(&str, Val)], store: Arc<Memory>, clock: Arc<AtomicI64>) -> Rig {
+fn worker(change: &[(&str, Val)], store: Arc<Memory>, clock: Arc<AtomicI64>, mail: bool) -> Rig {
     let mut pairs: Vec<(String, Val)> = [
         ("flavor", Val::from("dev")),
         ("sign_up", Val::Bool(true)),
@@ -128,16 +135,19 @@ fn worker(change: &[(&str, Val)], store: Arc<Memory>, clock: Arc<AtomicI64>) -> 
     let mails = Mails::default();
     let forgotten = Forgotten::default();
     let read = Arc::clone(&clock);
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let written = Arc::clone(&lines);
+    let outbox = mail.then(|| Box::new(mails.clone()) as Box<dyn Outbox>);
     let (state, _) = State::new(
         config,
         store.clone(),
-        Some(Box::new(mails.clone())),
+        outbox,
         Some(Box::new(forgotten.clone())),
         Arc::new(move || read.load(Ordering::Relaxed)),
-        Arc::new(|_, _| {}),
+        Arc::new(move |_, line: &str| written.lock().unwrap_or_else(PoisonError::into_inner).push(line.to_owned())),
     )
     .expect("state");
-    Rig { state: Arc::new(state), store, mails, forgotten, clock }
+    Rig { state: Arc::new(state), store, mails, forgotten, lines, clock }
 }
 
 /// Runs a test where `spawn_local` works, and lets the spawned work end.

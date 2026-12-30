@@ -1,7 +1,9 @@
 //! Two-step login and recovery codes.
 
 use super::helpers::{PASSWORD, Rig, caller, rig, run};
+use super::passkey_code::{add, options};
 use crate::fault::Fault;
+use crate::flows::api_keys::{self, NewKey};
 use crate::flows::{sign_in, two_step};
 use crate::rules::totp;
 use crate::secret::Secret;
@@ -27,7 +29,11 @@ pub(super) fn code(secret: &[u8], rig: &Rig) -> String {
 
 /// Ann with two-step login on: her secret and recovery codes.
 pub(super) async fn turned_on(rig: &Rig) -> (Account, Vec<u8>, Vec<Secret>) {
-    let ann = rig.account("ann", &[]).await;
+    turned_on_as(rig, "ann").await
+}
+
+pub(super) async fn turned_on_as(rig: &Rig, name: &str) -> (Account, Vec<u8>, Vec<Secret>) {
+    let ann = rig.account(name, &[]).await;
     let password = Secret::new(PASSWORD.into());
     let new = two_step::start(&rig.state, &caller(&ann), &password, None).await.expect("secret");
     let secret = unbase32(new.secret.expose());
@@ -39,6 +45,23 @@ pub(super) async fn turned_on(rig: &Rig) -> (Account, Vec<u8>, Vec<Secret>) {
 pub(super) async fn attempt(rig: &Rig, given: &str) -> Result<(), Fault> {
     let password = Secret::new(PASSWORD.into());
     sign_in::log_in(&rig.state, "ann", &password, given, None, None).await.map(drop)
+}
+
+#[test]
+fn the_start_says_what_logs_in_without_a_code() {
+    run(async {
+        let rig = rig(&[]);
+        let ann = rig.account("ann", &[]).await;
+        let password = Secret::new(PASSWORD.into());
+        let new = two_step::start(&rig.state, &caller(&ann), &password, None).await.expect("secret");
+        assert_eq!((new.api_keys, new.passkeys), (0, 0));
+        let key = NewKey { name: "script", permissions: &[], expires_in: "" };
+        api_keys::create(&rig.state, &caller(&ann), &password, "", key, None).await.expect("key");
+        let asked = options(&rig, &ann, "").await.expect("challenge");
+        add(&rig, &ann, &asked, 1).await.expect("added");
+        let new = two_step::start(&rig.state, &caller(&ann), &password, None).await.expect("secret");
+        assert_eq!((new.api_keys, new.passkeys), (1, 1));
+    });
 }
 
 #[test]
