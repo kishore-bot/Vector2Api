@@ -126,8 +126,7 @@ impl Session {
             };
             return Ok(bytes.clone());
         }
-        let mut out = Vec::with_capacity(256);
-        self.encoder.encode_into(&mut out, item)?;
+        let out = self.encoder.encode_as(item, self.shape.promise.as_ref())?;
         Ok(PyBytes::new(py, &out))
     }
 

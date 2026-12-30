@@ -15,6 +15,7 @@ use super::event::{Item, Why};
 use super::reading::{calling, waiter};
 use super::scope::Scope;
 use super::state::{States, VALUE_MAX};
+use crate::declare::StateMethod;
 use crate::host::Asker;
 
 struct Run {
@@ -63,7 +64,7 @@ pub(crate) struct StateRun {
     values: Py<PyTuple>,
     tenant: Arc<str>,
     user: Arc<str>,
-    at_most: f64,
+    spec: Arc<StateMethod>,
     run: Mutex<Run>,
 }
 
@@ -74,13 +75,13 @@ impl StateRun {
         method: Py<PyAny>,
         values: Py<PyTuple>,
         (tenant, user): (Arc<str>, Arc<str>),
-        at_most: f64,
+        spec: Arc<StateMethod>,
         events: Vec<Reader<Item, Why>>,
         producer: Producer<Item, Why>,
     ) -> Self {
         let ended = Waker::noop().clone();
         let run = Mutex::new(Run { events, producer: Some(producer), dirty: false, ended });
-        Self { states, method, values, tenant, user, at_most, run }
+        Self { states, method, values, tenant, user, spec, run }
     }
 
     fn lock(&self) -> MutexGuard<'_, Run> {
@@ -130,7 +131,7 @@ impl StateRun {
 
     /// The value of a run, for all readers. Equal JSON is not sent again.
     fn give(&self, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        let json = self.states.encoder.encode(value)?;
+        let json = self.states.encoder.encode_as(value, self.spec.promise.as_ref())?;
         if json.len() > VALUE_MAX {
             return Err(PyRuntimeError::new_err(format!(
                 "the value has {} bytes as JSON and may have {VALUE_MAX}: give a smaller part of it",
@@ -199,7 +200,7 @@ impl StateRun {
 
     #[getter]
     fn at_most(&self) -> f64 {
-        self.at_most
+        self.spec.at_most
     }
 
     #[getter]

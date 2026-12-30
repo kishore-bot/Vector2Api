@@ -20,6 +20,16 @@ impl Promise {
     pub(crate) fn of<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, place: &str) -> PyResult<Option<Self>> {
         build(tools, hint, place, &Env::new(), &mut Known::new(), 0)
     }
+
+    /// The promise of one item of a stream: of `T` in `AsyncIterator[T]`, also when
+    /// the return type is a name for it (`type Feed = AsyncIterator[T]`).
+    pub(crate) fn of_item<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>, place: &str) -> PyResult<Option<Self>> {
+        let hint = filled(tools, hint, &Env::new())?;
+        match tools.args(&hint)?.first() {
+            Some(item) => Self::of(tools, item, place),
+            None => Ok(None),
+        }
+    }
 }
 
 fn build<'py>(

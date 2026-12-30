@@ -147,7 +147,7 @@ impl BoundState {
                 self.method.clone_ref(py),
                 values.cast_into::<PyTuple>()?.unbind(),
                 (tenant, user),
-                spec.at_most,
+                spec.clone(),
                 events,
                 producer,
             );
