@@ -128,6 +128,8 @@ pub trait Driver: 'static {
 
     /// Checks what only this broker knows. Opens nothing.
     fn check(config: &Config) -> Result<(), Error>;
+    /// The setting that names this app among the readers, see [`Config::own_name`].
+    const GROUP: Option<&'static str> = None;
 
     fn connect(config: &Config) -> impl Future<Output = Result<Self::Link, Fault>>;
 

@@ -56,6 +56,7 @@ pub struct Config {
     /// Days that a received id is remembered.
     pub keep_days: i64,
     extra: HashMap<String, String>,
+    flavor: String,
 }
 
 impl Config {
@@ -77,6 +78,23 @@ impl Config {
             found.max_by_key(|(length, _)| *length).map(|(_, to)| to)
         };
         exact.map(|(_, to)| to.as_str()).or_else(prefix)
+    }
+
+    /// Outside `dev`, an app that reads names itself. Readers of one name share the
+    /// messages: two apps with the same default would each get only a part, and
+    /// neither would be told.
+    ///
+    /// # Errors
+    /// The app reads and has no name of its own; the text says what to write.
+    pub fn own_name(&self, key: &str, reads: bool) -> Result<(), Error> {
+        if !reads || self.flavor == "dev" || self.extra.contains_key(key) {
+            return Ok(());
+        }
+        Err(self.refuse(format!(
+            "reads messages, so set {key} to a name of this app, such as {key} = \"shop\". Programs with the same \
+             name share the messages, each gets only a part. It was \"vector2\" up to now: write {key} = \
+             \"vector2\" to go on where this app stopped, if no other app uses that name"
+        )))
     }
 
     fn refuse(&self, message: impl fmt::Display) -> Error {
@@ -107,6 +125,7 @@ impl Config {
             send_timeout: 10,
             keep_days: 7,
             extra: HashMap::new(),
+            flavor: "dev".into(),
         }
     }
 
@@ -126,7 +145,7 @@ impl Config {
             let key = key.as_str();
             match key {
                 "folder" => folder = PathBuf::from(settings::text(name, key, value)?),
-                "flavor" => {}
+                "flavor" => made.flavor = settings::text(name, key, value)?,
                 // "" is `[db]`, as in `[events]`.
                 "database" => match value {
                     Val::Text(entry) => made.database = entry,
@@ -237,5 +256,25 @@ mod tests {
         assert_eq!(config.tenant_of("orders.us"), Some("a"));
         assert_eq!(config.tenant_of("news"), Some(""));
         assert_eq!(config.tenant_of("other"), None);
+    }
+
+    #[test]
+    fn outside_dev_an_app_that_reads_names_itself() {
+        let made = |flavor: &str, group: Option<&str>| {
+            let mut pairs = vec![
+                ("servers".to_owned(), Val::list([Val::from("broker.example:9092")])),
+                ("flavor".to_owned(), Val::from(flavor)),
+            ];
+            pairs.extend(group.map(|name| ("group".to_owned(), Val::from(name))));
+            Config::from_pairs("kafka", &["group"], pairs).expect("good")
+        };
+        for flavor in ["uat", "release"] {
+            let error = made(flavor, None).own_name("group", true).expect_err("no name");
+            let text = error.message().to_owned();
+            assert!(text.contains("group = \"shop\"") && text.contains("group = \"vector2\""), "{text}");
+            assert!(made(flavor, None).own_name("group", false).is_ok(), "it only sends");
+            assert!(made(flavor, Some("vector2")).own_name("group", true).is_ok(), "said on purpose");
+        }
+        assert!(made("dev", None).own_name("group", true).is_ok());
     }
 }
