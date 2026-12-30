@@ -35,9 +35,9 @@ pub fn stored(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
         (Kind::Float, Datum::Float(number)) if !number.is_nan() => Value::Real(*number),
         (Kind::Decimal, Datum::Int(number)) => Value::Text(number.to_string()),
         (Kind::Decimal, Datum::Float(number)) if number.is_finite() => {
-            Value::Text(decimal::canonical(&number.to_string())?)
+            Value::Text(decimal::stored(&number.to_string())?)
         }
-        (Kind::Decimal, Datum::Text(text)) => Value::Text(decimal::canonical(text)?),
+        (Kind::Decimal, Datum::Text(text)) => Value::Text(decimal::stored(text)?),
         (Kind::Text | Kind::Uuid | Kind::Date | Kind::Json, Datum::Text(text)) => Value::Text(text.to_string()),
         (Kind::Time, Datum::Time(micros)) => Value::Text(time::text(*micros)?),
         (Kind::Bytes, Datum::Bytes(raw)) => Value::Blob(raw.to_vec()),

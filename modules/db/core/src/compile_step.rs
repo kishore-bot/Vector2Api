@@ -160,7 +160,8 @@ pub(crate) fn row_limit(b: &mut Build<'_>, limit: Option<&Value>) -> Res<(Slot, 
 }
 
 /// A count joins the counts over the same rows in the open trip, if no write came
-/// between them. Then all of them are one statement.
+/// between them, also none to another model: it can remove rows of this one by a link,
+/// and a condition can look into it. Then all of them are one statement.
 fn count(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let Step::Count { model, wheres } = step else {
         return Err(b.fail("internal: count expected"));
@@ -173,12 +174,13 @@ fn count(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     }
     let mark = Filter::All(marks);
     let slot = usize::from(model.0);
+    let written = b.last_write.iter().flatten().copied().max();
     let joinable = b
         .counts
         .get(slot)
         .copied()
         .flatten()
-        .filter(|op| b.op_trip[*op] == b.trips.len() && b.last_write[slot].is_none_or(|write| write < *op));
+        .filter(|op| b.op_trip[*op] == b.trips.len() && written.is_none_or(|write| write < *op));
     let (op, column) = match joinable {
         Some(op) => {
             let message = b.fail("internal: a joined count is not a count");

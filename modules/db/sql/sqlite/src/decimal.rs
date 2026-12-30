@@ -54,11 +54,28 @@ pub fn canonical(text: &str) -> Result<String, Fault> {
     Ok(render(parts.negative, parts.whole, parts.fraction))
 }
 
-/// A text that sorts as the number does: one sign character, a 4-digit exponent
-/// and 34 digits, 39 characters for every value (`vector2_sort` in 1.0.0).
+/// Digits of the first part of a sort key, which every key has.
+const FIRST: usize = 34;
+/// The most digits of a decimal here: what a request may hold.
+const MOST: usize = 40;
+
+/// The stored text of a decimal that can also be sorted. Only such a one is stored: a
+/// single other one would break every later query that sorts the column.
 ///
 /// # Errors
-/// More than 34 significant digits, or an exponent beyond 999. The text says so.
+/// The text is not a plain decimal, or it is too long.
+pub fn stored(text: &str) -> Result<String, Fault> {
+    let text = canonical(text)?;
+    sort_key(&text).map_err(Fault::Form)?;
+    Ok(text)
+}
+
+/// A text that sorts as the number does: one sign character, a 4-digit exponent
+/// and 34 digits, 39 characters (`vector2_sort` in 1.0.0). A number with more digits
+/// has them behind that, so the keys that an index holds already stay right.
+///
+/// # Errors
+/// More than 40 significant digits, or an exponent beyond 999. The text says so.
 pub fn sort_key(text: &str) -> Result<String, String> {
     let parts = parse(text).ok_or_else(|| "a decimal must be digits with an optional point".to_owned())?;
     if parts.whole.is_empty() && parts.fraction.is_empty() {
@@ -71,20 +88,32 @@ pub fn sort_key(text: &str) -> Result<String, String> {
     };
     let significant = format!("{}{}", parts.whole, parts.fraction);
     let body = significant.trim_start_matches('0').trim_end_matches('0');
-    if body.len() > 34 || adjusted.abs() > 999 {
-        return Err("a decimal sorts on SQLite only with at most 34 significant digits and an exponent from -999 to 999".into());
+    if body.len() > MOST || adjusted.abs() > 999 {
+        return Err("a decimal on SQLite has at most 40 significant digits and an exponent from -999 to 999".into());
     }
-    let padded = format!("{body:0<34}");
+    let (first, more) = body.split_at(body.len().min(FIRST));
     let exponent = adjusted + 1000;
-    if parts.negative {
-        let complement: String = padded
-            .bytes()
-            .map(|c| char::from(b'9' - (c - b'0')))
-            .collect();
-        Ok(format!("0{:04}{complement}", 9999 - exponent))
-    } else {
-        Ok(format!("2{exponent:04}{padded}"))
+    // A longer text comes after its own beginning, as the larger number does.
+    if !parts.negative {
+        return Ok(format!("2{exponent:04}{first:0<FIRST$}{more}"));
     }
+    let turned = |digits: &str| digits.bytes().map(|c| char::from(b'9' - (c - b'0'))).collect::<String>();
+    let mut key = format!("{:04}{}", 9999 - exponent, turned(&format!("{first:0<FIRST$}")));
+    if !more.is_empty() {
+        // Below zero the longer one is the smaller one: it goes after the next smaller
+        // key of 34 digits, which is this one less one.
+        key = less_one(&key);
+        key.push_str(&turned(&format!("{more:0<width$}", width = MOST - FIRST)));
+    }
+    Ok(format!("0{key}"))
+}
+
+/// A row of digits as a number, less one. It is never all zeros here: the exponent is not.
+fn less_one(digits: &str) -> String {
+    let end = digits.trim_end_matches('0');
+    let Some(last) = end.bytes().next_back() else { return digits.to_owned() };
+    let zeros = digits.len() - end.len();
+    format!("{}{}{}", &end[..end.len() - 1], char::from(last - 1), "9".repeat(zeros))
 }
 
 /// Orders two stored decimals exactly.
@@ -308,9 +337,53 @@ mod tests {
         assert_eq!(sort_key("0.05").unwrap(), expected);
     }
 
+    /// The keys of today, so that an index that an older release made stays right.
+    #[test]
+    fn a_key_of_at_most_34_digits_is_as_it_was() {
+        let key = |text: &str| sort_key(text).unwrap();
+        assert_eq!(key("12.5"), format!("21001125{}", "0".repeat(31)));
+        assert_eq!(key("-12.5"), format!("08998874{}", "9".repeat(31)));
+        assert_eq!(key(&"9".repeat(34)), format!("21033{}", "9".repeat(34)));
+        assert_eq!(key(&format!("-{}", "9".repeat(34))), format!("08966{}", "0".repeat(34)));
+    }
+
+    /// Every decimal that a request may hold can be sorted, and in the right order,
+    /// also beside others that begin with the same 34 digits.
+    #[test]
+    fn long_decimals_sort_as_their_numbers() {
+        let mut seed = 7u64;
+        let mut next = |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % below
+        };
+        let mut all: Vec<String> = Vec::new();
+        for start in ["9".repeat(34), "1".repeat(34), format!("1{}", "0".repeat(33)), format!("8{}", "9".repeat(33))] {
+            for end in ["", "0", "1", "5", "9", "09", "50", "000001", "999999", "499999", "9000", "090909"] {
+                all.push(format!("{start}{end}"));
+            }
+        }
+        for _ in 0..200 {
+            let long = usize::try_from(next(40)).unwrap() + 1;
+            all.push((0..long).map(|_| char::from(b'0' + u8::try_from(next(10)).unwrap())).collect());
+        }
+        let mut numbers = Vec::new();
+        for digits in &all {
+            let point = usize::try_from(next(digits.len() as u64 + 1)).unwrap();
+            for text in [digits.clone(), format!("{}.{}", &digits[..point], &digits[point..]), format!("0.{digits}")] {
+                numbers.extend([format!("-{text}"), text]);
+            }
+        }
+        let keys: Vec<String> = numbers.iter().map(|text| sort_key(text).expect(text)).collect();
+        for (left, a) in numbers.iter().zip(&keys) {
+            for (right, b) in numbers.iter().zip(&keys) {
+                assert_eq!(a.as_bytes().cmp(b.as_bytes()), compare(left, right).unwrap(), "{left} and {right}");
+            }
+        }
+    }
+
     #[test]
     fn a_sort_key_refuses_too_many_digits() {
-        assert!(sort_key(&"1".repeat(35)).is_err());
+        assert!(sort_key(&"1".repeat(41)).is_err());
         assert!(sort_key(&format!("1{}", "0".repeat(40))).is_ok());
     }
 
