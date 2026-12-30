@@ -2,7 +2,7 @@
 //! (restrict, cascade, set_null as PostgreSQL does), then remove the nodes. The
 //! walk texts are the same for every model; only the root rows come from the plan.
 
-use v2_db::model::{Catalog, Kind, Model};
+use v2_db::model::{Catalog, Kind, Model, OnDelete};
 use v2_db::op::Filter;
 
 use crate::cypher::names::quote;
@@ -15,8 +15,9 @@ use crate::cypher::stmt::{Ctx, Stmt};
 pub struct Label {
     pub table: Box<str>,
     pub tenant: Option<Box<str>>,
-    /// The fields that are links: only these can be emptied.
-    pub refs: Vec<Box<str>>,
+    /// The fields that are links, each with what the model says now about a delete of
+    /// its target. The word on a relationship is of the day when it was made.
+    pub refs: Vec<(Box<str>, OnDelete)>,
 }
 
 #[derive(Debug)]
@@ -48,8 +49,7 @@ pub fn delete(catalog: &Catalog, model: &Model, filter: &Filter) -> Result<Delet
             refs: model
                 .fields
                 .iter()
-                .filter(|field| field.refers.is_some())
-                .map(|field| field.name.clone())
+                .filter_map(|field| Some((field.name.clone(), field.refers.as_ref()?.on_delete)))
                 .collect(),
         })
         .collect();
