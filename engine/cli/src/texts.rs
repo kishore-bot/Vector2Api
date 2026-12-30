@@ -48,6 +48,9 @@ Usage:
   vector2 secrets list|services [--flavor FLAVOR]
       The encrypted secrets of the app in this folder. The flavor is dev by
       default. A value is asked for, never given as a word.
+  vector2 secrets rotate|retire [--flavor FLAVOR]
+      rotate: a new key seals every secret again, the old one still opens them.
+      retire: removes the old key, once every server has the new one.
   vector2 doctor [--flavor FLAVOR] [--app FILE] [--json]
       Whether this computer can run the app: Python, modules, port, databases,
       certificates, disk. Changes nothing. Exit code 1 on a fault.

@@ -267,6 +267,20 @@ stored mail.password for dev in secrets.toml
 `vector2 secrets list` shows the names, never the values. `vector2 secrets
 remove mail.password` takes one out. Without `--flavor` each of them uses `dev`.
 
+A key that leaked, or one that is more than a year old (the start says so, and still
+starts), gets a new one:
+
+```bash
+vector2 secrets rotate --flavor release   # a new key, every secret sealed again
+vector2 secrets retire --flavor release   # later: removes the old key
+```
+
+`rotate` keeps the old key beside the new one, in `.vector/keys/release.retired`, so
+nothing stops half way. Bring both files and `secrets.toml` to every server, start each
+again, then run `retire` and remove the `.retired` file on the servers too. The new key
+does not undo a leak: whoever has the old key and an old `secrets.toml` can read the
+values in it, so change those passwords as well.
+
 A missing secret stops the app before it serves, with the command to run:
 
 ```text

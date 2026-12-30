@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use v2_config::{Config, SectionType, Vault, redact, rules};
 use v2_schema::{Data, Field, Type, Value};
@@ -152,6 +153,31 @@ fn a_missing_secret_says_how_to_store_it() {
     assert!(config.for_flavor("uat").is_err());
     let mut config = Config::open(folder.path(), "dev", true).unwrap();
     config.read("shop", &shop(false)).unwrap();
+}
+
+/// A date must not stop an app that ran yesterday: its key opens every value.
+#[test]
+fn an_old_key_is_told_and_stops_no_flavor() {
+    for flavor in ["dev", "uat", "release"] {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("vector.toml"), "[shop]\n").unwrap();
+        let mut vault = Vault::open(folder.path(), flavor).unwrap();
+        vault.init().unwrap();
+        vault.set("shop.api_key", SECRET).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(400 * 86_400);
+        fs::File::options().append(true).open(vault.key_file()).unwrap().set_modified(old).unwrap();
+        let told = |folder: &Path| {
+            let mut config = Config::open(folder, flavor, true).unwrap();
+            config.read("shop", &shop(true)).unwrap();
+            let found = rules::check(&mut config).unwrap();
+            found.into_iter().find(|one| one.rule == "keys.old_key")
+        };
+        let found = told(folder.path()).expect("it is told");
+        assert!(!found.refused, "{flavor}: {found:?}");
+        assert!(found.message.contains(&format!("`vector2 secrets rotate --flavor {flavor}`")), "{found:?}");
+        vault.rotate().unwrap();
+        assert!(told(folder.path()).is_none(), "{flavor}: the new key is new");
+    }
 }
 
 #[test]
