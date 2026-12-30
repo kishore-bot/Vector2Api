@@ -10,6 +10,7 @@ use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration};
 use pyo3::prelude::*;
 use v2_flow::{Fault, Got, Reader};
 
+use super::derived::{self, FlowOf};
 use super::event::{Event, Item, Why};
 use super::read::{BLOCK, Flow, stored};
 use crate::bridge::promise::Promise;
@@ -169,6 +170,21 @@ pub(super) fn calling(event_loop: Bound<'_, PyAny>, function: Bound<'_, PyAny>, 
 
 #[pymethods]
 impl FlowReading {
+    /// Each item as `function(item)`.
+    fn map(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::map(slf.as_any(), function)
+    }
+
+    /// Only the items for which `function(item)` is true.
+    fn filter(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::filter(slf.as_any(), function)
+    }
+
+    /// An item only after this many seconds without a newer one.
+    fn debounce(slf: &Bound<'_, Self>, seconds: f64) -> PyResult<FlowOf> {
+        derived::debounce(slf.as_any(), seconds)
+    }
+
     fn __aiter__(slf: Py<Self>) -> Py<Self> {
         slf
     }

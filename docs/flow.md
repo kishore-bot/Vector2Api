@@ -57,6 +57,39 @@ placed = await asyncio.wait_for(anext(events), 1)
 
 A read that is cancelled loses nothing.
 
+## Operators
+
+A flow can be made from others. The result is a `Flow` again: loop over it, or
+return it from a `@stream`.
+
+```python
+@stream
+def big(self) -> Flow[Alert]:
+    return self.placed.filter(lambda one: one.total > 100).map(to_alert)
+```
+
+| | Gives |
+| --- | --- |
+| `flow.map(function)` | each item as `function(item)` |
+| `flow.filter(function)` | the items for which `function(item)` is true |
+| `flow.debounce(0.3)` | an item only after 0.3 seconds without a newer one |
+| `merge(a, b)` | the items of all, as they come |
+| `combine(a, b, function)` | `function(newest of a, newest of b)`, each time one is new; the first time when each has one |
+
+`merge` and `combine` come from `vector2` and take 2 to 32 flows.
+
+- The functions are plain: `def` or `lambda`. To await for each item, write the loop.
+- A flow is only a recipe: every loop and every client has readers of its own, for the
+  tenant of its request.
+- An error in a function ends the loop, or cuts the stream. The other sources close.
+- `combine` takes only the newest: items that wait already are skipped.
+- A flow with an operator runs Python for each item and each client. Without one, a
+  `@stream` that returns a flow costs none. For many clients that see the same,
+  send an event with the finished item.
+- The method that returns it has to name the operator itself, so that the start can
+  tell it from a flow of a wrong type.
+- `session.follow` takes no flow with an operator: loop over it and `send`.
+
 ## @event
 
 A `@dataclass`, checked like an answer. One event has 64 KiB of JSON at most.

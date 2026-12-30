@@ -12,6 +12,7 @@ import logging
 
 from vector2 import _rights, errors
 from vector2._engine import (
+    flow_with,
     module_ask,
     module_flow,
     remote_asker,
@@ -135,6 +136,15 @@ class RemoteFlow:
         self._fault = error
         self.close()
         return error
+
+    def map(self, function):
+        return flow_with(self, "map", function)
+
+    def filter(self, function):
+        return flow_with(self, "filter", function)
+
+    def debounce(self, seconds):
+        return flow_with(self, "debounce", seconds)
 
     def close(self):
         """Ends the flow: the other service stops its method."""

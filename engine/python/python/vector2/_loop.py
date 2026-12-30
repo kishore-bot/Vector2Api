@@ -166,10 +166,10 @@ async def scoped(steps, sink):
                 else:
                     if steps.is_async:
                         result = await result
-                    # A flow of another service: its items are built here, one by one.
+                    # A flow of another service or with an operator: its items are built here, one by one.
                     if passes and getattr(result, "remote", False):
                         passes = False
-                        result = await pump(result, sink)
+                        result = await pump(aiter(result), sink)
                 if keep is not None:
                     # Encoded and stored before the commit; the same bytes go out.
                     result = steps.stored(result, entry)

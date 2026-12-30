@@ -9,10 +9,13 @@
 //! - [`read`]: what `Flow[T]` is in the app.
 //! - [`reading`]: one reader of it.
 //! - [`answer`]: a flow that goes to a client without Python.
+//! - [`derived`]: `map`, `filter`, `debounce`, `merge`, `combine`, read by [`derived_reading`].
 //! - [`module`]: a flow that a module gives.
 //! - [`state`]: `@state`, and [`state_run`]: the computation of one key.
 
 mod answer;
+mod derived;
+mod derived_reading;
 mod event;
 mod mark;
 mod module;
@@ -25,6 +28,7 @@ mod state_run;
 mod wiring;
 
 pub(crate) use answer::{Taken, parts, response};
+pub(crate) use derived::{FlowOf, combine, flow_with, merge};
 pub(crate) use event::{Event, Events};
 pub(crate) use module::ModuleFlow;
 pub(crate) use read::{Flow, take};

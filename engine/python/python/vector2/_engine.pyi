@@ -2,10 +2,10 @@
 once, when it is made, and serves it from Rust. Python only declares."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
-from typing import Any
+from typing import Any, overload
 
 from vector2.answer import Header
 
@@ -15,6 +15,9 @@ __all__ = [
     "ClientAddress",
     "Feature",
     "Flow",
+    "combine",
+    "flow_with",
+    "merge",
     "FlowReading",
     "LastEventId",
     "ModuleError",
@@ -352,6 +355,15 @@ class Flow[T]:
         """For `@event(durable=True)`: a reader that goes on after the event with
         this id, the `Last-Event-ID` of a client. Refused when events are missing."""
 
+    def map[U](self, function: Callable[[T], U], /) -> "Flow[U]":
+        """Each item as `function(item)`."""
+
+    def filter(self, function: Callable[[T], object], /) -> "Flow[T]":
+        """Only the items for which `function(item)` is true."""
+
+    def debounce(self, seconds: float, /) -> "Flow[T]":
+        """An item only after this many seconds without a newer one."""
+
 
 class FlowReading[T]:
     """One reader of a flow. It closes when it is dropped."""
@@ -366,6 +378,36 @@ class FlowReading[T]:
     def __anext__(self) -> Awaitable[T]: ...
     def close(self) -> None:
         """Ends this reader. A read that waits gets the end."""
+
+    def map[U](self, function: Callable[[T], U], /) -> "Flow[U]":
+        """Each item as `function(item)`."""
+
+    def filter(self, function: Callable[[T], object], /) -> "Flow[T]":
+        """Only the items for which `function(item)` is true."""
+
+    def debounce(self, seconds: float, /) -> "Flow[T]":
+        """An item only after this many seconds without a newer one."""
+
+
+@overload
+def merge[A, B](a: AsyncIterable[A], b: AsyncIterable[B], /) -> Flow[A | B]: ...
+@overload
+def merge[A, B, C](a: AsyncIterable[A], b: AsyncIterable[B], c: AsyncIterable[C], /) -> Flow[A | B | C]: ...
+@overload
+def merge[T](*flows: AsyncIterable[T]) -> Flow[T]:
+    """The items of all these flows, as they come."""
+
+
+@overload
+def combine[A, B, T](a: AsyncIterable[A], b: AsyncIterable[B], function: Callable[[A, B], T], /) -> Flow[T]: ...
+@overload
+def combine[A, B, C, T](
+    a: AsyncIterable[A], b: AsyncIterable[B], c: AsyncIterable[C], function: Callable[[A, B, C], T], /,
+) -> Flow[T]:
+    """`function(a, b)` of the newest item of each flow, each time one is new."""
+
+
+def flow_with(flow: object, op: str, value: object) -> Flow[object]: ...
 
 
 class Session[In, Out]:

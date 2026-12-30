@@ -13,6 +13,7 @@ use v2_flow::{Reader, Refused};
 use v2_schema::parse_json;
 
 use super::answer::Taken;
+use super::derived::{self, FlowOf};
 use super::event::{Event, Item, Why};
 use super::module::ModuleFlow;
 use super::reading::{FlowReading, Of};
@@ -53,6 +54,21 @@ impl Flow {
 
 #[pymethods]
 impl Flow {
+    /// Each item as `function(item)`.
+    fn map(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::map(slf.as_any(), function)
+    }
+
+    /// Only the items for which `function(item)` is true.
+    fn filter(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::filter(slf.as_any(), function)
+    }
+
+    /// An item only after this many seconds without a newer one.
+    fn debounce(slf: &Bound<'_, Self>, seconds: f64) -> PyResult<FlowOf> {
+        derived::debounce(slf.as_any(), seconds)
+    }
+
     fn __aiter__(&self, py: Python<'_>) -> PyResult<FlowReading> {
         let of = Of::Event(self.event.clone());
         Ok(FlowReading::new(self.join(py)?, self.event.durable.is_some(), Some(of)))
@@ -159,6 +175,12 @@ pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>, wanted: Opti
         let reader = flow.get().join(value.py())?;
         let durable = flow.get().event.durable.is_some();
         return Ok(Taken::new(VecDeque::new(), reader, 0, durable));
+    }
+    if value.cast::<FlowOf>().is_ok() {
+        return Err(PyTypeError::new_err(
+            "a session cannot follow a flow with an operator, which runs Python for each item. Loop over it: \
+             `async for item in flow: await session.send(item)`",
+        ));
     }
     let Ok(reading) = value.cast::<FlowReading>() else {
         return Err(PyTypeError::new_err(format!(
