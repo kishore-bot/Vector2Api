@@ -118,9 +118,18 @@ It never does more than its owner may, and it cannot change the account.
 | `GET /auth/me` | | a caller |
 | `POST`, `GET`, `DELETE /auth/keys` (`?id=`), `DELETE /auth/keys/all` | `name`, `password`, `permissions`, `expires_in` | `api_keys = true` |
 | `POST /auth/totp`, `/totp/confirm`, `/totp/off` | `password` / `code` | `totp = true` |
-| `/auth/passkeys...` | WebAuthn answers | `passkeys = "shop.example.com"` |
+| `POST /auth/passkeys/options` | `password`, `code` (two-step) | a login, `passkeys = "shop.example.com"` |
+| `POST`, `GET`, `DELETE /auth/passkeys` (`?id=`) | `name`, `client_data`, `attestation` | a login |
+| `POST /auth/passkeys/login/options`, `/auth/passkeys/login` | WebAuthn answers | |
 
 A website keeps the tokens in cookies instead: [sessions.md](sessions.md).
+
+A passkey logs in without a code. So with two-step login on, a new one needs a
+code: send `code` (of the app, or a recovery code) with the password to
+`/auth/passkeys/options`. It works once, as at the login, and wrong ones lock in
+the same way. Without it the answer is 403, "Give the code of your authenticator
+app too, in `code`.": ask the person and send the request again. When two-step
+login is switched on after the options were given, ask for new ones.
 
 ## Accounts from your own code
 

@@ -42,7 +42,7 @@ refuses! {
     list_keys: |rig, key| api_keys::list(&rig.state, &key);
     remove_a_key: |rig, key| api_keys::remove(&rig.state, &key, "id");
     remove_all_keys: |rig, key| api_keys::remove_all(&rig.state, &key);
-    passkey_options: |rig, key| passkeys::register_options(&rig.state, &key, &password(), None);
+    passkey_options: |rig, key| passkeys::register_options(&rig.state, &key, &password(), "", None);
     add_a_passkey: |rig, key| passkeys::register(&rig.state, &key, "p", "", "");
     list_passkeys: |rig, key| passkeys::list(&rig.state, &key);
     remove_a_passkey: |rig, key| passkeys::remove(&rig.state, &key, "id");

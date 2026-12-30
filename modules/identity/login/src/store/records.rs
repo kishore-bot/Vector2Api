@@ -112,8 +112,10 @@ pub(crate) enum Purpose {
     Confirm,
     /// A passkey login. Belongs to no user yet.
     Login,
-    /// A new passkey of a user.
+    /// A new passkey of a user without two-step login.
     Register,
+    /// A new passkey of a user who gave a code of two-step login for it.
+    RegisterCoded,
 }
 
 impl Purpose {
@@ -123,11 +125,13 @@ impl Purpose {
             Self::Confirm => "confirm",
             Self::Login => "login",
             Self::Register => "register",
+            Self::RegisterCoded => "register-coded",
         }
     }
 
     pub(crate) fn of(word: &str) -> Option<Self> {
-        [Self::Reset, Self::Confirm, Self::Login, Self::Register].into_iter().find(|p| p.word() == word)
+        let all = [Self::Reset, Self::Confirm, Self::Login, Self::Register, Self::RegisterCoded];
+        all.into_iter().find(|p| p.word() == word)
     }
 }
 
