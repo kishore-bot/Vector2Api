@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use v2_sdk::Error;
 
 use super::read::{Kind, kind};
-use super::{Answer, Dav, Request, path};
+use super::{Answer, Dav, Request, case, path};
 use crate::body::Body;
 use crate::caller::Caller;
 use crate::settings::Config;
@@ -165,7 +165,10 @@ pub(super) async fn mkcol(files: &impl Files, who: &Caller, request: &Request, k
 /// Why a source may not go onto a destination. A destination inside the source,
 /// or a folder that holds it, would destroy the source.
 fn refused_pair(key: &str, to: &str) -> Option<&'static str> {
-    let below = |child: &str, parent: &str| child.strip_prefix(parent).is_some_and(|rest| rest.starts_with('/'));
+    // In any case of the letters: on some disks that is the same folder.
+    let below = |child: &str, parent: &str| {
+        case::folded(child).strip_prefix(&case::folded(parent)).is_some_and(|rest| rest.starts_with('/'))
+    };
     if key.is_empty() {
         Some("the root folder cannot be copied or moved")
     } else if to.is_empty() || to == key {
@@ -214,6 +217,21 @@ pub(super) async fn copy_or_move(
     let Some(source) = kind(files, who, key).await? else {
         return Ok(Answer::text(404, "there is no such file or folder"));
     };
+    if case::only_case(key, &to) && !case::exact(files, who, &to).await? {
+        if request.method == "MOVE" {
+            let sources = sized(files, who, key, source).await?;
+            if let Some(refused) = fits(files, config, dav, who, total(&sources), now).await? {
+                return Ok(refused);
+            }
+            let moved = case::rename(files, who, key, &to, &sources).await;
+            dav.usage.forget(&who.tenant);
+            return moved;
+        }
+        // The source itself answers for the destination.
+        if kind(files, who, &to).await?.is_some() {
+            return Ok(Answer::text(403, "the disk does not tell these two names apart"));
+        }
+    }
     let old = kind(files, who, &to).await?;
     if old.is_some() && !overwrite {
         return Ok(Answer::text(412, "the destination exists and Overwrite is F"));

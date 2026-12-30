@@ -1,6 +1,6 @@
 //! Storage in memory.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use v2_sdk::{Error, Val};
@@ -8,7 +8,37 @@ use v2_sdk::{Error, Val};
 use crate::store::Files;
 
 #[derive(Default)]
-pub(super) struct Memory(pub RefCell<BTreeMap<String, Vec<u8>>>, RefCell<Vec<(String, Vec<u8>)>>);
+pub(super) struct Memory(
+    pub RefCell<BTreeMap<String, Vec<u8>>>,
+    RefCell<Vec<(String, Vec<u8>)>>,
+    /// A disk as Windows has it: it keeps the case of a name and does not tell two
+    /// apart by it.
+    pub Cell<bool>,
+);
+
+impl Memory {
+    /// The name on the disk that stands for `path`: a file or a folder that is there
+    /// already keeps its own case.
+    fn real(&self, path: &str) -> String {
+        if !self.2.get() {
+            return path.to_owned();
+        }
+        let files = self.0.borrow();
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        if let Some(there) = files.keys().find(|there| same(there, path)) {
+            return there.clone();
+        }
+        let mut ends: Vec<usize> = path.match_indices('/').map(|(at, _)| at).collect();
+        ends.reverse();
+        for end in ends {
+            let folder = |there: &&String| there.get(..=end).is_some_and(|start| same(start, &path[..=end]));
+            if let Some(there) = files.keys().find(folder) {
+                return format!("{}{}", &there[..=end], &path[end + 1..]);
+            }
+        }
+        path.to_owned()
+    }
+}
 
 fn missing() -> Error {
     Error::refused("E_NOT_FOUND", "there is no such file")
@@ -16,19 +46,20 @@ fn missing() -> Error {
 
 impl Files for Memory {
     async fn get(&self, _: &Val, path: &str) -> Result<Vec<u8>, Error> {
-        self.0.borrow().get(path).cloned().ok_or_else(missing)
+        self.0.borrow().get(&self.real(path)).cloned().ok_or_else(missing)
     }
 
     async fn delete(&self, _: &Val, path: &str) -> Result<(), Error> {
-        self.0.borrow_mut().remove(path).map(drop).ok_or_else(missing)
+        let real = self.real(path);
+        self.0.borrow_mut().remove(&real).map(drop).ok_or_else(missing)
     }
 
     async fn size(&self, _: &Val, path: &str) -> Result<Option<u64>, Error> {
-        Ok(self.0.borrow().get(path).map(|data| data.len() as u64))
+        Ok(self.0.borrow().get(&self.real(path)).map(|data| data.len() as u64))
     }
 
     async fn list(&self, _: &Val, folder: &str) -> Result<Vec<String>, Error> {
-        let start = if folder.is_empty() { String::new() } else { format!("{folder}/") };
+        let start = if folder.is_empty() { String::new() } else { self.real(&format!("{folder}/")) };
         Ok(self.0.borrow().keys().filter(|path| path.starts_with(&start)).cloned().collect())
     }
 
@@ -56,14 +87,16 @@ impl Files for Memory {
     async fn end(&self, _: &Val, upload: i64, keep: bool) -> Result<(), Error> {
         let (path, data) = self.1.borrow()[upload as usize].clone();
         if keep {
-            self.0.borrow_mut().insert(path, data);
+            let real = self.real(&path);
+            self.0.borrow_mut().insert(real, data);
         }
         Ok(())
     }
 
     async fn copy(&self, who: &Val, from: &str, to: &str) -> Result<(), Error> {
         let data = self.get(who, from).await?;
-        self.0.borrow_mut().insert(to.into(), data);
+        let real = self.real(to);
+        self.0.borrow_mut().insert(real, data);
         let _ = who;
         Ok(())
     }
