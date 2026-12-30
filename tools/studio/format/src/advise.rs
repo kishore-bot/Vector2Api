@@ -44,6 +44,9 @@ pub struct AiStatus {
     pub provider: String,
     #[serde(default)]
     pub model: String,
+    /// Where the questions and the key go: `base_url` after the defaults.
+    #[serde(default)]
+    pub address: String,
     /// The name of the secret, never its value.
     #[serde(default)]
     pub key: Option<String>,

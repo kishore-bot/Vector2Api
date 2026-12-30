@@ -62,6 +62,9 @@ enum PageEvent {
         /// Added by the extension from the secret storage, never by the page.
         #[serde(default)]
         key: Option<String>,
+        /// The address the key was stored for, added with it.
+        #[serde(default)]
+        address: Option<String>,
     },
     AiApply {
         id: String,
@@ -71,6 +74,8 @@ enum PageEvent {
         /// Added by the extension, never by the page.
         #[serde(default)]
         key: Option<String>,
+        #[serde(default)]
+        address: Option<String>,
     },
     ChatShow {
         question: String,
@@ -202,14 +207,22 @@ impl Server {
             }
             PageEvent::Ignore { id } => self.ask_reason(&id),
             PageEvent::Ai { id } => self.copy_for_agent(&id),
-            PageEvent::ChatAsk { question, key } => self.chat_ask(&question, false, key.and_then(Token::new)),
+            PageEvent::ChatAsk { question, key, address } => {
+                if let Some(key) = self.keyed(key, address) {
+                    self.chat_ask(&question, false, key);
+                }
+            }
             PageEvent::ChatShow { question } => self.chat_ask(&question, true, None),
             PageEvent::ChatStop => self.chat_stop(),
             PageEvent::ChatNew => self.chat_new(),
             PageEvent::AiShow => self.run_advise(Some("--show"), None),
             PageEvent::AiAllow => self.run_advise(Some("--allow"), None),
             PageEvent::AiForbid => self.run_advise(Some("--forbid"), None),
-            PageEvent::AiAsk { key } => self.run_advise(None, key.and_then(Token::new)),
+            PageEvent::AiAsk { key, address } => {
+                if let Some(key) = self.keyed(key, address) {
+                    self.run_advise(None, key);
+                }
+            }
             PageEvent::AiApply { id } => {
                 if let Ok(number) = id.parse() {
                     self.apply_ai(number);

@@ -103,6 +103,7 @@ impl Server {
                 Value::Null
             }
             "v2/ai/makers" => self.makers(),
+            "v2/ai/address" => self.ai_address(),
             "v2/ai/choose" => self.choose_ai(params),
             "v2/side/open" => self.side_open(text_of(params, "/nonce")),
             "v2/studio/open" => self.studio_open(text_of(params, "/nonce")),

@@ -9,14 +9,20 @@ mod change;
 mod chat;
 mod filter;
 mod files;
+mod harmless;
+mod hide;
 mod hosted;
 mod http;
 mod known;
+mod named;
 mod project;
 mod prompt;
 mod reader;
 mod store;
 mod text;
+mod tokens;
+#[cfg(test)]
+mod ways;
 
 use std::io::{Read, Write};
 use std::path::PathBuf;

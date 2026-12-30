@@ -26,15 +26,16 @@ impl Server {
         json!(own.into_iter().chain(&MAKERS).collect::<Vec<&Maker>>())
     }
 
-    /// `files` for the one gate of the editor, or `error` with the reason.
+    /// `files` for the one gate of the editor and the `address` of the choice, or
+    /// `error` with the reason.
     pub(super) fn choose_ai(&self, params: &Value) -> Value {
         match self.chosen(params) {
-            Ok(files) => json!({"files": files}),
+            Ok((files, address)) => json!({"files": files, "address": address}),
             Err(error) => json!({"error": error}),
         }
     }
 
-    fn chosen(&self, params: &Value) -> Result<Vec<Value>, String> {
+    fn chosen(&self, params: &Value) -> Result<(Vec<Value>, &'static str), String> {
         let text_of = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
         let maker = MAKERS.iter().chain([&BUILT_IN]).find(|one| one.id == text_of("maker")).ok_or("This AI is not known.")?;
         let project = self.project.as_ref().ok_or(super::messages::NO_PROJECT)?;
@@ -45,14 +46,15 @@ impl Server {
         let text = read(&path).ok_or("vector.toml cannot be read.")?;
         let flavor = argv::flavor(&self.settings.flavor);
         let Some((span, new)) = choose(&text, flavor, maker, text_of("model"))? else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), maker.address()));
         };
         let range = json!({"start": place(&text, span.start), "end": place(&text, span.end)});
-        Ok(vec![json!({
+        let files = vec![json!({
             "uri": uri::from_path(&path),
             "expect": text,
             "edits": [{"range": range, "newText": new}],
-        })])
+        })];
+        Ok((files, maker.address()))
     }
 }
 
