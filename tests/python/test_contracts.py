@@ -156,9 +156,12 @@ async def test_the_object_has_the_methods_of_the_contract_and_nothing_else(servi
     ("@contract\nclass A(Protocol):\n    @query(public=True)\n    async def a(self) -> int: ...", "without options"),
     ("@contract\nclass A(Protocol):\n    @command(method='PUT')\n    async def a(self) -> int: ...", "without options"),
     ("@contract\nclass A(Protocol):\n    @query\n    async def a(self, *args) -> int: ...", "plain parameters"),
+    *(("@contract\nclass A(Protocol):\n    @" + mark + "\n    async def a(self) -> int: ...", "without options") for mark in (
+        "query(fresh='5m')", "command(fresh='5m')", "query(success=Ok())", "command(success=Created('/a'))",
+        "query(errors=[NotFound])", "query(errors=(NotFound,))", "query(answer=Plain)")),
 ])
 def test_a_wrong_contract_is_refused_where_it_is_written(monkeypatch, source, words):
-    head = "from typing import Protocol\nfrom vector2 import command, contract, query\n"
+    head = "from typing import Protocol\nfrom vector2 import Created, NotFound, Ok, Plain, command, contract, query\n"
     with pytest.raises(StartupError, match=words.replace("*", r"\*")):
         module(monkeypatch, "shop.wrong", head + source)
 

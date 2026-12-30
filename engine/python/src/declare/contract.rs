@@ -72,23 +72,11 @@ pub(crate) fn mark_contract<'py>(class: Bound<'py, PyAny>) -> PyResult<Bound<'py
             stop!("{place}: mark it with @query or @command");
         };
         let mark: OperationMark<'py> = mark.extract()?;
-        let optional = mark.path.is_some()
-            || mark.public
-            || mark.allow.is_some()
-            || mark.essential
-            || mark.etag
-            || mark.rate.is_some()
-            || mark.adaptive.is_some()
-            || mark.share
-            || mark.once
-            || !mark.lock.is(pyo3::types::PyEllipsis::get(mark.lock.py()))
-            || mark.streams
-            || mark.session
-            || !["GET", "POST"].contains(&&*mark.method);
-        if optional {
+        if mark.has_options()? {
             stop!(
                 "{place}: write @query or @command without options. A contract method is not a \
-                 route: the path, the permissions and the limits belong to the unit that calls it."
+                 route: the path, the permissions with fresh=, the limits and the form of the answer \
+                 belong to the unit that calls it."
             );
         }
         let parameters = tools.parameters(function.as_ref().expect("checked"))?;
