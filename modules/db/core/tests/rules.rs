@@ -255,6 +255,23 @@ fn a_write_between_counts_splits_them() {
     assert_eq!(counts, 2, "a count after a write is its own statement");
 }
 
+/// A write to another model counts too: it can remove rows of this one by a link, and
+/// a condition can look into it.
+#[test]
+fn a_write_to_another_model_between_counts_splits_them() {
+    let count = || Step::Count { model: ModelId(0), wheres: Vec::new() };
+    let plan = quiet("Tasks.counts", vec![count(), Step::Remove { model: ModelId(1), wheres: Vec::new() }, count(), count()]);
+    let ops = ops_of(&plan);
+    let counts: Vec<usize> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Counts { marks, .. } => Some(marks.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, [1, 2], "one before the write, and the two after it together");
+}
+
 #[test]
 fn a_repeated_lock_of_the_same_row_is_one_lock() {
     let plan = quiet("Tasks.locks", vec![get(0, arg(0), true), get(0, arg(0), true)]);
