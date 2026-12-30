@@ -507,7 +507,7 @@ What happens to a table when you add or change a field of its class:
 | --- | --- |
 | `vector2 dev` | Safe changes are written and applied. Others are named and not done. |
 | `vector2 migrate` | Every connected database. `dev` writes and applies; `uat` and `release` apply the reviewed files. |
-| `vector2 run` | Looks once. A database that is behind stops the start. |
+| `vector2 run` | Looks once. A database that is behind stops the start. One that a newer release has changed, also only half, gives a warning: so the release before it can be put back. |
 | `vector2 db status` / `inspect` / `generate` / `apply` / `rollback` | The details, for one database. |
 
 A change that can lose data needs `--approve DIGEST`, which `inspect` shows.
