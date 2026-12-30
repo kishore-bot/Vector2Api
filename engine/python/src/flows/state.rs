@@ -10,7 +10,7 @@ use v2_flow::{Hub, Refused, Setting};
 
 use super::event::{Item, Why};
 use super::read::Flow;
-use super::reading::FlowReading;
+use super::reading::{FlowReading, Of};
 use super::scope;
 use super::state_run::StateRun;
 use crate::bridge::encode::Encoder;
@@ -121,7 +121,7 @@ impl BoundState {
         let (reader, producer) = match self.states.hub.share(&key) {
             Ok(joined) => joined,
             // The app stops.
-            Err(Refused::Closed) => return Ok(FlowReading::new(None, false)),
+            Err(Refused::Closed) => return Ok(FlowReading::new(None, false, Some(Of::State(spec.clone())))),
             Err(error) => {
                 let unavailable = py.import("vector2.errors")?.getattr("Unavailable")?;
                 let text = format!("{}: {error}", spec.name);
@@ -136,7 +136,7 @@ impl BoundState {
                     Some(reader) => events.push(reader),
                     None => {
                         producer.finish();
-                        return Ok(FlowReading::new(Some(reader), false));
+                        return Ok(FlowReading::new(Some(reader), false, Some(Of::State(spec.clone()))));
                     }
                 }
             }
@@ -153,6 +153,6 @@ impl BoundState {
             );
             py.import("vector2._state")?.call_method1("start", (run,))?;
         }
-        Ok(FlowReading::new(Some(reader), false))
+        Ok(FlowReading::new(Some(reader), false, Some(Of::State(spec.clone()))))
     }
 }

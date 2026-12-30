@@ -88,7 +88,13 @@ Answers that are not JSON, and headers or cookies made at run time, are on
 The return type is a promise: **only its fields leave the app.** A method may
 return a table row or another class that has all of them in the same types; the
 other fields are dropped. Nested classes, lists, tuples, unions, generic classes
-and the items of a `@stream` follow the same rule.
+and the items of a `@stream` follow the same rule. So do `session.send`, the
+value of a `@state`, the parts of an `@event` and the dataclass of an
+`@on_error(status=)` method, and so does the result of a method that a module
+runs, such as `@person_export`.
+
+With `-> TaskOut | str`, a value that fits no member is a 500: a list or tuple
+that holds rows is not written.
 
 - A field is missing or has another type: a 500, and the log names the route and
   the field. When the method hands on a `@db` function, as above, the start

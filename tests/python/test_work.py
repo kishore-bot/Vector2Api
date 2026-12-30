@@ -86,6 +86,11 @@ class PriceBook(Prices):
         return len(name)
 
 
+@dataclass
+class Longer(Item):
+    note: str = "never-leaves"
+
+
 @service
 class Mailer:
     @work
@@ -111,6 +116,14 @@ class Shop:
     async def whoami(self, caller: Caller, note: str = "-") -> str:
         SEEN.append((caller.tenant, caller.user_id, _loop.work_id.get(), note))
         return f"{caller.tenant}/{caller.user_id}"
+
+    @work
+    async def export(self) -> list[Item]:
+        return [Longer("a")]
+
+    @work
+    async def quiet(self) -> None:
+        return Longer("b")
 
     @work
     async def price(self, name: str, mailer: Inject[Mailer]) -> int:
@@ -244,6 +257,15 @@ async def test_values_are_injected_and_a_contract_works_inside():
         assert await run(found["Shop.price"][0], given=b'{"name": "four"}') == (200, 4)
         sent = await run(found["Mailer.send"][0], given=b'{"item": {"name": "a"}}')
         assert sent == (200, ["a", "a"])
+
+
+@needs_fixture
+async def test_a_result_holds_only_the_declared_fields():
+    async with served():
+        found = await works()
+        assert await run(found["Shop.export"][0]) == (200, [{"name": "a", "count": 1}])
+        # `-> None` promises nothing: a job that gives something back still succeeds.
+        assert (await run(found["Shop.quiet"][0]))[0] == 200
 
 
 @needs_fixture

@@ -115,7 +115,8 @@ impl Server {
         result: PyResult<Bound<'_, PyAny>>,
         reply: WorkReply,
     ) -> PyResult<()> {
-        let error = match result.and_then(|value| self.encoder.encode(&value)) {
+        let promise = self.works[work].method.answer.as_deref();
+        let error = match result.and_then(|value| self.encoder.encode_as(&value, promise)) {
             Ok(json) => {
                 reply.finish(StatusCode::OK.as_u16(), json);
                 return Ok(());

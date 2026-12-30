@@ -9,7 +9,7 @@ Every error has one shape:
 With `errors = "problem"` in `[server]` it is RFC 9457
 (`application/problem+json`), with `code`, for wrong input `fields`, and
 `details` when the error has them. A dataclass that an `@on_error` method gives
-goes out as it is.
+is the body in both shapes.
 
 ## All codes
 
@@ -226,7 +226,9 @@ handler, the method, the path, the caller), `caller: Caller | None` and values a
 injected that needs a caller: an error can happen without one.
 
 It gives back a `VectorError`. With `status=` it may give a dataclass of your own,
-which is the whole body:
+which is the whole body. Only the fields of the class in the return type go out
+([DTO out](answers.md#dto-out)), so the return type must name it, such as
+`-> Own` or `-> Own | VectorError`. Otherwise the start stops.
 
 ```python
 @on_error(KeyError, status=418)

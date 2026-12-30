@@ -21,6 +21,7 @@ use super::work_find::{Marked, class_of, marked};
 use super::work_mark::read_mark;
 use super::tools::{Parameter, Tools, module_of, own, type_name};
 use super::units::{Wiring, raise, refuse_provided};
+use crate::bridge::promise::Promise;
 use crate::errors::stop;
 use crate::values::{Caller, ClientAddress, is_class};
 
@@ -80,6 +81,8 @@ pub(crate) struct WorkMethod {
     pub needs: Request,
     /// The method is an `async def`, so its result is awaited.
     pub waits: bool,
+    /// What of the result goes to the module. None: as it is.
+    pub answer: Option<Arc<Promise>>,
 }
 
 pub(super) enum This {
@@ -295,6 +298,12 @@ impl<'py> Method<'_, 'py> {
         }
         let hints = tools.hints(&function, place)?;
         tools.check_answer(&hints, place)?;
+        // Not for `-> None` and other types without objects: a job that gives
+        // something back by mistake must not fail after its work was done.
+        let answer = match hints.get_item("return")? {
+            Some(hint) => Promise::of(tools, &hint, place)?.filter(|one| !matches!(one, Promise::Bare)).map(Arc::new),
+            None => None,
+        };
         let mut fields = Vec::new();
         let mut params = Vec::new();
         let mut args = Vec::new();
@@ -371,6 +380,7 @@ impl<'py> Method<'_, 'py> {
                 args,
                 needs: Request::default(),
                 waits: true,
+                answer,
             },
             this,
             asked,

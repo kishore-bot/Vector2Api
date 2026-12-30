@@ -180,7 +180,7 @@ impl Session {
         if self.link.is_closed() {
             return Err(Self::closed(py, "the session is closed"));
         }
-        let taken = flows::take(flow, None)?;
+        let taken = flows::take(flow, None, self.shape.promise.as_ref())?;
         if !self.link.follow(flows::parts(taken)) {
             return Err(PyRuntimeError::new_err("a session follows one flow"));
         }
