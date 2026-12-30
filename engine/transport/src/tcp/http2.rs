@@ -4,7 +4,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use http::HeaderValue;
 use std::convert::Infallible;
 use std::net::IpAddr;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll};
@@ -18,7 +18,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
-use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use tokio_rustls::server::TlsStream;
 
 use super::State;
@@ -63,12 +63,14 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
     if !matches!(preface, Ok(Ok(_))) {
         return;
     }
-    let half_idle = (limits.idle_timeout / 2).max(Duration::from_millis(1));
+    // Zero turns the idle limit off, as it does for QUIC, and with it the ping.
+    let idle = Some(limits.idle_timeout).filter(|idle| !idle.is_zero());
+    let half_idle = idle.map(|idle| (idle / 2).max(Duration::from_millis(1)));
     let mut builder = http2::Builder::new(TokioExecutor::new());
     builder
         .timer(TokioTimer::new())
         .keep_alive_interval(half_idle)
-        .keep_alive_timeout(half_idle)
+        .keep_alive_timeout(half_idle.unwrap_or(limits.write_timeout))
         .adaptive_window(false)
         .max_concurrent_streams(streams)
         .max_frame_size(H2_FRAME)
@@ -108,8 +110,6 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
     });
     let conn = builder.serve_connection(TokioIo::new(io), service);
     tokio::pin!(conn);
-    // Zero turns the idle limit off, as it does for QUIC.
-    let idle = Some(limits.idle_timeout).filter(|idle| !idle.is_zero());
     let period = (stall.min(idle.unwrap_or(stall)) / 4).max(Duration::from_millis(10));
     let mut check = interval(period);
     check.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -117,10 +117,16 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
     let mut closing = None;
     let mut stop = state.stop.clone();
     let mut draining = false;
+    let mut lifetime = pin!(sleep(limits.connection_lifetime));
     loop {
         tokio::select! {
             _ = conn.as_mut() => return,
             _ = stop.changed(), if !draining => {
+                draining = true;
+                conn.as_mut().graceful_shutdown();
+            }
+            // What runs ends as it would; new requests go to another connection.
+            () = lifetime.as_mut(), if !draining => {
                 draining = true;
                 conn.as_mut().graceful_shutdown();
             }
@@ -131,6 +137,8 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
                 Activity::Busy => quiet_since = Instant::now(),
                 // Keep-alive pings alone must not hold a connection forever.
                 Activity::Quiet => match closing {
+                    // Told to go, and nothing runs: a peer that does not answer is left.
+                    None if draining => closing = Some(Instant::now()),
                     None if idle.is_some_and(|idle| quiet_since.elapsed() >= idle) => {
                         closing = Some(Instant::now());
                         conn.as_mut().graceful_shutdown();

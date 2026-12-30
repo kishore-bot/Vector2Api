@@ -38,6 +38,7 @@ v2-security = { path = "../security" }
 v2-valkey = { path = "../valkey" }
 
 [dev-dependencies]
+hyper = { version = "=1.13.1", features = ["client"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 v2-router = { path = "../router" }
 v2-schema = { path = "../schema" }

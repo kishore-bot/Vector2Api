@@ -457,7 +457,7 @@ impl TcpRequests {
             finish.handled();
         }
         let limit = events.then_some(EVENTS_LIFETIME);
-        let stream = parts.map(|parts| Stream::new(parts, self.limits.idle_timeout / 3, limit));
+        let stream = parts.map(|parts| Stream::new(parts, self.limits.quiet_pause(), limit));
         self.head(
             status,
             headers,
