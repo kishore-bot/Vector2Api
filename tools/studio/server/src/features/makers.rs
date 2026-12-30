@@ -32,6 +32,19 @@ pub struct Maker {
     effort: &'static str,
 }
 
+impl Maker {
+    /// Where its questions go: `base_url`, else the default of `[advisor]`. Empty: it
+    /// takes no key. A wrong one here only makes `vector2` refuse to send the key.
+    pub fn address(&self) -> &'static str {
+        match (self.base_url, self.provider) {
+            ("", "gemini") => "https://generativelanguage.googleapis.com/v1beta",
+            ("", "anthropic") => "https://api.anthropic.com/v1",
+            ("", "openai") => "https://api.openai.com/v1",
+            (url, _) => url,
+        }
+    }
+}
+
 /// Needs no key and no name of a model, only a yes. Offered when it is open.
 pub const BUILT_IN: Maker = Maker {
     id: "vector2",
@@ -222,6 +235,19 @@ mod tests {
         assert!(!text.replace("\r\n", "").contains('\n'));
         let local = changed(&text, "local", "qwen3");
         assert!(!local.contains("key =") && local.contains("127.0.0.1"), "{local}");
+    }
+
+    #[test]
+    fn the_address_of_a_maker_is_the_one_the_engine_will_use() {
+        for (id, address) in [
+            ("gemini", "https://generativelanguage.googleapis.com/v1beta"),
+            ("nvidia", "https://integrate.api.nvidia.com/v1"),
+            ("anthropic", "https://api.anthropic.com/v1"),
+            ("openai", "https://api.openai.com/v1"),
+            ("local", "http://127.0.0.1:11434/v1"),
+        ] {
+            assert_eq!(maker(id).address(), address);
+        }
     }
 
     #[test]

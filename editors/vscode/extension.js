@@ -114,8 +114,14 @@ function activate(context) {
   };
 
   // The key of the AI: in the secret storage, handed to the program on its
-  // standard input, never in a file, a setting or a command line.
+  // standard input, never in a file, a setting or a command line. Key and address
+  // are kept as one secret; the program sends the key to that address only.
   const aiKey = () => `ai key ${vscode.workspace.workspaceFolders?.[0]?.uri}`;
+  const aiHeld = () => `ai key and address ${vscode.workspace.workspaceFolders?.[0]?.uri}`;
+  const forgetAi = async () => {
+    await context.secrets.delete(aiHeld());
+    await context.secrets.delete(aiKey());
+  };
   async function connectAi() {
     const title = "Connect an AI";
     const ignoreFocusOut = true;
@@ -132,10 +138,11 @@ function activate(context) {
     if (!picked) return;
     const { maker } = picked;
     if (maker === null) {
-      await context.secrets.delete(aiKey());
+      await forgetAi();
       return say("The key is removed.");
     }
     let files = [];
+    let address = "";
     if (maker) {
       const model = maker.ready ? "" : await vscode.window.showInputBox({
         title: maker.label,
@@ -147,21 +154,30 @@ function activate(context) {
       if (!model && !maker.ready) return;
       const chosen = await server?.request("v2/ai/choose", { maker: maker.id, model });
       if (!chosen?.files) return vscode.window.showWarningMessage(chosen?.error ?? "Vector Studio does not answer.");
-      files = chosen.files;
+      ({ files, address } = chosen);
     }
     let key = "";
     if (!maker || maker.keys) {
-      const where = maker ? ` It is made at ${maker.keys}` : "";
+      if (!maker) {
+        const known = await server?.request("v2/ai/address", {});
+        if (!known?.address) return vscode.window.showWarningMessage(known?.error ?? "Vector Studio does not answer.");
+        address = known.address;
+      }
+      const where = (maker ? ` It is made at ${maker.keys}.` : "") + ` It is sent only to ${address}`;
       const typed = await vscode.window.showInputBox({ title: maker?.label ?? title, prompt: `The key.${where}`, password: true, ignoreFocusOut });
       if (!typed?.trim()) return;
       key = typed.trim();
     }
     // The old key goes first: it must never reach the new maker.
-    if (maker) await context.secrets.delete(aiKey());
+    if (maker) await forgetAi();
     if (files.length && !(await apply({ label: title, files }))) {
       return vscode.window.showWarningMessage("vector.toml has changed. Save it, then connect again.");
     }
-    if (key) await context.secrets.store(aiKey(), key);
+    if (key) {
+      await context.secrets.store(aiHeld(), JSON.stringify({ key, address }));
+      // A key that was stored without an address.
+      await context.secrets.delete(aiKey());
+    }
     server?.notify("v2/ai/connected", {});
     say(key ? "Connected. The key is kept by VS Code." : "Connected.");
   }
@@ -212,10 +228,14 @@ function activate(context) {
     });
     panel.webview.onDidReceiveMessage(async (message) => {
       // Neither a token nor a key is ever taken from the page.
-      const { token: _, key: __, identity, ...event } = message;
+      const { token: _, key: __, address: ___, identity, ...event } = message;
       if (event.type === "ready") return wanted && panel?.webview.postMessage({ tab: wanted });
       if (event.type === "ai_connect") return connectAi();
-      if (event.type === "ai_ask" || event.type === "chat_ask") event.key = await context.secrets.get(aiKey());
+      if (event.type === "ai_ask" || event.type === "chat_ask") {
+        // An old key goes without an address: the program then asks to connect again.
+        const held = await context.secrets.get(aiHeld());
+        Object.assign(event, held ? JSON.parse(held) : { key: await context.secrets.get(aiKey()) });
+      }
       if (event.type === "send" && identities().includes(identity)) {
         event.token = await context.secrets.get(secretKey(identity));
       }

@@ -1,8 +1,9 @@
 //! "Explain with AI", "Show what is sent" and Apply of a change of a model. All
 //! the rules are in `vector2 advise`; this only starts it and shows its answer.
-//! The key goes on standard input, never on the command line.
+//! The key goes on standard input, never on the command line, and with the address the
+//! editor keeps it for.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use v2_studio_format::{Advise, AiStatus, Change, Fix, Level, Problem};
 
 use super::{Pending, Server};
@@ -14,6 +15,38 @@ use crate::run::tool::Done;
 use crate::safety::token::Token;
 use crate::studio::html::Html;
 use crate::studio::ai::{Offer, View, part};
+
+/// A key of the editor and the address it was stored for.
+pub(super) struct Bound {
+    pub token: Token,
+    address: String,
+}
+
+impl Bound {
+    /// As `vector2` takes it: it compares the address with `vector.toml` before it sends.
+    pub fn input(&self) -> String {
+        format!("{}\n{}", self.token.secret(), self.address)
+    }
+}
+
+/// What the editor handed over with a question. A key without an address, or for a
+/// `vector2` that cannot compare it, stays here.
+pub(super) fn bound(
+    status: Option<&AiStatus>,
+    key: Option<String>,
+    address: Option<String>,
+) -> Result<Option<Bound>, &'static str> {
+    let Some(token) = key.and_then(Token::new) else {
+        return Ok(None);
+    };
+    let Some(address) = address.filter(|one| !one.is_empty() && !one.contains(['\n', '\r'])) else {
+        return Err("The key of the AI was stored without its address, so nothing was sent. Connect the AI again.");
+    };
+    if status.is_none_or(|status| status.address.is_empty()) {
+        return Err("This vector2 cannot check where the key of the AI goes, so nothing was sent. Update vector2.");
+    }
+    Ok(Some(Bound { token, address }))
+}
 
 #[derive(Default)]
 pub(super) struct Ai {
@@ -31,7 +64,7 @@ pub(super) struct Ai {
 
 impl Server {
     /// `what`: `--status`, `--allow`, `--forbid`, `--show` or nothing, which asks the model.
-    pub(super) fn run_advise(&mut self, what: Option<&'static str>, key: Option<Token>) {
+    pub(super) fn run_advise(&mut self, what: Option<&'static str>, key: Option<Bound>) {
         // Opening the page again must not stop a question that runs.
         if self.ai.busy {
             return;
@@ -43,7 +76,7 @@ impl Server {
             return;
         };
         if let Some(key) = &key {
-            spec.input = key.secret().as_bytes().to_vec();
+            spec.input = key.input().into_bytes();
         }
         if what != Some("--status") {
             self.ai.busy = true;
@@ -94,6 +127,21 @@ impl Server {
             })
             .collect();
         self.ai.checked = Checked::after(root, &changes, done.started);
+    }
+
+    /// The key of a question, or the reason why it is not used.
+    pub(super) fn keyed(&mut self, key: Option<String>, address: Option<String>) -> Option<Option<Bound>> {
+        bound(self.ai.status.as_ref(), key, address)
+            .map_err(|why| self.show(why))
+            .ok()
+    }
+
+    /// Where the questions go now, for the editor to keep a key under.
+    pub(super) fn ai_address(&self) -> Value {
+        match self.ai.status.as_ref().filter(|status| !status.address.is_empty()) {
+            Some(status) => json!({"address": status.address}),
+            None => json!({"error": "No AI is named yet, or vector2 is too old. Choose an AI from the list."}),
+        }
     }
 
     fn offers(&self) -> Vec<Offer<'_>> {
@@ -193,5 +241,32 @@ impl Server {
             Err(why) => self.ai.note = Some(format!("Nothing was applied: {why}")),
         }
         self.refresh_ai();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use v2_studio_format::AiStatus;
+
+    use super::bound;
+
+    #[test]
+    fn a_key_leaves_only_with_the_address_it_was_stored_for() {
+        let status = AiStatus { address: "https://b.example/v1".into(), ..AiStatus::default() };
+        let text = |text: &str| Some(text.to_owned());
+        // Also for another address: `vector2` compares it with vector.toml when it sends.
+        let held = bound(Some(&status), text("sk"), text("https://a.example/v1")).unwrap().unwrap();
+        assert_eq!(held.input(), "sk\nhttps://a.example/v1");
+        assert!(bound(Some(&status), None, None).unwrap().is_none());
+        assert!(bound(Some(&status), text(""), text("x")).unwrap().is_none());
+        // Stored the old way, without an address.
+        for address in [None, text(""), text("a\nb")] {
+            let why = bound(Some(&status), text("sk"), address).err().unwrap();
+            assert!(why.contains("Connect the AI again") && !why.contains("sk "), "{why}");
+        }
+        // A `vector2` that does not name its address does not compare either.
+        for status in [None, Some(&AiStatus::default())] {
+            assert!(bound(status, text("sk"), text("https://a.example/v1")).err().unwrap().contains("Update"));
+        }
     }
 }
