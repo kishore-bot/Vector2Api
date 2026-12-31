@@ -12,6 +12,7 @@ import sys
 
 from vector2 import _logs, _rights
 from vector2._engine import Flow, FlowReading, ModuleFlow
+from vector2._event_loop import chosen
 from vector2._flows import scope as sending
 from vector2._late import hooks as start_hooks
 from vector2._late import ready
@@ -665,18 +666,14 @@ def _on_signals(loop, stop, worker=False):
     wake()
 
 
-def loop_factory(app):
-    """uvloop where it runs, unless `[server] loop` or VECTOR_LOOP says asyncio."""
-    wanted = os.environ.get("VECTOR_LOOP") or ("uvloop" if app._wants_uvloop else "asyncio")
-    if wanted not in ("uvloop", "asyncio"):
-        raise StartupError(f"Set VECTOR_LOOP to uvloop or asyncio, not {wanted!r}.")
-    if _WINDOWS:
-        return asyncio.SelectorEventLoop
-    if wanted == "asyncio":
-        return None
+def _uvloop():
     try:
         import uvloop
     except ImportError as error:
         print(f"vector2: uvloop cannot be imported ({error}); using the asyncio event loop.", file=sys.stderr)
         return None
     return uvloop.new_event_loop
+
+
+def loop_factory(app):
+    return chosen(app._wants_uvloop, _uvloop)
