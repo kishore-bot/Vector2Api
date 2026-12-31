@@ -127,6 +127,7 @@ impl Server {
     }
 
     pub(super) fn stop_app(&mut self, restart: bool) {
+        self.forget_again();
         match &self.serving.app {
             Some(app) => {
                 self.serving.restart = restart;
@@ -169,6 +170,8 @@ impl Server {
                     self.push_state();
                     self.refresh_studio();
                 }
+                // After the form has its new address.
+                self.send_again();
             }
             Told::Ended(code) => {
                 self.log("app", &format!("stopped (code {code})"));

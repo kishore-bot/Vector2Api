@@ -44,6 +44,24 @@ terminal, and press F5:
 }
 ```
 
+## The way of a request
+
+Vector Studio shows below the status of an answer what the request passed:
+route, login, permission, limits, input, guard and handler. Each step has `ok`
+or `refused` (`failed` for the handler), a few words and its time in
+milliseconds. When a check refused the request, it says that the handler was not
+reached: a breakpoint in it would not stop.
+
+It is shown only with `vector2 dev`, for a call from this computer. It never
+holds tokens, secrets or bodies.
+
+When the call failed in the handler, **Debug again** does what **Debug** above
+the route does, and sends the same call once more as soon as the debugger is
+there. The handler runs again, so a call that changes data may change it again.
+If the debugger is not there within a minute, or you press Send, choose another
+route, or run, stop or restart the app, nothing is sent: press Send yourself. You also press Send yourself when you had
+disconnected the debugger from the running app: **Debug again** attaches it again.
+
 ## What is different while you debug
 
 - A request may take as long as you look at it: `request_deadline` and the

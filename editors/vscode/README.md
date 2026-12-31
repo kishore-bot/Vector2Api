@@ -19,6 +19,7 @@ The extension works with the `vector2` command of the project's own `.venv`. It 
 | The side panel (the V at the left): **Open Vector Studio**, the state of the app, its routes and classes, suggestions | `vector2 explain --json`, `vector2 check --json` |
 | Run, stop, restart the app | Buttons of the side panel. The flavor `dev` uses `vector2 dev` (restarts on each change), `uat` and `release` use `vector2 run` |
 | **F5**, or **Debug** above a route: breakpoints in your app | `vector2 dev --debug` and the extension Python Debugger of Microsoft |
+| The way of a request below the status of an answer, and **Debug again** when it failed in the handler | `vector2 call --json`, `vector2 dev --debug` |
 | Live log of the app | Output panel, "Vector2API app" |
 | The app ends with the editor | Also when the editor or the extension crashes |
 | The version of `vector2` | Tooltip of the status bar |
@@ -35,7 +36,7 @@ After you update `vector2`, run **Vector2API: Reload the app**.
 
 Press **F5** in a project without a `launch.json`, or click **Debug** in the side panel. The app starts (or starts again) with a port for the debugger, and VS Code attaches. Nothing to write and nothing to install beside the extension Python Debugger.
 
-**Debug** above a route also sets a breakpoint on its first line and opens the route in Vector Studio. You send the call yourself, since a call may change data. It may take up to an hour while you look.
+**Debug** above a route also sets a breakpoint on its first line and opens the route in Vector Studio. You send the call yourself, since a call may change data. It may take up to an hour while you look. **Debug again**, on the answer of a call that failed in its handler, does the same and sends that call once more.
 
 After a save the new version starts and VS Code attaches again. When you disconnect, the app goes on, and a save does not bring the debugger back. **Run app** starts without it. The debugger works with the flavor `dev` only; a project with a `launch.json` keeps its own F5.
 

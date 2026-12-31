@@ -394,6 +394,7 @@ button.row-button:hover { background: var(--hover); }
 .parts tr:last-child > * { border-bottom: 0; }
 .parts tr:first-child th[scope="col"] { color: var(--muted); font-size: 12px; font-weight: 600; }
 .parts tr:not(:first-child):hover { background: var(--hover); }
+.way tr.stopped { background: color-mix(in srgb, var(--warn) 11%, transparent); }
 .parts svg { display: block; width: 7rem; margin-top: 6px; height: 8px; border-radius: 4px; background: var(--hover); }
 .parts rect { fill: var(--blue); }
 .parts button { margin-right: 6px; padding: 3px 12px; font-size: 12.5px; }

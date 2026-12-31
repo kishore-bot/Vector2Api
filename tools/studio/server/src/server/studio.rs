@@ -34,6 +34,9 @@ enum PageEvent {
     Curl {
         route: String,
     },
+    DebugAgain {
+        route: String,
+    },
     Advise {
         id: String,
     },
@@ -141,7 +144,7 @@ impl Server {
         }
     }
 
-    fn patch(&mut self, region: &str, html: Html) {
+    pub(super) fn patch(&mut self, region: &str, html: Html) {
         self.notify(
             "v2/studio/patch",
             json!({"region": region, "html": html.finish()}),
@@ -178,6 +181,7 @@ impl Server {
         };
         match event {
             PageEvent::Select { route } => {
+                self.forget_again();
                 self.selected = Some(route);
                 self.patch_form();
                 self.patch("answer", Html::new());
@@ -193,6 +197,7 @@ impl Server {
                 }
             }
             PageEvent::Curl { route } => self.copy_curl(&route),
+            PageEvent::DebugAgain { route } => self.debug_again(&route),
             PageEvent::Advise { id } => self.advise(id),
             PageEvent::Show { id } => self.show_suggestion(&id, None),
             PageEvent::Step { id, step } => {
@@ -238,6 +243,7 @@ impl Server {
                 fields,
                 token,
             } => {
+                self.forget_again();
                 let token = token.and_then(Token::new);
                 if let Err(why) = self.prepare_call(&route, &fields, token) {
                     self.patch("answer", notice(&why));
@@ -273,11 +279,12 @@ impl Server {
         if let Some(token) = &token {
             spec.env.push(("VECTOR_TOKEN", token.secret().to_string()));
         }
+        let route = id.to_owned();
         match asked {
-            None => self.send_call(spec, token),
+            None => self.send_call(spec, token, route),
             Some(text) => {
                 self.patch("answer", notice("Waiting for your answer."));
-                self.confirm(&text, Pending::Call(spec, token));
+                self.confirm(&text, Pending::Call(spec, token, route));
             }
         }
         Ok(())
@@ -287,18 +294,20 @@ impl Server {
         self.patch("answer", notice("Not sent."));
     }
 
-    pub(super) fn send_call(&mut self, spec: Spec, token: Option<Token>) {
+    pub(super) fn send_call(&mut self, spec: Spec, token: Option<Token>, route: String) {
         self.patch("answer", notice("Sending..."));
         // A little more than the command waits itself.
         let limit = if self.debugging.on { u64::from(super::debugging::LOOK) + 60 } else { 60 };
-        self.caller.give((spec, token, limit));
+        self.caller.give((spec, token, route, limit));
     }
 
-    pub(super) fn called(&mut self, done: &Done, token: Option<&Token>) {
+    pub(super) fn called(&mut self, done: &Done, token: Option<&Token>, route: &str) {
         let hidden = |text: &str| token.map_or_else(|| text.to_string(), |t| t.hide(text));
         match read::answer::<Call>(&done.out) {
             Ok(call) => {
-                let html = answer(&call, token);
+                let dev = argv::flavor(&self.settings.flavor) == "dev";
+                let handled = self.route(route).is_some_and(|one| !one.handler.is_empty());
+                let html = answer(&call, token, (dev && handled).then_some(route));
                 self.patch("answer", html);
             }
             Err(refused) => {

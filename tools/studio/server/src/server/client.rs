@@ -84,7 +84,7 @@ impl Server {
         }
         match pending {
             Pending::Serve => self.start_app(),
-            Pending::Call(spec, token) => self.send_call(spec, token),
+            Pending::Call(spec, token, route) => self.send_call(spec, token, route),
             Pending::Reason(_) | Pending::Applied => {}
         }
     }

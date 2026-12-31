@@ -42,7 +42,9 @@ impl Server {
                 self.without_debugger();
                 self.run_app();
             }
-            "vector2.debug" => self.debug(id),
+            "vector2.debug" => {
+                self.debug(id);
+            }
             "vector2.stop" => self.stop_app(false),
             "vector2.restart" => self.stop_app(true),
             "vector2.check" => {
