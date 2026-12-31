@@ -94,7 +94,11 @@ pub(crate) fn check(
             python.extend(parsed(file, &mut out));
         }
     }
-    let paths: Vec<String> = change.files.iter().map(|file| file.path.clone()).collect();
+    let mut paths: Vec<String> = change.files.iter().map(|file| file.path.clone()).collect();
+    // The disk may lack a feature or a package that the commit still holds.
+    if change.staged {
+        paths.extend(git::tracked(root));
+    }
     let parts = project_parts(root, &paths);
     for file in &mut python {
         python::own_marks(&mut file.before, &|name| parts.contains(name));
@@ -109,7 +113,8 @@ pub(crate) fn check(
         rules::code::sql(file, &mut out);
         rules::risks::check(file, &mut out);
         // The `vector.toml` of the app that holds the file says its shape.
-        let apart = shape(&root.join(rules::borders::app_of(&file.path))) != Some("monolith".to_owned());
+        let shape = shape(root, &rules::borders::app_of(&file.path), change.staged);
+        let apart = shape.as_deref() != Some("monolith");
         rules::borders::check(file, &areas, apart, policy, &mut out);
     }
     let (tests, others): (Vec<&Python>, Vec<&Python>) =
@@ -145,9 +150,17 @@ fn project_parts(root: &Path, paths: &[String]) -> BTreeSet<String> {
     parts
 }
 
-fn shape(root: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(root.join("vector.toml")).ok()?;
-    let table: toml::Table = text.parse().ok()?;
+fn shape(root: &Path, app: &str, staged: bool) -> Option<String> {
+    let file = match app {
+        "" => "vector.toml".to_owned(),
+        app => format!("{app}/vector.toml"),
+    };
+    // With no commit named, git reads the path from the index.
+    let bytes = match staged {
+        true => git::file_of(root, "", &file)?,
+        false => std::fs::read(root.join(&file)).ok()?,
+    };
+    let table: toml::Table = std::str::from_utf8(&bytes).ok()?.parse().ok()?;
     Some(table.get("shape")?.get("kind")?.as_str()?.to_owned())
 }
 

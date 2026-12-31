@@ -58,6 +58,13 @@ pub fn file_of(root: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
     run(root, &["cat-file", "blob", &format!("{commit}:{path}")]).ok()
 }
 
+/// The Python files that the next commit holds.
+pub fn tracked(root: &Path) -> Vec<String> {
+    let out = run(root, &["ls-files", "-z", "--", "*.py"]).unwrap_or_default();
+    let names = out.split(|byte| *byte == 0).filter(|name| !name.is_empty());
+    names.map(|name| String::from_utf8_lossy(name).into_owned()).collect()
+}
+
 /// Files that git is told not to look at (`assume-unchanged`, `skip-worktree`).
 pub fn hidden(root: &Path) -> io::Result<Vec<String>> {
     let out = run(root, &["ls-files", "-v", "-z"])?;
