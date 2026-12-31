@@ -13,7 +13,7 @@ use crate::pythons;
 /// The version of the wheel `dist` in `folder`, from its file name.
 pub(super) fn wheel_version(folder: &Path, dist: &str) -> Option<String> {
     let prefix = format!("{}-", dist.replace('-', "_"));
-    let mut found: Vec<String> = fs::read_dir(folder)
+    let found: Vec<String> = fs::read_dir(folder)
         .ok()?
         .flatten()
         .filter_map(|entry| {
