@@ -21,7 +21,7 @@ const FRAMING: [&str; 4] = ["connection", "transfer-encoding", "content-length",
 /// The response for the answer of a service of a module. A body that is a flow
 /// is left empty here: the caller reads it from the answer.
 pub(super) fn response_of(answer: Answer, sets_cookies: bool, head_only: bool) -> Response {
-    match answer.shape {
+    match answer.shape() {
         shape::BYTES => Response::empty(StatusCode::OK)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(Bytes::from_owner(answer)),
@@ -34,7 +34,7 @@ pub(super) fn response_of(answer: Answer, sets_cookies: bool, head_only: bool) -
 /// `[status, headers, BYTES body, trailers]`, for a body that is complete. It is
 /// sent at once, so it takes no place of `max_live`.
 pub(super) fn trailed(answer: Answer) -> Response {
-    if answer.shape == shape::CELL
+    if answer.shape() == shape::CELL
         && let Value::List([status, headers, body, end]) = answer.cell()
     {
         return whole([*status, *headers, *body], end.get()).unwrap_or_else(|wrong| wrong);

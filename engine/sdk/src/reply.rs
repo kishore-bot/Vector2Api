@@ -67,7 +67,7 @@ impl Reply {
         if answer.status != v2_abi::OK {
             return Err(Error::from_answer(answer));
         }
-        Ok(match answer.shape {
+        Ok(match answer.shape() {
             shape::BYTES => Self::Bytes(answer.bytes().to_vec()),
             shape::CELL => match answer.cell() {
                 Value::Null => Self::Nothing,

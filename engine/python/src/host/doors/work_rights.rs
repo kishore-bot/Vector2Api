@@ -68,7 +68,7 @@ fn cannot(code: &str) {
 
 /// A LIST of permission names, or NULL when there is no such account.
 fn read(answer: &Answer) -> Result<Option<Vec<String>>, ()> {
-    if answer.shape != shape::CELL {
+    if answer.shape() != shape::CELL {
         return Err(());
     }
     match answer.cell() {

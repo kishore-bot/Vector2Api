@@ -44,7 +44,7 @@ fn c_layout_and_numbers_match_rust() {
         size_of::<Head>(), align_of::<Head>(), offset_of!(Head, version), offset_of!(Head, size),
         size_of::<Text>(), align_of::<Text>(), offset_of!(Text, ptr), offset_of!(Text, len),
         size_of::<Cell>(), align_of::<Cell>(), offset_of!(CellFields, kind), offset_of!(CellFields, len), offset_of!(CellFields, word),
-        size_of::<Answer>(), align_of::<Answer>(), offset_of!(Answer, status), offset_of!(Answer, shape),
+        size_of::<Answer>(), align_of::<Answer>(), offset_of!(Answer, status), Answer::SHAPE_AT,
         offset_of!(AnswerFields, ptr), offset_of!(AnswerFields, len), offset_of!(AnswerFields, owner), offset_of!(AnswerFields, free),
         size_of::<Done>(), align_of::<Done>(), offset_of!(Done, ticket), offset_of!(Done, answer),
         size_of::<Service>(), align_of::<Service>(), offset_of!(Service, name), offset_of!(Service, kind),

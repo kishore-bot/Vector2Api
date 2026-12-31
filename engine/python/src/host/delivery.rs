@@ -208,7 +208,7 @@ fn signal() -> PyResult<&'static Wake> {
 fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
     let answer = v2_loader::into_result(answer).map_err(|error| module_error(py, error))?;
     // A `Maker` as the type: the cells wait for it, and are not made into values here.
-    if answer.shape == v2_abi::shape::CELL && hint.is_some_and(|hint| hint.cast::<Maker>().is_ok()) {
+    if answer.shape() == v2_abi::shape::CELL && hint.is_some_and(|hint| hint.cast::<Maker>().is_ok()) {
         return Ok(Py::new(py, Held(answer))?.into_bound(py).into_any());
     }
     answer_value(py, &answer, hint)
@@ -216,7 +216,7 @@ fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyA
 
 /// Bytes stay bytes; a cell goes to the type the caller asked for.
 pub(super) fn answer_value<'py>(py: Python<'py>, answer: &Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    match answer.shape {
+    match answer.shape() {
         v2_abi::shape::BYTES => Ok(PyBytes::new(py, answer.bytes()).into_any()),
         v2_abi::shape::CELL => to_python(py, answer.cell(), hint),
         _ => Ok(py.None().into_bound(py)),

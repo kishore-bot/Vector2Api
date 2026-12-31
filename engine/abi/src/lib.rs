@@ -58,9 +58,11 @@
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicI64, AtomicU32};
+
+mod answer;
+pub use answer::Answer;
 
 /// Raised by every change of a type here, until the first release. One change
 /// does not raise it: a field added at the END of [`Host`]. An older module does
@@ -307,88 +309,6 @@ pub const GIVEN_TAG: &str = "given";
 pub const FLOW_NEXT: u32 = u32::MAX - 1;
 /// The service number of [`Module::start`] that closes a flow.
 pub const FLOW_CLOSE: u32 = u32::MAX - 2;
-
-/// The owned result of a call.
-#[repr(C)]
-#[derive(Debug)]
-pub struct Answer {
-    pub status: u32,
-    pub shape: u32,
-    ptr: *const c_void,
-    len: usize,
-    owner: *mut c_void,
-    free: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-// The owner is only touched by `free`, which any thread may call once.
-unsafe impl Send for Answer {}
-unsafe impl Sync for Answer {}
-
-impl Answer {
-    pub const EMPTY: Self = Self {
-        status: OK,
-        shape: shape::NOTHING,
-        ptr: ptr::null(),
-        len: 0,
-        owner: ptr::null_mut(),
-        free: None,
-    };
-
-    /// # Safety
-    /// `ptr`, `len` and `shape` belong together and stay valid until
-    /// `free(owner)`, which any thread may call.
-    #[must_use]
-    pub const unsafe fn from_parts(
-        status: u32,
-        shape: u32,
-        ptr: *const c_void,
-        len: usize,
-        owner: *mut c_void,
-        free: unsafe extern "C" fn(*mut c_void),
-    ) -> Self {
-        Self {
-            status,
-            shape,
-            ptr,
-            len,
-            owner,
-            free: Some(free),
-        }
-    }
-
-    #[must_use]
-    pub fn bytes(&self) -> &[u8] {
-        if self.shape != shape::BYTES || self.ptr.is_null() {
-            return &[];
-        }
-        // SAFETY: `from_parts` promises it for this shape.
-        unsafe { bytes(self.ptr.cast(), self.len) }
-    }
-
-    #[must_use]
-    pub fn cell(&self) -> Value<'_> {
-        if self.shape != shape::CELL || self.ptr.is_null() {
-            return Value::Null;
-        }
-        // SAFETY: `from_parts` promises it for this shape.
-        unsafe { &*self.ptr.cast::<Cell<'_>>() }.get()
-    }
-}
-
-impl AsRef<[u8]> for Answer {
-    fn as_ref(&self) -> &[u8] {
-        self.bytes()
-    }
-}
-
-impl Drop for Answer {
-    fn drop(&mut self) {
-        if let Some(free) = self.free.take() {
-            // SAFETY: taken, so it runs once, with the owner it came with.
-            unsafe { free(self.owner) };
-        }
-    }
-}
 
 /// The answer to one ticket.
 #[repr(C)]
