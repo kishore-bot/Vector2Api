@@ -72,7 +72,11 @@ log = "json"
 {"timestamp":"2026-12-28T10:00:00.000000Z","level":"WARNING","logger":"shop","message":"no price for tea","request_id":"9f0c2a51d4e7b813","route":"/shop/prices/{item}","kind":"request"}
 ```
 
-`text`, the default, is the message with `request_id=` behind it. The keys of
+`text`, the default, is the message with `request_id=` behind it. A traceback and
+every other further line of a record stand four spaces in: a line at the left
+edge always begins a record.
+
+The keys of
 `json`: `timestamp`, `level`, `logger`, `message`, and when there is one
 `request_id`, `route` (the template, never the path that was asked for), `kind`
 (`request`, `stream`, `session`, or the module that runs the work, such as

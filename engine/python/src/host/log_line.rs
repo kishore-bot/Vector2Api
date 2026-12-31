@@ -111,13 +111,21 @@ fn escaped(text: Cow<'_, str>, hidden: fn(char) -> bool) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// A record in the text form, whose traceback keeps its lines. Everything else
-/// that is no text is written as its escape, so that the message of an error, which
-/// may hold text of a client, moves no terminal.
+/// A record in the text form, whose traceback keeps its lines. Every line after
+/// the first is set further in, so that a new line inside the message of an error,
+/// which may hold text of a client, starts nothing that looks like a record. What
+/// is no text is written as its escape, so that it moves no terminal.
 #[pyfunction]
 pub(crate) fn printable(text: &str) -> Cow<'_, str> {
-    escaped(Cow::Borrowed(text), |one| one != '\n' && breaks(one))
+    let text = escaped(Cow::Borrowed(text), |one| one != '\n' && breaks(one));
+    if !text.contains('\n') {
+        return text;
+    }
+    Cow::Owned(text.replace('\n', CONTINUES))
 }
+
+/// A new line of a record and how far the next one is set in.
+const CONTINUES: &str = "\n    ";
 
 /// Control characters but the tab, and the two Unicode line ends.
 fn breaks(one: char) -> bool {

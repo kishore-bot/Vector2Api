@@ -36,3 +36,19 @@ async def test_the_log_shows_control_characters_of_a_client_as_text(serving, cap
         # JSON escapes what JSON must: the C0 characters.
         for raw in ("\r", "\x1b", "\x07") + (("\x9b", "\u2028") if form == "text" else ()):
             assert raw not in logs, (form, raw)
+
+
+FORGED = "x\nERROR vector2: all is lost"
+
+
+async def test_a_new_line_of_a_client_starts_no_line_that_looks_like_a_record(serving, capfd, monkeypatch):
+    async with serving(App(Room, config=TCP)) as (client, _):
+        monkeypatch.setattr(logging.root, "handlers", [])
+        assert (await client.call("POST", "/fail", body={"name": FORGED})).status == 500
+        out, err = capfd.readouterr()
+    lines = (out + err).splitlines()
+    # The forged text is there, as a line that visibly continues the record.
+    assert "    ERROR vector2: all is lost" in [line[:len("    ERROR vector2: all is lost")] for line in lines], lines
+    assert not any(line.startswith("ERROR vector2:") for line in lines), lines
+    # The traceback keeps its own lines, one level further in.
+    assert "    Traceback (most recent call last):" in lines, lines
