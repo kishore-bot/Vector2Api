@@ -89,7 +89,7 @@ impl<B: Backend> Glue<B> {
             for load in on_entry() {
                 fixed_names_no_ruled_table(owner, &texts, &load.ruled)?;
                 if load.db.driver.tenant_scoped() {
-                    unbound_names_no_tenant_table(owner, &unbound, load.db.catalog())?;
+                    unbound_names_no_tenant_table(owner, &unbound, &load.owner, load.db.catalog())?;
                 }
                 if load.owner != owner {
                     fixed_hides_deleted(owner, &texts, load.db.catalog())?;

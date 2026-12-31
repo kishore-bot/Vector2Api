@@ -69,7 +69,7 @@ impl<B: Backend> Glue<B> {
                 }
                 fixed_names_no_ruled_table(&load.owner, &load.texts, &ruled)?;
                 if load.db.driver.tenant_scoped() {
-                    unbound_names_no_tenant_table(&load.owner, &load.unbound, &catalog)?;
+                    unbound_names_no_tenant_table(&load.owner, &load.unbound, owner, &catalog)?;
                 }
                 if load.owner != owner {
                     fixed_hides_deleted(&load.owner, &load.texts, &catalog)?;
@@ -269,10 +269,24 @@ pub(crate) fn fixed_names_no_ruled_table(owner: &str, texts: &[String], ruled: &
 
 /// With row security the database shows the rows of a tenant only to a call that
 /// binds one. `unbound` are the statements that say they belong to no tenant, with
-/// their numbers: on such a table they would read no row and say nothing.
-pub(crate) fn unbound_names_no_tenant_table(owner: &str, unbound: &[(usize, String)], catalog: &Catalog) -> Result<(), Error> {
-    let tables: Vec<Arc<str>> =
-        catalog.models.iter().filter(|model| model.tenant.is_some()).map(|model| Arc::from(&*model.table)).collect();
+/// their numbers: on such a table they would read no row and say nothing. `of`
+/// owns the catalog: only the tables of the app (`""`) have a policy.
+pub(crate) fn unbound_names_no_tenant_table(
+    owner: &str,
+    unbound: &[(usize, String)],
+    of: &str,
+    catalog: &Catalog,
+) -> Result<(), Error> {
+    if !of.is_empty() {
+        return Ok(());
+    }
+    // The keys of `once` are the engine's, as for the tenant of a plan.
+    let tables: Vec<Arc<str>> = catalog
+        .models
+        .iter()
+        .filter(|model| model.tenant.is_some() && &*model.table != ONCE_TABLE)
+        .map(|model| Arc::from(&*model.table))
+        .collect();
     for (at, sql) in unbound {
         if let Some(table) = named_table(sql, &tables) {
             let message = format!(
@@ -320,10 +334,12 @@ mod unbound_tests {
     fn a_statement_of_no_tenant_may_not_read_a_table_of_tenants() {
         let of_tenants = catalog(Some(FieldId(1)));
         let text = |sql: &str| [(3, sql.to_owned())];
-        let refused = unbound_names_no_tenant_table("geo", &text("SELECT id FROM Orders"), &of_tenants);
+        let refused = unbound_names_no_tenant_table("geo", &text("SELECT id FROM Orders"), "", &of_tenants);
         let message = refused.expect_err("refused").message().to_owned();
         assert!(message.contains("statement 3") && message.contains("geo") && message.contains(":tenant"), "{message}");
-        assert!(unbound_names_no_tenant_table("geo", &text("SELECT id FROM v2_own"), &of_tenants).is_ok());
-        assert!(unbound_names_no_tenant_table("geo", &text("SELECT id FROM orders"), &catalog(None)).is_ok());
+        assert!(unbound_names_no_tenant_table("geo", &text("SELECT id FROM v2_own"), "", &of_tenants).is_ok());
+        assert!(unbound_names_no_tenant_table("geo", &text("SELECT id FROM orders"), "", &catalog(None)).is_ok());
+        // A module's own table has no policy: its statement reads every row.
+        assert!(unbound_names_no_tenant_table("geo", &text("SELECT id FROM orders"), "geo", &of_tenants).is_ok());
     }
 }
