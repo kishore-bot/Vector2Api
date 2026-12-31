@@ -214,7 +214,7 @@ pub(super) fn routes<'py>(
             who: who(operation),
             at: Some(at.clone()),
         });
-        let sent: Vec<String> = reached.events.iter().map(|name| events::id_of(explain, name.clone())).collect();
+        let sent: Vec<String> = reached.events.iter().cloned().collect();
         explain.routes.push(Route {
             method: operation.method.as_str().to_owned(),
             path: operation.path.clone(),

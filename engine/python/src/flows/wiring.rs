@@ -117,13 +117,13 @@ impl<'py> FlowTypes<'py> {
 
     /// The event behind an object that a handler got for `Send` or `Flow`, and
     /// whether it sends.
-    pub fn event_of(&self, value: &Bound<'py, PyAny>) -> Option<(String, bool)> {
+    pub fn event_of(&self, value: &Bound<'py, PyAny>) -> Option<(Arc<Event>, bool)> {
         let found = self.classes.iter().find(|(_, class)| {
             let made = self.values.get(&(class.as_ptr() as usize));
             made.is_some_and(|made| made.is(value))
         });
         let ((sends, item), _) = found?;
-        Some((self.events.get(item)?.name.clone(), *sends))
+        Some((self.events.get(item)?.clone(), *sends))
     }
 
     /// The event types that the app injects as `Send` or `Flow`.
