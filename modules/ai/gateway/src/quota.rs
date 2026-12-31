@@ -97,7 +97,8 @@ impl Ledger {
         let now = Instant::now();
         let (day, month) = periods();
         let mut books = self.lock();
-        if books.groups.len() >= MAX_GROUPS {
+        // Only a new name needs a place, so only then is the whole book looked through.
+        if books.groups.len() >= MAX_GROUPS && keys.iter().any(|key| !books.groups.contains_key(key)) {
             prune(&mut books.groups);
         }
         for key in &keys {
@@ -159,11 +160,14 @@ impl Ledger {
     }
 }
 
-/// Drops groups that hold nothing now. A group with spend today or this month stays.
+/// Drops groups that hold nothing now. A group with spend today or this month stays;
+/// the spend of a day or month that is over counts for nothing.
 fn prune(groups: &mut HashMap<Key, Group>) {
     let now = Instant::now();
+    let (day, month) = periods();
     groups.retain(|_, group| {
         group.expire(now);
+        group.roll(day, month);
         !group.idle()
     });
 }
@@ -217,5 +221,25 @@ impl Drop for Seat {
         if !self.settled {
             self.ledger.settle(&self.keys, self.id, (self.tokens, self.cost), (self.tokens, self.cost));
         }
+    }
+}
+
+#[cfg(test)]
+mod pruning {
+    use super::{Group, Key, periods, prune};
+    use std::collections::HashMap;
+
+    #[test]
+    fn spend_of_a_past_period_does_not_keep_a_group() {
+        let (day, month) = periods();
+        let mut groups = HashMap::new();
+        let spent = |day, month| Group { day, month, day_cost: 1, month_cost: 1, ..Group::default() };
+        groups.insert(Key::Tenant("last month".into()), spent(day - 40, month - 1));
+        groups.insert(Key::Tenant("today".into()), spent(day, month));
+        // Yesterday's spend of this month still counts against the monthly limit.
+        groups.insert(Key::Tenant("this month".into()), spent(day - 1, month));
+        prune(&mut groups);
+        assert!(!groups.contains_key(&Key::Tenant("last month".into())));
+        assert_eq!(groups.len(), 2);
     }
 }
