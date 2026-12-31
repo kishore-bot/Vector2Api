@@ -126,7 +126,8 @@ fn missing(model: &Model, what: &str) -> Failure {
 /// the database names, without the tenant. Any other rule gives the short text.
 fn taken(model: &Model, rule: &str) -> Failure {
     let key = field_name(model, model.key);
-    if constraint(&model.table, &[key], "pkey") == rule {
+    // PostgreSQL names the rule of a key by the table alone, the others with the field.
+    if [constraint(&model.table, &[], "pkey"), constraint(&model.table, &[key], "pkey")].iter().any(|name| name == rule) {
         let found = refusal("E_CONFLICT", &format!("{key} is taken"));
         return mark::with(found, model, [key], "unique");
     }

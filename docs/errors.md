@@ -160,7 +160,8 @@ raise SoldOut("sold out", details=Stock(left=0), headers={"Retry-After": "60"})
 {"error":{"code":"E_SOLD_OUT","message":"sold out","details":{"left":0}}}
 ```
 
-`details` is an object of a dataclass of your own. `headers` are checked: a name
+`details` is an object of a dataclass of your own, with only what the client may see: a
+row of a table is refused, because all of its columns would go out. `headers` are checked: a name
 or value with a character that a header may not have is refused, and so are the
 headers that the engine writes itself (`Content-Length`, `Content-Type`,
 `Connection`, `Set-Cookie`, `Cookie`, `Host`, `Date`, `Sec-...` and the others of

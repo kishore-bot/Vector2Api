@@ -190,6 +190,26 @@ def test_a_header_of_the_engine_and_a_broken_one_are_refused():
         Conflict("no", details={"a": 1})
 
 
+def test_details_hold_no_row_of_a_table():
+    @dataclass
+    class Row:
+        name: str
+        secret: str
+
+    # The mark that `Model` of vector2.db sets on each table class.
+    Row.__vector_model__ = object()
+
+    @dataclass
+    class Shown:
+        what: str
+        rows: list
+
+    for wrong in (Row("a", "s"), Shown("x", [Row("a", "s")]), Shown("x", [(1, Shown("y", [Row("a", "s")]))])):
+        with pytest.raises(TypeError, match="would send all of its columns"):
+            Conflict("no", details=wrong)
+    assert Conflict("no", details=Shown("x", ["a", 1])).details.what == "x"
+
+
 @service
 class Net:
     @on_error(Exception)

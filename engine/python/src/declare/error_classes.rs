@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PySet, PyType};
+use pyo3::types::{PyDict, PyList, PySet, PyString, PyTuple, PyType};
 
 use crate::errors::stop;
 
@@ -29,6 +29,9 @@ const CODES: [(&str, i64); 21] = [
 /// The most letters of the name and of the value of a header.
 const NAME: usize = 64;
 const VALUE: usize = 4096;
+
+/// Deeper than any answer that is written.
+const MOST_DEPTH: usize = 128;
 
 /// Takes `headers=` and `details=` of a `VectorError`, and refuses what could
 /// not be sent.
@@ -63,6 +66,40 @@ pub(crate) fn error_extras(
                 "details is an object of a dataclass, not {}",
                 details.get_type().name()?
             )));
+        }
+        refuse_rows(&details, 0)?;
+    }
+    Ok(())
+}
+
+/// `details` promises no fewer fields than its class has, so a row of a table would
+/// send all of its columns, also those that no answer shows.
+fn refuse_rows(value: &Bound<'_, PyAny>, depth: usize) -> PyResult<()> {
+    let py = value.py();
+    if depth > MOST_DEPTH || value.is_instance_of::<PyString>() {
+        return Ok(());
+    }
+    if let Ok(many) = value.cast::<PyList>() {
+        return many.iter().try_for_each(|one| refuse_rows(&one, depth + 1));
+    }
+    if let Ok(many) = value.cast::<PyTuple>() {
+        return many.iter().try_for_each(|one| refuse_rows(&one, depth + 1));
+    }
+    if let Ok(map) = value.cast::<PyDict>() {
+        return map.values().iter().try_for_each(|one| refuse_rows(&one, depth + 1));
+    }
+    let class = value.get_type();
+    if class.hasattr(intern!(py, "__vector_model__"))? {
+        return Err(PyTypeError::new_err(format!(
+            "details holds a row of the table class {}, which would send all of its columns. \
+             Give a dataclass with only the fields that the client may see",
+            class.name()?
+        )));
+    }
+    let Some(fields) = class.getattr_opt(intern!(py, "__dataclass_fields__"))? else { return Ok(()) };
+    for name in fields.call_method0(intern!(py, "keys"))?.try_iter()? {
+        if let Some(inside) = value.getattr_opt(name?.cast::<PyString>()?)? {
+            refuse_rows(&inside, depth + 1)?;
         }
     }
     Ok(())

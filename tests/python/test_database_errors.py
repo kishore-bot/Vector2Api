@@ -39,8 +39,17 @@ class Box(Model, table="errors_box"):
     shelf: Annotated[int, Ref(Shelf)]
 
 
+class Room(Model, table="errors_room"):
+    name: str = key()
+
+
 @unit(path="/shelves")
 class Shelves:
+    @db
+    @command(path="/room/{name}", public=True)
+    def room(self, name: str) -> None:
+        add(Room(name=name))
+
     @db
     def make(self, code: str, count: int) -> int:
         return add(Shelf(code=code, count=count)).id
@@ -143,6 +152,10 @@ async def test_the_errors_of_a_database(serving, tmp_path, backend):
         twice = await client.call("POST", f"/shelves/make/{code}/1")
         assert said(twice) == (409, "E_CONFLICT", "code is taken")
         assert named(twice) == [("path", "code", "unique")], twice.text
+        assert (await client.call("POST", f"/shelves/room/{code}")).status == 200
+        key_twice = await client.call("POST", f"/shelves/room/{code}")
+        assert said(key_twice) == (409, "E_CONFLICT", "name is taken")
+        assert named(key_twice) == [("path", "name", "unique")], key_twice.text
         missing = await client.call("POST", "/shelves/box/999999999")
         assert said(missing) == (404, "E_NOT_FOUND", "shelf not found"), missing.text
         assert (await client.call("POST", f"/shelves/box/{shelf}")).status == 200
