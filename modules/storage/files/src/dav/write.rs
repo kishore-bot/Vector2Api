@@ -6,6 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use v2_sdk::Error;
 
 use super::read::{Kind, kind};
+use super::usage::Flight;
 use super::{Answer, Dav, Request, case, path};
 use crate::body::Body;
 use crate::caller::Caller;
@@ -20,13 +21,14 @@ async fn writing<'a>(dav: &'a Dav, who: &Caller) -> tokio::sync::MutexGuard<'a, 
     dav.writing[(hasher.finish() % dav.writing.len() as u64) as usize].lock().await
 }
 
-/// Refuses a write that adds `adding` bytes and passes the quota: 507.
+/// Refuses a write that adds `adding` bytes and passes the quota: 507. What other
+/// uploads write now counts too; `held` of it is this write's own.
 async fn fits(
     files: &impl Files,
     config: &Config,
     dav: &Dav,
     who: &Caller,
-    adding: u64,
+    (adding, held): (u64, u64),
     now: u64,
 ) -> Result<Option<Answer>, Error> {
     if adding == 0 {
@@ -40,7 +42,8 @@ async fn fits(
             used
         }
     };
-    let over = used.saturating_add(adding) > config.quota;
+    let others = dav.flying.of(&who.tenant).saturating_sub(held);
+    let over = used.saturating_add(adding).saturating_add(others) > config.quota;
     Ok(over.then(|| Answer::text(507, "this write would pass the quota. Delete files or ask for more space")))
 }
 
@@ -60,6 +63,7 @@ async fn receive(
     upload: i64,
     old: u64,
     now: u64,
+    flight: &mut Flight<'_>,
 ) -> Result<(u64, Option<Answer>), Error> {
     let mut held = Vec::new();
     let mut size = 0u64;
@@ -77,7 +81,9 @@ async fn receive(
             None => ended = true,
         }
         if held.len() >= CHUNK || ended && !held.is_empty() {
-            if let Some(refused) = fits(files, config, dav, who, size.saturating_sub(old), now).await? {
+            let adding = size.saturating_sub(old);
+            flight.holds(adding);
+            if let Some(refused) = fits(files, config, dav, who, (adding, adding), now).await? {
                 return Ok((size, Some(refused)));
             }
             files.write(&who.asker, upload, std::mem::take(&mut held)).await?;
@@ -108,9 +114,11 @@ pub(super) async fn put(
         return Ok(Answer::text(429, "too many files are sent at once. Try again"));
     };
     let upload = files.begin(&who.asker, key).await?;
-    // No lock of the tenant is held while the client sends: writes at the same
-    // moment may pass the quota together by what they send in a few seconds.
-    let received = receive(files, config, dav, who, body, upload, old.unwrap_or(0), now).await;
+    // No lock of the tenant is held while the client sends: each upload says what
+    // it adds, so that uploads at the same moment do not each take the whole rest.
+    // One process, as the lock of the tenant.
+    let mut flight = dav.flying.begin(&who.tenant);
+    let received = receive(files, config, dav, who, body, upload, old.unwrap_or(0), now, &mut flight).await;
     let keep = matches!(received, Ok((_, None)));
     let ended = files.end(&who.asker, upload, keep).await;
     let (size, refused) = received?;
@@ -220,7 +228,7 @@ pub(super) async fn copy_or_move(
     if case::only_case(key, &to) && !case::exact(files, who, &to).await? {
         if request.method == "MOVE" {
             let sources = sized(files, who, key, source).await?;
-            if let Some(refused) = fits(files, config, dav, who, total(&sources), now).await? {
+            if let Some(refused) = fits(files, config, dav, who, (total(&sources), 0), now).await? {
                 return Ok(refused);
             }
             let moved = case::rename(files, who, key, &to, &sources).await;
@@ -249,7 +257,7 @@ pub(super) async fn copy_or_move(
     };
     // Checked as a copy also for a move: both are there for a moment.
     let adding = total(&sources).saturating_sub(total(&replaced));
-    if let Some(refused) = fits(files, config, dav, who, adding, now).await? {
+    if let Some(refused) = fits(files, config, dav, who, (adding, 0), now).await? {
         return Ok(refused);
     }
     // Copy first: a file is replaced as a whole. Then remove what the source

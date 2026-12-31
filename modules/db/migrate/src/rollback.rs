@@ -91,6 +91,7 @@ pub(crate) async fn locked<S: Sql>(
     let review = review(&pairs, options);
     gate(approve, &token("rollback", &pairs), true, &review)?;
     let version = last.body.version;
+    let (now_kept, moved) = kept::renamed(&kept, &last.reverse());
     lock::transaction(sql, options, async |sql| {
         if back.iter().any(|step| step.loss.is_some()) {
             for table in live.keys() {
@@ -104,7 +105,8 @@ pub(crate) async fn locked<S: Sql>(
             exec(sql, &step.sql, &[]).await?;
         }
         module_steps::follow(sql, previous, &last.reverse()).await?;
-        verify(sql, &names, previous, &[], &kept).await?;
+        kept::follow(sql, &moved).await?;
+        verify(sql, &names, previous, &[], &now_kept).await?;
         exec(sql, pg::DELETE_HISTORY, &[version.to_string()]).await.map(|_| ())
     })
     .await?;

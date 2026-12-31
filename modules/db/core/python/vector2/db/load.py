@@ -71,7 +71,11 @@ def _load_entry(entry: str, group: list[Declared]) -> bool:
         kept = tuple((place, item.seconds) for place, item in enumerate(group) if item.seconds is not None)
         # The marks of personal data are last: the database erases by them.
         audited = ids.audited()
-        arguments = (entry, catalog, tuple(plans), "", ruled[0] if ruled else None, kept, ids.marks(), audited)
+        replicas = tuple(
+            item.function.__qualname__ for item, tenant in zip(group, tenanted, strict=True) if item.replica and tenant
+        )
+        rules_of = ruled[0] if ruled else None
+        arguments = (entry, catalog, tuple(plans), "", rules_of, kept, ids.marks(), audited, replicas)
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)

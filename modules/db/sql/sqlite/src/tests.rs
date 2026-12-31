@@ -114,3 +114,23 @@ fn a_memory_entry_takes_no_readers_setting() {
     let config = Config::parse("", &pairs, std::path::Path::new("/app")).expect("valid");
     assert_eq!(config.target, Target::Memory);
 }
+
+#[tokio::test]
+async fn a_connection_that_a_cancelled_read_left_busy_is_not_the_next_one() {
+    let file = Target::File(scratch_file("busy.db"));
+    let lane = Arc::new(Lane::new(file, false, 2, Duration::from_secs(2)));
+    let first = lane.lease().await.expect("one");
+    let second = lane.lease().await.expect("two");
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let call = second.worker().call(move |_| held.recv_timeout(Duration::from_secs(5)).is_ok());
+    // The caller leaves while the statement runs.
+    assert!(tokio::time::timeout(Duration::from_millis(20), call).await.is_err());
+    drop(first);
+    drop(second);
+    for _ in 0..3 {
+        let lease = lane.lease().await.expect("a free one");
+        let answer = tokio::time::timeout(Duration::from_millis(500), lease.worker().call(|_| 1)).await;
+        assert!(answer.is_ok(), "it waits behind the statement that was left");
+    }
+    release.send(()).expect("the statement still waits");
+}

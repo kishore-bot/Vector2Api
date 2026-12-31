@@ -30,8 +30,27 @@ pub(crate) async fn load(files: &impl Files, who: &Caller, id: &str) -> Result<O
 }
 
 pub(crate) async fn remove(files: &impl Files, who: &Caller, found: &Found) -> Result<(), Error> {
-    for path in found.removal() {
-        match files.delete(&who.asker, &path).await {
+    delete_all(files, who, &found.removal()).await?;
+    let first = found.files.first();
+    if let Some((folder, _)) = first.and_then(|path| path.rsplit_once('/')) {
+        // A `PATCH` that runs may have written a part meanwhile.
+        clear(files, who, folder).await?;
+        if let (Some((expires, _)), Some((_, id))) = (found.info, folder.rsplit_once('/')) {
+            crate::sweep::forget(files, expires, id).await;
+        }
+    }
+    Ok(())
+}
+
+/// Removes every file of the folder of one upload.
+async fn clear(files: &impl Files, who: &Caller, folder: &str) -> Result<(), Error> {
+    let left = files.list(&who.asker, folder).await?;
+    delete_all(files, who, &left).await
+}
+
+async fn delete_all(files: &impl Files, who: &Caller, paths: &[String]) -> Result<(), Error> {
+    for path in paths {
+        match files.delete(&who.asker, path).await {
             // Another request removed it first.
             Err(error) if error.code() == "E_NOT_FOUND" => {}
             other => other?,
@@ -76,7 +95,16 @@ pub(crate) async fn serve(
     }
     match &*asked.method {
         "HEAD" => part::head(files, who, &asked.id, &found, expires, length).await,
-        "PATCH" => part::patch(files, who, &found, asked, body, expires, length).await,
+        "PATCH" => {
+            let id = asked.id.clone();
+            let answer = part::patch(files, who, &found, asked, body, expires, length).await;
+            // Removed while the bytes arrived: what was written since goes too.
+            if load(files, who, &id).await?.is_none() {
+                clear(files, who, &format!("{}/{id}", who.folder)).await?;
+                return Ok(Answer::refuse(404, "there is no such upload"));
+            }
+            answer
+        }
         _ => Ok(Answer::refuse(405, "use POST, HEAD, PATCH or DELETE")),
     }
 }

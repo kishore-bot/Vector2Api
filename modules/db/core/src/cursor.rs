@@ -220,11 +220,12 @@ pub fn values(text: &str, kinds: &[Kind]) -> Result<Datum, Failure> {
     Ok(Datum::List(out.into()))
 }
 
-/// Replaces each cursor argument by its values. A null cursor is the first page:
-/// all its values are empty. None when the plan reads no cursor.
+/// Replaces each cursor text, an argument or a field of it, by its values. A null
+/// cursor is the first page: all its values are empty. None when the plan reads no
+/// cursor.
 ///
 /// # Errors
-/// A cursor argument is neither null nor a cursor of its list.
+/// A cursor is neither null nor a cursor of its list.
 pub fn apply(specs: &[CursorSpec], args: &[Datum]) -> Result<Option<Vec<Datum>>, Failure> {
     if specs.is_empty() {
         return Ok(None);
@@ -232,15 +233,32 @@ pub fn apply(specs: &[CursorSpec], args: &[Datum]) -> Result<Option<Vec<Datum>>,
     let mut out = args.to_vec();
     for spec in specs {
         let index = usize::from(spec.arg);
-        let value = match args.get(index).unwrap_or(&Datum::Null) {
-            Datum::Null => Datum::List(vec![Datum::Null; spec.kinds.len()].into()),
-            Datum::Text(text) => values(text, &spec.kinds)?,
-            _ => return Err(refused()),
-        };
         if index >= out.len() {
             out.resize(index + 1, Datum::Null);
         }
-        out[index] = value;
+        read(&mut out[index], &spec.path, &spec.kinds)?;
     }
     Ok(Some(out))
+}
+
+/// Reads the cursor at `path` inside `at`. A class that is None has none to read.
+fn read(at: &mut Datum, path: &[u16], kinds: &[Kind]) -> Result<(), Failure> {
+    let Some((first, rest)) = path.split_first() else {
+        *at = match at {
+            Datum::Null => Datum::List(vec![Datum::Null; kinds.len()].into()),
+            Datum::Text(text) => values(text, kinds)?,
+            _ => return Err(refused()),
+        };
+        return Ok(());
+    };
+    match at {
+        Datum::Null => Ok(()),
+        Datum::List(items) => {
+            let mut own = items.to_vec();
+            read(own.get_mut(usize::from(*first)).ok_or_else(refused)?, rest, kinds)?;
+            *at = Datum::List(own.into());
+            Ok(())
+        }
+        _ => Err(refused()),
+    }
 }

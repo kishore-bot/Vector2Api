@@ -59,3 +59,13 @@ fn an_alias_cannot_be_the_name_of_another_job() {
     let second = job(item("B.b", &[alias], "{}")).expect("good");
     assert!(Registry::of(vec![first, second]).is_err());
 }
+
+#[test]
+fn skip_without_any_grace_would_never_run_and_stops_the_start() {
+    let with = |misfire: &str, grace: Val| {
+        let changed = [("every", Val::Int(60)), ("misfire", Val::Text(misfire.into())), ("grace", grace)];
+        job(item("Orders.send", &changed, "{}")).is_ok()
+    };
+    assert!(!with("skip", Val::Int(0)));
+    assert!(with("skip", Val::Int(1)) && with("run_once", Val::Int(0)));
+}

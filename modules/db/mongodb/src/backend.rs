@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use v2_db::backend::CommandError;
 use v2_db::model::Catalog;
-use v2_sdk::{Args, Error, Settings, Val};
+use v2_sdk::{Args, Error, Host, Settings, Val};
 
 use crate::driver::MongoDriver;
 use crate::settings::Settings as Entry;
@@ -89,6 +89,10 @@ impl v2_db::Backend for MongoBackend {
         // A wrong `ca` stops the start, and not the first request.
         crate::client::options(&config).map_err(|text| refused(&text))?;
         Ok(MongoDriver::new(config))
+    }
+
+    fn open_for_host(settings: &MongoSettings, entry: &str, host: Host) -> Result<MongoDriver, Error> {
+        Ok(Self::open(settings, entry)?.logged(host, entry))
     }
 
     async fn command(

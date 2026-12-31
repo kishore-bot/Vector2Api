@@ -13,6 +13,17 @@ use crate::conn::Conn;
 use crate::connector::Connector;
 use crate::settings::Settings;
 
+/// A connection lives this long, plus a random part up to `SPREAD`: a busy one is
+/// else never closed, and keeps the buffers of its largest answer for ever.
+const LIFE: Duration = Duration::from_secs(30 * 60);
+const SPREAD: Duration = Duration::from_secs(5 * 60);
+
+/// How long a new connection lives; `random` spreads them, so not all end at once.
+pub(crate) fn life(random: u64) -> Duration {
+    let spread = u64::try_from(SPREAD.as_millis()).unwrap_or(u64::MAX);
+    LIFE + Duration::from_millis(random % spread)
+}
+
 /// A free connection stays this long at most. The 1.0.0 limit.
 const IDLE: Duration = Duration::from_secs(300);
 
@@ -99,7 +110,8 @@ impl Pool {
         let taken = loop {
             let next = self.shared.idle().pop();
             match next {
-                Some((conn, _)) if conn.is_open() => break conn,
+                Some((conn, _)) if conn.is_open() && !conn.past_life() => break conn,
+                // Dropped, it says goodbye by itself.
                 Some(_) => continue,
                 None => break self.shared.connector.connect().await.map_err(Fault::Unavailable)?,
             }
@@ -156,6 +168,10 @@ impl Lease {
         } else {
             true
         };
+        if conn.past_life() {
+            // Dropped, it says goodbye by itself: nothing runs on it now.
+            return;
+        }
         let kept = {
             let mut idle = self.shared.idle();
             if clean && idle.len() < self.shared.size {
@@ -218,6 +234,55 @@ mod tests {
 
     fn close_number(_: u32) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(async {})
+    }
+
+    #[test]
+    fn a_life_is_30_minutes_and_at_most_5_more() {
+        assert_eq!(life(0), Duration::from_secs(1800));
+        assert_eq!(life(299_999), Duration::from_millis(1_800_000 + 299_999));
+        assert_eq!(life(300_000), Duration::from_secs(1800));
+        assert!(life(u64::MAX) < Duration::from_secs(2100));
+    }
+
+    /// `VECTOR_TEST_PG` names a server, as for the tests in `tests/`.
+    #[tokio::test]
+    #[ignore = "needs VECTOR_TEST_PG"]
+    async fn a_connection_past_its_life_is_not_used_again() {
+        let text = std::env::var("VECTOR_TEST_PG").expect("settings");
+        let mut pairs: Vec<(String, String)> = text
+            .split_whitespace()
+            .filter_map(|part| part.split_once('='))
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect();
+        pairs.retain(|(name, _)| name != "pool");
+        pairs.push(("pool".into(), "1".into()));
+        let pool = Pool::new(&Settings::parse("", &pairs).expect("an entry")).expect("a pool");
+        async fn number(lease: &mut Lease) -> i64 {
+            let found = lease.conn().run("SELECT pg_backend_pid()::bigint", &[]).await.expect("a number");
+            v2_db::driver::Rows::get(&found, 0, 0).map(|datum| match datum {
+                v2_db::datum::Datum::Int(value) => value,
+                other => panic!("not a number: {other:?}"),
+            }).expect("a cell")
+        }
+        let mut lease = pool.lease().await.expect("a connection");
+        let first = number(&mut lease).await;
+        lease.release().await;
+        let mut lease = pool.lease().await.expect("the same");
+        assert_eq!(number(&mut lease).await, first);
+        // Over in the middle of a lease: it stays until it is given back.
+        lease.conn().end_at(Instant::now());
+        assert_eq!(number(&mut lease).await, first);
+        lease.release().await;
+        assert_eq!(pool.shared.idle().len(), 0);
+        let mut lease = pool.lease().await.expect("a new one");
+        let second = number(&mut lease).await;
+        assert_ne!(second, first);
+        // Over while it is free: it is not taken.
+        lease.conn().end_at(Instant::now() + Duration::from_millis(20));
+        lease.release().await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let mut lease = pool.lease().await.expect("another");
+        assert_ne!(number(&mut lease).await, second);
     }
 
     #[test]

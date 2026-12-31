@@ -139,3 +139,55 @@ fn words_of_the_protocol() {
     assert_eq!(tus::ending("A.JPG"), ".jpg");
     assert_eq!(tus::ending("a./../b"), "");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn uploads_started_at_once_do_not_pass_the_quota() {
+    let (mut files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    files.quota = Some(1000);
+    let (first, second) = tokio::join!(create(&files, &config, &who, 900, 0), create(&files, &config, &who, 900, 0));
+    assert!([first.status, second.status].iter().filter(|&&status| status == 201).count() <= 1);
+    // One alone still fits, to the last byte.
+    let (mut files, who) = (Memory::default(), caller("ann"));
+    files.quota = Some(900);
+    assert_eq!(create(&files, &config, &who, 900, 0).await.status, 201);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_removed_upload_leaves_no_note() {
+    let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    let made = create(&files, &config, &who, 3, 0).await;
+    let id = header(&made, "location").rsplit('=').next().expect("id").to_owned();
+    let gone = serve(&files, &config, &who, asked("DELETE", &id), &mut body(b""), 1).await.expect("removed");
+    assert_eq!(gone.status, 204);
+    assert!(files.files.borrow().is_empty(), "{:?}", files.files.borrow().keys());
+}
+
+/// The upload is removed while the bytes of its `PATCH` arrive.
+struct Removing<'a> {
+    files: &'a Memory,
+    id: &'a str,
+    sent: bool,
+}
+
+impl crate::body::Body for Removing<'_> {
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, v2_sdk::Error> {
+        if !self.sent {
+            self.sent = true;
+            return Ok(Some(b"abc".to_vec()));
+        }
+        let (config, who) = (Config::default(), caller("ann"));
+        serve(self.files, &config, &who, asked("DELETE", self.id), &mut body(b""), 1).await.expect("removed");
+        Ok(None)
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_patch_during_a_delete_leaves_no_part() {
+    let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    let made = create(&files, &config, &who, 6, 0).await;
+    let id = header(&made, "location").rsplit('=').next().expect("id").to_owned();
+    let mut arriving = Removing { files: &files, id: &id, sent: false };
+    let answer = serve(&files, &config, &who, part(&id, 0), &mut arriving, 1).await.expect("answer");
+    assert_eq!(answer.status, 404);
+    assert!(files.files.borrow().is_empty(), "{:?}", files.files.borrow().keys());
+}

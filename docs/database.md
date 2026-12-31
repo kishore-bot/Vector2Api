@@ -63,8 +63,8 @@ class Seller(Model, tenant=True, unique=[("shop", "number")]):
     number: int
 ```
 
-- A customer that does not exist, or belongs to another tenant, is "not found" (404)
-  and nothing is stored.
+- A customer that does not exist, belongs to another tenant or was removed (with a
+  `Deleted` field) is "not found" (404) and nothing is stored.
 - `on_delete` says what happens to the orders when the customer is removed: `restrict`
   (the default: the customer stays, 409), `cascade` (they go too) or `set_null` (the field
   is emptied, so its type needs `| None`).
@@ -104,6 +104,24 @@ host = "/run/postgresql"
 ```
 
 In containers, share that folder with the app as a volume.
+
+## How long a transaction may run
+
+```toml
+[db]
+transaction_timeout = "10"   # seconds, the default
+long_transaction = "1"       # seconds, the default
+```
+
+- After `transaction_timeout`, a PostgreSQL or MySQL transaction takes no more
+  statement and is not committed: the call answers 503. A statement that runs at
+  that moment is limited by `statement_timeout`, not stopped by this. MongoDB has
+  the key too.
+- A PostgreSQL or MongoDB transaction that was open longer than
+  `long_transaction` writes a warning to the log when it ends.
+- On PostgreSQL a relative `ca` path starts at the folder of the app.
+- A PostgreSQL connection of the pool is replaced after 30 to 35 minutes, when it
+  is not in use.
 
 ## Settings of PostgreSQL: what we measured
 
@@ -512,6 +530,9 @@ What happens to a table when you add or change a field of its class:
 
 A change that can lose data needs `--approve DIGEST`, which `inspect` shows.
 `--rename table.old=new` says that a column got a new name.
+
+`rollback` drops only tables and fields that are empty. On MySQL, MariaDB and
+MongoDB nothing holds the app between that look and the drop: stop the app first.
 
 A database that already has tables but no history is taken over. Nothing is
 deleted or converted then, also not with `--approve`. On PostgreSQL, MongoDB and

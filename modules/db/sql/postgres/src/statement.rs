@@ -6,7 +6,7 @@ use v2_db::driver::Fault;
 use v2_db::driver::Rows;
 use v2_db::model::{Catalog, FieldId, ModelId};
 use v2_db::names::constraint;
-use v2_db::op::{Op, Owned};
+use v2_db::op::{Op, Owned, Slot};
 use v2_sql::{compile_together, Compiled, Postgres, compile};
 
 use crate::rows::PgRows;
@@ -18,8 +18,9 @@ pub(crate) enum Shape {
     Plain,
     /// One row with an owner: no row means the owner is missing.
     OneOwned,
-    /// Many rows with an owner: fewer rows than values means an owner is missing.
-    ManyOwned,
+    /// Many rows with an owner: fewer rows than the list in this slot, which has
+    /// one item for each row, means an owner is missing.
+    ManyOwned(Slot),
     /// An update with an owner: the first row says whether the owner is there.
     UpdateOwned,
     /// A `put`: no row means that the row there may not be changed.
@@ -78,9 +79,12 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
     let compiled: Compiled = compile(catalog, op, &Postgres)?;
     let (shape, model, owned): (Shape, ModelId, &[Owned]) = match op {
         Op::Insert { model, owned, .. } if !owned.is_empty() => (Shape::OneOwned, *model, owned),
-        Op::InsertMany { model, owned, .. } if !owned.is_empty() => (Shape::ManyOwned, *model, owned),
+        Op::InsertMany { model, values, owned, .. } if !owned.is_empty() => {
+            let (_, rows) = values.first().ok_or("many rows need at least one field to write")?;
+            (Shape::ManyOwned(*rows), *model, owned)
+        }
         Op::Update { model, owned, .. } if !owned.is_empty() => (Shape::UpdateOwned, *model, owned),
-        Op::UpdateMany { model, owned, .. } if !owned.is_empty() => (Shape::ManyOwned, *model, owned),
+        Op::UpdateMany { model, key, owned, .. } if !owned.is_empty() => (Shape::ManyOwned(*key), *model, owned),
         Op::Upsert { model, owned, .. } if !owned.is_empty() => (Shape::PutOwned, *model, owned),
         Op::Upsert { model, owned, .. } => (Shape::Put, *model, owned),
         _ => (Shape::Plain, ModelId(0), &[]),
@@ -157,15 +161,11 @@ pub(crate) fn settle(prepared: &Prepared, values: &[Datum], rows: PgRows) -> Res
             }
             Ok(rows)
         }
-        Shape::ManyOwned => {
-            let expected = values
-                .iter()
-                .find_map(|value| match value {
-                    Datum::List(items) => Some(items.len()),
-                    _ => None,
-                })
-                .unwrap_or(0);
-            if rows.count() < expected as u64 {
+        Shape::ManyOwned(slot) => {
+            let Some(Datum::List(items)) = values.get(usize::from(slot.0)) else {
+                return Err(Fault::Broken("the rows of a write of many rows are not a list".into()));
+            };
+            if rows.count() < items.len() as u64 {
                 return Err(missing(prepared));
             }
             Ok(rows)

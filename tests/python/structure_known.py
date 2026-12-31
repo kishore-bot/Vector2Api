@@ -3,7 +3,6 @@
 FILES = {
     "engine/python/python/vector2/_loop.py": 682,
     "engine/abi/src/lib.rs": 551,
-    "modules/db/core/src/compile_value.rs": 512,
     "engine/python/src/host/modules.rs": 536,
     "modules/db/core/src/check_plan.rs": 525,
     "engine/transport/src/tcp/requests.rs": 523,

@@ -3,9 +3,10 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use hyper::client::conn::{http1, http2};
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use tokio::net::{TcpStream, lookup_host};
@@ -31,11 +32,16 @@ pub(crate) async fn open(target: &Target, options: &Options, tls: &Arc<ClientCon
         .await
         .map_err(|_| Error::new(Kind::Tls, "the TLS handshake failed"))?;
     if stream.get_ref().1.alpn_protocol() == Some(b"h2") {
-        handshake_h2(stream).await
+        handshake_h2(stream, PING_EVERY, PING_ANSWER).await
     } else {
         handshake_h1(stream).await
     }
 }
+
+/// An HTTP/2 connection is shared and kept, so it is asked whether it is still
+/// there: one that does not answer is closed and not used again.
+const PING_EVERY: Duration = Duration::from_secs(30);
+const PING_ANSWER: Duration = Duration::from_secs(10);
 
 /// At most this many addresses are kept or tried for one host.
 const MAX_ADDRESSES: usize = 64;
@@ -95,11 +101,16 @@ where
     Ok(Sender::H1(sender))
 }
 
-async fn handshake_h2<T>(io: T) -> Result<Sender, Error>
+async fn handshake_h2<T>(io: T, every: Duration, answer: Duration) -> Result<Sender, Error>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(io))
+    let (sender, connection) = http2::Builder::new(TokioExecutor::new())
+        .timer(TokioTimer::new())
+        .keep_alive_interval(every)
+        .keep_alive_timeout(answer)
+        .keep_alive_while_idle(true)
+        .handshake(TokioIo::new(io))
         .await
         .map_err(|_| Error::new(Kind::Protocol, "the HTTP/2 handshake failed"))?;
     tokio::spawn(async move {
@@ -122,6 +133,21 @@ mod tests {
             assert!(!error.may_have_sent());
             assert_eq!(checked_addresses(addresses, false).expect("private addresses allowed"), addresses);
         }
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_says_nothing_is_closed() {
+        let (near, far) = tokio::io::duplex(1 << 16);
+        let short = Duration::from_millis(50);
+        let sender = handshake_h2(near, short, short).await.expect("the handshake only writes");
+        for _ in 0..100 {
+            if sender.is_closed() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(sender.is_closed());
+        drop(far);
     }
 
     #[tokio::test]

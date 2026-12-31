@@ -9,8 +9,10 @@ use mongodb::{ClientSession, Database};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Driver, Fault};
+use v2_db::long_tx::LongTransaction;
 use v2_db::model::Catalog;
 use v2_db::op::Op;
+use v2_sdk::Host;
 
 use crate::fault::fault;
 use crate::io::Link;
@@ -34,13 +36,20 @@ pub struct MongoDriver {
     queue: Arc<Queue>,
     /// Only "yes" is kept: a standalone server may be made a replica set.
     replica: AtomicBool,
+    /// Where a long transaction of this entry is said.
+    log: Option<(Host, Arc<str>)>,
 }
 
 impl MongoDriver {
     pub(crate) fn new(settings: Settings) -> Self {
         let permits = Arc::new(Semaphore::new(settings.pool as usize));
         let queue = Arc::default();
-        Self { settings, database: OnceLock::new(), permits, queue, replica: AtomicBool::new(false) }
+        Self { settings, database: OnceLock::new(), permits, queue, replica: AtomicBool::new(false), log: None }
+    }
+
+    pub(crate) fn logged(mut self, host: Host, entry: &str) -> Self {
+        self.log = Some((host, entry.into()));
+        self
     }
 
     fn database(&self) -> Result<&Database, Fault> {
@@ -160,7 +169,10 @@ impl Driver for MongoDriver {
             None
         };
         let locks = Locks::default();
-        Ok(MongoTx { session, locks, failed: false, opened: Instant::now(), _permit: permit })
+        let long = self.log.as_ref().filter(|_| session.is_some()).map(|(host, entry)| {
+            LongTransaction::begin(self.settings.long_transaction, Arc::clone(entry), *host)
+        });
+        Ok(MongoTx { session, locks, failed: false, opened: Instant::now(), _permit: permit, _long: long })
     }
 
     async fn run(&self, tx: &mut MongoTx, op: &Statement, values: &[Datum]) -> Result<MongoRows, Fault> {

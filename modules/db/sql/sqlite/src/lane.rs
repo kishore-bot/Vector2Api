@@ -42,6 +42,8 @@ pub(crate) struct Lane {
     reader: bool,
     wait: Duration,
     permits: Arc<Semaphore>,
+    /// How many connections stay, at most.
+    size: usize,
     idle: Mutex<Vec<Worker>>,
     /// Statements that a new connection runs first: the tables of `:memory:`.
     schema: Option<Arc<Schema>>,
@@ -55,6 +57,7 @@ impl Lane {
             reader,
             wait,
             permits: Arc::new(Semaphore::new(size)),
+            size,
             idle: Mutex::new(Vec::with_capacity(size)),
             schema: None,
         }
@@ -72,13 +75,7 @@ impl Lane {
     /// No connection is free within the wait limit, or the file cannot be opened.
     pub(crate) async fn lease(self: &Arc<Self>) -> Result<Lease, Fault> {
         let permit = self.permit().await?;
-        let idle = loop {
-            match self.idle.lock().unwrap_or_else(PoisonError::into_inner).pop() {
-                Some(worker) if worker.alive() => break Some(worker),
-                Some(_) => continue,
-                None => break None,
-            }
-        };
+        let idle = self.free();
         let mut worker = match idle {
             Some(worker) => worker,
             None => Worker::start(self.target.clone(), self.reader, self.wait).await?,
@@ -92,6 +89,19 @@ impl Lane {
             permit: Some(permit),
             lane: Arc::clone(self),
         })
+    }
+
+    /// A free connection, the last used first. One that still runs the statement of
+    /// a caller that left is passed over; it is taken only when no other may be made.
+    fn free(&self) -> Option<Worker> {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        idle.retain(Worker::alive);
+        if let Some(at) = idle.iter().rposition(|worker| !worker.busy()) {
+            return Some(idle.remove(at));
+        }
+        // A memory database lives in its connection: no other one has its rows.
+        let another = idle.len() < self.size && !matches!(self.target, Target::Memory);
+        if another { None } else { idle.pop() }
     }
 
     async fn permit(&self) -> Result<OwnedSemaphorePermit, Fault> {
@@ -133,11 +143,11 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         if self.keep && self.worker.alive() {
-            self.lane
-                .idle
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(self.worker.clone());
+            let mut idle = self.lane.idle.lock().unwrap_or_else(PoisonError::into_inner);
+            // One more than the size was made beside a busy one: it ends here.
+            if idle.len() < self.lane.size {
+                idle.push(self.worker.clone());
+            }
         }
         drop(self.permit.take());
     }

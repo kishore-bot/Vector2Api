@@ -27,6 +27,10 @@ primary. Checkout may take up to 250 ms, and standby execution is limited to
 the smaller of one second and the database statement timeout. The app request
 deadline still applies. Configure only physical standbys of the same cluster and database.
 
+With [`row_security = true`](row-security.md) every read of a table with a tenant
+goes to the primary: `replica=True` there does nothing, and the start logs a
+warning that names the method.
+
 Ordinary reads keep using the primary, and a configured standby is never used
 for a write. The lag setting is in seconds and measures sampled WAL progress from the start
 of the primary probe. Zero keeps every read on the primary.
