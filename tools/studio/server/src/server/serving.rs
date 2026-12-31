@@ -23,6 +23,8 @@ pub struct Serving {
     /// The flavor the app was started with; the setting may change after.
     flavor: &'static str,
     restart: bool,
+    /// The line before said that a new version serves.
+    changed: bool,
     pulse_answered: bool,
     /// A line that cannot be shown was said; it is not said again.
     pulse_complained: bool,
@@ -36,6 +38,21 @@ impl Serving {
 
     pub fn state(&self) -> serde_json::Value {
         json!({"running": self.app.is_some(), "url": self.url})
+    }
+
+    /// The address that a line of the output says, if it may count. A call and
+    /// its token go there, so only a line that `vector2` prints itself does (a
+    /// log line of the app has a level), and only the first one, or the one
+    /// after a new version was started.
+    fn heard(&mut self, plain: bool, message: &str) -> Option<String> {
+        if !plain {
+            return None;
+        }
+        let new = message.starts_with("reloaded ") || message.starts_with("restarted ");
+        if !std::mem::replace(&mut self.changed, new) && self.url.is_some() {
+            return None;
+        }
+        ready_url(message)
     }
 
     pub fn running(&self) -> bool {
@@ -162,7 +179,7 @@ impl Server {
                         self.start_pulse();
                     }
                 }
-                if let Some(url) = ready_url(&message) {
+                if let Some(url) = self.serving.heard(plain, &message) {
                     self.serving.url = Some(url);
                     self.app_tab.since.get_or_insert_with(Instant::now);
                     self.start_pulse();
@@ -247,7 +264,39 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
-    use super::ready_url;
+    use super::{Serving, ready_url};
+    use crate::studio::log_data;
+
+    fn told(serving: &mut Serving, line: &str) -> Option<String> {
+        let entry = log_data::read(line);
+        let heard = serving.heard(entry.level.is_none(), &entry.message);
+        if let Some(url) = &heard {
+            serving.url = Some(url.clone());
+        }
+        heard
+    }
+
+    #[test]
+    fn a_log_line_of_the_app_never_changes_the_address() {
+        let mut serving = Serving::default();
+        let forged = r#"{"level":"INFO","logger":"app","message":"listening on https://far.example"}"#;
+        assert_eq!(told(&mut serving, forged), None);
+        let real = told(&mut serving, "ready  https://localhost:8443 in 0.50 s");
+        assert_eq!(real.as_deref(), Some("https://localhost:8443"));
+        assert_eq!(told(&mut serving, forged), None);
+        // Printed text after the address is known does not change it either.
+        assert_eq!(told(&mut serving, "listening on https://far.example (x)"), None);
+    }
+
+    #[test]
+    fn a_new_address_counts_after_a_restart() {
+        let mut serving = Serving::default();
+        told(&mut serving, "ready  https://localhost:8443 in 0.50 s");
+        assert_eq!(told(&mut serving, "restarted in 610 ms: vector.toml changed"), None);
+        let new = told(&mut serving, "ready  https://localhost:9000 in 0.61 s");
+        assert_eq!(new.as_deref(), Some("https://localhost:9000"));
+        assert_eq!(told(&mut serving, "ready  https://far.example in 0.61 s"), None);
+    }
 
     #[test]
     fn the_address_is_read_from_the_ready_line() {
