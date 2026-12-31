@@ -64,6 +64,10 @@ impl FactorStore for DbStore {
         Box::pin(async move { self.done(f::USE_STEP, &[user.into(), step.into()]).await })
     }
 
+    fn reseal_totp<'a>(&'a self, user: &'a str, old: &'a str, new: &'a str) -> Step<'a, bool> {
+        Box::pin(async move { self.done(f::RESEAL_TOTP, &[user.into(), old.into(), new.into()]).await })
+    }
+
     fn use_recovery<'a>(&'a self, user: &'a str, id: &'a str) -> Step<'a, bool> {
         Box::pin(async move { self.done(f::USE_RECOVERY, &[user.into(), id.into()]).await })
     }

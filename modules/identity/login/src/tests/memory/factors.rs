@@ -50,6 +50,16 @@ impl FactorStore for Memory {
         })
     }
 
+    fn reseal_totp<'a>(&'a self, user: &'a str, old: &'a str, new: &'a str) -> Step<'a, bool> {
+        self.step(move |d| match d.totp.get_mut(user) {
+            Some(row) if row.sealed == old => {
+                row.sealed = new.to_owned();
+                true
+            }
+            _ => false,
+        })
+    }
+
     fn use_recovery<'a>(&'a self, user: &'a str, id: &'a str) -> Step<'a, bool> {
         self.step(move |d| d.recovery.remove(&(user.to_owned(), id.to_owned())))
     }

@@ -493,4 +493,7 @@ new `login.key` at the next deploy.
   `login.key` back.
 - While a worker cannot read the database it keeps the keys that it has, so it
   learns of `--now` only afterwards.
-- Change `login.data` with `login.previous_data` as long as old rows are there.
+- A new `login.data`: keep the old one as `login.previous_data`. The two-step secret
+  of a person moves to the new key when they log in with a code of their app. Take
+  `previous_data` out when everybody did; for somebody who did not, a login gives 500
+  until an admin calls `stop_two_step`.

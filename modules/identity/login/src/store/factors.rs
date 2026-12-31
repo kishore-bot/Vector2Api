@@ -21,6 +21,8 @@ pub(crate) trait FactorStore {
     ) -> Step<'a, bool>;
     /// `false`: this step or a newer one was used.
     fn use_totp_step<'a>(&'a self, user: &'a str, step: i64) -> Step<'a, bool>;
+    /// The same secret under a new key, when `old` still stands there.
+    fn reseal_totp<'a>(&'a self, user: &'a str, old: &'a str, new: &'a str) -> Step<'a, bool>;
     fn use_recovery<'a>(&'a self, user: &'a str, id: &'a str) -> Step<'a, bool>;
     /// `false`: there was no secret.
     fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, bool>;

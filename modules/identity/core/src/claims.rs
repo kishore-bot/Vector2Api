@@ -119,6 +119,12 @@ impl Policy {
         }
         let subject = claims.get("sub")?.as_str()?;
         let user = self.user.find(claims)?.as_str()?;
+        // Anybody may type an address at the provider. One that it says is not proven
+        // names nobody. Some providers send this claim as a text.
+        let unproven = |claim: &Value| *claim != Value::Bool(true) && claim.as_str() != Some("true");
+        if self.user == ClaimName::flat("email") && claims.get("email_verified").is_some_and(unproven) {
+            return None;
+        }
         if !valid_identifier(subject) || !valid_identifier(user) {
             return None;
         }

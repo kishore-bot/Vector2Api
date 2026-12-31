@@ -1,6 +1,6 @@
 //! Two-step login and recovery codes.
 
-use super::helpers::{PASSWORD, Rig, caller, rig, run};
+use super::helpers::{PASSWORD, Rig, caller, rig, run, second};
 use super::passkey_code::{add, options};
 use crate::fault::Fault;
 use crate::flows::api_keys::{self, NewKey};
@@ -106,5 +106,28 @@ fn it_is_turned_off_with_password_and_code() {
         let now = code(&secret, &rig);
         two_step::stop(&rig.state, &caller(&ann), &password, &now, None).await.expect("off");
         assert_eq!(attempt(&rig, "").await, Ok(()));
+    });
+}
+
+#[test]
+fn a_login_seals_the_secret_with_the_new_key() {
+    run(async {
+        const OLD: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        const NEW: &str = "HxseHRwbGhkYFxYVFBMSERAPDg0MCwoJCAcGBQQDAgE=";
+        let first = rig(&[]);
+        let (ann, secret, codes) = turned_on(&first).await;
+        let sealed = |rig: &Rig| rig.store.data().totp[&ann.id].sealed.clone();
+        let old = sealed(&first);
+        let both = second(&first, &[("data", NEW.into()), ("previous_data", OLD.into())]);
+        // A recovery code and a wrong code open nothing.
+        assert_eq!(attempt(&both, codes[0].expose()).await, Ok(()));
+        assert!(attempt(&both, "000000").await.is_err());
+        assert_eq!(sealed(&both), old);
+        assert_eq!(attempt(&both, &code(&secret, &both)).await, Ok(()));
+        assert_ne!(sealed(&both), old);
+        // From now on the old key is not needed for her.
+        both.pass(totp::PERIOD);
+        let after = second(&both, &[("data", NEW.into())]);
+        assert_eq!(attempt(&after, &code(&secret, &after)).await, Ok(()));
     });
 }

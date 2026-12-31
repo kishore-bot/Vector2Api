@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use v2_sdk::Level;
+
 use crate::crypto;
 use crate::fault::{FAILED_LOGIN, Fault};
 use crate::flows::gate::{Gate, address_mark};
@@ -35,8 +37,9 @@ fn belongs(user: &str) -> String {
     format!("totp:{user}")
 }
 
-fn open(state: &State, user: &str, row: &Totp) -> Result<zeroize::Zeroizing<Vec<u8>>, Fault> {
-    let opened = state.sealer.as_ref().and_then(|sealer| sealer.open(&row.sealed, &belongs(user)));
+/// The secret, and whether `previous_data` sealed it.
+fn open(state: &State, user: &str, row: &Totp) -> Result<(zeroize::Zeroizing<Vec<u8>>, bool), Fault> {
+    let opened = state.sealer.as_ref().and_then(|sealer| sealer.open_any(&row.sealed, &belongs(user)));
     opened.ok_or_else(|| Fault::internal("a two-step secret cannot be opened: is totp on, with its keys?"))
 }
 
@@ -58,11 +61,24 @@ pub(crate) async fn check_code(state: &State, user: &str, code: &str) -> Result<
     if code.len() != totp::DIGITS {
         return Ok(state.store.use_recovery(user, &totp::recovery_id(user, code)).await?);
     }
-    let secret = open(state, user, &row)?;
-    match totp::matching_step(&secret, code, state.now(), row.last_step) {
+    let (secret, old) = open(state, user, &row)?;
+    let good = match totp::matching_step(&secret, code, state.now(), row.last_step) {
         // Of two logins with one code, one raises the step.
-        Some(step) => Ok(state.store.use_totp_step(user, step).await?),
-        None => Ok(false),
+        Some(step) => state.store.use_totp_step(user, step).await?,
+        None => false,
+    };
+    if good && old {
+        renew_seal(state, user, &row, &secret).await;
+    }
+    Ok(good)
+}
+
+/// Seals a secret with the key of today, so that `previous_data` can go one day. The
+/// login goes on when this fails: the next one tries again.
+async fn renew_seal(state: &State, user: &str, row: &Totp, secret: &[u8]) {
+    let Ok(sealed) = sealer(state).and_then(|sealer| sealer.seal(secret, &belongs(user))) else { return };
+    if state.store.reseal_totp(user, &row.sealed, &sealed).await.is_err() {
+        (state.log)(Level::Warn, "login: a two-step secret was not sealed with the new login.data");
     }
 }
 
@@ -143,7 +159,7 @@ pub(crate) async fn confirm(
     // A secret of an older epoch (before a reset) never turns on.
     let row = state.store.totp(&account.id).await?.filter(|row| !row.enabled && row.epoch == account.epoch);
     let row = row.ok_or(WRONG)?;
-    let secret = open(state, &account.id, &row)?;
+    let (secret, _) = open(state, &account.id, &row)?;
     let step = totp::matching_step(&secret, code.trim(), state.now(), row.last_step).ok_or(WRONG)?;
     let codes = totp::recovery_codes()?;
     let ids: Vec<String> = codes.iter().map(|c| totp::recovery_id(&account.id, c.expose())).collect();

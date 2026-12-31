@@ -99,6 +99,15 @@ pub(crate) fn forgot(state: &Arc<State>, name: &str) -> Result<(), Fault> {
     Ok(())
 }
 
+/// Gives a code back that was taken for nothing: the server was too busy, so the
+/// person can use the link once more. The fault stays the answer.
+pub(crate) async fn not_used(state: &State, once: &Once, fault: Fault) -> Fault {
+    if !matches!(state.store.add_code(once, MOST_LIVE, state.now()).await, Ok(true)) {
+        (state.log)(Level::Warn, "login: a link was used up by a request that the server could not do");
+    }
+    fault
+}
+
 /// What the person is told after a reset.
 pub(crate) struct Done {
     pub(crate) api_keys_ended: i64,
@@ -129,7 +138,10 @@ pub(crate) async fn reset(
     let once = take(state, code, Purpose::Reset).await?.ok_or(BAD_LINK)?;
     let account = state.store.account(&once.user).await?.filter(|a| a.enabled && a.epoch == once.epoch);
     let account = account.ok_or(BAD_LINK)?;
-    let hash = state.hashing.hash(new, state.cost()).await?;
+    let hash = match state.hashing.hash(new, state.cost()).await {
+        Ok(hash) => hash,
+        Err(fault) => return Err(not_used(state, &once, fault).await),
+    };
     // The link came by mail, so the address is the person's: this confirms it too.
     let changed = state.store.reset_password(&account.id, account.epoch, &hash, keep_until(state)).await?;
     let changed = changed.ok_or(BAD_LINK)?;

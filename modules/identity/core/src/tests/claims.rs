@@ -134,3 +134,24 @@ fn a_bound_token_says_its_key_and_a_broken_binding_refuses_it() {
         assert!(check(&policy(), &with("cnf", bad.clone())).is_none(), "{bad}");
     }
 }
+
+#[test]
+fn an_address_that_is_not_proven_names_nobody() {
+    let mut rules = policy();
+    rules.user = ClaimName::flat("email");
+    let with_address = |proven: Option<serde_json::Value>| {
+        let mut claims = with("email", json!("ann@example.org"));
+        if let Some(proven) = proven {
+            claims["email_verified"] = proven;
+        }
+        claims
+    };
+    for good in [None, Some(json!(true)), Some(json!("true"))] {
+        assert!(check(&rules, &with_address(good.clone())).is_some(), "{good:?}");
+    }
+    for bad in [json!(false), json!("false"), json!(null), json!(1)] {
+        assert!(check(&rules, &with_address(Some(bad.clone()))).is_none(), "{bad}");
+        // Who is named by `sub` needs no address.
+        assert!(check(&policy(), &with_address(Some(bad))).is_some());
+    }
+}

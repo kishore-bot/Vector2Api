@@ -39,6 +39,12 @@ impl Hashing {
         }
     }
 
+    /// As if so many hashes ran and waited that the next one is refused.
+    #[cfg(test)]
+    pub(crate) fn full(&self, full: bool) {
+        self.open.store(if full { self.limit } else { 0 }, Ordering::Relaxed);
+    }
+
     async fn run<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Result<T, Fault> {
         let busy = Fault::Unavailable("Too many logins at once. Try again.");
         let taken = self.open.fetch_add(1, Ordering::Relaxed);
