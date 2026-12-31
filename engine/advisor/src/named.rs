@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::hide::{INNER, NO_VALUE, VALUE, at_of, closed, is_name, literal, replace, secret_name};
+use crate::hide::{INNER, NO_VALUE, VALUE, at_of, closed, holds_secrets, is_name, literal, replace, secret_name};
 
 /// How far a type or the end of a call is looked for.
 const NEAR: usize = 300;
@@ -172,6 +172,9 @@ impl Names<'_> {
             at += 1;
         }
         let sep = self.at(at);
+        if sep == b'(' && quotes == 0 && holds_secrets(&self.text[start..end].to_ascii_lowercase()) {
+            return self.expression(at);
+        }
         if sep == b',' && quotes > 0 && self.argument(start) {
             return self.expression(at + 1);
         }

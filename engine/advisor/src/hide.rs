@@ -94,8 +94,8 @@ pub(crate) fn at_of(text: &str, at: usize) -> u8 {
 }
 
 /// Parts of a name, lower case and with `_` for `-`, that make it a secret.
-const NAMES: [&str; 22] = [
-    "password", "passwd", "pwd", "passphrase", "secret", "token", "api_key", "apikey",
+const NAMES: [&str; 25] = [
+    "password", "passwd", "pwd", "passphrase", "passcode", "session_id", "sessionid", "secret", "token", "api_key", "apikey",
     "private_key", "privatekey", "credential", "access_key", "accesskey", "secretkey",
     "signing_key", "signingkey", "encryption_key", "encryptionkey", "authorization", "bearer",
     "cookie", "dsn",
@@ -109,9 +109,15 @@ pub(crate) fn is_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
 }
 
+/// A call that takes secrets and nothing else, by its name in lower case.
+pub(crate) fn holds_secrets(call: &str) -> bool {
+    matches!(call, "secret" | "secretstr" | "httpbasicauth" | "httpdigestauth" | "basicauth")
+}
+
 pub(crate) fn secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase().replace('-', "_");
-    name.ends_with("_pass") || NAMES.iter().any(|part| name.contains(part))
+    // `auth=("name", "password")`; `author` and `authorize` are no secrets.
+    name.ends_with("_pass") || name == "auth" || holds_secrets(&name) || NAMES.iter().any(|part| name.contains(part))
 }
 
 /// Behind the bracket that closes the one at `at`, on the same line and near.

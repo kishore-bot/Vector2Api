@@ -228,6 +228,14 @@ mod tests {
 
     /// The same for a `.py` file.
     const PYTHON: &[Case] = &[
+        ("r = get(url, auth=(\"ann\", \"hunter2\"))", "hunter2", "get(url, auth="),
+        ("auth = HTTPBasicAuth(\"ann\", \"hunter2\")", "hunter2", "auth ="),
+        ("headers = {\"Cookie\": \"sid=hunter2\"}", "hunter2", "headers"),
+        ("headers = {\"X-Auth-Token\": \"hunter2\"}", "hunter2", "headers"),
+        ("headers = {\"Authorization\": \"Basic aHVudGVyMjpodW50ZXIy\"}", "aHVudGVy", "headers"),
+        ("client.login(\"ann\", passcode=\"hunter2\")", "hunter2", "client.login"),
+        ("session_id = \"hunter2\"", "hunter2", "session_id ="),
+        ("Secret(\"hunter2\")", "hunter2", "Secret("),
         ("password: str = \"hunter2\"", "hunter2", "password: str ="),
         ("token: str | None = 'hunter2'", "hunter2", "token: str | None ="),
         ("password = (\"hun\"\n            \"ter2\")\nx = 1", "ter2", "x = 1"),
