@@ -122,12 +122,11 @@ fn absolute(url: &str) -> Result<Uri, Error> {
 }
 
 /// Whether a part of the path is `.` or `..`, also written with `%2e`: a value of
-/// a user in the path could else leave the folder of the base address.
+/// a user in the path could else leave the folder of the base address. A server
+/// may read `%2f`, `%5c` and `\` as `/` too, so they part it here as well.
 fn dotted(path: &str) -> bool {
-    path.split('/').any(|part| {
-        let part = part.to_ascii_lowercase().replace("%2e", ".");
-        part == "." || part == ".."
-    })
+    let path = path.to_ascii_lowercase().replace("%2e", ".").replace("%2f", "/").replace("%5c", "/");
+    path.split(['/', '\\']).any(|part| part == "." || part == "..")
 }
 
 fn without_dots(path: &str) -> String {
@@ -156,10 +155,12 @@ mod tests {
     #[test]
     fn a_path_cannot_leave_the_folder_of_the_base() {
         let base = "https://api.example.org/v1";
-        for path in ["/../admin", "/a/../../b", "/.", "/%2e%2e/admin", "/.%2E/admin", "/a/%2E", "//evil.example", "x"] {
+        for path in ["/../admin", "/a/../../b", "/.", "/%2e%2e/admin", "/.%2E/admin", "/a/%2E", "//evil.example", "x", "/..%2fadmin",
+            "/a%2F..", "/%2e%2e%2Fadmin", "/..%5cadmin", "/a\\..\\b"]
+        {
             assert!(initial(base, path).is_err(), "{path}");
         }
-        for path in ["/a.b", "/...", "/a?x=../y", "/%2ehidden"] {
+        for path in ["/a.b", "/...", "/a?x=../y", "/%2ehidden", "/a%2Fb", "/a%2F..b"] {
             assert!(initial(base, path).is_ok_and(|uri| uri.path().starts_with("/v1/")), "{path}");
         }
     }
