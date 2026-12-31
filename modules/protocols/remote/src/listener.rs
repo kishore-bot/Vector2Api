@@ -187,7 +187,8 @@ impl Drop for Waiting {
         if let Some(running) = self.running.get()
             && running.forget(self.id)
         {
-            let _ = running.queue.try_send(Item::Cancel(self.id));
+            // Not the job queue: a full one would lose the cancel.
+            let _ = running.cancels.send(self.id);
         }
     }
 }
