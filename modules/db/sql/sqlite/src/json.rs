@@ -22,7 +22,7 @@ pub fn write(kind: Kind, cell: &Value, out: &mut Vec<u8>) -> Result<(), Fault> {
         (Value::Integer(number), Kind::Float) => write_value(out, &Json::Float(*number as f64)),
         (Value::Integer(number), _) => write_value(out, &Json::Int(*number)),
         (Value::Real(number), _) if number.is_finite() => write_value(out, &Json::Float(*number)),
-        (Value::Real(_), _) => return Err(Fault::Broken("NaN and infinity have no JSON form".into())),
+        (Value::Real(_), _) => return Err(Fault::Form("NaN and infinity have no JSON form".into())),
         (Value::Text(text), Kind::Time) => time::write_json(text, out)?,
         // A JSON column holds the text the engine wrote: it is copied as it is.
         (Value::Text(text), Kind::Json) => out.extend_from_slice(text.as_bytes()),

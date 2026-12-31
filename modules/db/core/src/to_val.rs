@@ -16,7 +16,7 @@ pub fn val(value: &Datum) -> Result<Val, Fault> {
         Datum::Bool(flag) => Val::Bool(*flag),
         Datum::Int(number) => Val::Int(*number),
         Datum::Float(number) if number.is_finite() => Val::Float(*number),
-        Datum::Float(_) => return Err(Fault::Broken("NaN or infinity cannot be sent as a cell".into())),
+        Datum::Float(_) => return Err(Fault::Form("NaN or infinity cannot be sent as a cell".into())),
         Datum::Text(text) => Val::Text(text.to_string()),
         Datum::Bytes(bytes) => Val::Bytes(bytes.to_vec()),
         Datum::Time(micros) => Val::List(vec![Val::Text("time".into()), Val::Int(*micros)]),

@@ -42,7 +42,8 @@ pub fn datum(value: &Datum, out: &mut Vec<u8>) -> Result<(), Fault> {
         Datum::Float(number) if number.is_finite() => {
             schema::write_value(out, &Value::Float(*number));
         }
-        Datum::Float(_) => return Err(Fault::Broken("NaN or infinity has no JSON form".into())),
+        // A sum of large rows is one: the caller's numbers, not a broken database.
+        Datum::Float(_) => return Err(Fault::Form("NaN or infinity has no JSON form".into())),
         Datum::Text(text) => schema::write_str(out, text),
         Datum::Bytes(raw) => v2_schema::base64url::write_bytes(out, raw),
         Datum::Time(micros) => write_time(out, *micros)?,

@@ -64,6 +64,19 @@ fn a_file_is_stored_read_replaced_listed_and_removed() {
 }
 
 #[test]
+fn a_file_over_a_folder_is_the_callers_mistake_not_the_disks() {
+    let root = Root::new("over-folder");
+    store(&root.0, &["t", "a"], "b", b"1");
+    let dir = dirs::folder(&root.0, &["t"], false).unwrap().unwrap();
+    let file = dirs::create_new(&dir, ".upload-1").unwrap();
+    drop(file);
+    let error = dirs::rename(&dir, ".upload-1", "a").expect_err("a folder");
+    let said = format!("{error:?}");
+    assert!(said.contains("already a folder"), "{said}");
+    assert!(root.0.join("t").join("a").join("b").is_file());
+}
+
+#[test]
 fn an_upload_never_takes_an_existing_name_or_a_file_as_a_folder() {
     let root = Root::new("names");
     store(&root.0, &["t"], "x", b"1");

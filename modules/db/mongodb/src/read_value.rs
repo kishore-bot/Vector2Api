@@ -59,7 +59,7 @@ pub(crate) fn datum(kind: Kind, name: &str, raw: Option<RawBsonRef<'_>>) -> Resu
 
 fn float(number: f64, out: &mut Vec<u8>) -> Result<(), Fault> {
     if !number.is_finite() {
-        return Err(Fault::Broken("NaN and infinity have no JSON form".into()));
+        return Err(Fault::Form("NaN and infinity have no JSON form".into()));
     }
     write_value(out, &Value::Float(number));
     Ok(())

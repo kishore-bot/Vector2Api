@@ -153,10 +153,18 @@ pub(crate) fn write_field(
                 return Err(format!("arithmetic works on numbers only, and {} is not one", fd.name));
             }
             let expr = arithmetic(cx, model, fd, put)?;
+            let expr = if fd.kind == Kind::Float { finite(&expr) } else { expr };
             assign.add(&fd.name, expr);
         }
     }
     Ok(())
+}
+
+/// Neo4j keeps Infinity, which no later answer can show. The other branch is a
+/// whole number past 64 bits, which it refuses; it reads the row, so it is not
+/// worked out before.
+fn finite(expr: &str) -> String {
+    format!("CASE WHEN abs({expr}) <= 1.7976931348623157e308 THEN {expr} ELSE 9223372036854775807 + toInteger(abs(sign({expr}))) END")
 }
 
 fn arithmetic(cx: &mut Ctx<'_>, model: &Model, to: &Field, put: &Put) -> Result<String, String> {

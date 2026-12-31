@@ -177,7 +177,10 @@ pub fn create_new(dir: &Dir, name: &str) -> Result<Handle, Error> {
 
 /// Gives the file `from` the name `to`, in place of a file that has it.
 pub fn rename(dir: &Dir, from: &str, to: &str) -> Result<(), Error> {
-    dir.rename(from, dir, to).map_err(disk)
+    dir.rename(from, dir, to).map_err(|error| match dir.symlink_metadata(to) {
+        Ok(found) if found.is_dir() => invalid("the path is already a folder"),
+        _ => disk(error),
+    })
 }
 
 /// The names in a folder with their kind, read as the caller goes on. `None` for a

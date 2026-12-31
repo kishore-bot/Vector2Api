@@ -26,3 +26,9 @@ def test_file_ref_is_a_frozen_value():
     assert ref == FileRef("farms/cow.jpg")
     with pytest.raises(AttributeError):
         ref.path = "x"
+
+
+def test_digits_that_int_cannot_read_are_refused_not_a_crash():
+    for bad in ("\u00b2s", "\u00b2", "9" * 5000 + "s", "9" * 5000):
+        with pytest.raises(Invalid):
+            seconds_of(bad)

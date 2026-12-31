@@ -11,6 +11,8 @@ const TOO_SLOW: i32 = 50;
 const CONVERSION: i32 = 241;
 const INVALID_DOCUMENT: i32 = 121;
 const TOO_LARGE: i32 = 10_334;
+/// Among much else: `$inc` of a number past 64 bits, which the message names.
+const BAD_VALUE: i32 = 2;
 
 /// The first server code of an error, and its message.
 fn server(error: &Error) -> Option<(i32, &str)> {
@@ -43,6 +45,7 @@ pub(crate) fn of_code(code: i32, message: &str) -> Fault {
         WRITE_CONFLICT | LOCK_TIMEOUT => Fault::Contended(message.to_owned()),
         TOO_SLOW => Fault::TooSlow,
         CONVERSION => Fault::Form(format!("a number is too big for an int: {message}")),
+        BAD_VALUE if message.contains("Failed to apply $inc") => Fault::Form(format!("a number is too big for an int: {message}")),
         INVALID_DOCUMENT | TOO_LARGE => Fault::Form(message.to_owned()),
         _ => Fault::Broken(format!("MongoDB error {code}: {message}")),
     }
@@ -73,6 +76,14 @@ pub(crate) fn fault(error: &Error) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_increment_past_64_bits_is_the_callers_number_not_a_broken_database() {
+        let text = "Plan executor error during update :: caused by :: Failed to apply $inc operations to current \
+                    value ((NumberLong)9223372036854775000) for document {_id: 1}";
+        assert!(matches!(of_code(BAD_VALUE, text), Fault::Form(_)));
+        assert!(matches!(of_code(BAD_VALUE, "another bad value"), Fault::Broken(_)));
+    }
 
     #[test]
     fn the_index_of_a_duplicate_is_read_before_the_values() {
