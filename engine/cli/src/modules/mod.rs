@@ -11,7 +11,7 @@ pub(crate) mod published;
 mod remove;
 mod scan;
 
-pub use env::Env;
+pub use env::{Env, dist_of};
 pub use job::Job;
 
 /// Runs one command in the app folder of `env`. The error text is printed as
