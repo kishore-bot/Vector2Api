@@ -62,18 +62,25 @@ impl Conn {
     /// One statement with its values. A plan that changed since its preparation
     /// is prepared again once; the server says so before it runs anything.
     pub(crate) async fn run(&mut self, sql: &str, values: &[Datum]) -> Result<PgRows, Fault> {
-        let known = self.statements.contains(sql);
+        let known = self.knows(sql);
         let statement = self.prepare(sql).await?;
         match exec(&self.client, &statement, values).await {
-            Err(Fault::Broken(message))
-                if known && (message.starts_with("26000") || message.starts_with("0A000")) =>
-            {
-                self.statements.pop(sql);
+            Err(fault) if known && stale(&fault) => {
+                self.forget(sql);
                 let statement = self.prepare(sql).await?;
                 exec(&self.client, &statement, values).await
             }
             answer => answer,
         }
+    }
+
+    /// Whether `sql` was prepared on this connection before.
+    pub(crate) fn knows(&self, sql: &str) -> bool {
+        self.statements.contains(sql)
+    }
+
+    pub(crate) fn forget(&mut self, sql: &str) {
+        self.statements.pop(sql);
     }
 
     /// `control` and right behind it the statement, sent without waiting in
@@ -122,6 +129,12 @@ impl Conn {
             driver.abort();
         }
     }
+}
+
+/// The plan of a prepared statement does not fit the tables any more, or the
+/// statement is gone. The server says so before it runs anything.
+pub(crate) fn stale(fault: &Fault) -> bool {
+    matches!(fault, Fault::Broken(message) if message.starts_with("26000") || message.starts_with("0A000"))
 }
 
 /// Binds the values to the types of the statement and runs it.

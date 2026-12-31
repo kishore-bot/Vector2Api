@@ -8,7 +8,7 @@ use futures_util::future::{join, join_all};
 use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Fault};
 
-use crate::conn::{Conn, exec};
+use crate::conn::{Conn, exec, stale};
 use crate::pool::Lease;
 use crate::rows::PgRows;
 use crate::statement::Prepared;
@@ -280,9 +280,20 @@ async fn one(
 ) -> Result<PgRows, Fault> {
     match begin {
         Some(begin) => {
+            let known = conn.knows(sql);
             let (began, answer) = conn.control_and_run(&begin, sql, values).await;
             began?;
-            answer
+            match answer {
+                // Nothing else has run in this transaction: it starts again.
+                Err(fault) if known && stale(&fault) => {
+                    conn.forget(sql);
+                    conn.batch("ROLLBACK").await?;
+                    let (began, answer) = conn.control_and_run(&begin, sql, values).await;
+                    began?;
+                    answer
+                }
+                answer => answer,
+            }
         }
         None => conn.run(sql, values).await,
     }
