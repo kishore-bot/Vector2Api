@@ -118,7 +118,7 @@ fn add<'py>(core: &Bound<'py, LoopCore>, given: &Given<'_, 'py>, side: u32) -> P
         let events = py.import("asyncio.events")?;
         events.call_method1("Handle", (given.fixed(1), given.args_tuple()?, core, given.context()))?.unbind()
     } else {
-        Py::new(py, Handle::new(given.call(1)?, given.context_or_copy()?, None))?.into_any()
+        Py::new(py, Handle::watching(given.call(1)?, given.context_or_copy()?))?.into_any()
     };
     let source = (!file.is_instance_of::<pyo3::types::PyInt>()).then(|| file.clone().unbind());
     watch(core, py, fd, side, handle.clone_ref(py), source)?;

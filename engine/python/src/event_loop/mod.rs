@@ -7,9 +7,11 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering, fence};
 use std::sync::{Arc, Mutex};
 
+use pyo3::ffi;
 use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
-use pyo3::types::PyType;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyTuple, PyType};
 use rustix::event::epoll;
 
 #[macro_use]
@@ -86,6 +88,25 @@ impl LoopCore {
 
     fn time(&self) -> f64 {
         schedule::now()
+    }
+
+    /// The C `Future` asks this of its loop each time one is made.
+    fn get_debug(&self) -> bool {
+        self.debug.load(Ordering::Relaxed)
+    }
+
+    /// `asyncio.Future(loop=self)`, without the Python frame of asyncio's method.
+    fn create_future(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
+        static FUTURE: PyOnceLock<(Py<PyAny>, Py<PyTuple>)> = PyOnceLock::new();
+        let py = slf.py();
+        let (future, named) = FUTURE.get_or_try_init(py, || -> PyResult<_> {
+            let future = py.import("asyncio")?.getattr("Future")?.unbind();
+            Ok((future, PyTuple::new(py, ["loop"])?.unbind()))
+        })?;
+        let args = [slf.as_ptr()];
+        // SAFETY: one keyword value, named by `named`, and no positional argument.
+        let made = unsafe { ffi::PyObject_Vectorcall(future.as_ptr(), args.as_ptr().cast_mut(), 0, named.as_ptr()) };
+        unsafe { Bound::from_owned_ptr_or_err(py, made) }.map(Bound::unbind)
     }
 
     fn _run_once(slf: &Bound<'_, Self>) -> PyResult<()> {

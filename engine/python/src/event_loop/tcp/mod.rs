@@ -70,7 +70,7 @@ impl TcpTransport {
             // SAFETY: a new reference, or null with an error set.
             None => unsafe { Bound::from_owned_ptr_or_err(py, pyo3::ffi::PyContext_CopyCurrent()) }?.unbind(),
         };
-        let handle = Py::new(py, Handle::new(call, context, None))?.into_any();
+        let handle = Py::new(py, Handle::watching(call, context))?.into_any();
         watch(this.core.bind(py), py, fd, side, handle, None)
     }
 

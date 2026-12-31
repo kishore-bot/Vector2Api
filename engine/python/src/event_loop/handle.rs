@@ -45,6 +45,10 @@ pub(super) struct Call {
 }
 
 impl Call {
+    fn clone_ref(&self, py: Python<'_>) -> Self {
+        Self { callback: self.callback.clone_ref(py), args: self.args.clone_ref(py) }
+    }
+
     pub(super) fn run(&self, py: Python<'_>) -> PyResult<()> {
         let callback = self.callback.as_ptr();
         // SAFETY: the pointers are of objects that `self` holds, and the GIL is held.
@@ -85,6 +89,8 @@ pub(super) struct Handle {
     when: Option<f64>,
     scheduled: AtomicBool,
     cancelled_timers: Option<Arc<AtomicUsize>>,
+    /// A reader or a writer: it runs again, so a run keeps the call.
+    again: bool,
 }
 
 impl Handle {
@@ -96,7 +102,13 @@ impl Handle {
             when,
             scheduled: AtomicBool::new(when.is_some()),
             cancelled_timers,
+            again: false,
         }
+    }
+
+    /// The handle of a reader or a writer.
+    pub(super) fn watching(call: Call, context: Py<PyAny>) -> Self {
+        Self { again: true, ..Self::new(call, context, None) }
     }
 
     pub(super) fn is_cancelled(&self) -> bool {
@@ -123,25 +135,42 @@ impl Handle {
 
     fn held(&self, py: Python<'_>) -> (Option<Call>, Option<Py<PyAny>>) {
         let body = lock(&self.body);
-        let call = body.call.as_ref().map(|call| Call { callback: call.callback.clone_ref(py), args: call.args.clone_ref(py) });
+        let call = body.call.as_ref().map(|call| call.clone_ref(py));
         (call, body.context.as_ref().map(|context| context.clone_ref(py)))
     }
 
     /// Calls in the context of the handle, unless it is cancelled.
     pub(super) fn run(&self, py: Python<'_>) -> Result<(), Failed> {
-        let (call, context) = self.held(py);
+        let (call, context) = if self.again {
+            self.held(py)
+        } else {
+            let mut body = lock(&self.body);
+            (body.call.take(), body.context.take())
+        };
         let (Some(call), Some(context)) = (call, context) else {
             return Ok(());
         };
-        // SAFETY: the GIL is held; the context is left only when it was entered.
-        if unsafe { ffi::PyContext_Enter(context.as_ptr()) } != 0 {
-            return Err(Failed { error: PyErr::fetch(py), call });
+        let result = enter(py, &context, &call);
+        if !self.again {
+            // `get_context` and, for a failure, the exception handler still ask.
+            let mut body = lock(&self.body);
+            body.context = Some(context);
+            if result.is_err() {
+                body.call = Some(call.clone_ref(py));
+            }
         }
-        let result = call.run(py);
-        let left = unsafe { ffi::PyContext_Exit(context.as_ptr()) };
-        let result = result.and_then(|()| if left == 0 { Ok(()) } else { Err(PyErr::fetch(py)) });
         result.map_err(|error| Failed { error, call })
     }
+}
+
+fn enter(py: Python<'_>, context: &Py<PyAny>, call: &Call) -> PyResult<()> {
+    // SAFETY: the GIL is held; the context is left only when it was entered.
+    if unsafe { ffi::PyContext_Enter(context.as_ptr()) } != 0 {
+        return Err(PyErr::fetch(py));
+    }
+    let result = call.run(py);
+    let left = unsafe { ffi::PyContext_Exit(context.as_ptr()) };
+    result.and_then(|()| if left == 0 { Ok(()) } else { Err(PyErr::fetch(py)) })
 }
 
 #[pymethods]
