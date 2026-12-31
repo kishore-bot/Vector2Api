@@ -19,9 +19,9 @@ const FIRST: usize = 11;
 
 /// The modules that hold persons, in the order of an erase: the account first, so
 /// that nothing new comes while the rest goes.
-const MODULES: [&str; 9] = ["login", "roles", "jobs", "agents", "rag", "notify", "payments", "uploads", "flags"];
+const MODULES: [&str; 10] =
+    ["login", "roles", "jobs", "agents", "rag", "notify", "payments", "uploads", "flags", "webhooks"];
 const EVENTS: usize = FIRST + 3 * MODULES.len();
-const WEBHOOKS: usize = EVENTS + 1;
 
 /// A module that holds persons.
 #[derive(Clone, Copy)]
@@ -51,13 +51,12 @@ pub(crate) fn unsearched(notify: bool, events: bool, webhooks: bool) -> Vec<Stri
         notes.push("events: stored event bodies name no user field, so they are not searched.");
     }
     if webhooks && notify {
-        // `notify` puts the user, the title and the text into the event of a notice.
         notes.push(
-            "webhooks: stored bodies are not searched. The events of notices (notify) hold the user id, title and \
-             text; they stay until they are older than [webhooks] keep_days (30 by default).",
+            "webhooks: the events of notices are erased. Those from before the update name no user; they stay until \
+             they are older than [webhooks] keep_days (30 by default). Events that the app sends itself are not searched.",
         );
     } else if webhooks {
-        notes.push("webhooks: stored bodies name no user field, so they are not searched.");
+        notes.push("webhooks: events that the app sends itself name no user, so they are not searched.");
     }
     notes.into_iter().map(str::to_owned).collect()
 }
@@ -84,7 +83,8 @@ pub(crate) fn modules(uses: Uses) -> Result<Modules, Error> {
         }
     }
     let notify = held.iter().any(|one| one.name == "notify");
-    let (events, webhooks) = (uses.maybe_ask(EVENTS)?.is_some(), uses.maybe_ask(WEBHOOKS)?.is_some());
+    let webhooks = held.iter().any(|one| one.name == "webhooks");
+    let events = uses.maybe_ask(EVENTS)?.is_some();
     notes.extend(unsearched(notify, events, webhooks));
     Ok(Modules { held, notes })
 }

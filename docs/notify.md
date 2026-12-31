@@ -80,6 +80,4 @@ server on this computer. In every other flavor the addresses are fixed.
 An address or receiver, title and text stay in the database until the message has
 ended; then only a refused receiver stays. The job holds only the id of the message.
 After an update, mails queued by the earlier release still go out, unless their
-notice is gone. Update all processes together: an older one cannot read the new jobs. `userdata` exports and erases these rows. The webhook event of a notice is
-not one of them: it holds the user id, title and text until `[webhooks] keep_days`
-is over.
+notice is gone. Update all processes together: an older one cannot read the new jobs. `userdata` exports and erases these rows, and the webhook event of a notice.

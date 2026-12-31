@@ -20,6 +20,7 @@ const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_ID: Arg = Arg::of("id", ID);
 const A_KIND: Arg = Arg::of("kind", KIND);
 const A_BODY: Arg = Arg::of("body", BODY);
+const A_PERSON: Arg = Arg::of("person", PERSON).optional();
 const A_EVENT: Arg = Arg::of("event", EVENT);
 const A_TRIES: Arg = Arg::of("tries", TRIES);
 const A_NEXT: Arg = Arg::of("next_tries", TRIES);
@@ -37,8 +38,15 @@ const ROW: [v2_db_use::Col; 8] = [ID, ENDPOINT, EVENT, TRIES, STATE, STATUS, LAS
 
 pub(crate) fn functions() -> Vec<Function> {
     vec![
-        Function::new(EVENT_ADD, &[A_TENANT, A_ID, A_KIND, A_BODY])
-            .then(add(EVENTS).set(TENANT.set(A_TENANT)).set(ID.set(A_ID)).set(KIND.set(A_KIND)).set(BODY.set(A_BODY)))
+        Function::new(EVENT_ADD, &[A_TENANT, A_ID, A_KIND, A_BODY, A_PERSON])
+            .then(
+                add(EVENTS)
+                    .set(TENANT.set(A_TENANT))
+                    .set(ID.set(A_ID))
+                    .set(KIND.set(A_KIND))
+                    .set(BODY.set(A_BODY))
+                    .set(PERSON.set(A_PERSON)),
+            )
             .gives(&[ID]),
         Function::new(EVENT_BODY, &[A_TENANT, A_ID])
             .then(find(EVENTS).when(TENANT.eq(A_TENANT)).when(ID.eq(A_ID)).limit(1))

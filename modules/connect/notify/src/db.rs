@@ -109,13 +109,14 @@ impl Ledger for Txn<'_> {
         let data = serde_json::json!({
             "id": notice.id, "user": notice.user, "title": notice.title, "text": notice.text,
         });
-        // [asker, tenant, transaction, type, data]
+        // [asker, tenant, transaction, type, data, user]
         let call = Val::list([
             Val::Null,
             Val::from(self.tenant),
             Val::Int(self.transaction),
             Val::Text(format!("notify.{}", notice.kind)),
             Val::Bytes(data.to_string().into_bytes()),
+            Val::from(notice.user),
         ]);
         match hooks.send.ask(call).await? {
             Reply::Value(Val::Text(_)) => Ok(()),

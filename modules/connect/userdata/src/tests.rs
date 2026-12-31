@@ -221,12 +221,10 @@ fn an_export_leaves_the_counts_of_all_its_blocks() {
 }
 
 #[test]
-fn a_report_says_that_the_events_of_notices_hold_the_user() {
+fn a_report_says_which_events_of_notices_stay() {
     let both = unsearched(true, false, true).join(" ");
-    assert!(both.contains("user id, title and text") && both.contains("[webhooks] keep_days (30 by default)"), "{both}");
-    assert!(!both.contains("name no user"), "{both}");
-    // Without `notify` no event of a notice is stored.
+    assert!(both.contains("events of notices are erased") && both.contains("[webhooks] keep_days (30 by default)"), "{both}");
     let hooks = unsearched(false, false, true).join(" ");
-    assert!(hooks.contains("name no user field") && !hooks.contains("title and text"), "{hooks}");
+    assert!(hooks.contains("the app sends itself name no user") && !hooks.contains("notices"), "{hooks}");
     assert!(unsearched(false, false, false).is_empty());
 }

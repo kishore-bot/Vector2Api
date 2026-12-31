@@ -25,6 +25,7 @@ mod incoming;
 #[path = "../../client/src/address.rs"]
 mod public_address;
 mod net;
+mod person;
 mod repo;
 mod runner;
 mod seal;
@@ -71,6 +72,8 @@ impl Module for Webhooks {
         Service::later("webhooks.http/1", inbox::http),
         Service::now("webhooks.paths/1", inbox::paths),
         Service::later("webhooks.load/1", start::load),
+        Service::later("webhooks.person_export/1", person::export),
+        Service::later("webhooks.person_erase/1", person::erase),
         Service::later("webhooks.ready/1", start::ready),
     ];
 

@@ -37,8 +37,8 @@ uses = [
     "payments.person_export/1?", "payments.person_erase/1?", "payments.ready/1?",
     "uploads.person_export/1?", "uploads.person_erase/1?", "uploads.finished/1?",
     "flags.person_export/1?", "flags.person_erase/1?", "flags.check/1?",
+    "webhooks.person_export/1?", "webhooks.person_erase/1?", "webhooks.send/1?",
     "events.command/1?",
-    "webhooks.send/1?",
 ]
 
 # The class that an app may ask for by type.
