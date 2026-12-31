@@ -1,8 +1,8 @@
 name: publish
 
 # Builds a release for Linux and Windows and tests it as a new user would. It starts by
-# hand only. With `upload` it then makes the release on GitHub (the modules) and uploads
-# `vector2api` to PyPI, after an approval in the environment `pypi`, without a token
+# hand only. With `upload` it then puts the modules into a draft release on GitHub, uploads
+# `vector2api` to PyPI and only then makes the release public, after an approval in the environment `pypi`, without a token
 # (Trusted Publishing). A version can be uploaded once and never again.
 on:
   workflow_dispatch:
@@ -256,6 +256,8 @@ jobs:
           python -m pip install --quiet uv pytest==9.0.3
           python -m pytest -q tests/release/test_published.py
 
+  # First the modules, as a draft that nobody else sees: the engine on PyPI names their
+  # addresses. `public` below opens the draft only when PyPI has the engine.
   release:
     needs: [version, described, user]
     if: inputs.upload
@@ -269,17 +271,46 @@ jobs:
         with:
           name: out
           path: out
-      # First the modules: the engine on PyPI names their addresses.
-      - name: Release on GitHub
+      - name: Draft on GitHub
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          [[ $VERSION =~ [a-z] ]] && kind=--prerelease || kind=--latest
-          gh release create "v$VERSION" out/release/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $kind \
-            --title "Vector2API $VERSION" \
-            --notes "The modules of \`vector2api==$VERSION\`. \`vector2 install NAME\` takes them from here and checks their SHA-256. Install: \`uv pip install \"vector2api==$VERSION\"\`."
+          tag=v$VERSION
+          if draft=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> why); then
+            [[ $draft == true ]] || { echo "::error::$tag is public. A version is released once"; exit 1; }
+            # Left by a run before this one, and PyPI may have its engines already: go on only
+            # with the same modules.
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -O - | cmp - out/release/SHA256SUMS ||
+              { echo "::error::the draft $tag holds other modules, or no whole list. If PyPI has nothing of $VERSION, delete the draft and run again"; exit 1; }
+            gh release upload "$tag" out/release/* -R "$GITHUB_REPOSITORY" --clobber
+            echo "resumed=true" >> "$GITHUB_OUTPUT"
+          else
+            grep -q "release not found" why || { cat why; exit 1; }
+            gh release create "$tag" out/release/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+              --title "Vector2API $VERSION" \
+              --notes "The modules of \`vector2api==$VERSION\`. \`vector2 install NAME\` takes them from here and checks their SHA-256. Install: \`uv pip install \"vector2api==$VERSION\"\`."
+            echo "resumed=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: out/index/
+          # Only behind the look at the draft above: files that PyPI has are then of these modules.
+          skip-existing: ${{ steps.draft.outputs.resumed }}
+
+  # A job of its own, so that it can be run again alone when it fails.
+  public:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Open the release on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          [[ $VERSION =~ [a-z] ]] && kind=(--prerelease) || kind=(--prerelease=false --latest)
+          gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false "${kind[@]}"
