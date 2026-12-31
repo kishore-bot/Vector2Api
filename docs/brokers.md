@@ -89,7 +89,7 @@ down; the connection is tried again with growing pauses.
 | `nats` | a subject of a stream | subjects of `stream` | `stream`, `consumer` |
 | `kafka` | a topic | topics | `group`, `sasl` ("plain", "scram-sha-256", "scram-sha-512") |
 | `rabbitmq` | a routing key | durable queues, declared | `vhost` ("/"), `exchange` ("") |
-| `redis` | a stream | streams | `group`, `maxlen` ("100000", in quotes) |
+| `redis` | a stream | streams | `group`, `maxlen` (a number in quotes, such as "100000"; without it a stream is never cut) |
 
 **`group`, for `nats` `consumer`, is the name of your app among the readers.**
 Programs with the same name share the messages: each message goes to one of them. That
