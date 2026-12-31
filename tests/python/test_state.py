@@ -326,3 +326,14 @@ class Passes:
 def test_a_wrong_state_does_not_start(units, text):
     with pytest.raises(StartupError, match=text):
         App(units, config=TCP)
+
+
+async def test_the_stop_of_one_app_leaves_the_states_of_another(serving):
+    async with serving(app()) as (client, _):
+        connection, value = await open_stream(client, "/totals/live?name=x", "a")
+        assert (await value())["value"] == 0
+        async with serving(app()):
+            pass
+        await put(client, "a", 3)
+        assert (await asyncio.wait_for(value(), 5))["value"] == 3
+        connection.close()

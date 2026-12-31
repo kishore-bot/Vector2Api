@@ -55,6 +55,10 @@ impl States {
     pub(crate) fn close(&self) {
         self.hub.close_all();
     }
+
+    pub(super) fn closed(&self) -> bool {
+        self.hub.is_closed()
+    }
 }
 
 /// A `@state` method of one object: called, it is the method.
