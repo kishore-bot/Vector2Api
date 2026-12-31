@@ -43,6 +43,11 @@ class Blocking:
                         done.set_result(await coroutine)
                     except Exception as error:
                         done.set_exception(error)
+                    except asyncio.CancelledError:
+                        # Not an `Exception`: without this the caller waits for ever.
+                        done.cancel()
+                        if asyncio.current_task().cancelling():
+                            raise
         except Exception as error:
             if ready.done():
                 raise

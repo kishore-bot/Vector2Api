@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from vector2 import errors
-from vector2.testing import Client, caller
+from vector2.testing import Blocking, Client, caller
 
 APP = '''
 from dataclasses import dataclass
@@ -170,3 +170,18 @@ def test_a_second_app_with_modules_is_refused_and_the_first_goes_on(tmp_path):
             assert (await client.get("/time")).json == "real"
 
     run(main())
+
+
+def test_a_cancelled_call_does_not_hang_a_test_that_is_not_async(tmp_path):
+    app = loaded(tmp_path)
+
+    async def cancelled():
+        raise asyncio.CancelledError
+
+    with Blocking(Client(app.make)) as client:
+        # A test that waits for ever fails instead: the loop is stopped under it.
+        guard = client._loop.call_later(20, client._loop.stop)
+        with pytest.raises(asyncio.CancelledError):
+            client._waited(cancelled)()
+        guard.cancel()
+        assert client.get("/time").status == 200
