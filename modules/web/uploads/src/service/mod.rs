@@ -117,7 +117,7 @@ pub(crate) fn http(call: Call<std::sync::Arc<State>>) -> Work {
         let (who, asked) = read?;
         // Held while the client sends.
         let _slot = match asked.body {
-            Some(_) => match state.sending.take(&who.folder) {
+            Some(_) => match state.sending.take(&who.sender()) {
                 Some(slot) => Some(slot),
                 None => return Ok(Reply::Value(Answer::refuse(429, "too many uploads run at once").value())),
             },

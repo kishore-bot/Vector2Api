@@ -206,3 +206,42 @@ async fn a_refused_upload_leaves_no_note() {
     let notes = kept.keys().filter(|path| path.starts_with("_index/")).count();
     assert_eq!(notes, uploads, "{:?}", kept.keys());
 }
+
+/// Each user alone stays in the quota when they start. Their bytes together
+/// must not pass it either.
+#[tokio::test(flavor = "current_thread")]
+async fn users_of_one_tenant_do_not_pass_the_quota_together() {
+    let (mut files, config) = (Memory::default(), Config::default());
+    files.quota = Some(1000);
+    let mut started = Vec::new();
+    for user in ["ann", "bob"] {
+        let who = caller(user);
+        let made = create(&files, &config, &who, 900, 0).await;
+        assert_eq!(made.status, 201);
+        started.push((who, header(&made, "location").rsplit('=').next().expect("id").to_owned()));
+    }
+    let mut answers = Vec::new();
+    for (who, id) in &started {
+        let sent = serve(&files, &config, who, part(id, 0), &mut body(&[7; 900]), 1).await.expect("answer");
+        answers.push(sent.status);
+    }
+    assert_eq!(answers, [204, 507]);
+}
+
+/// An upload that fills the quota to the last byte gets all its parts.
+#[tokio::test(flavor = "current_thread")]
+async fn an_upload_of_the_whole_quota_is_taken() {
+    let (mut files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    files.quota = Some(900);
+    let made = create(&files, &config, &who, 900, 0).await;
+    let id = header(&made, "location").rsplit('=').next().expect("id").to_owned();
+    let sent = serve(&files, &config, &who, part(&id, 0), &mut body(&[7; 900]), 1).await.expect("answer");
+    assert_eq!(sent.status, 204);
+}
+
+#[test]
+fn a_user_of_one_tenant_takes_no_place_of_the_same_user_of_another() {
+    let (mut one, other) = (caller("ann"), caller("ann"));
+    one.tenant = "other".into();
+    assert_ne!(one.sender(), other.sender());
+}

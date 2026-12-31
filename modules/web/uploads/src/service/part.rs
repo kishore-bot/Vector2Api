@@ -40,28 +40,37 @@ struct Writing<'a, F> {
     /// The bytes that are stored.
     at: u64,
     parts: usize,
+    /// The info file, which the quota did not count at the start.
+    info: String,
+}
+
+/// Whether `size` more bytes fit the quota of `[files]`. At the start every user
+/// of a tenant is told the same room, so it is asked again for each part.
+async fn fits(files: &impl Files, who: &Caller, info: &str, size: u64) -> Result<bool, Error> {
+    let Some(quota) = files.quota().await? else { return Ok(true) };
+    let noted = files.size(&who.asker, info).await?.unwrap_or(0);
+    Ok(files.used(&who.asker).await?.saturating_sub(noted).saturating_add(size) <= quota)
 }
 
 impl<F: Files> Writing<'_, F> {
-    /// Stores `data` as the next part. `false`: the upload has too many parts.
-    async fn store(&mut self, data: Vec<u8>) -> Result<bool, Error> {
+    /// Stores `data` as the next part. `Some`: why it was not stored.
+    async fn store(&mut self, data: Vec<u8>) -> Result<Option<Answer>, Error> {
         if data.is_empty() {
-            return Ok(true);
+            return Ok(None);
         }
         if self.parts >= MOST_PARTS {
-            return Ok(false);
+            return Ok(Some(Answer::refuse(413, "too many parts. Send bigger ones")));
         }
         let size = data.len() as u64;
+        if !fits(self.files, self.who, &self.info, size).await? {
+            return Ok(Some(super::create::no_room()));
+        }
         let path = format!("{}/p{}.{size}", self.folder, self.at);
         self.files.put(&self.who.asker, &path, data).await?;
         self.at += size;
         self.parts += 1;
-        Ok(true)
+        Ok(None)
     }
-}
-
-fn too_many() -> Answer {
-    Answer::refuse(413, "too many parts. Send bigger ones")
 }
 
 #[allow(clippy::too_many_arguments)] // The request, the upload and where it stands.
@@ -84,7 +93,8 @@ pub(super) async fn patch(
     }
     let folder = found.files.first().and_then(|path| path.rsplit_once('/')).map(|(folder, _)| folder);
     let folder = folder.ok_or_else(|| Error::failed("storage", "an upload has no folder"))?;
-    let mut writing = Writing { files, who, folder, at: offset, parts: found.parts.len() };
+    let info = format!("{folder}/i{expires}.{length}");
+    let mut writing = Writing { files, who, folder, at: offset, parts: found.parts.len(), info };
     let mut held = Vec::new();
     loop {
         let piece = match body.next().await {
@@ -104,12 +114,14 @@ pub(super) async fn patch(
         } else {
             held.extend_from_slice(&piece);
         }
-        if held.len() >= SEGMENT && !writing.store(std::mem::take(&mut held)).await? {
-            return Ok(too_many());
+        if held.len() >= SEGMENT
+            && let Some(refused) = writing.store(std::mem::take(&mut held)).await?
+        {
+            return Ok(refused);
         }
     }
-    if !writing.store(held).await? {
-        return Ok(too_many());
+    if let Some(refused) = writing.store(held).await? {
+        return Ok(refused);
     }
     Ok(Answer::new(204).header("upload-offset", writing.at).header("upload-expires", date::http(expires)))
 }

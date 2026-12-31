@@ -14,6 +14,13 @@ pub(crate) struct Caller {
     pub tenant: String,
 }
 
+impl Caller {
+    /// Whose bodies are counted together: one user of one tenant.
+    pub(crate) fn sender(&self) -> String {
+        format!("{}\n{}", self.tenant, self.folder)
+    }
+}
+
 /// The caller at `index`, who must have a tenant, a user and `permission`.
 pub(crate) fn of(args: &Args<'_>, index: usize, permission: &str) -> Result<Caller, Error> {
     let unknown = || Error::refused("E_UNAUTHORIZED", "sign in to upload");

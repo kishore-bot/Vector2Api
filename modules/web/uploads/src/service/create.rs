@@ -50,7 +50,7 @@ async fn over_quota(files: &impl Files, who: &Caller, waiting: u64, length: u64,
     Ok(used.saturating_add(waiting).saturating_add(length) > quota)
 }
 
-fn no_room() -> Answer {
+pub(super) fn no_room() -> Answer {
     Answer::refuse(507, "this file would pass the quota. Delete files or ask for more space")
 }
 
