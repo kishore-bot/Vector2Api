@@ -31,6 +31,8 @@ const SENDING: usize = 16;
 pub(crate) struct Dav {
     pub(crate) locks: Locks,
     pub(crate) usage: usage::Usage,
+    /// What uploads add now.
+    pub(crate) flying: usage::Flying,
     /// Bodies that one tenant sends now.
     pub(crate) sending: Slots,
     /// One check of a quota at a time for tenants of one stripe.
@@ -39,7 +41,7 @@ pub(crate) struct Dav {
 
 impl Dav {
     pub(crate) fn new() -> Self {
-        Self { locks: Locks::default(), usage: Default::default(), sending: Slots::new(SENDING), writing: Default::default() }
+        Self { locks: Locks::default(), usage: Default::default(), flying: Default::default(), sending: Slots::new(SENDING), writing: Default::default() }
     }
 }
 

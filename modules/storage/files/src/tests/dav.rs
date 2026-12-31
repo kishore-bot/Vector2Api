@@ -223,3 +223,34 @@ fn a_stored_page_cannot_run_and_ranges_are_one() {
     assert_eq!(headers::range(Some("bytes=10-"), 10), Range::Outside);
     assert_eq!(headers::range(Some("bytes=0-1,4-5"), 10), Range::Whole);
 }
+
+/// A body whose first piece is large enough to be written, with a wait behind it.
+struct Slow(Option<Vec<u8>>);
+
+impl crate::body::Body for Slow {
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, v2_sdk::Error> {
+        let piece = self.0.take();
+        if piece.is_none() {
+            tokio::task::yield_now().await;
+        }
+        Ok(piece)
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn uploads_at_once_do_not_each_take_the_rest_of_the_quota() {
+    let size = 256 << 10;
+    let app = App::new(size as u64 + 10);
+    let send = |path: &str| {
+        let request = Request { method: "PUT".into(), rest: path.into(), ..Request::default() };
+        let app = &app;
+        async move {
+            let mut body = Slow(Some(vec![0; size]));
+            serve(&app.files, &app.config, &app.dav, &app.who, request, &mut body, 100).await.expect("answer").status
+        }
+    };
+    let (first, second) = tokio::join!(send("a"), send("b"));
+    assert_eq!((first.min(second), first.max(second)), (201, 507));
+    // Free again: a small file still fits.
+    assert_eq!(app.put("c", b"123").await, 201);
+}

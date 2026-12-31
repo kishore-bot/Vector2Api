@@ -1,5 +1,6 @@
 //! The bytes a tenant keeps, kept for a few seconds so that a run of writes does
 //! not list the storage each time. Own writes are added; a delete forgets it.
+//! What uploads write now, and no list shows yet, is counted beside it.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -36,5 +37,52 @@ impl Usage {
 
     pub(crate) fn forget(&self, tenant: &str) {
         self.map().remove(tenant);
+    }
+}
+
+/// The bytes that the uploads of each tenant add and have not stored yet.
+#[derive(Default)]
+pub(crate) struct Flying(Mutex<HashMap<String, u64>>);
+
+impl Flying {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn of(&self, tenant: &str) -> u64 {
+        self.map().get(tenant).copied().unwrap_or(0)
+    }
+
+    /// The bytes of one upload, none yet. Dropped, however the upload ends, they
+    /// are free again.
+    pub(crate) fn begin<'a>(&'a self, tenant: &'a str) -> Flight<'a> {
+        Flight { flying: self, tenant, held: 0 }
+    }
+}
+
+pub(crate) struct Flight<'a> {
+    flying: &'a Flying,
+    tenant: &'a str,
+    held: u64,
+}
+
+impl Flight<'_> {
+    /// This upload adds `bytes` now. A tenant has an entry only while it sends.
+    pub(crate) fn holds(&mut self, bytes: u64) {
+        let mut map = self.flying.map();
+        let total = map.get(self.tenant).copied().unwrap_or(0);
+        let total = total.saturating_sub(self.held).saturating_add(bytes);
+        if total == 0 {
+            map.remove(self.tenant);
+        } else {
+            map.insert(self.tenant.to_owned(), total);
+        }
+        self.held = bytes;
+    }
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        self.holds(0);
     }
 }
