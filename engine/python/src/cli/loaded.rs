@@ -98,6 +98,7 @@ pub(super) fn imports_of(
     py: Python<'_>,
     folder: &Path,
     file: &Loaded,
+    in_functions: bool,
 ) -> PyResult<Vec<(String, Option<String>)>> {
     let ast = py.import("ast")?;
     let bytes = std::fs::read(folder.join(&file.path))?;
@@ -105,7 +106,11 @@ pub(super) fn imports_of(
     let from = ast.getattr("ImportFrom")?;
     let is_package = file.path.ends_with("__init__.py");
     let mut found = Vec::new();
-    for node in running(&ast, &tree)? {
+    let nodes = match in_functions {
+        false => running(&ast, &tree)?,
+        true => every(&ast, &tree)?,
+    };
+    for node in nodes {
         let base = match node.is_instance(&from)? {
             true => Some(base_of(&node, &file.module, is_package)?),
             false => None,
@@ -116,6 +121,19 @@ pub(super) fn imports_of(
                 Some(base) => (base.clone(), Some(name)),
                 None => (name, None),
             });
+        }
+    }
+    Ok(found)
+}
+
+/// Every import of the file, also one that only a call of a function runs.
+fn every<'py>(ast: &Bound<'py, PyModule>, tree: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let (plain, from) = (ast.getattr("Import")?, ast.getattr("ImportFrom")?);
+    let mut found = Vec::new();
+    for node in ast.call_method1("walk", (tree,))?.try_iter()? {
+        let node = node?;
+        if node.is_instance(&plain)? || node.is_instance(&from)? {
+            found.push(node);
         }
     }
     Ok(found)
@@ -133,6 +151,7 @@ pub(super) fn graph(
     folder: &Path,
     files: &[Loaded],
     known: &HashSet<String>,
+    in_functions: bool,
 ) -> PyResult<HashMap<String, Vec<String>>> {
     let mut graph = HashMap::new();
     for file in files {
@@ -141,7 +160,7 @@ pub(super) fn graph(
             .map(String::from)
             .collect();
         if file.path.ends_with(".py") && folder.join(&file.path).is_file() {
-            for (base, name) in imports_of(py, folder, file)? {
+            for (base, name) in imports_of(py, folder, file, in_functions)? {
                 let longer = name.map(|name| format!("{base}.{name}"));
                 let target = longer.filter(|one| known.contains(one)).unwrap_or(base);
                 to.extend(with_packages(&target).map(String::from));
@@ -194,7 +213,8 @@ pub(super) fn reach(py: Python<'_>, target: &Target) -> Option<Vec<String>> {
         // The target imports every feature, so it says nothing about a service.
         files.retain(|one| !is_target(one, target, &folder));
         let known: HashSet<String> = files.iter().map(|one| one.module.clone()).collect();
-        let graph = graph(py, &folder, &files, &known)?;
+        // Also what a function imports later: a change there has to restart too.
+        let graph = graph(py, &folder, &files, &known, true)?;
         let own = |path: &str| {
             path.split('/').any(|part| part == "core")
                 || features.split(',').any(|feature| {
@@ -229,7 +249,8 @@ pub(super) fn file_lines(files: &[Loaded]) -> impl Iterator<Item = String> {
 mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use super::{inside, reached, with_packages};
+    use super::{Loaded, graph, inside, reached, with_packages};
+
 
     #[test]
     fn a_module_runs_its_packages() {
@@ -245,6 +266,24 @@ mod tests {
         assert!(inside(&folder.join(".venv/lib/x.py"), &folder).is_none());
         assert!(inside(&folder.join("v/site-packages/x.py"), &folder).is_none());
         assert!(inside(std::path::Path::new("/elsewhere/x.py"), &folder).is_none());
+    }
+
+    #[test]
+    fn a_service_restarts_for_an_import_inside_a_function() {
+        let folder = std::env::temp_dir().join(format!("v2-reach-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.py"), "def one():\n    from b import two\n").unwrap();
+        std::fs::write(folder.join("b.py"), "two = 2\n").unwrap();
+        let files = ["a", "b"].map(|one| Loaded { module: one.into(), path: format!("{one}.py") });
+        let known = HashSet::from(["a".to_string(), "b".to_string()]);
+        pyo3::Python::initialize();
+        pyo3::Python::attach(|py| {
+            let at_import = graph(py, &folder, &files, &known, false).unwrap();
+            assert!(at_import["a"].is_empty(), "{at_import:?}");
+            let ever = graph(py, &folder, &files, &known, true).unwrap();
+            assert_eq!(ever["a"], ["b"]);
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

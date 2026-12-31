@@ -73,7 +73,7 @@ fn wanted(py: Python<'_>, folder: &Path, record: &Record) -> Vec<String> {
     let mut found = Vec::new();
     for file in &record.files {
         // A file that cannot be read gives no library; the version says why.
-        let Ok(imports) = loaded::imports_of(py, folder, file) else {
+        let Ok(imports) = loaded::imports_of(py, folder, file, false) else {
             continue;
         };
         for (base, name) in imports {
@@ -152,7 +152,7 @@ fn cold_files(
         .chain(hot.iter().map(|path| module_of(path)))
         .collect();
     known.extend(hot_modules.iter().cloned());
-    let graph = loaded::graph(py, folder, &record.files, &known)?;
+    let graph = loaded::graph(py, folder, &record.files, &known, false)?;
     let targets = record.files.iter().filter(|one| is_target(one));
     let used = loaded::reached(&graph, targets.map(|one| one.module.clone()));
     let cold = record.files.iter().filter(|one| {
