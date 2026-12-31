@@ -55,7 +55,7 @@ const DENIED: &[libc::c_long] = &[
 ];
 
 /// The most instructions of the program.
-pub(crate) const MOST: usize = 2 * DENIED.len() + 12;
+pub(crate) const MOST: usize = 2 * DENIED.len() + 17;
 
 const LOAD: u16 = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16;
 const EQUAL: u16 = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
@@ -97,6 +97,12 @@ pub(crate) fn program(out: &mut [sock_filter; MOST]) -> usize {
         add(one(EQUAL, 0, 1, number as u32));
         add(errno(libc::EPERM));
     }
+    // The code must not switch off "die with the server": `prctl` with that
+    // option is refused. The low half of the first argument is at 16.
+    add(one(EQUAL, 0, 3, libc::SYS_prctl as u32));
+    add(one(LOAD, 0, 0, 16));
+    add(one(EQUAL, 0, 1, libc::PR_SET_PDEATHSIG as u32));
+    add(errno(libc::EPERM));
     add(one(RETURN, 0, 0, libc::SECCOMP_RET_ALLOW));
     at
 }
