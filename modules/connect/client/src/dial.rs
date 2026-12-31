@@ -166,6 +166,7 @@ mod tests {
         for host in ["2130706433", "0x7f000001", "017700000001", "127.1", "0", "[::ffff:127.0.0.1]", "[::1]", "169.254.169.254", "localhost"] {
             let target = Target::parse(&format!("https://{host}/")).expect(host);
             let error = resolve(&target, &options).await.expect_err(host);
+            assert_eq!(error.kind(), Kind::Refused, "{host}");
             assert!(!error.may_have_sent(), "{host}");
         }
     }
