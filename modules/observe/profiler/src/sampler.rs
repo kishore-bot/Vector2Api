@@ -117,8 +117,12 @@ pub(crate) fn run(sampler: &Sampler, pid: u32, seconds: u32, rate: u32, out: &Pa
     let mut child = Command::new(&program)
         .args(words)
         .stdin(Stdio::null())
-        // What this program prints is the report or one JSON line.
-        .stdout(Stdio::null())
+        // Python says its troubles there, as before. py-spy only talks about itself,
+        // and what this program prints is the report or one JSON line.
+        .stdout(match sampler {
+            Sampler::Own => Stdio::inherit(),
+            Sampler::Spy(_) => Stdio::null(),
+        })
         .spawn()
         .map_err(|error| format!("cannot start {}: {error}. Run this in the environment of the app.", program.display()))?;
     if ended_in_time(&mut child, Duration::from_secs(seconds.into()) + GRACE)? {
