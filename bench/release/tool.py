@@ -4,6 +4,7 @@ modules SRC [NAME...]          the modules to build and what they need (default:
 app SRC                        the modules that the training app loads
 trained SRC SHOW APP... -- NAME...   which libraries the profile has counts for
 scan WHEEL...                  stop when a wheel holds a path of a computer
+same OUT TRY                   stop when two folders of `publish` differ in more than the address
 about OUT KEY=VALUE...         write OUT/about.txt with the SHA-256 of each wheel
 publish SRC LINUX WINDOWS OUT BASE   OUT/index: the engines, each with the list of the modules;
                                OUT/release: the modules, which users get from BASE
@@ -20,7 +21,12 @@ from pathlib import Path
 
 # Crates that are linked into the engine alone.
 ENGINE_CRATES = ("_engine", "v2_server")
-FORBIDDEN = re.compile(rb"(/root/|/home/|/mnt/c/Users)[^\x00\"']{0,60}")
+# Linux, WSL, macOS (not after a word: that is an address of a web page) and Windows,
+# where `D:\a` is the work folder of the runners of GitHub.
+FORBIDDEN = re.compile(
+    rb"(/root/|/home/|/mnt/c/Users|(?<![\w.:/-])/Users/[\w.-]+/"
+    rb"|(?<![A-Za-z])[A-Za-z]:[\\/]+(?:(?i:users)|a)[\\/])[^\x00\"']{0,60}"
+)
 
 
 def catalog(src: Path) -> dict[str, tuple[Path, dict]]:
@@ -116,6 +122,42 @@ def scan(wheels: list[Path]) -> list[str]:
                 if match := FORBIDDEN.search(archive.read(member)):
                     text = match.group().decode("utf-8", "replace")
                     faults.append(f"{wheel.name}: {member}: {text}")
+    return faults
+
+
+def members(wheel: Path) -> dict[str, tuple[int, bytes]]:
+    """Each file of a wheel, without what names the address of the modules."""
+    found = {}
+    with zipfile.ZipFile(wheel) as archive:
+        for one in archive.infolist():
+            data = archive.read(one)
+            if one.filename == LIST:
+                data = data.partition(b"\n")[2]
+            elif one.filename.endswith(".dist-info/RECORD"):
+                lines = data.splitlines(keepends=True)
+                data = b"".join(line for line in lines if not line.startswith(f"{LIST},".encode()))
+            found[one.filename] = (one.external_attr, data)
+    return found
+
+
+def same(out: Path, tried: Path) -> list[str]:
+    """What differs between the folder that is published and the one that was tested.
+    Only the address in the list of an engine, and so its line in RECORD, may."""
+    faults = []
+    for folder in ("index", "release"):
+        published = {one.name: one for one in (out / folder).iterdir()}
+        tested = {one.name: one for one in (tried / folder).iterdir()}
+        if not published or published.keys() != tested.keys():
+            faults.append(f"{folder}: not the same files: {sorted(published.keys() ^ tested.keys())}")
+        for name in sorted(published.keys() & tested.keys()):
+            if folder == "release":
+                if published[name].read_bytes() != tested[name].read_bytes():
+                    faults.append(f"{folder}/{name}: not the file that was tested")
+                continue
+            one, other = members(published[name]), members(tested[name])
+            differ = sorted(m for m in one.keys() | other.keys() if one.get(m) != other.get(m))
+            if differ:
+                faults.append(f"{folder}/{name}: not what was tested: {', '.join(differ)}")
     return faults
 
 
@@ -223,6 +265,10 @@ def main(args: list[str]) -> int:
         case ["scan", *wheels] if wheels:
             faults = scan([Path(one) for one in wheels])
             print("\n".join(faults) if faults else f"{len(wheels)} wheels hold no path of a computer")
+            return 1 if faults else 0
+        case ["same", out, tried]:
+            faults = same(Path(out), Path(tried))
+            print("\n".join(faults) if faults else "the tested folder has the published files")
             return 1 if faults else 0
         case ["about", out, *facts]:
             Path(out, "about.txt").write_text(about(Path(out), facts), encoding="utf-8")

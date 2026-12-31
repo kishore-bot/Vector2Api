@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::project::{Project, absolute};
+use crate::project::{Project, STARTED, absolute};
 use crate::ruff::{self, Facts, Imported};
 
 /// Modules of Python that do something by being imported.
@@ -10,9 +10,6 @@ const EFFECTS: [&str; 4] = ["antigravity", "readline", "rlcompleter", "this"];
 
 /// Files that give names on to others.
 const GIVE_ON: [&str; 3] = ["__init__.py", "api.py", "conftest.py"];
-
-/// Files that a server is started with, as `main:app`.
-const STARTED: [&str; 4] = ["app.py", "main.py", "asgi.py", "wsgi.py"];
 
 /// One file, as far as removing its imports goes.
 pub struct Gate<'a> {

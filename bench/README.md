@@ -83,6 +83,11 @@ over 10 s. The tenant `t0` sends the same for the first fifth of the run and ten
 times as much after it. In the middle PostgreSQL stops for `OUTAGE` = 20 s (at
 most a quarter of the run).
 
+Most limits compare the run with its own calm part. The calm part itself must
+answer 90 % of the requests that were planned, give up at most 1 % of them and
+have a p99 of at most 1 s. After the run every row that a client kept is read
+again.
+
 **The results** are in `V2_HEAVY_WORK/run-*/` (default `$HOME/vector2/heavy`):
 `report.md`, `load.jsonl` (a line of counts each second, p50, p99 and errors
 each 10 s), `samples.jsonl` (memory and CPU of each worker and the connections

@@ -94,6 +94,15 @@ pub fn insert(text: &str, array: &Array, value: &str, eol: &str) -> String {
 /// so that removing what `insert` added gives the text back.
 pub fn remove(text: &str, array: &Array, index: usize) -> String {
     let elem = &array.elems[index];
+    // A comment between it and its neighbour is not part of the separator.
+    let gap = match (index.checked_sub(1), array.elems.get(index + 1)) {
+        (Some(before), _) => &text[array.elems[before].end..elem.start],
+        (None, Some(next)) => &text[elem.end..next.start],
+        (None, None) => "",
+    };
+    if gap.contains('#') {
+        return remove_alone(text, elem);
+    }
     let (from, to) = if index > 0 {
         (array.elems[index - 1].end, elem.end)
     } else if let Some(next) = array.elems.get(index + 1) {
@@ -102,6 +111,29 @@ pub fn remove(text: &str, array: &Array, index: usize) -> String {
         (elem.start, elem.end)
     };
     format!("{}{}", &text[..from], &text[to..])
+}
+
+/// The text without the element and its comma. Its line goes with it when
+/// nothing else is left there; a comment on it stays.
+fn remove_alone(text: &str, elem: &Elem) -> String {
+    let rest = &text[elem.end..];
+    let after_space = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    let mut to = elem.end;
+    if rest[after_space..].starts_with(',') {
+        to += after_space + 1;
+    }
+    let start = text[..elem.start].rfind('\n').map_or(0, |at| at + 1);
+    let end = text[to..].find('\n').map_or(text.len(), |at| to + at + 1);
+    if !text[start..elem.start].trim().is_empty() {
+        return format!("{}{}", &text[..elem.start], &text[to..]);
+    }
+    let left = text[to..end].trim();
+    if left.is_empty() {
+        format!("{}{}", &text[..start], &text[end..])
+    } else {
+        let comment = to + text[to..end].len() - text[to..end].trim_start().len();
+        format!("{}{}", &text[..elem.start], &text[comment..])
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +172,22 @@ mod tests {
         let text = "x = [\n    \"a\"\n]";
         let grown = add(text, "b");
         assert_eq!(drop_value(&grown, "b"), text);
+    }
+
+    #[test]
+    fn a_comment_beside_another_line_stays() {
+        let text = "x = [\n    \"a\", # about a\n    \"b\",\n]\n";
+        assert_eq!(drop_value(text, "b"), "x = [\n    \"a\", # about a\n]\n");
+        // Also without a comma after the last one.
+        let text = "x = [\n    \"a\", # about a\n    \"b\"\n]\n";
+        assert_eq!(drop_value(text, "b"), "x = [\n    \"a\", # about a\n]\n");
+        let text = "x = [\n    \"a\",\n    # about b\n    \"b\",\n]\n";
+        assert_eq!(drop_value(text, "a"), "x = [\n    # about b\n    \"b\",\n]\n");
+        // What stands beside the removed one is not taken away either.
+        let text = "x = [\n    \"a\", # one\n    \"b\", # two\n]\n";
+        assert_eq!(drop_value(text, "b"), "x = [\n    \"a\", # one\n    # two\n]\n");
+        let text = "x = [\r\n    \"a\", # about a\r\n    \"b\",\r\n]\r\n";
+        assert_eq!(drop_value(text, "b"), "x = [\r\n    \"a\", # about a\r\n]\r\n");
     }
 
     #[test]

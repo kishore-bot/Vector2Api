@@ -165,6 +165,12 @@ pub fn call(
     }
     let (path, url, target) = (value(path)?, value(url)?, value(target)?);
     let flavor = self::flavor(flavor);
+    if flavor != "dev" {
+        return Err(format!(
+            "Studio sends calls with the flavor dev only: vector2 call does not run in {flavor}. \
+             Set the flavor of Studio to dev"
+        ));
+    }
     Ok(words(&[
         "call", method, &path, "--url", &url, "--app", &target, "--flavor", flavor, "--json",
     ]))
@@ -173,6 +179,15 @@ pub fn call(
 #[cfg(test)]
 mod tests {
     use super::{call, check, serve};
+
+    #[test]
+    fn a_call_is_refused_before_it_is_asked_when_the_flavor_is_not_dev() {
+        for flavor in ["release", "uat"] {
+            let why = call("GET", "/a", "https://localhost", "app.py", flavor).expect_err(flavor);
+            assert!(why.contains("dev only"), "{why}");
+        }
+        assert!(call("GET", "/a", "https://localhost", "app.py", "dev").is_ok());
+    }
 
     #[test]
     fn a_value_is_never_an_option() {

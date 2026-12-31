@@ -27,6 +27,31 @@ pub const DEV_USE: Spot<'static> = Spot {
     key: "use",
 };
 
+pub const UAT_USE: Spot<'static> = Spot {
+    table: "flavors.uat.modules",
+    key: "use",
+};
+pub const RELEASE_USE: Spot<'static> = Spot {
+    table: "flavors.release.modules",
+    key: "use",
+};
+
+/// Every list of modules of a `vector.toml` as TOML reads it, with its table:
+/// `modules`, and `flavors.NAME.modules` for a flavor with a list of its own.
+pub fn module_lists(text: &str) -> Result<Vec<(String, Vec<String>)>, String> {
+    let all: toml::Table = text.parse().map_err(|error: toml::de::Error| format!("vector.toml: {}", error.message()))?;
+    let list = |table: Option<&toml::Value>| -> Option<Vec<String>> {
+        let items = table?.get("modules")?.get("use")?.as_array()?;
+        Some(items.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect())
+    };
+    let root = toml::Value::Table(all);
+    let mut found: Vec<(String, Vec<String>)> = list(Some(&root)).map(|names| ("modules".to_owned(), names)).into_iter().collect();
+    for (flavor, changes) in root.get("flavors").and_then(toml::Value::as_table).into_iter().flatten() {
+        found.extend(list(Some(changes)).map(|names| (format!("flavors.{flavor}.modules"), names)));
+    }
+    Ok(found)
+}
+
 /// The items of the list, as written (without quotes).
 pub fn items(text: &str, spot: &Spot) -> Result<Vec<String>, String> {
     Ok(match locate(text, spot)? {

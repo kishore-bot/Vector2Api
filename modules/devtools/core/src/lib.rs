@@ -7,6 +7,7 @@ pub mod change;
 pub mod credentials;
 pub mod finding;
 pub mod git;
+mod moved;
 pub mod policy;
 pub mod python;
 pub mod review;

@@ -6635,6 +6635,7 @@ dependencies = [
  "typed-arena",
  "v2-abi",
  "v2-circles",
+ "v2-core",
  "v2-security",
 ]
 
@@ -7397,6 +7398,7 @@ dependencies = [
  "v2-client",
  "v2-db-use",
  "v2-sdk",
+ "v2-userdata-contract",
 ]
 
 [[package]]

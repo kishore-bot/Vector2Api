@@ -27,15 +27,23 @@ const C_STANDARD: &str = "-std=gnu23";
 
 /// Runs `cargo build --profile dist` for one package, from the repo root.
 /// Cargo's output goes to stderr, so stdout stays the wheel path only.
-pub fn build_library(repo_root: &Path, package: &str) -> Result<(), String> {
+/// `cargo build --profile dist` for one package.
+fn dist_build(repo_root: &Path, package: &str, what: &[&str]) -> Command {
     let mut cargo = Command::new("cargo");
+    // Named, so that a `target-dir` of a cargo config cannot send the output
+    // elsewhere and leave an old library where it is read.
+    cargo.args(["build", "--profile", "dist", "-p", package]).args(what).current_dir(repo_root);
+    cargo.arg("--target-dir").arg(target_dir(repo_root));
+    cargo
+}
+
+pub fn build_library(repo_root: &Path, package: &str) -> Result<(), String> {
+    let mut cargo = dist_build(repo_root, package, &["--lib"]);
     if package == C_CODE && !Target::read()?.is_msvc() {
         let flags = std::env::var("CFLAGS").unwrap_or_default();
         cargo.env("CFLAGS", format!("{flags} {C_STANDARD}").trim_start());
     }
     let status = cargo
-        .args(["build", "--profile", "dist", "-p", package, "--lib"])
-        .current_dir(repo_root)
         .stdout(Stdio::from(std::io::stderr()))
         .status()
         .map_err(|e| format!("cannot run cargo: {e}; is it on PATH?"))?;
@@ -50,9 +58,7 @@ pub fn build_library(repo_root: &Path, package: &str) -> Result<(), String> {
 
 /// Builds one binary of a package, as `build_library` does, and gives its bytes.
 pub fn build_program(repo_root: &Path, package: &str, program: &str) -> Result<Vec<u8>, String> {
-    let status = Command::new("cargo")
-        .args(["build", "--profile", "dist", "-p", package, "--bin", program])
-        .current_dir(repo_root)
+    let status = dist_build(repo_root, package, &["--bin", program])
         .stdout(Stdio::from(std::io::stderr()))
         .status()
         .map_err(|e| format!("cannot run cargo: {e}; is it on PATH?"))?;
@@ -101,6 +107,17 @@ mod tests {
         assert_eq!(library_file_name("linux", "csv").as_deref(), Ok("libcsv.so"));
         assert_eq!(library_file_name("macos", "csv").as_deref(), Ok("libcsv.dylib"));
         assert_eq!(library_file_name("windows", "csv").as_deref(), Ok("csv.dll"));
+    }
+
+    #[test]
+    fn cargo_writes_where_the_packer_reads() {
+        // A `target-dir` of a cargo config would else send the build elsewhere,
+        // and an old library of `target/` would be packed.
+        let root = Path::new("repo");
+        let command = dist_build(root, "v2-csv", &["--lib"]);
+        let words: Vec<_> = command.get_args().collect();
+        let at = words.iter().position(|word| *word == "--target-dir").expect("named");
+        assert_eq!(Path::new(words[at + 1]), target_dir(root));
     }
 
     #[test]

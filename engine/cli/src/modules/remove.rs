@@ -10,7 +10,7 @@ use super::installer::{self, Tool};
 use super::scan;
 use crate::catalog;
 use crate::edit::file;
-use crate::edit::project::{self, DEPENDENCIES, DEV_USE, USE};
+use crate::edit::project::{self, DEPENDENCIES, DEV_USE, RELEASE_USE, UAT_USE, USE};
 
 pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
     if names.is_empty() {
@@ -22,9 +22,12 @@ pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
         }
     }
     let in_use = env.in_use()?;
+    let cfg_text = file::read_optional(&env.config())?;
+    let lists = cfg_text.as_deref().map(project::module_lists).transpose()?.unwrap_or_default();
+    let listed = |name: &String| lists.iter().any(|(_, all)| all.contains(name));
     let targets: Vec<String> = names
         .iter()
-        .filter(|name| env.installed(name) || in_use.iter().any(|u| u == *name))
+        .filter(|name| env.installed(name) || listed(name))
         .cloned()
         .collect();
     if targets.is_empty() {
@@ -36,10 +39,21 @@ pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
         refuse_if_needed(env, name, &targets, &in_use)?;
     }
     let py_text = file::read_optional(&env.pyproject())?;
-    let cfg_text = file::read_optional(&env.config())?;
     let py_new = without(py_text.as_deref(), &targets, &DEPENDENCIES, |name, value| is_dep_of(value, name))?;
     let cfg_new = without(cfg_text.as_deref(), &targets, &USE, |name, value| value == name)?;
-    let cfg_new = without(cfg_new.as_deref(), &targets, &DEV_USE, |name, value| value == name)?;
+    let mut cfg_new = cfg_new;
+    // A flavor with a list of its own would still ask for what is gone.
+    for spot in [&DEV_USE, &UAT_USE, &RELEASE_USE] {
+        cfg_new = without(cfg_new.as_deref(), &targets, spot, |name, value| value == name)?;
+    }
+    let left = cfg_new.as_deref().map(project::module_lists).transpose()?.unwrap_or_default();
+    if let Some((table, _)) = left.iter().find(|(_, all)| targets.iter().any(|name| all.contains(name))) {
+        return Err(format!(
+            "[{table}] use is written in a way that vector2 cannot change. Take {} out by hand, then run this \
+             again. Nothing was changed",
+            targets.join(", ")
+        ));
+    }
     let tool = installer::detect();
     let dists: Vec<String> = targets.iter().filter(|n| env.installed(n)).map(|n| dist_of(n)).collect();
     if !dists.is_empty() {
@@ -150,4 +164,35 @@ fn needs_of(name: &str) -> Vec<&'static str> {
     catalog::installable(name)
         .map(|m| m.needs.iter().copied().filter(|n| !catalog::is_service(n)).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::remove;
+    use crate::modules::Env;
+
+    #[test]
+    fn a_removed_module_leaves_the_lists_of_every_flavor() {
+        for config in [
+            "[modules]\nuse = [\"csv\", \"db\"]\n[flavors.uat.modules]\nuse = [\"csv\"]\n\
+             [flavors.release.modules]\nuse = [\"db\", \"csv\"]\n",
+            // Listed by a flavor only.
+            "[modules]\nuse = [\"db\"]\n[flavors.release.modules]\nuse = [\"db\", \"csv\"]\n",
+        ] {
+            let folder = tempfile::tempdir().expect("a folder");
+            fs::write(folder.path().join("vector.toml"), config).expect("written");
+            let env = Env {
+                python: PathBuf::from("/no/such/python").display().to_string(),
+                version: (3, 15),
+                folder: folder.path().to_path_buf(),
+                package: folder.path().join("no-package"),
+            };
+            remove(&env, &["csv".to_owned()]).expect("removed");
+            let after = fs::read_to_string(folder.path().join("vector.toml")).expect("there");
+            assert!(!after.contains("csv") && after.contains("db"), "{after}");
+        }
+    }
 }

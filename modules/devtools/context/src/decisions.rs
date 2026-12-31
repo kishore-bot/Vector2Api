@@ -223,16 +223,42 @@ pub(crate) fn confirm(root: &Path, id: &str) -> Result<String, String> {
     if matches.next().is_some() {
         return Err(format!("{number:04} has more than one decision file"));
     }
-    let mut decision = parse(number, &files::read(path).map_err(fail)?).ok_or("the decision file is not valid")?;
+    let text = files::read(path).map_err(fail)?;
+    let mut decision = parse(number, &text).ok_or("the decision file is not valid")?;
     if !decision.head.seen.is_empty() {
         let sources = Sources::read(root).map_err(fail)?;
         for (name, digest) in &mut decision.head.seen {
             *digest = sources.find(name)?.to_owned();
         }
     }
-    files::save(&folder, path, &rendered(&decision.head, &decision.why)?, true).map_err(fail)?;
+    files::save(&folder, path, &confirmed(&text, &decision)?, true).map_err(fail)?;
     let name = path.file_name().and_then(|name| name.to_str()).ok_or("the decision needs a file name")?;
     Ok(format!("{FOLDER}/{name}"))
+}
+
+/// The text of a decision that is confirmed: `text` with the new digests, so
+/// that what a person wrote in the head stays.
+fn confirmed(text: &str, decision: &Decision) -> Result<String, String> {
+    let before = parse(decision.number, text).ok_or("the decision file is not valid")?.head.seen;
+    let end = text.find("\n+++\n").ok_or("the decision file is not valid")?;
+    let (head, rest) = text.split_at(end);
+    let lines: Vec<String> = head
+        .split('\n')
+        .map(|line| {
+            let Some((key, value)) = line.split_once('=') else { return line.to_owned() };
+            let name = key.trim().trim_matches(['"', '\'']);
+            match (before.get(name), decision.head.seen.get(name)) {
+                (Some(old), Some(new)) => format!("{key}={}", value.replacen(old.as_str(), new, 1)),
+                _ => line.to_owned(),
+            }
+        })
+        .collect();
+    let kept = lines.join("\n") + rest;
+    // Written in a way that is not one line for each: written anew.
+    match parse(decision.number, &kept) {
+        Some(read) if read.head.seen == decision.head.seen => Ok(kept),
+        _ => rendered(&decision.head, &decision.why),
+    }
 }
 
 /// Year, month and day of a count of days since 1970.
@@ -252,4 +278,23 @@ fn slug(title: &str) -> String {
     let mut slug = title.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
     slug.truncate(slug.len().min(60));
     slug.trim_end_matches('-').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{confirmed, parse};
+
+    #[test]
+    fn a_confirmation_keeps_what_a_person_wrote_in_the_head() {
+        let (old, new) = ("a".repeat(64), "b".repeat(64));
+        let text = format!(
+            "+++\n# agreed with the team\ntitle = \"One\"\ndate = 2027-01-01 # the meeting\n\n[seen]\n\
+             \"shop.total\" = \"{old}\" # the rule\nplain = \"{old}\"\n+++\n\nBecause.\n"
+        );
+        let mut decision = parse(1, &text).expect("valid");
+        for digest in decision.head.seen.values_mut() {
+            digest.clone_from(&new);
+        }
+        assert_eq!(confirmed(&text, &decision).expect("written"), text.replace(&old, &new));
+    }
 }

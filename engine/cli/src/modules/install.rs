@@ -24,9 +24,9 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
     }
     let roots = checked_roots(names)?;
     let in_use = env.in_use()?;
-    let mut present: Vec<String> = in_use.clone();
-    present.extend(super::env::installed_names(env).iter().filter_map(|m| m.name.map(String::from)));
-    let plan = needs::plan(&roots, catalog::MODULES, &present)?;
+    let installed: Vec<String> =
+        super::env::installed_names(env).iter().filter_map(|m| m.name.map(String::from)).collect();
+    let plan = needs::plan_listed(&roots, catalog::MODULES, &installed, &in_use)?;
     let to_install: Vec<&Module> = plan
         .iter()
         .copied()
@@ -79,6 +79,7 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
     match edit_files(env, &plan, py_text, cfg_text, &to_use, published.as_ref()) {
         Ok(()) => {
             report(env, &to_install, &to_use, published.is_some());
+            name_other_lists(env, &to_use);
             name_the_database(env, &to_use);
             Ok(())
         }
@@ -87,9 +88,19 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
             if installed.is_empty() {
                 return Err(error);
             }
-            let _ = installer::uninstall(tool, env, &installed);
-            Err(format!("{error}\nthe install was undone"))
+            Err(after_undo(error, installer::uninstall(tool, env, &installed), &installed))
         }
+    }
+}
+
+/// The failure of an install, and what became of what it had installed.
+fn after_undo(error: String, undone: Result<(), String>, installed: &[String]) -> String {
+    match undone {
+        Ok(()) => format!("{error}\nthe install was undone"),
+        Err(why) => format!(
+            "{error}\nthe install could NOT be undone, still installed: {}. Uninstall them by hand.\n{why}",
+            installed.join(", ")
+        ),
     }
 }
 
@@ -174,18 +185,7 @@ fn edit_files(
             }
         }
     }
-    let mut cfg = cfg_text.clone();
-    for module in to_use {
-        let Some(name) = module.name else { continue };
-        let mut text = project::add(cfg.as_deref(), &USE, name)?;
-        // A list of dev of its own would hide the new module in dev.
-        if let Some(own) = locate(&text, &DEV_USE)?
-            && !own.array.elems.iter().any(|one| one.value == name)
-        {
-            text = project::add(Some(&text), &DEV_USE, name)?;
-        }
-        cfg = Some(text);
-    }
+    let cfg = new_config(cfg_text.as_deref(), to_use)?;
     let changed_py = py != py_text;
     let changed_cfg = cfg != cfg_text;
     if changed_py {
@@ -203,6 +203,56 @@ fn edit_files(
         return Err(error);
     }
     Ok(())
+}
+
+/// `vector.toml` with the modules in its lists.
+fn new_config(text: Option<&str>, to_use: &[&Module]) -> Result<Option<String>, String> {
+    let mut cfg = text.map(str::to_owned);
+    for module in to_use {
+        let Some(name) = module.name else { continue };
+        let mut text = project::add(cfg.as_deref(), &USE, name)?;
+        // A list of dev of its own would hide the new module in dev.
+        if let Some(own) = locate(&text, &DEV_USE)?
+            && !own.array.elems.iter().any(|one| one.value == name)
+        {
+            text = project::add(Some(&text), &DEV_USE, name)?;
+        }
+        cfg = Some(text);
+    }
+    // A list written in another way, such as `modules.use =`, is not found, and
+    // a second table would make the file invalid.
+    if let Some(new) = &cfg
+        && cfg.as_deref() != text
+    {
+        let names: Vec<&str> = to_use.iter().filter_map(|module| module.name).collect();
+        let lists = project::module_lists(new).unwrap_or_default();
+        let listed = |name: &&str| lists.iter().any(|(table, all)| table == "modules" && all.iter().any(|one| one == name));
+        if !names.iter().all(listed) {
+            return Err(format!(
+                "vector.toml writes its list of modules in a way that vector2 cannot change. \
+                 Add {} to [modules] use by hand",
+                names.join(", ")
+            ));
+        }
+    }
+    Ok(cfg)
+}
+
+/// Says which lists of flavors lack the new module: what runs in uat or release
+/// is chosen by hand.
+fn name_other_lists(env: &Env, to_use: &[&Module]) {
+    let Ok(Some(text)) = file::read_optional(&env.config()) else { return };
+    let names: Vec<&str> = to_use.iter().filter_map(|module| module.name).collect();
+    for (table, all) in project::module_lists(&text).unwrap_or_default() {
+        // The list of dev was edited too, when it is written in a way that can be.
+        if table == "modules" {
+            continue;
+        }
+        let missing: Vec<&str> = names.iter().copied().filter(|name| !all.iter().any(|one| one == name)).collect();
+        if !missing.is_empty() {
+            println!("note: [{table}] use is a list of its own. Add {} there if that flavor needs it", missing.join(", "));
+        }
+    }
 }
 
 fn write_or_delete(path: &Path, after: Option<&str>) -> Result<(), String> {
@@ -236,6 +286,33 @@ mod tests {
     use super::install;
     use crate::catalog;
     use crate::modules::Env;
+
+    /// `[ modules ]` is the same table; a list written as `modules.use =` or in
+    /// `{}` is one that cannot be edited, and is then left alone.
+    #[test]
+    fn a_vector_toml_is_never_made_invalid() {
+        let with = |config: &str| {
+            let to_use = [catalog::installable("csv").expect("csv")];
+            super::new_config(Some(config), &to_use)
+        };
+        let spaced = with("[ modules ]\nuse = [\"db\"]\n").expect("spaces").expect("text");
+        assert_eq!(spaced, "[ modules ]\nuse = [\"db\", \"csv\"]\n");
+        let spaced = with("[flavors . dev . modules]\nuse = [\"db\"]\n").expect("flavor").expect("text");
+        assert!(spaced.contains("[flavors . dev . modules]\nuse = [\"db\", \"csv\"]"), "{spaced}");
+        for config in ["modules.use = [\"db\"]\n", "modules = { use = [\"db\"] }\n", "[\"modules\"]\nuse = [\"db\"]\n"] {
+            let why = with(config).expect_err(config);
+            assert!(why.contains("Add csv"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_failed_undo_is_not_called_undone() {
+        let dists = ["vector2api-csv".to_owned()];
+        assert_eq!(super::after_undo("x".into(), Ok(()), &dists), "x\nthe install was undone");
+        let said = super::after_undo("x".into(), Err("uv failed".into()), &dists);
+        assert!(!said.contains("was undone"), "{said}");
+        assert!(said.contains("still installed: vector2api-csv") && said.contains("uv failed"), "{said}");
+    }
 
     /// A failed install must leave both files exactly as they were.
     #[test]

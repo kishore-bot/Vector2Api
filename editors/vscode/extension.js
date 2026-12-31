@@ -324,7 +324,9 @@ function activate(context) {
   };
 
   function start() {
-    const started = new Server(binary, onMessage, ended, (text) => channel("log").append(text));
+    // What a server that was replaced still says is not for the editor.
+    const heard = (message) => server === started && onMessage(message);
+    const started = new Server(binary, heard, ended, (text) => channel("log").append(text));
     server = started;
     const folders = vscode.workspace.workspaceFolders ?? [];
     started
@@ -462,6 +464,8 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       const old = server;
+      // Its marks go now: when it has ended, the new one already has its place.
+      diagnostics.clear();
       start();
       old.stop();
     }),

@@ -23,7 +23,9 @@ pub struct Found {
 pub fn header_of(text: &str, table: &str) -> Option<Line> {
     lines(text).into_iter().find(|line| {
         let code = slice(text, line).split('#').next().unwrap_or("").trim();
-        code == format!("[{table}]")
+        // `[ flavors . dev ]` is the same table.
+        let inside = code.strip_prefix('[').and_then(|rest| rest.strip_suffix(']'));
+        inside.is_some_and(|names| names.split('.').map(str::trim).eq(table.split('.')))
     })
 }
 

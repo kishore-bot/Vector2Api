@@ -3,8 +3,10 @@
 mod files;
 mod holes;
 mod holes_files;
+mod moved;
 mod python;
 mod risks;
+mod staged;
 
 use std::path::Path;
 
@@ -20,6 +22,7 @@ pub(crate) fn found(files: &[Sample<'_>], policy: &Policy, task: Option<&Task>) 
     let side = |text: Option<&str>| text.map(|text| Side::of(0o100644, text.into()));
     let change = Change {
         base: String::new(),
+        staged: false,
         files: files
             .iter()
             .map(|&(path, before, after)| FileChange {

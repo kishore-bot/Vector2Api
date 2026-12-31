@@ -2,7 +2,9 @@
 
 `vector2 dev` serves the app and loads it again after each change of a `.py` or
 `.toml` file. The old version serves until the new one has loaded, so a mistake
-in the code does not stop the server.
+in the code does not stop the server. It stops before the new one starts: when a
+start hook fails, or a database or broker cannot be opened, nothing serves until
+the next change.
 
 ```
 vector2 dev [TARGET] [--host HOST] [--port PORT] [--full] [--debug [PORT]] [--debug-wait]

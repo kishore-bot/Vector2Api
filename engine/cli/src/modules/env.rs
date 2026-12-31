@@ -52,10 +52,9 @@ impl Env {
     /// The names in `vector.toml` under `[modules] use`.
     pub fn in_use(&self) -> Result<Vec<String>, String> {
         let text = file::read_optional(&self.config())?;
-        match text {
-            Some(text) => project::items(&text, &project::USE),
-            None => Ok(Vec::new()),
-        }
+        let lists = text.map(|text| project::module_lists(&text)).transpose()?;
+        let base = lists.into_iter().flatten().find(|(table, _)| table == "modules");
+        Ok(base.map(|(_, names)| names).unwrap_or_default())
     }
 }
 

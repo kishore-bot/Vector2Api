@@ -10,6 +10,10 @@ use crate::ruff;
 const MOST_FILES: usize = 5_000;
 const MOST_BYTES: usize = 64 << 20;
 
+/// Files that a server is started with, as `main:app`.
+pub const STARTED: [&str; 4] = ["app.py", "main.py", "asgi.py", "wsgi.py"];
+const SCRIPT_FOLDERS: [&str; 5] = ["scripts", "tools", "bin", "examples", "benchmarks"];
+
 #[derive(Default)]
 struct Other {
     /// (module, name) of `from module import name`, with relative modules worked out.
@@ -178,8 +182,28 @@ impl Project {
     }
 
     /// Whether another file imports `module`, so it still runs without this one.
+    /// A script is not the app: what only it imports may never run there.
     pub fn loaded_elsewhere(&self, this: &str, module: &str) -> bool {
-        self.others(this).any(|other| other.loads.contains(module))
+        self.files
+            .iter()
+            .any(|(path, other)| path != this && other.loads.contains(module) && !self.is_script(path, other))
+    }
+
+    /// A file that is run by itself: it has a `__main__` block, stands in a
+    /// folder of scripts, or is at the top and nothing imports it.
+    fn is_script(&self, path: &str, file: &Other) -> bool {
+        let path = path.strip_prefix("src/").unwrap_or(path);
+        let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if STARTED.contains(&name) {
+            return false;
+        }
+        let top = || {
+            let module = module_of(path);
+            folders.is_empty() && !self.files.values().any(|other| other.loads.contains(&module))
+        };
+        folders.split('/').any(|folder| SCRIPT_FOLDERS.contains(&folder))
+            || file.text.contains("__name__") && file.text.contains("__main__")
+            || top()
     }
 
     /// Whether any file reads `name`.

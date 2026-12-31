@@ -81,12 +81,12 @@ async fn run(args: &[String]) -> Result<()> {
     });
     let start = Instant::now();
     shared.stats.line(&json!({"type": "start", "t": now(), "seconds": plan.seconds, "calm": plan.calm,
-        "rate": plan.rate, "clients": plan.clients}));
+        "rate": plan.rate, "clients": plan.clients, "tenants": shared.app.tenants}));
     let mut clients = JoinSet::new();
     for tenant in 0..shared.app.tenants {
         let loud = if tenant == 0 { LOUD } else { 1 };
         for at in 0..plan.clients * loud {
-            let client = Client::new(shared.clone(), tenant, at);
+            let client = Client::new(shared.clone(), tenant, at, plan.clients);
             let from = if at < plan.clients { 0 } else { plan.calm };
             clients.spawn(drive(client, plan, start, from));
         }
@@ -153,7 +153,8 @@ async fn verify(shared: &Arc<Shared>, owners: Vec<Client>) {
     for mut client in owners {
         let token = client.clerk();
         let owned = std::mem::take(&mut client.owned);
-        for row in owned.iter().rev().take(8) {
+        // Every one it kept: a write that is lost on an older row counts too.
+        for row in owned.iter().rev() {
             let name = &shared.app.features[row.feature].name;
             let send = Call::get(format!("/{name}/{}", row.id), &token);
             match client.send(&send).await {

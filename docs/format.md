@@ -54,7 +54,10 @@ In doubt it stays, and the command says why:
 - in `__init__.py`, `api.py` and `conftest.py`: they give names on;
 - `import x` of a module that is not part of Python: it may do something;
 - your own module, or `from package import x`, that no other file imports: it
-  might never run;
+  might never run. A script does not count: a file in `scripts/`, `tools/`,
+  `bin/`, `examples/` or `benchmarks/`, one with a `__main__` block, or one at
+  the top that nothing imports (`app.py`, `main.py`, `asgi.py` and `wsgi.py`
+  always count);
 - imports that are not of Python in `app.py`, `main.py`, `asgi.py`, `wsgi.py`
   and files at the top of the app: a server may be started as `file:name`. A file
   with another name that you start this way needs `# vector2: keep`;

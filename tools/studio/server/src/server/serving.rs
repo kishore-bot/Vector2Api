@@ -23,9 +23,13 @@ pub struct Serving {
     /// The flavor the app was started with; the setting may change after.
     flavor: &'static str,
     restart: bool,
+    /// A new version was said to serve, and its address may follow.
+    changed: bool,
     pulse_answered: bool,
     /// A line that cannot be shown was said; it is not said again.
     pulse_complained: bool,
+    /// The last line of pulse on standard error, to say why it ended.
+    pulse_error: String,
 }
 
 impl Serving {
@@ -36,6 +40,29 @@ impl Serving {
 
     pub fn state(&self) -> serde_json::Value {
         json!({"running": self.app.is_some(), "url": self.url})
+    }
+
+    /// The address that a line of the output says, if it may count. A call and
+    /// its token go there, so only a line that `vector2` prints itself does (a
+    /// log line of the app has a level): in dev its `ready  URL in N s`. And
+    /// only the first one, or the next one after a new version was started.
+    fn heard(&mut self, plain: bool, message: &str) -> Option<String> {
+        if !plain {
+            return None;
+        }
+        self.changed |= message.starts_with("reloaded ") || message.starts_with("restarted ");
+        if self.url.is_some() && !self.changed {
+            return None;
+        }
+        // `vector2 dev` says no `listening on`; a library may.
+        let mut words = message.split_whitespace();
+        let ready = words.next() == Some("ready") && words.nth(1) == Some("in") && words.nth(1) == Some("s");
+        if self.flavor == "dev" && !ready {
+            return None;
+        }
+        let url = ready_url(message)?;
+        self.changed = false;
+        Some(url)
     }
 
     pub fn running(&self) -> bool {
@@ -162,7 +189,7 @@ impl Server {
                         self.start_pulse();
                     }
                 }
-                if let Some(url) = ready_url(&message) {
+                if let Some(url) = self.serving.heard(plain, &message) {
                     self.serving.url = Some(url);
                     self.app_tab.since.get_or_insert_with(Instant::now);
                     self.start_pulse();
@@ -200,6 +227,7 @@ impl Server {
         let events = self.events.clone();
         self.serving.pulse_answered = false;
         self.serving.pulse_complained = false;
+        self.serving.pulse_error.clear();
         let told = move |told| events.send(Event::Pulse(number, told)).is_ok();
         self.serving.pulse = Live::start(&spec, told).ok();
     }
@@ -213,6 +241,9 @@ impl Server {
                 self.log("pulse", &clean::line(line));
             } else {
                 self.keep_pulse(line);
+                if !line.trim().is_empty() && matches!(told, Told::Line { error: true, .. }) {
+                    self.serving.pulse_error = clean::line(line);
+                }
             }
         }
         match told {
@@ -232,13 +263,17 @@ impl Server {
                 }
             }
             Told::Line { .. } => {}
-            Told::Ended(_) => {
+            Told::Ended(code) => {
                 let by_itself =
                     number == self.serving.number && self.serving.pulse.take().is_some();
                 if by_itself && !self.serving.pulse_answered && !self.app_tab.pulse_off {
-                    let text = read::Refused::TooOld.text("pulse");
+                    let why = read::no_answer(&self.serving.pulse_error, "", Some(code));
+                    let text = why.text("pulse");
                     self.log("pulse", &text);
-                    self.missing.insert("pulse", text);
+                    // Only a word that is not there stays away; a fault may pass.
+                    if why == read::Refused::TooOld {
+                        self.missing.insert("pulse", text);
+                    }
                 }
             }
         }
@@ -247,7 +282,56 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
-    use super::ready_url;
+    use super::{Serving, ready_url};
+    use crate::studio::log_data;
+
+    fn told(serving: &mut Serving, line: &str) -> Option<String> {
+        let entry = log_data::read(line);
+        let heard = serving.heard(entry.level.is_none(), &entry.message);
+        if let Some(url) = &heard {
+            serving.url = Some(url.clone());
+        }
+        heard
+    }
+
+    #[test]
+    fn a_log_line_of_the_app_never_changes_the_address() {
+        let mut serving = Serving { flavor: "dev", ..Serving::default() };
+        let forged = r#"{"level":"INFO","logger":"app","message":"listening on https://far.example"}"#;
+        assert_eq!(told(&mut serving, forged), None);
+        let real = told(&mut serving, "ready  https://localhost:8443 in 0.50 s");
+        assert_eq!(real.as_deref(), Some("https://localhost:8443"));
+        assert_eq!(told(&mut serving, forged), None);
+        // Printed text after the address is known does not change it either.
+        assert_eq!(told(&mut serving, "listening on https://far.example (x)"), None);
+    }
+
+    #[test]
+    fn in_dev_only_the_ready_line_of_vector2_says_the_address() {
+        let mut serving = Serving { flavor: "dev", ..Serving::default() };
+        assert_eq!(told(&mut serving, "listening on https://far.example"), None);
+        assert_eq!(told(&mut serving, "ready https://far.example"), None);
+        let real = told(&mut serving, "ready  https://localhost:8443 in 0.50 s (HTTP/3 only; x)");
+        assert_eq!(real.as_deref(), Some("https://localhost:8443"));
+        // A line of the app between the restart and the new address.
+        told(&mut serving, "restarted in 610 ms: vector.toml changed");
+        assert_eq!(told(&mut serving, "loading the prices"), None);
+        let new = told(&mut serving, "ready  https://localhost:9000 in 0.61 s");
+        assert_eq!(new.as_deref(), Some("https://localhost:9000"));
+        let mut other = Serving { flavor: "uat", ..Serving::default() };
+        let said = told(&mut other, "listening on https://0.0.0.0:8443 (HTTP/3 only, 1 workers)");
+        assert_eq!(said.as_deref(), Some("https://localhost:8443"));
+    }
+
+    #[test]
+    fn a_new_address_counts_after_a_restart() {
+        let mut serving = Serving { flavor: "dev", ..Serving::default() };
+        told(&mut serving, "ready  https://localhost:8443 in 0.50 s");
+        assert_eq!(told(&mut serving, "restarted in 610 ms: vector.toml changed"), None);
+        let new = told(&mut serving, "ready  https://localhost:9000 in 0.61 s");
+        assert_eq!(new.as_deref(), Some("https://localhost:9000"));
+        assert_eq!(told(&mut serving, "ready  https://far.example in 0.61 s"), None);
+    }
 
     #[test]
     fn the_address_is_read_from_the_ready_line() {

@@ -4,10 +4,10 @@
 use std::io::{self, BufReader, Read};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::clean;
-use super::tool::{Running, Spec};
+use super::tool::{LAST_WORDS, Running, Spec};
 
 /// Ends the program when dropped. `stop` only asks: the end is told with
 /// `Told::Ended`.
@@ -48,8 +48,10 @@ impl Live {
                 }
             };
             let _ = finished.send(());
-            for reader in readers {
-                let _ = reader.join();
+            // Not for ever: a program that was left behind can hold the pipe.
+            let until = Instant::now() + LAST_WORDS;
+            while readers.iter().any(|reader| !reader.is_finished()) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(20));
             }
             tell(Told::Ended(code));
         });

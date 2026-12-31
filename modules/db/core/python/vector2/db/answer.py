@@ -4,6 +4,7 @@ lists of them that are written out; each mistake names its line and its field.""
 
 import ast
 import dataclasses
+import datetime
 import inspect
 import textwrap
 import typing
@@ -16,6 +17,7 @@ from vector2.db.conditions import Condition, SubFind
 from vector2.db.kinds import unwrap_hint
 from vector2.db.messages import traced
 from vector2.db.model import Model
+from vector2.db.values import Counted
 from vector2.db.results import Page
 from vector2.db.standins import GroupRef, PageRef, RowsRef, RowStand, Stand, ViewStand, plain
 from vector2.errors import StartupError
@@ -23,6 +25,7 @@ from vector2.errors import StartupError
 # A list in an answer is written out, so it is short; the depth is of objects in the answer.
 MOST_ITEMS = 100
 MOST_DEEP = 5
+_NO_COUNT = (str, bytes, bool, list, dict, set, tuple, datetime.date, datetime.datetime)
 
 _WRITE = "return a row, rows, a page, a group result, a result class, or a number"
 
@@ -116,6 +119,9 @@ def _fits(function: Callable[..., Any], hint: Any, value: Any, path: Path) -> No
         ok = typing.get_origin(base) is list and typing.get_args(base)[0] is (value._into or value._model)
     elif isinstance(value, GroupRef):
         ok = typing.get_origin(base) is list and typing.get_args(base)[0] is value._cls
+    elif isinstance(value, Stand) and isinstance(value._v, Counted):
+        # Another number class may take it; these never hold a count.
+        ok = base not in _NO_COUNT and typing.get_origin(base) not in (list, dict, set, tuple)
     elif _made(value):
         ok = base is type(value)
         if ok:
@@ -132,7 +138,7 @@ def _fits(function: Callable[..., Any], hint: Any, value: Any, path: Path) -> No
     if ok:
         return
     name = _type_name(base)
-    given = "list" if made else type(value).__name__
+    given = "list" if made else "a number" if isinstance(value, Stand) else type(value).__name__
     if path:
         reason = f"{_named(path)} is declared {name}, but the answer gives {given}."
     else:
