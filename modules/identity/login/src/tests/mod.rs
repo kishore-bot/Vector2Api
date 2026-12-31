@@ -6,6 +6,7 @@ mod memory;
 mod webauthn_vectors;
 
 mod admin;
+mod attacks;
 mod admin_two_step;
 mod ends;
 mod cleaning;
