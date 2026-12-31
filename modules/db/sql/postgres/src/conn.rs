@@ -67,8 +67,15 @@ impl Conn {
         match exec(&self.client, &statement, values).await {
             Err(fault) if known && stale(&fault) => {
                 self.forget(sql);
-                let statement = self.prepare(sql).await?;
-                exec(&self.client, &statement, values).await
+                let again = match self.prepare(sql).await {
+                    Ok(statement) => exec(&self.client, &statement, values).await,
+                    Err(fault) => Err(fault),
+                };
+                match again {
+                    // Inside a transaction the first fault ended it: that one is the answer.
+                    Err(Fault::Broken(message)) if message.starts_with(crate::error::AFTER_FAILED) => Err(fault),
+                    answer => answer,
+                }
             }
             answer => answer,
         }

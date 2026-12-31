@@ -4,6 +4,9 @@
 use tokio_postgres::error::SqlState;
 use v2_db::driver::Fault;
 
+/// How a `Broken` of a statement in a transaction that a fault ended begins.
+pub(crate) const AFTER_FAILED: &str = "statement after a failed one";
+
 /// The fault of a failed call to the server.
 pub(crate) fn fault(error: &tokio_postgres::Error) -> Fault {
     let Some(db) = error.as_db_error() else {
@@ -36,7 +39,7 @@ pub(crate) fn fault(error: &tokio_postgres::Error) -> Fault {
         return Fault::TooSlow;
     }
     if *state == SqlState::IN_FAILED_SQL_TRANSACTION {
-        return Fault::Broken(format!("statement after a failed one: {message}"));
+        return Fault::Broken(format!("{AFTER_FAILED}: {message}"));
     }
     let code = state.code();
     // A null in a column that takes none names it; a check gives its own name.

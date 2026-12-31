@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import subprocess
+from dataclasses import dataclass
 
 import pytest
 
@@ -26,6 +27,12 @@ class Line(Model, table="pt_line"):
     title: str
 
 
+@dataclass
+class Pair:
+    one: Line
+    two: Line
+
+
 @unit(path="/lines")
 class Lines:
     @db
@@ -43,6 +50,16 @@ class Lines:
     @db
     def rename(self, id: int, title: str) -> None:
         change(Line, where=[Line.id == id], title=title)
+
+    @db
+    def add_two(self, title: str) -> Pair:
+        one = add(Line(title=title))
+        two = add(Line(title=title))
+        return Pair(one=one, two=two)
+
+    @command(path="/both/{title}", allow="open")
+    async def both(self, title: str) -> str:
+        return (await self.add_two(title)).two.title
 
     @command(path="/slow/{millis}", allow="open")
     async def slow(self, millis: int) -> None:
@@ -142,3 +159,12 @@ async def test_a_changed_table_does_not_stop_the_first_statement(served):
         sql("alter table pt_line alter column title type varchar(200)")
         reply = await post(f"rename/{row}/three")
         assert (reply.status, reply.json) == (200, "two"), reply.text
+
+
+async def test_a_changed_table_does_not_stop_statements_sent_together(served):
+    async with served('pool = 1') as post:
+        assert (await post("both/a")).json == "a"
+        sql("alter table pt_line alter column title type varchar(200)")
+        for title in ("b", "c"):
+            reply = await post(f"both/{title}")
+            assert (reply.status, reply.json) == (200, title), reply.text

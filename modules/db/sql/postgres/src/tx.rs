@@ -326,8 +326,28 @@ async fn one(
 /// The answers before the first fault, and that fault with its statement.
 pub(crate) type Answers = (Vec<PgRows>, Option<(usize, Fault)>);
 
-/// `BEGIN` (when still unsent) and all statements, sent together.
+/// `BEGIN` (when still unsent) and all statements, sent together. When a plan no
+/// longer fits its table, the statements are prepared anew; a transaction that
+/// began with this call starts again.
 async fn all(conn: &mut Conn, begin: Option<String>, ops: &[(&Prepared, &[Datum])]) -> Answers {
+    let known = ops.iter().any(|(prepared, _)| conn.knows(&prepared.sql));
+    let answer = sent(conn, begin.as_deref(), ops).await;
+    if !matches!(&answer.1, Some((_, fault)) if stale(fault)) {
+        return answer;
+    }
+    for (prepared, _) in ops {
+        conn.forget(&prepared.sql);
+    }
+    if !known || begin.is_none() {
+        return answer;
+    }
+    if let Err(fault) = conn.batch("ROLLBACK").await {
+        return (Vec::new(), Some((0, fault)));
+    }
+    sent(conn, begin.as_deref(), ops).await
+}
+
+async fn sent(conn: &mut Conn, begin: Option<&str>, ops: &[(&Prepared, &[Datum])]) -> Answers {
     let mut statements = Vec::with_capacity(ops.len());
     for (index, (prepared, _)) in ops.iter().enumerate() {
         match conn.prepare(&prepared.sql).await {
@@ -336,14 +356,14 @@ async fn all(conn: &mut Conn, begin: Option<String>, ops: &[(&Prepared, &[Datum]
         }
     }
     let conn: &Conn = conn;
-    let sent = join_all(
+    let answers = join_all(
         ops.iter()
             .zip(&statements)
             .map(|((_, values), statement)| exec(conn.client(), statement, values)),
     );
     let (began, answers) = match begin {
-        Some(begin) => join(conn.batch(&begin), sent).await,
-        None => (Ok(()), sent.await),
+        Some(begin) => join(conn.batch(begin), answers).await,
+        None => (Ok(()), answers.await),
     };
     if let Err(fault) = began {
         return (Vec::new(), Some((0, fault)));
