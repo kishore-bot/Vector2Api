@@ -105,6 +105,7 @@ fn value(kind: Kind, datum: &Datum) -> Result<BoltType, Fault> {
         (Kind::Uuid, Datum::Text(text)) => string(&text.to_ascii_lowercase()),
         (Kind::Decimal, Datum::Text(text)) => string(&decimal::canonical(text).map_err(Fault::Form)?),
         (Kind::Decimal, Datum::Int(number)) => string(&number.to_string()),
+        (Kind::Decimal, Datum::Float(number)) => string(&decimal::canonical(&number.to_string()).map_err(Fault::Form)?),
         (Kind::Time, Datum::Time(micros)) => string(&time::text(*micros).map_err(Fault::Form)?),
         // JSON is stored as text, and the core gives it as the text of the document.
         (Kind::Json, Datum::Text(text)) => string(text),
@@ -119,7 +120,12 @@ fn sort(datum: &Datum) -> Result<BoltType, Fault> {
         Datum::Null => null(),
         Datum::Text(text) => string(&decimal::sort_key(text).map_err(Fault::Form)?),
         Datum::Int(number) => string(&decimal::sort_key(&number.to_string()).map_err(Fault::Form)?),
-        _ => return Err(form("a decimal takes text or a whole number")),
+        // As MongoDB: the shortest text of the float.
+        Datum::Float(number) => {
+            let text = decimal::canonical(&number.to_string()).map_err(Fault::Form)?;
+            string(&decimal::sort_key(&text).map_err(Fault::Form)?)
+        }
+        _ => return Err(form("a decimal takes text or a number")),
     })
 }
 
@@ -144,6 +150,15 @@ fn form(text: &str) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decimal_field_takes_a_float_as_mongodb_does() {
+        let value = encode(Enc::Value(Kind::Decimal), &Datum::Float(10.5)).expect("a value");
+        assert_eq!(value, string("10.5"));
+        let key = encode(Enc::Sort, &Datum::Float(10.5)).expect("a key");
+        assert_eq!(key, encode(Enc::Sort, &Datum::Text("10.5".into())).expect("a key"));
+        assert!(encode(Enc::Value(Kind::Decimal), &Datum::Float(f64::NAN)).is_err());
+    }
 
     #[test]
     fn bytes_are_a_byte_array() {
