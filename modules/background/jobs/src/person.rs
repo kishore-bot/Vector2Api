@@ -1,15 +1,19 @@
 //! What the module `userdata` asks: the rows of one user. Jobs, batches and sagas
 //! hold the user who asked for them. A job that runs is not removed under its
-//! worker; a job of another module stays and only forgets the user.
+//! worker; a job of another module stays and only forgets the user. A saga that
+//! has not ended stays: a stopped undo runs again first, and while it cannot end
+//! the erase is not done.
+
+use std::sync::Arc;
 
 use v2_db_use::{Arg, Col, Fun, Function, Row, Store, change, find, page, remove};
-use v2_sdk::Error;
+use v2_sdk::{Call, Error, Work};
 use v2_userdata_contract::{Other, Shown, Source, person_services, same};
 
 use crate::core::Core;
-use crate::state::{ENDED, MEMBER_OPEN, READY, RUNNING, SAGA_RUNNING, SAGA_UNDOING, WAITING};
+use crate::state::{ENDED, MEMBER_OPEN, READY, RUNNING, SAGA_RUNNING, SAGA_STUCK, SAGA_UNDOING, WAITING};
 use crate::store::batches::{BATCH, BATCHES, MEMBERS};
-use crate::store::sagas::{ANSWERS, JOB, SAGAS};
+use crate::store::sagas::{ANSWERS, JOB, SAGAS, WAS};
 use crate::store::tables::{ID, INPUT, JOBS, MADE, NAME, PERMS, STATE, TENANT, USER};
 
 const JOBS_OF: Fun = Fun("jobs_of");
@@ -21,6 +25,7 @@ const NEEDED_BY_UNDOING: Fun = Fun("jobs_needed_by_undoing");
 const BATCHES_OF: Fun = Fun("batches_of");
 const DROP_BATCHES: Fun = Fun("drop_batches_of");
 const SAGAS_OF: Fun = Fun("sagas_of");
+const UNDO_STOPPED: Fun = Fun("sagas_undo_stopped_of");
 const DROP_SAGAS: Fun = Fun("drop_sagas_of");
 
 const A_TENANT: Arg = Arg::of("tenant", TENANT);
@@ -36,9 +41,9 @@ fn of_a_module(row: &Row) -> Result<bool, Error> {
     Ok(open && row.get::<String>(NAME)?.contains('/'))
 }
 
-/// A saga that runs or undoes keeps its row, or it loses its undo steps.
-fn saga_runs(row: &Row) -> Result<bool, Error> {
-    Ok([SAGA_RUNNING, SAGA_UNDOING].map(i64::from).contains(&row.get::<i64>(STATE)?))
+/// A saga that has not ended keeps its row, or it loses its undo steps.
+fn saga_open(row: &Row) -> Result<bool, Error> {
+    Ok([SAGA_RUNNING, SAGA_UNDOING, SAGA_STUCK].map(i64::from).contains(&row.get::<i64>(STATE)?))
 }
 
 /// A batch that runs still counts its members.
@@ -53,7 +58,7 @@ const SOURCES: &[Source] = &[
         kept: "",
         page: SAGAS_OF,
         drop: Some(DROP_SAGAS),
-        other: Some(Other { goes: saga_runs, instead: None, needed: &[] }),
+        other: Some(Other { goes: saga_open, instead: None, needed: &[] }),
         scoped: false,
         key: ID,
         tenant: Some(TENANT),
@@ -101,7 +106,7 @@ fn saga_jobs(fun: Fun, state: i32) -> Function {
         .gives(&[JOB])
 }
 
-pub(crate) fn functions() -> [Function; 10] {
+pub(crate) fn functions() -> [Function; 11] {
     let of = |fun, table, columns: &[Col]| {
         Function::new(fun, &[A_TENANT, A_USER, A_CURSOR])
             .then(page(table, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(USER.eq(A_USER)).by(ID.asc()))
@@ -111,6 +116,16 @@ pub(crate) fn functions() -> [Function; 10] {
         of(JOBS_OF, JOBS, &[ID, TENANT, USER, NAME, INPUT, STATE, MADE]),
         of(BATCHES_OF, BATCHES, &[ID, TENANT, USER, NAME, STATE]),
         of(SAGAS_OF, SAGAS, &[ID, TENANT, USER, NAME, INPUT, ANSWERS, STATE]),
+        Function::new(UNDO_STOPPED, &[A_TENANT, A_USER])
+            .then(
+                find(SAGAS)
+                    .when(TENANT.eq(A_TENANT))
+                    .when(USER.eq(A_USER))
+                    .when(STATE.eq(i64::from(SAGA_STUCK)))
+                    .when(WAS.eq(i64::from(SAGA_UNDOING)))
+                    .limit(PART),
+            )
+            .gives(&[ID]),
         Function::new(NEEDED_BY_BATCHES, &[A_IDS])
             .then(find(MEMBERS).when(ID.among(A_IDS)).when(STATE.eq(i64::from(MEMBER_OPEN))).limit(PART))
             .gives(&[ID]),
@@ -134,4 +149,30 @@ fn store(core: &Core) -> Option<&Store> {
     Some(&core.store)
 }
 
-person_services!(std::sync::Arc<Core>, store, SOURCES);
+person_services!(Arc<Core>, store, SOURCES);
+
+/// Runs the stopped undos of the person again. One that stops once more keeps its
+/// saga, and the next walk of the erase tries it again.
+async fn undo_stopped(core: &Core, tenant: &str, user: &str) -> Result<(), Error> {
+    for row in core.run(UNDO_STOPPED, &[tenant.into(), user.into()]).await?.rows()? {
+        let id: String = row.get(ID)?;
+        core.warn(&format!("jobs: an erase waits for the undo of the saga {id}. See `vector2 jobs sagas`"));
+        crate::saga::command::retry(core, &id).await?;
+    }
+    Ok(())
+}
+
+/// `jobs.person_erase/1`: as `erase`, and at the first block of a walk the stopped
+/// undos of the person run again.
+pub(crate) fn erase_after_undos(call: Call<Arc<Core>>) -> Work {
+    let core = Arc::clone(call.instance());
+    let asked = call.args().and_then(|args| v2_userdata_contract::read_args(&args));
+    let erasing = erase(call);
+    Box::pin(async move {
+        let ask = asked?;
+        if ask.after.is_none() {
+            undo_stopped(&core, &ask.tenant, &ask.user).await?;
+        }
+        erasing.await
+    })
+}

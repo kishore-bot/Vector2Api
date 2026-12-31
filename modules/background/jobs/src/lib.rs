@@ -87,7 +87,7 @@ impl Module for Jobs {
         Service::later("jobs.batch_cancel/1", batch::ask::batch_cancel),
         Service::later("jobs.saga_start/1", saga::ask::saga_start),
         Service::later("jobs.person_export/1", person::export),
-        Service::later("jobs.person_erase/1", person::erase),
+        Service::later("jobs.person_erase/1", person::erase_after_undos),
         Service::later("jobs.test_list/1", test::test_list),
         Service::later("jobs.test_run/1", test::test_run),
     ];
