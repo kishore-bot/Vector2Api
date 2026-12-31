@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use http::{HeaderValue, Request, Response, StatusCode, header};
 use hyper::body::Incoming;
@@ -24,7 +24,7 @@ use super::io::{WriteDeadline, replay};
 use super::State;
 use crate::h1_head::{read_head, rejection_bytes};
 use crate::live::Opening;
-use crate::websocket;
+use crate::websocket::{self, has_token};
 
 /// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
 const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
@@ -73,20 +73,12 @@ pub(super) async fn h1_connection(
             async move {
                 let number = served.fetch_add(1, Relaxed) + 1;
                 let mut reply = match &state.requests {
-                    Some(requests) if !request.headers().contains_key(header::UPGRADE) => {
+                    // Another protocol, such as h2c, is only offered: the request is
+                    // answered as it came (RFC 9110, section 7.8).
+                    Some(requests) if !has_token(request.headers(), header::UPGRADE, "websocket") => {
                         requests.respond(request, peer).await
                     }
-                    _ => {
-                        let upgrade = sender.lock().unwrap().take();
-                        match upgrade {
-                            Some(upgrade) => upgrade_answer(request, &state, upgrade, peer),
-                            None => {
-                                let mut reply = refused(v2_core::Error::BadRequest.into());
-                                add_missing(reply.headers_mut(), state.service.default_headers());
-                                reply
-                            }
-                        }
-                    }
+                    _ => upgrade_answer(request, &state, &sender, peer),
                 };
                 if number >= MAX_REQUESTS_PER_CONNECTION
                     && reply.status() != StatusCode::SWITCHING_PROTOCOLS
@@ -162,7 +154,7 @@ pub(super) async fn live(leaving: Leaving, state: &State) {
 fn upgrade_answer(
     request: Request<Incoming>,
     state: &State,
-    leaving: oneshot::Sender<Leaving>,
+    leaving: &Waiting,
     peer: IpAddr,
 ) -> Response<TcpBody> {
     let mut reply = match upgrade(request, state, leaving, peer) {
@@ -176,19 +168,25 @@ fn upgrade_answer(
     reply
 }
 
+/// Where the connection goes when it leaves HTTP, once.
+type Waiting = Mutex<Option<oneshot::Sender<Leaving>>>;
+
 type Headers = Vec<(header::HeaderName, HeaderValue)>;
 
 fn upgrade(
     mut request: Request<Incoming>,
     state: &State,
-    leaving: oneshot::Sender<Leaving>,
+    leaving: &Waiting,
     peer: IpAddr,
 ) -> Result<Headers, v2_core::Response> {
     let io = hyper::upgrade::on(&mut request);
     let (head, _) = request.into_parts();
     let (headers, session) =
         websocket::open(&state.service, &state.sessions, &state.limits, head, peer)?;
+    // Taken only now: after a refusal the client may try again on this connection.
+    let leaving = leaving.lock().unwrap_or_else(PoisonError::into_inner).take();
     leaving
+        .ok_or(v2_core::Error::BadRequest)?
         .send(Leaving { io, session })
         .map_err(|_| v2_core::Error::Internal)?;
     Ok(headers)
