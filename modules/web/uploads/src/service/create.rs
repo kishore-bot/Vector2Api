@@ -109,6 +109,7 @@ pub(super) async fn create(
     };
     if let Some(refused) = refused {
         files.delete(&who.asker, &info).await?;
+        crate::sweep::forget(files, expires, &id).await;
         return Ok(refused);
     }
     Ok(Answer::new(201)

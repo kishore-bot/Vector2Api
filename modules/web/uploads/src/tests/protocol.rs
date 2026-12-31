@@ -191,3 +191,18 @@ async fn a_patch_during_a_delete_leaves_no_part() {
     assert_eq!(answer.status, 404);
     assert!(files.files.borrow().is_empty(), "{:?}", files.files.borrow().keys());
 }
+
+/// A client that starts many uploads at the same moment is refused, and what is
+/// refused leaves nothing behind: else the notes grow with every try.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_upload_leaves_no_note() {
+    let (mut files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    files.quota = Some(1000);
+    for now in 0..3 {
+        tokio::join!(create(&files, &config, &who, 900, now), create(&files, &config, &who, 900, now));
+    }
+    let kept = files.files.borrow();
+    let uploads = kept.keys().filter(|path| path.starts_with("_uploads/")).count();
+    let notes = kept.keys().filter(|path| path.starts_with("_index/")).count();
+    assert_eq!(notes, uploads, "{:?}", kept.keys());
+}
