@@ -86,7 +86,11 @@ pub(super) fn read(path: &Path) -> io::Result<String> {
 /// The file stands in `.vector`, which is never committed.
 pub(super) fn lock(root: &Path) -> io::Result<File> {
     let hidden = root.canonicalize()?.join(".vector");
-    match fs::create_dir(&hidden) {
+    // Private from the first moment: pulse refuses a `.vector` that others write.
+    let mut make = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    match make.create(&hidden) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
         _ if fs::symlink_metadata(&hidden)?.is_dir() => {}
         _ => return Err(io::Error::other(".vector must be a regular directory")),
@@ -113,4 +117,18 @@ pub(super) fn save(folder: &Path, path: &Path, text: &str, replace: bool) -> io:
         file.persist_noclobber(path)?;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::MetadataExt;
+
+    /// Pulse and the profiler refuse a `.vector` that others may write.
+    #[test]
+    fn the_lock_makes_a_private_folder() {
+        let root = tempfile::tempdir().expect("a folder");
+        let _held = super::lock(root.path()).expect("locked");
+        let mode = std::fs::metadata(root.path().join(".vector")).expect("made").mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
 }
