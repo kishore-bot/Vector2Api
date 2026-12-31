@@ -66,6 +66,9 @@ impl Db {
             flag(!self.kept.is_empty())
         } else if sql.starts_with("SELECT table_name, name FROM public.vector2_kept") {
             self.kept.iter().map(|(table, name)| vec![table.clone(), name.clone()]).collect()
+        } else if sql.starts_with("DELETE FROM public.vector2_kept") {
+            self.kept.retain(|(table, name)| (table, name) != (&args[0], &args[1]));
+            Vec::new()
         } else if sql.starts_with("INSERT INTO public.vector2_kept") {
             self.kept.push((args[0].clone(), args[1].clone()));
             Vec::new()

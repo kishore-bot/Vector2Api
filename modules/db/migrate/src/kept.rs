@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::database::Database;
 use crate::error::Error;
 use crate::history::Revision;
+use crate::postgres as pg;
 use crate::snapshot::{Snapshot, same_text};
 use crate::sql::Sql;
-use crate::state::schema_after;
+use crate::state::{exec, schema_after};
 
 /// `(table, name)` of an index or a rule, as the snapshot names it.
 pub type Kept = BTreeSet<(String, String)>;
@@ -23,6 +24,37 @@ fn has(snapshot: &Snapshot, table: &str, name: &str) -> bool {
 /// Whether the models or a revision file have this entry.
 fn ours(revisions: &[Revision], target: &Snapshot, table: &str, name: &str) -> bool {
     has(target, table, name) || revisions.iter().any(|revision| has(&revision.body.schema, table, name))
+}
+
+/// The kept entries after the table renames of a revision, and those that move, as
+/// `(old table, new table, name)`. A key with a point renames a column.
+pub(crate) fn renamed(kept: &Kept, renames: &BTreeMap<String, String>) -> (Kept, Vec<(String, String, String)>) {
+    let mut after = Kept::new();
+    let mut moved = Vec::new();
+    for (table, name) in kept {
+        match renames.get(table) {
+            Some(new) => {
+                moved.push((table.clone(), new.clone(), name.clone()));
+                after.insert((new.clone(), name.clone()));
+            }
+            None => {
+                after.insert((table.clone(), name.clone()));
+            }
+        }
+    }
+    (after, moved)
+}
+
+/// Writes the moved entries into the database: all old ones go first, so two
+/// tables can swap their names. Inside the transaction of the revision.
+pub(crate) async fn follow<S: Sql>(sql: &mut S, moved: &[(String, String, String)]) -> Result<(), Error> {
+    for (old, _, name) in moved {
+        exec(sql, pg::DELETE_KEPT, &[old.clone(), name.clone()]).await?;
+    }
+    for (_, new, name) in moved {
+        exec(sql, pg::INSERT_KEPT, &[new.clone(), name.clone()]).await?;
+    }
+    Ok(())
 }
 
 /// `snapshot` without the entries of `kept`. With `vanish` a table that only they

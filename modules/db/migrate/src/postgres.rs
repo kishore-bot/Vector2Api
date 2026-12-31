@@ -36,6 +36,9 @@ pub const READ_KEPT: &str = "SELECT table_name, name FROM public.vector2_kept OR
 pub const INSERT_KEPT: &str = "INSERT INTO public.vector2_kept (table_name, name) \
     VALUES ($1::text, $2::text) ON CONFLICT DO NOTHING";
 
+/// A kept entry whose table has another name now.
+pub const DELETE_KEPT: &str = "DELETE FROM public.vector2_kept WHERE table_name = $1::text AND name = $2::text";
+
 /// The app's user looks at what is kept.
 #[must_use]
 pub fn grant_read_kept(role: &str) -> String {

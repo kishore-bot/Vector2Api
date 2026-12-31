@@ -73,7 +73,7 @@ pub(crate) async fn locked<S: Sql>(
     let open = open_indexes(sql).await?;
     let names = names_of(revisions, target);
     let live = introspect::read(sql, &names).await?;
-    let (live, kept) = kept::hide(&Postgres, sql, revisions, target, count, live).await?;
+    let (live, mut kept) = kept::hide(&Postgres, sql, revisions, target, count, live).await?;
     // A database without a history is taken over, as the other databases are.
     let place = takeover::place(true, revisions, count, &live);
     let waiting = |snapshot: Snapshot| without(snapshot, open.iter().map(|one| &one.index));
@@ -141,6 +141,8 @@ pub(crate) async fn locked<S: Sql>(
             .map(|index| Open { version: revision.body.version, index })
             .collect();
         let tables = new_tables(&before, &revision.body.schema, &revision.body.renames);
+        // What a takeover kept goes with a renamed table.
+        let (now_kept, moved) = kept::renamed(&kept, &revision.body.renames);
         lock::transaction(sql, options, async |sql| {
             for step in steps.iter().filter(|step| step.alone.is_none()) {
                 exec(sql, &step.sql, &[]).await?;
@@ -152,7 +154,8 @@ pub(crate) async fn locked<S: Sql>(
             }
             module_steps::follow(sql, &revision.body.schema, &revision.body.renames).await?;
             let expected = without(revision.body.schema.clone(), new.iter().map(|one| &one.index));
-            verify(sql, &names, &expected, &new, &kept).await?;
+            kept::follow(sql, &moved).await?;
+            verify(sql, &names, &expected, &new, &now_kept).await?;
             let args = [revision.body.version.to_string(), revision.checksum.clone()];
             exec(sql, pg::INSERT_HISTORY, &args).await?;
             for one in &new {
@@ -163,6 +166,7 @@ pub(crate) async fn locked<S: Sql>(
         })
         .await?;
         index::finish(sql, d, revisions, &new).await?;
+        kept = now_kept;
         applied.push(revision.body.version);
         before.clone_from(&revision.body.schema);
     }
