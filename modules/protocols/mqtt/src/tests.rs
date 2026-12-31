@@ -128,3 +128,27 @@ fn filters_that_can_get_one_topic_are_refused() {
     assert!(topics::overlap("a/+/c", "a/b/+") && !topics::overlap("a/b", "a/c"));
     assert!(!topics::valid_filter("a/#/b") && !topics::valid_filter("a/b*+"));
 }
+
+/// A broker that says a packet of 256 MB follows: the connection ends at the head,
+/// before anything is held for it.
+#[tokio::test]
+async fn a_packet_over_the_limit_ends_the_connection_at_its_head() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bound");
+    let server = listener.local_addr().expect("address").to_string();
+    let broker = tokio::spawn(async move {
+        let (mut wire, _) = listener.accept().await.expect("accepted");
+        let mut connect = [0; 512];
+        assert!(wire.read(&mut connect).await.expect("read") > 0);
+        wire.write_all(&[0x20, 0x03, 0x00, 0x00, 0x00]).await.expect("sent");
+        // PUBLISH with the largest length that MQTT can say, and nothing behind it.
+        wire.write_all(&[0x30, 0xff, 0xff, 0xff, 0x7f]).await.expect("sent");
+        wire.read_to_end(&mut Vec::new()).await.ok();
+    });
+    let pairs = vec![("servers".to_owned(), texts(&[&server])), ("tls".to_owned(), Val::Bool(false))];
+    let config = MqttSettings::from_pairs(pairs).expect("good").config;
+    let link = crate::connect::connect(&config).await.expect("connected");
+    let ended = async { while v2_brokers::Link::receive(&link, 1).await.is_ok() {} };
+    tokio::time::timeout(std::time::Duration::from_secs(5), ended).await.expect("the connection ends");
+    broker.abort();
+}

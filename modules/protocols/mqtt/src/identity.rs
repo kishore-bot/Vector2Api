@@ -12,6 +12,9 @@ use std::sync::OnceLock;
 
 use v2_brokers::{fingerprint, unique_name};
 
+/// More than the list of any app. The temp folder is open to others, so what is
+/// read from it has an end.
+const MOST_LIST: u64 = 1024 * 1024;
 /// Processes of one app on one machine that get a stable id.
 const SLOTS: usize = 64;
 
@@ -82,7 +85,7 @@ pub(crate) fn subscribed() -> Vec<String> {
     if let Some((_, Some(file))) = CLAIMED.get() {
         let mut file: &File = file;
         // A file that cannot be read only means that nothing is removed.
-        if file.rewind().is_err() || file.read_to_string(&mut text).is_err() {
+        if file.rewind().is_err() || file.take(MOST_LIST).read_to_string(&mut text).is_err() {
             text.clear();
         }
     }
@@ -99,7 +102,16 @@ pub(crate) fn remember(filters: &[String]) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{lock, lock_path};
+    use super::{MOST_LIST, client_id, lock, lock_path, remember, subscribed};
+
+    #[test]
+    fn a_huge_list_in_the_file_of_a_slot_is_read_only_to_its_bound() {
+        client_id("v2-test-huge");
+        assert!(remember(&vec!["a/b".to_owned(); 600_000]));
+        let read: usize = subscribed().iter().map(|line| line.len() + 1).sum();
+        assert!(read > 0 && read as u64 <= MOST_LIST + 1, "{read}");
+        assert!(remember(&[]));
+    }
 
     #[test]
     fn a_link_under_the_name_of_a_lock_file_is_not_followed() {
