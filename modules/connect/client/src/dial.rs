@@ -159,6 +159,17 @@ mod tests {
         assert!(!error.may_have_sent());
     }
 
+    /// An address of this computer in any spelling is judged after the lookup.
+    #[tokio::test]
+    async fn every_spelling_of_a_local_address_is_refused() {
+        let options = Options { refuse_private: true, ..Options::default() };
+        for host in ["2130706433", "0x7f000001", "017700000001", "127.1", "0", "[::ffff:127.0.0.1]", "[::1]", "169.254.169.254", "localhost"] {
+            let target = Target::parse(&format!("https://{host}/")).expect(host);
+            let error = resolve(&target, &options).await.expect_err(host);
+            assert!(!error.may_have_sent(), "{host}");
+        }
+    }
+
     #[test]
     fn public_answers_keep_the_resolver_order() {
         let addresses = ["[2606:4700::1111]:443".parse().expect("IPv6 address"), "8.8.8.8:443".parse().expect("IPv4 address")];
