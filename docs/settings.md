@@ -171,6 +171,11 @@ cpu = 8                      # and of @on(cpu); the default is the number of cor
 ```
 
 ```toml
+[imports]
+lazy = ["pandas"]            # libraries that are loaded at their first use, see injection.md
+```
+
+```toml
 [security]
 headers = true               # the headers below on every answer
 hsts_seconds = 31536000      # 0 in dev, one year otherwise

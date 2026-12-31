@@ -4,6 +4,7 @@
 vector2 check                      # app.py, flavor dev
 vector2 check --flavor release
 vector2 check shop.py:api --json
+vector2 check --imports            # what each library costs to load (injection.md)
 ```
 
 It imports the app, so run it on code that you trust. It opens no port and no

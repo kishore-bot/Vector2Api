@@ -45,6 +45,8 @@ pub struct Check {
     pub json: bool,
     /// Print what needs what as a Mermaid graph, circles marked.
     pub graph: bool,
+    /// Print what each library costs and which could wait.
+    pub imports: bool,
 }
 
 /// `vector2 NAME [words] [--app FILE] [--flavor F]`: a word that the engine does not
@@ -116,6 +118,7 @@ struct Options {
     migrate: bool,
     json: bool,
     graph: bool,
+    imports: bool,
     full: bool,
     debug: Option<Debug>,
 }
@@ -144,13 +147,14 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Run(serve(o, flavor)))
         }
         "check" => {
-            let o = read(word, rest, &["--flavor", "--json", "--graph"])?;
+            let o = read(word, rest, &["--flavor", "--json", "--graph", "--imports"])?;
             let flavor = o.flavor.clone().unwrap_or_else(|| "dev".into());
             Ok(Command::Check(Check {
                 target: target_of(o.target),
                 flavor,
                 json: o.json,
                 graph: o.graph,
+                imports: o.imports,
             }))
         }
         "_child" | "_template" => {
@@ -274,13 +278,14 @@ fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, Str
             continue;
         }
         // Options without a value: the next word is not their value.
-        if ["--migrate", "--json", "--graph", "--full"].contains(&name) {
+        if ["--migrate", "--json", "--graph", "--imports", "--full"].contains(&name) {
             if inline.is_some() {
                 return Err(format!("{name} takes no value. Write {name}"));
             }
             found.migrate |= name == "--migrate";
             found.json |= name == "--json";
             found.graph |= name == "--graph";
+            found.imports |= name == "--imports";
             found.full |= name == "--full";
             continue;
         }

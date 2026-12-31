@@ -57,14 +57,15 @@ fn not_installed(py: Python<'_>, error: PyErr) -> Failed {
 }
 
 /// Puts the folder of the app first in `sys.path`, as the import of the target
-/// needs it. A template does the same before it imports ahead.
+/// needs it, and reads which libraries wait. A template does the same before it imports
+/// ahead.
 pub(super) fn search_path(py: Python<'_>, target: &Target) -> PyResult<()> {
     let folder = match target.is_file() {
         true => target.folder().display().to_string(),
         false => String::new(),
     };
     py.import("sys")?.getattr("path")?.call_method1("insert", (0, folder))?;
-    Ok(())
+    crate::imports::prepare(py, &target.folder())
 }
 
 fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
@@ -99,6 +100,9 @@ fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>,
 /// the size, so a quick edit of the same size would run the old code.
 fn exec_file(py: Python<'_>, module: &Bound<'_, PyAny>, path: &Path, origin: &str) -> PyResult<()> {
     let bytes = std::fs::read(path)?;
+    if crate::imports::run(module, &bytes, origin)? {
+        return Ok(());
+    }
     let builtins = py.import("builtins")?;
     let options = PyDict::new(py);
     options.set_item("dont_inherit", true)?;

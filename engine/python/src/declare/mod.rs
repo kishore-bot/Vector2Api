@@ -68,7 +68,7 @@ pub(crate) use checked::check_refusal;
 pub(crate) use form_in::FormBody;
 pub(crate) use forms::inputs;
 pub(crate) use givers::{Contracts, find as find_givers};
-pub(crate) use lazily::{load_app, load_names};
+pub(crate) use lazily::{Leads, leads_to, load_app, load_names};
 pub(crate) use marks::{UNIT, UnitMark};
 pub(crate) use naming::{Naming, Renames};
 pub(crate) use place::place_of;

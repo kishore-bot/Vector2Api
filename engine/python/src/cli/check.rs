@@ -20,6 +20,7 @@ use crate::circles::import_circle;
 use crate::declare::shown;
 use crate::errors::StartupError;
 use crate::host::{App, seal, want_atlas};
+use crate::imports::report;
 
 mod entries;
 
@@ -33,6 +34,9 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     let folder = std::path::absolute(&folder).unwrap_or(folder);
     checking::start(&folder);
     set_flavor(py, &check.flavor)?;
+    if check.imports {
+        report::begin(py)?;
+    }
     let loaded = load(py, &check.target);
     let mut found: Vec<Found> = checking::take().into_iter().map(plain).collect();
     let mut routes: Vec<(String, String, String)> = Vec::new();
@@ -43,6 +47,10 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     match loaded {
         Ok(app) => {
             routes = app.call_method0("routes")?.extract()?;
+            if check.imports {
+                let listed = Config::open(&folder, &check.flavor, true).and_then(|mut config| config.lazy_imports());
+                println!("{}\n", report::end(py, &folder, &listed.unwrap_or_default())?);
+            }
             found.extend(app.get().findings().into_iter().map(of_finding));
             let unrun = app.get().unrun(py)?.into_iter();
             found.extend(unrun.map(|text| plain(problem("hook.unrun", text))));

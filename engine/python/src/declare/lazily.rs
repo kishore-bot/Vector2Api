@@ -14,7 +14,7 @@ use crate::host::Libraries;
 
 /// Where a lazy name leads.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Leads {
+pub(crate) enum Leads {
     App,
     Library,
     Nowhere,
@@ -53,6 +53,30 @@ pub(crate) fn load_names(module: &Bound<'_, PyAny>) -> PyResult<()> {
         names.of_module(module)?;
     }
     Ok(())
+}
+
+/// Where the import of this name would lead. It loads nothing.
+pub(crate) fn leads_to(py: Python<'_>, name: &str) -> PyResult<Leads> {
+    lead(py, &Libraries::of(py)?, name.split('.').next().unwrap_or(name))
+}
+
+/// The same for the first part of a name.
+fn lead(py: Python<'_>, libraries: &Libraries, first: &str) -> PyResult<Leads> {
+    let modules = py.import("sys")?.getattr("modules")?.cast_into::<PyDict>()?;
+    // Looking for the first part imports nothing.
+    let spec = match modules.get_item(first)? {
+        Some(module) => Some(module.getattr("__spec__")?),
+        None => py.import("importlib.util")?.call_method1("find_spec", (first,)).map(Some)?,
+    };
+    Ok(match spec {
+        Some(spec) if !spec.is_none() => match place(&spec)? {
+            Some(place) if !libraries.has(&place) => Leads::App,
+            _ => Leads::Library,
+        },
+        // A module that was put into `sys.modules` by hand is there.
+        _ if modules.contains(first)? => Leads::Library,
+        _ => Leads::Nowhere,
+    })
 }
 
 impl<'py> Names<'py> {
@@ -110,20 +134,7 @@ impl<'py> Names<'py> {
         if let Some(known) = self.known.get(first) {
             return Ok(*known);
         }
-        // Looking for the first part imports nothing.
-        let spec = match py.import("sys")?.getattr("modules")?.cast::<PyDict>()?.get_item(first)? {
-            Some(module) => Some(module.getattr("__spec__")?),
-            None => py.import("importlib.util")?.call_method1("find_spec", (first,)).map(Some)?,
-        };
-        let leads = match spec {
-            Some(spec) if !spec.is_none() => match place(&spec)? {
-                Some(place) if !self.libraries.has(&place) => Leads::App,
-                _ => Leads::Library,
-            },
-            // A module that was put into `sys.modules` by hand is there.
-            _ if py.import("sys")?.getattr("modules")?.contains(first)? => Leads::Library,
-            _ => Leads::Nowhere,
-        };
+        let leads = lead(py, &self.libraries, first)?;
         self.known.insert(first.to_owned(), leads);
         Ok(leads)
     }

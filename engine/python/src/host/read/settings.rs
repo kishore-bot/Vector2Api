@@ -57,6 +57,7 @@ pub(super) fn settings<'py>(tools: &Tools<'py>, app_of: &App<'_, 'py>, mut confi
     let server = config.server().map_err(from_core)?;
     let limits = debug::limits(config.limits(LimitSettings::default()).map_err(from_core)?);
     let pools = config.pools().map_err(from_core)?;
+    crate::imports::check(py, &config.lazy_imports().map_err(from_core)?)?;
     let shared_rates = SharedRates::read(&mut config, limits.shared_rates)?;
     let security = config.security().map_err(from_core)?;
     let dpop = dpop::asked(&mut config, &security)?;

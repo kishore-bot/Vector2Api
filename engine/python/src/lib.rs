@@ -14,6 +14,7 @@ mod declare;
 mod errors;
 mod flows;
 mod host;
+mod imports;
 mod values;
 
 /// What `import vector2` finds.

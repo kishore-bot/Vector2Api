@@ -317,11 +317,16 @@ A slow `__init__` holds up all requests while it runs. Load in an `@on_start` wi
 
 ## Lazy imports
 
-Python 3.15 has `lazy import`: a module is loaded when its name is used first. Use it
-for a large library that few requests need:
+A large library that few requests need can wait until one needs it. Name it in
+`vector.toml`; the code stays as it is:
+
+```toml
+[imports]
+lazy = ["pandas", "google.cloud.storage"]
+```
 
 ```python
-lazy import pandas as pd
+import pandas as pd
 
 @unit
 class Reports:
@@ -330,12 +335,38 @@ class Reports:
         return int(pd.read_csv("sales.csv")["sum"].sum())   # pandas is loaded here
 ```
 
-- Files of the app are loaded at the start all the same, also behind a lazy name: the
-  engine must see every service. `lazy` before them gains nothing and breaks nothing.
-- A lazy library that is not installed stops the start, with the file and the line.
+`vector2 check --imports` says which libraries are worth it:
+
+```text
+Libraries that the app imports, the slowest first:
+     412 ms  pandas  could wait
+      95 ms  boto3   waits
+       8 ms  yaml    needed at the start by core/rules.py:4
+```
+
 - The first request that uses the library waits for it, and so do the other requests of
-  that worker. Use it in a method with [`@on(blocking)`](threads.md), or not at all for
+  that worker. Use it in a method with [`@on(blocking)`](threads.md), and do not list
   what every request needs.
+- Do not list a library that does something by being imported, such as a plugin.
+- Only libraries. The engine must see the app at the start, so a part of the app in the
+  list stops the start. A name that is not installed does too.
+- A library is loaded at the start all the same when the file needs it there: for a base
+  class, a decorator, a call, or a type of a route.
+- It holds for imports at the top of a file, not for those in `try`, in a function or in a
+  class, and not for `import *`.
+- It holds under the `vector2` command. A test that imports the app itself loads
+  everything at once; the app does the same.
+- On Python 3.14 and 3.13 a file with such an import finds global names a little slower.
+
+Python 3.15 has a word for it too. It needs no list, and older Pythons do not know it:
+
+```python
+lazy import pandas as pd
+```
+
+- Files of the app are loaded at the start all the same, also behind a lazy name.
+  `lazy` before them gains nothing and breaks nothing.
+- A lazy library that is not installed stops the start, with the file and the line.
 - `python -X lazy_imports=all` works too.
 
 Back to [handlers.md](handlers.md).
