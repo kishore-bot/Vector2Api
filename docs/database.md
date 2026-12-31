@@ -63,8 +63,8 @@ class Seller(Model, tenant=True, unique=[("shop", "number")]):
     number: int
 ```
 
-- A customer that does not exist, or belongs to another tenant, is "not found" (404)
-  and nothing is stored.
+- A customer that does not exist, belongs to another tenant or was removed (with a
+  `Deleted` field) is "not found" (404) and nothing is stored.
 - `on_delete` says what happens to the orders when the customer is removed: `restrict`
   (the default: the customer stays, 409), `cascade` (they go too) or `set_null` (the field
   is emptied, so its type needs `| None`).

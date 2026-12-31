@@ -45,7 +45,8 @@ impl<'a> Build<'a> {
             let target = self.model(reference.model)?;
             let links = self.links;
             let ruled = links.iter().any(|(model, _)| *model == reference.model);
-            if target.tenant.is_none() && !ruled {
+            // A removed row (soft delete) is one that nobody may link to.
+            if target.tenant.is_none() && target.deleted.is_none() && !ruled {
                 continue;
             }
             let key = target.key;
