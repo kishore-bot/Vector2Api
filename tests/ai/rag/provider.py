@@ -1,6 +1,7 @@
 """A model provider on loopback, with the two calls the gateway makes. The vector
 of a text counts its words, so texts with the same words are close. A word in a
-text makes a broken vector: `WRONGSIZE`, `ZEROVECTOR` or `NANVECTOR`."""
+text makes a broken vector: `WRONGSIZE`, `ZEROVECTOR` or `NANVECTOR`. A text
+with `HOLD` is answered once `release` is set."""
 
 import contextlib
 import hashlib
@@ -20,6 +21,7 @@ class Seen:
         self.embedded: list[str] = []
         self.chats: list[list] = []
         self.reply = "Answer [1]."
+        self.release = threading.Event()
 
 
 def vector(text: str) -> list[float]:
@@ -43,6 +45,8 @@ def _handler(seen: Seen):
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
             if self.path.endswith("/embeddings"):
                 seen.embedded.extend(body["input"])
+                if any("HOLD" in text for text in body["input"]):
+                    seen.release.wait(20)
                 data = [{"index": at, "embedding": vector(text)} for at, text in enumerate(body["input"])]
                 answer = {"data": data}
             else:

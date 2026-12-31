@@ -103,6 +103,23 @@ async def test_a_removed_document_is_not_brought_back_by_an_old_version():
         assert (await call("upload", upload(document, word, 3)))[1] == "stored"
 
 
+async def test_a_removal_during_the_embedding_of_a_newer_version_wins():
+    async with served() as (call, seen):
+        document, word = name(), uuid.uuid4().hex
+        await call("upload", upload(document, word, 1))
+        text = f"{word} HOLD"
+        late = asyncio.create_task(call("upload", upload(document, text, 2)))
+        async with asyncio.timeout(10):
+            while text not in seen.embedded:
+                await asyncio.sleep(0.01)
+        assert (await call("remove", upload(document, "x")))[1] is True
+        seen.release.set()
+        assert (await late)[0] == 409
+        assert document not in await documents(call, word)
+        # Put again after the removal, it is there.
+        assert (await call("upload", upload(document, text, 2)))[1] == "stored"
+
+
 async def test_two_puts_of_one_document_at_the_same_moment():
     async with served() as (call, _):
         document, word = name(), uuid.uuid4().hex

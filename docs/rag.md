@@ -82,7 +82,8 @@ false.
 `put(document, text, source=, version=, dated=)`, `remove(document)`,
 `search(question, top_k=5, sources=, since=, until=, by="both")` (`top_k` 1 to 100),
 `context(question, budget=)` and `text(source)` for your own model call. A
-`put` replaces a document only with a higher `version`. `@rag(source,
+`put` replaces a document only with a higher `version`. A `remove` that happens
+while a `put` of the document is embedding wins: that `put` answers 409. `@rag(source,
 instruct=, top_k=5, min_score=0.2)` takes `top_k` up to 20; `@cag(source,
 instruct=)` sends the whole of one small source.
 

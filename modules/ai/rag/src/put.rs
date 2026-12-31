@@ -91,7 +91,9 @@ async fn touch(core: &Core, tenant: &str, doc: &Doc, digest: &str, chunks: usize
 }
 
 /// Replaces the chunks. The vectors are made already. `from_queue` writes only
-/// while the queued text is still there: a removal during the embedding wins.
+/// while the queued text is still there, and `seen_removed` is the version of the
+/// removed row that the put saw, or 0: a removal during the embedding wins.
+#[allow(clippy::too_many_arguments)]
 async fn write(
     from_queue: bool,
     core: &Core,
@@ -100,9 +102,10 @@ async fn write(
     digest: &str,
     chunks: &[&str],
     vectors: Vec<String>,
+    seen_removed: i64,
 ) -> Result<Done, Error> {
     let bytes: usize = chunks.iter().map(|chunk| chunk.len()).sum();
-    let head: [Param; 8] = [
+    let head: [Param; 9] = [
         doc.document.as_str().into(),
         doc.source.as_str().into(),
         doc.version.into(),
@@ -111,6 +114,7 @@ async fn write(
         core.settings.model.as_str().into(),
         (chunks.len() as i64).into(),
         (bytes as i64).into(),
+        seen_removed.into(),
     ];
     let contents: Vec<String> = chunks.iter().map(|chunk| (*chunk).to_owned()).collect();
     let rows: [Param; 3] = [doc.document.as_str().into(), contents.into(), vectors.into()];
@@ -157,8 +161,9 @@ pub(crate) async fn put(core: &Core, asker: &Asker, doc: &Doc, may_queue: bool) 
                 queue::add(core, jobs, asker, doc).await.map(Done::Queued)
             }
             _ => {
+                let seen_removed = before.as_ref().filter(|row| row.removed).map_or(0, |row| row.version);
                 let vectors = embed::vectors(core, asker, &chunks, !may_queue).await?;
-                write(!may_queue, core, &asker.tenant, doc, &digest, &chunks, vectors).await
+                write(!may_queue, core, &asker.tenant, doc, &digest, &chunks, vectors, seen_removed).await
             }
         },
     }
