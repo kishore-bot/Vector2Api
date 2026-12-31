@@ -188,3 +188,21 @@ async def test_a_service_behind_a_contract_starts_once(serving):
 
     async with serving(App(Shop, provide=[Shelf], config=TCP)):
         assert events == ["up"]
+
+
+def test_a_hook_that_asks_for_a_value_is_refused():
+    @service
+    class Asks:
+        @on_stop
+        async def down(self, reason: str) -> None: ...
+
+    @unit(path="/asks")
+    class Uses:
+        asks: Asks
+
+        @query(public=True)
+        def one(self) -> int:
+            return 1
+
+    with pytest.raises(StartupError, match="Asks.down: a start or stop hook takes no value"):
+        App(Uses, provide=[Asks], config=TCP)

@@ -83,6 +83,10 @@ pub(crate) fn hooks_of_start<'py>(
             if !tools.is_function(&member)? || !tools.is_coroutine(&member)? {
                 stop!("{name}: a start or stop hook is an `async def` method");
             }
+            // The call of the engine gives nothing: said now, not at the stop.
+            if takes_value(tools, &class, &method)? {
+                stop!("{name}: a start or stop hook takes no value. Ask for what it needs in __init__ or as a field.");
+            }
             if !(timeout > 0.0 && timeout <= MAX_TIMEOUT) {
                 stop!("{name}: timeout is a number of seconds from 0 to {MAX_TIMEOUT}, not {timeout}");
             }
@@ -96,6 +100,21 @@ pub(crate) fn hooks_of_start<'py>(
         }
     }
     Ok(hooks)
+}
+
+/// Whether the method, as the engine calls it, needs an argument.
+fn takes_value(tools: &Tools<'_>, class: &Bound<'_, PyAny>, method: &str) -> PyResult<bool> {
+    let inspect = tools.py.import("inspect")?;
+    let found = inspect.call_method1("getattr_static", (class, method))?;
+    // `self` or `cls`; a static method has neither.
+    let given = usize::from(found.get_type().name()? != "staticmethod");
+    let function = match found.getattr_opt("__func__")? {
+        Some(function) => function,
+        None => found,
+    };
+    let signature = inspect.call_method1("signature", (function,))?;
+    let arguments = pyo3::types::PyTuple::new(tools.py, (0..given).map(|_| tools.py.None()).collect::<Vec<_>>())?;
+    Ok(signature.getattr("bind")?.call1(arguments).is_err())
 }
 
 /// Says that a mark of this class and of its bases has nothing to be refused
