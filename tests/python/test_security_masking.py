@@ -47,20 +47,21 @@ def post(port: int, body: bytes) -> bytes:
 
 
 ATTEMPTS = {
-    "the method fails": b'{"name":"ann","password":"canary-password-0001"}',
-    "another field is wrong": b'{"name":"a","password":"canary-password-0001"}',
-    "the password has another type": b'{"name":"ann","password":7041776200004}',
-    "the body ends early": b'{"name":"ann","password":"canary-password-0001"',
-    "a field is missing": b'{"password":"canary-password-0001"}',
+    "the method fails": (500, b'{"name":"ann","password":"canary-password-0001"}'),
+    "another field is wrong": (422, b'{"name":"a","password":"canary-password-0001"}'),
+    "the password has another type": (422, b'{"name":"ann","password":7041776200004}'),
+    "the body ends early": (400, b'{"name":"ann","password":"canary-password-0001"'),
+    "a field is missing": (422, b'{"password":"canary-password-0001"}'),
 }
 
 
 async def test_no_log_and_no_answer_shows_what_the_client_sent(serving, capfd, caplog):
     async with serving(App(Door, config=TCP)) as (client, _):
-        for name, body in ATTEMPTS.items():
+        for name, (status, body) in ATTEMPTS.items():
             answer = await asyncio.to_thread(post, client.port, body)
-            status = int(answer.split()[1])
-            assert status in (400, 401, 422, 500), (name, answer)
+            assert int(answer.split()[1]) == status, (name, answer)
+            # The test app runs as `dev`, so the way of the request is told.
+            assert b"\r\nvector2-way:" in answer.lower(), (name, answer)
             for canary in CANARIES:
                 assert canary.encode() not in answer, (name, canary, answer)
     out, err = capfd.readouterr()
