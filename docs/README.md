@@ -1,10 +1,10 @@
 <p align="center"><img src="assets/hero.svg" alt="Vector2API 2.0" width="100%"></p>
 
-# 📚 Vector2API guides
+# Vector2API guides
 
 One page for each feature. New here? Read [start.md](start.md), then [handlers.md](handlers.md) and [database.md](database.md).
 
-## 🚀 Start here
+## Start here
 
 - [start.md](start.md): install, a first app, the commands and flavors.
 - [architecture.md](architecture.md): how the engine, the modules and one request work, for readers of the code.
@@ -24,7 +24,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [modules.md](modules.md): add and remove features.
 - [native-extensions.md](native-extensions.md): write a module in C or C++.
 
-## 🌐 Web
+## Web
 
 - [sessions_live.md](sessions_live.md): `@session`, live talk with a client over a WebSocket.
 - [share.md](share.md): `@query(share=True)`.
@@ -34,7 +34,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [asyncapi-authzen.md](asyncapi-authzen.md): your events described, and "may this user do this?" for other systems.
 - [languages.md](languages.md): texts and errors in the language of the client.
 
-## 🗄️ Data
+## Data
 
 - [storage.md](storage.md): keep files on this computer or with a cloud provider.
 - [replicas.md](replicas.md): reads from a copy of PostgreSQL.
@@ -43,7 +43,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [userdata.md](userdata.md): export and erase the data of one person.
 - [geo.md](geo.md): shapes in PostGIS, search by place, and OGC API Features.
 
-## 🔐 Access and rules
+## Access and rules
 
 - [login.md](login.md): your own accounts, tokens, API keys, with a whole app.
 - [oidc.md](oidc.md): accounts of another server, also of another 2.0 app.
@@ -54,7 +54,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [roles.md](roles.md): permissions, roles, `allow`, and `only`: which rows a user sees.
 - [borders.md](borders.md): what one feature may import of another.
 
-## ⏱️ Background and events
+## Background and events
 
 - [flow.md](flow.md): `Send`, `Flow` and `@event`, events inside the app.
 - [events.md](events.md): stored events, listeners and live readers across workers.
@@ -65,7 +65,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [locks.md](locks.md): only one worker at a time does a thing.
 - [flags.md](flags.md): switch parts of the app on by tenant, user or percent.
 
-## 🤖 AI
+## AI
 
 - [report.md](report.md): a failure or a loss of speed in the engine, as a text for its maker. Sent only after a typed yes.
 - [advisor.md](advisor.md): why each problem of `check` is bad, ideas, Vector2 AI without a key, or an AI of your choice.
@@ -79,7 +79,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [mcp_client.md](mcp_client.md), [langchain.md](langchain.md): tools of other servers, and LangChain.
 - [experimental-protocols.md](experimental-protocols.md): AG-UI, A2UI, UTCP, OASF and NLWeb, small and off by default.
 
-## 🔌 Other systems
+## Other systems
 
 - [http.md](http.md): calls to other services, with typed answers.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
@@ -93,7 +93,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [graphql.md](graphql.md): your routes over GraphQL.
 - [services.md](services.md): one code base as several services, calls between them, certificates.
 
-## 🛠️ Tools for you
+## Tools for you
 
 - [tools.md](tools.md): `vector2 new`, `split`, `join`, `explain` and `call`.
 - [coding-agents.md](coding-agents.md): `vector2 connect`, so that Codex, Claude Code, Cursor, Copilot or Antigravity write good code here.
