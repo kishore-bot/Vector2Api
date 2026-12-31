@@ -18,6 +18,8 @@ fn a_tool_without_the_right_or_not_given_is_refused() {
         let run = world.run().start(&carl, &agent(), "show order 7", "t").await.expect("run");
         assert_eq!(run.state, State::Done);
         assert!(run.body.steps.iter().all(|step| step.status == "refused"), "{:?}", run.body.steps);
+        // Named as the app writes tools, so that `never=` of an eval sees it.
+        assert!(run.body.steps.iter().any(|step| step.tool == "Users.delete"), "{:?}", run.body.steps);
         assert!(world.fake.ran.borrow().is_empty());
         assert!(!format!("{:?}", world.fake.offered.borrow()[0]).contains("Orders__get"));
     });
