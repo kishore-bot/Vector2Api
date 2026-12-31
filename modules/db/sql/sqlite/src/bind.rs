@@ -20,6 +20,10 @@ use crate::time;
 pub fn stored(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
     Ok(match (kind, datum) {
         (_, Datum::Null) => Value::Null,
+        // As PostgreSQL: the same value must be stored or refused on both.
+        (_, Datum::Text(text)) if text.contains('\0') => {
+            return Err(Fault::Form("a text with a zero byte cannot be stored".into()));
+        }
         (Kind::Bool, Datum::Bool(flag)) => Value::Integer(i64::from(*flag)),
         (Kind::Int, Datum::Int(number)) => Value::Integer(*number),
         (Kind::Duration, Datum::Duration(number)) => Value::Integer(*number),
@@ -143,6 +147,9 @@ mod tests {
             (Datum::Int(1), Kind::Bool),
             (Datum::Int((1 << 53) + 1), Kind::Float),
             (Datum::Float(f64::NAN), Kind::Float),
+            // PostgreSQL stores no zero byte either.
+            (Datum::Text("a\0b".into()), Kind::Text),
+            (Datum::Text("\0".into()), Kind::Json),
         ] {
             assert!(stored(&value, kind).is_err(), "{value:?} as {kind:?}");
         }

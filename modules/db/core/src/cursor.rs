@@ -150,7 +150,9 @@ fn datum(item: &Scalar, kind: Kind) -> Option<Datum> {
             Datum::Float(number)
         }
         (Scalar::Text(text), Kind::Time) => Datum::Time(parse_time(text)?),
-        (Scalar::Text(text), Kind::Text | Kind::Uuid | Kind::Date | Kind::TimeOfDay | Kind::Decimal) => {
+        // Plain digits: one database would take more, such as `NaN`, than another.
+        (Scalar::Text(text), Kind::Decimal) if crate::decimal::is_plain(text) => Datum::Text(Arc::from(text.as_str())),
+        (Scalar::Text(text), Kind::Text | Kind::Uuid | Kind::Date | Kind::TimeOfDay) => {
             Datum::Text(Arc::from(text.as_str()))
         }
         _ => return None,
@@ -260,5 +262,26 @@ fn read(at: &mut Datum, path: &[u16], kinds: &[Kind]) -> Result<(), Failure> {
             Ok(())
         }
         _ => Err(refused()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cursor(json: &str) -> Result<Datum, Failure> {
+        let mut text = Vec::new();
+        encode_into(json.as_bytes(), &mut text);
+        values(std::str::from_utf8(&text).expect("ascii"), &[Kind::Decimal])
+    }
+
+    #[test]
+    fn a_decimal_of_a_cursor_is_plain_digits_on_every_database() {
+        for good in [r#"["1"]"#, r#"["-12.50"]"#, r#"["0.000001"]"#] {
+            assert!(cursor(good).is_ok(), "{good}");
+        }
+        for made_up in [r#"["NaN"]"#, r#"["Infinity"]"#, r#"["1_0"]"#, r#"["1e3"]"#, r#"["0x10"]"#, r#"[" 1"]"#, r#"[""]"#] {
+            assert!(cursor(made_up).is_err(), "{made_up}");
+        }
     }
 }
