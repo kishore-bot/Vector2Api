@@ -3,8 +3,6 @@
 use serde::de::DeserializeOwned;
 use v2_studio_format::{FORMAT, Head};
 
-use crate::run::clean;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// No line with `format`: this `vector2` does not have the word yet.
@@ -51,9 +49,11 @@ pub fn no_answer(errors: &str, out: &str, code: Option<i32>) -> Refused {
         return Refused::TooOld;
     }
     // An exception and a panic end on standard error.
-    let why = last(errors).map(|line| match code {
-        Some(code) if code != 0 => format!("{} (code {code})", clean::line(&line)),
-        _ => clean::line(&line),
+    // This file is also part of pulse, so it takes nothing of the server.
+    let plain = |line: String| line.chars().filter(|c| !c.is_control()).take(300).collect::<String>();
+    let why = last(errors).map(plain).map(|line| match code {
+        Some(code) if code != 0 => format!("{line} (code {code})"),
+        _ => line,
     });
     Refused::Failed(why.unwrap_or_else(|| "no answer".into()))
 }
