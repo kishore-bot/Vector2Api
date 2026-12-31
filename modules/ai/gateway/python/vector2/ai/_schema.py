@@ -84,7 +84,15 @@ def _scalar(hint: type, value: object, where: str):
           float: isinstance(value, (int, float)) and not isinstance(value, bool)}[hint]
     if not ok:
         raise ValueError(f"{where} must be {hint.__name__}")
-    return float(value) if hint is float else value
+    # An `int` of the app has 64 bits, as in a request and in a database.
+    if hint is int and not -(2**63) <= value < 2**63:
+        raise ValueError(f"{where} is a number past 64 bits")
+    if hint is not float:
+        return value
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError(f"{where} is a number past the largest float") from None
 
 
 def _instance(cls: type, value: object, where: str):
