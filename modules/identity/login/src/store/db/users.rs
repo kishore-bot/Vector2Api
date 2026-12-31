@@ -19,6 +19,7 @@ pub(super) const ENABLE: Fun = Fun("enable");
 pub(super) const DISABLE: Fun = Fun("disable");
 pub(super) const DELETE_USER: Fun = Fun("delete_user");
 pub(super) const STOP_TWO_STEP: Fun = Fun("stop_two_step");
+pub(super) const REMOVE_PASSKEYS: Fun = Fun("remove_passkeys");
 
 const WHO: Arg = Arg::text("who");
 const OF: Arg = Arg::text("tenant");
@@ -116,6 +117,13 @@ fn ending() -> Vec<Function> {
             // A secret that waits for its first code goes too.
             .then(remove(TOTP).when(ID.eq(WHO)))
             .gives_value(counted("on")),
+        Function::new(REMOVE_PASSKEYS, &[WHO, OF, KEPT])
+            .then(change(USERS).when(ID.eq(WHO)).when(TENANT.eq(OF)).set(EPOCH.set(EPOCH.plus(1))).named("changed"))
+            .then(found("changed"))
+            .then(new_epoch())
+            .then(ended(row("after", EPOCH)))
+            .then(remove(PASSKEYS).when(USER_ID.eq(WHO)).named("gone"))
+            .gives_value(counted("gone")),
         // Sessions, keys, two-step data, recovery codes and passkeys go with it.
         Function::new(DELETE_USER, &[WHO, OF, KEPT])
             .then(remove(USERS).when(ID.eq(WHO)).when(TENANT.eq(OF)).named("changed"))

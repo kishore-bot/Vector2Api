@@ -6,6 +6,7 @@ Needs `sqlite`, `postgres`, `login`, openssl, curl and bash."""
 import base64
 import os
 import re
+import sqlite3
 import subprocess
 
 import pytest
@@ -44,6 +45,10 @@ class Support:
     async def unlock(self, body: Locked) -> bool:
         await self.accounts.stop_two_step(body.id, tenant=body.tenant)
         return True
+
+    @command(path="/clear", public=True)
+    async def clear(self, body: Locked) -> int:
+        return await self.accounts.remove_passkeys(body.id, tenant=body.tenant)
 
 
 app = App(Support)
@@ -100,6 +105,33 @@ def database(request):
         psql(f"DROP DATABASE {name} WITH (FORCE)")
 
 
+def test_removing_a_key_asks_a_recent_login(tmp_path):
+    with Doors(tmp_path, "") as app:
+        url = f"https://localhost:{app.login_port}"
+        account = {"username": f"old-{os.urandom(6).hex()}", "password": PASSWORD}
+        status, first = app.post("/auth/sign-up", body=account)
+        assert status == 200, first
+        key = {"name": "script", "password": PASSWORD}
+        made = [app.post("/auth/keys", first["access_token"], key)[1] for _ in range(3)]
+        # Ten minutes later: the session lives on, the login is old.
+        with sqlite3.connect(app.login / "accounts.db", timeout=20) as database:
+            assert database.execute("UPDATE v2_sessions SET authenticated = authenticated - 600").rowcount > 0
+        status, old = app.post("/auth/refresh", body={"refresh_token": first["refresh_token"]})
+        assert status == 200, old
+        for path in (f"/auth/keys?id={made[0]['info']['id']}", "/auth/keys/all"):
+            for token in (old["access_token"], made[0]["key"]):
+                status, body = call("DELETE", url + path, token)
+                assert status == 401 and "insufficient_user_authentication" in body["error"]["message"], (path, body)
+            assert call("DELETE", url + path)[0] == 401
+        status, keys = call("GET", url + "/auth/keys", old["access_token"])
+        assert status == 200 and len(keys) == 3, keys
+        status, new = app.post("/auth/login", body=account)
+        assert status == 200, new
+        assert call("DELETE", f"{url}/auth/keys?id={made[0]['info']['id']}", new["access_token"])[0] == 204
+        status, removed = call("DELETE", f"{url}/auth/keys/all", new["access_token"])
+        assert status == 200 and removed == {"removed": 2}, removed
+
+
 def turn_on(app, token) -> list[str]:
     status, new = app.post("/auth/totp", token, {"password": PASSWORD})
     assert status == 200, new
@@ -135,12 +167,19 @@ def test_keys_and_the_password_ask_the_code_and_an_admin_unlocks(tmp_path, datab
         assert status == 200 and changed["api_keys"] == 1, changed
 
         assert app.post("/unlock", body={"id": me["id"], "tenant": "other"})[0] == 404
+        assert app.post("/clear", body={"id": me["id"], "tenant": "other"})[0] == 404
         login = {"username": name, "password": NEXT}
         assert app.post("/auth/login", body=login)[0] == 403, "still locked"
         status, body = app.post("/unlock", body={"id": me["id"], "tenant": "acme"})
         assert status == 200, body
         refresh = {"refresh_token": changed["refresh_token"]}
         assert app.post("/auth/refresh", body=refresh)[0] == 403, "the session ended"
+        status, again = app.post("/auth/login", body=login)
+        assert status == 200, again
+
+        # Another way in that an admin takes away: here there is none, the sessions end.
+        assert app.post("/clear", body={"id": me["id"], "tenant": "acme"}) == (200, 0)
+        assert app.post("/auth/refresh", body={"refresh_token": again["refresh_token"]})[0] == 403
         status, again = app.post("/auth/login", body=login)
         assert status == 200, again
 

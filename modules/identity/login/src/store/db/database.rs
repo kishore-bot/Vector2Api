@@ -4,6 +4,8 @@ use v2_db_use::{Fun, Param, Reason, Store as Database, reason};
 use v2_sdk::{Error, Uses};
 
 use super::keys as k;
+use super::rows;
+use super::users::USER_BY_ID;
 use super::tables::FAILURES;
 use super::{OWNER, functions_of_module, tables_of_module};
 use crate::rules::lockout::{self, Policy};
@@ -38,6 +40,29 @@ impl DbStore {
         match self.call(fun, args).await {
             Ok(_) => Ok(true),
             Err(error) if reason(&error) == Reason::Conflict => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// A function of an admin on one account that also ends its sessions: its number,
+    /// and the new epoch. `None`: no such account of this tenant.
+    pub(super) async fn ended_by_admin(
+        &self,
+        fun: Fun,
+        tenant: &str,
+        id: &str,
+        until: i64,
+    ) -> Result<Option<(i64, i64)>, StoreError> {
+        let done = self.database.transaction(async |transaction| {
+            let args = [id.into(), tenant.into(), until.into()];
+            let number: i64 = transaction.run(fun, None, &args).await?.value()?;
+            // The row is locked by now: this is the epoch that was written.
+            let account = transaction.run(USER_BY_ID, None, &[id.into()]).await?;
+            Ok((number, account))
+        });
+        match done.await {
+            Ok((number, account)) => Ok(rows::accounts(account)?.pop().map(|account| (number, account.epoch))),
+            Err(error) if reason(&error) == Reason::Conflict => Ok(None),
             Err(error) => Err(error.into()),
         }
     }

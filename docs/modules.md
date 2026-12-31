@@ -65,6 +65,8 @@ In `module.toml`:
   `[[routes]]`, without `mount`. It may read `engine.routes/1` and `engine.works/1` in `prepare`.
 - `[[sessions]]`: a live session (WebSocket) that a service of the module serves.
   See [sessions_live.md](sessions_live.md#sessions-of-modules).
+- `fresh = "5m"` on a route without `public`: the login of the caller is at most this
+  old, or the engine answers 401 as for `fresh=` of a handler ([login.md](login.md#a-fresh-login-for-dangerous-routes)).
 - `trailers = true` on a route: the last item of its body flow may be
   `[[name, value], ...]`, sent as trailers over HTTP/2 and HTTP/3. For a complete
   body the answer is `[status, headers, BYTES, [[name, value], ...]]`.

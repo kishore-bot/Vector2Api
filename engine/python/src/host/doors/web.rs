@@ -83,6 +83,9 @@ pub(crate) fn routes(
         if spec.public {
             route = route.optional();
         }
+        if let Some(seconds) = spec.fresh {
+            route = route.fresh(seconds);
+        }
         routes.push(route);
     }
     Ok(routes)
@@ -293,6 +296,7 @@ mod tests {
             sets_cookies,
             client: true,
             dpop: false,
+            fresh: None,
             rate: None,
             session: None,
         }

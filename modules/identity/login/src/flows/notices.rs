@@ -28,6 +28,7 @@ pub(crate) enum Change {
     TwoStepOffByAdmin,
     PasskeyAdded,
     PasskeyRemoved,
+    PasskeysRemovedByAdmin,
     KeyMade,
     PasswordChanged,
 }
@@ -44,6 +45,10 @@ impl Change {
             ),
             Self::PasskeyAdded => ("A passkey was added", "A passkey was added"),
             Self::PasskeyRemoved => ("A passkey was removed", "A passkey was removed"),
+            Self::PasskeysRemovedByAdmin => (
+                "Your passkeys were removed",
+                "An administrator removed every passkey and logged out every device",
+            ),
             Self::KeyMade => ("An API key was made", "An API key was made"),
             Self::PasswordChanged => ("Your password was changed", "Your password was changed"),
         }

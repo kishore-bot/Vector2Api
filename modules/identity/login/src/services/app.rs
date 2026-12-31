@@ -132,6 +132,16 @@ pub(crate) fn remove_keys(call: Call<Arc<State>>) -> Work {
     })
 }
 
+/// `[asker, tenant, id]` to how many passkeys were removed.
+pub(crate) fn remove_passkeys(call: Call<Arc<State>>) -> Work {
+    Box::pin(async move {
+        let (state, args) = (call.instance(), call.args()?);
+        let tenant = scope(state, args)?;
+        let removed = admin::remove_passkeys(state, &tenant, args.text(2)?).await.map_err(|f| said(state, &f))?;
+        Ok(Reply::Value(Val::Int(removed)))
+    })
+}
+
 /// `[asker, tenant, id]` to `[[id, name, added, last_used]...]`.
 pub(crate) fn passkeys(call: Call<Arc<State>>) -> Work {
     Box::pin(async move {

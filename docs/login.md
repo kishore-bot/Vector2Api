@@ -148,6 +148,12 @@ API keys and passkeys log in without a code. `POST /auth/totp` says how many the
 account has (`api_keys`, `passkeys`): show it, so a person who switches two-step
 login on can remove those they do not know.
 
+Removing an API key or a passkey (`DELETE /auth/keys`, `/auth/keys/all`,
+`/auth/passkeys`) needs a login of the last 5 minutes, so a stolen token cannot
+take your ways in. An older login gets the 401 of [a fresh login](#a-fresh-login-for-dangerous-routes):
+log in again and repeat the request. A new password counts as a login. An API key
+cannot remove one.
+
 A new password, with or without two-step login, ends every other session and
 gives this device a new one. API keys and passkeys stay: the answer says how many
 keys there are (`api_keys`), and `DELETE /auth/keys/all` removes them.
@@ -185,13 +191,15 @@ Who has the password of an account without two-step login can switch it on and
 lock the owner out. A password reset keeps two-step login. An admin switches it
 off with `accounts.stop_two_step(user_id)` (`Accounts`, as above; a request acts
 in its own tenant only). The secret and the recovery codes go, and every session ends. API keys and
-passkeys stay: check them with `passkeys` and remove keys with `remove_keys`.
+passkeys stay: look at them with `passkeys`, and remove them with `remove_keys` and
+`remove_passkeys`. The second one ends every session too, because one of them may
+have begun with a passkey of a thief.
 When somebody else knows the password, let the person reset it first.
 
 ## A mail when the login changes
 
 With the module `mail`, the owner of an account gets a mail when two-step login
-is switched on or off (also by an admin), a passkey is added or removed, an API
+is switched on or off, a passkey is added or removed (both also by an admin), an API
 key is made, or the password is changed or reset. It says what happened, when,
 and what to do if it was not them. It holds no password, code, key or address,
 and no name of a key or passkey (the mail after a reset lists the passkeys that

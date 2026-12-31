@@ -285,6 +285,7 @@ mod tests {
             sets_cookies: false,
             client: false,
             dpop: false,
+            fresh: None,
             rate: None,
             session: None,
         };

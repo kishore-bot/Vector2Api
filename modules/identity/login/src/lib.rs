@@ -102,6 +102,7 @@ impl Module for Login {
         Service::later("login.person_erase/1", services::person::person_erase),
         Service::later("login.remove_keys/1", services::app::remove_keys),
         Service::later("login.stop_two_step/1", services::app::stop_two_step),
+        Service::later("login.remove_passkeys/1", services::app::remove_passkeys),
         Service::later("login.passkeys/1", services::app::passkeys),
     ];
 

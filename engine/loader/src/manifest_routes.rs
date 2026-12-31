@@ -57,14 +57,16 @@ pub struct WebRoute {
     /// `dpop = true`: the route gives tokens. The engine checks the DPoP proof of
     /// a request and the service gets the pair `dpop:jkt`.
     pub dpop: bool,
+    /// `fresh = "5m"`: the login of the caller is at most this many seconds old.
+    pub fresh: Option<u32>,
     pub rate: Option<RouteLimit>,
     /// Set for a `[[sessions]]` table: a `GET` that only opens a live session.
     pub session: Option<SessionSpec>,
 }
 
-const KEYS: [&str; 14] = [
+const KEYS: [&str; 15] = [
     "method", "path", "service", "headers", "public", "max_body", "cookies", "sets_cookies", "client", "rate",
-    "mount", "body", "trailers", "dpop",
+    "mount", "body", "trailers", "dpop", "fresh",
 ];
 
 /// Reads route tables that a module made at the start, by the same rules.
@@ -112,7 +114,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         .ok_or_else(|| fail(format!("routes {number} must be a [[routes]] table")))?;
     if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
         return Err(fail(format!(
-            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client, rate, mount, body, trailers or dpop."
+            "routes {number} has {key}, which is not a route setting. Use method, path, service, headers, public, max_body, cookies, sets_cookies, client, rate, mount, body, trailers, dpop or fresh."
         )));
     }
     let text = |key: &str| -> Result<String, LoadError> {
@@ -173,6 +175,15 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
     };
     let public = flag("public")?;
     let client = flag("client")?;
+    let fresh = match table.get("fresh") {
+        None => None,
+        Some(_) if public => {
+            return Err(fail(format!("routes {number}: use either public = true or fresh, because a login needs a caller")));
+        }
+        Some(value) => Some(value.as_str().and_then(v2_core::login_age).ok_or_else(|| {
+            fail(format!("routes {number}: fresh is a time such as \"5m\" or \"1h\" (s, m, h or d, at most 30d)"))
+        })?),
+    };
     let cookies = cookies(table, number, fail)?;
     let sets_cookies = flag("sets_cookies")? || !cookies.is_empty();
     let rate = match table.get("rate") {
@@ -205,6 +216,7 @@ fn one(item: &Value, number: usize, gives: &[String], fail: &impl Fn(String) -> 
         sets_cookies,
         client,
         dpop: flag("dpop")?,
+        fresh,
         rate,
         session: None,
     })
@@ -298,6 +310,11 @@ mod tests {
         for wrong in ["cookies = [\"r\"]", "cookies = [\"__Host-a\", \"__Host-a\"]", "rate = \"0/minute\"", "rate = \"5/day\"", "client = 1"] {
             let text = format!("[[routes]]\nmethod = \"GET\"\npath = \"/x\"\nservice = \"mcp.http/1\"\n{wrong}\n");
             assert!(parse(&table(&text), "module.toml", &gives, true).is_err(), "{wrong}");
+        }
+        let fresh = "[[routes]]\nmethod = \"DELETE\"\npath = \"/x\"\nservice = \"mcp.http/1\"\nfresh = \"5m\"\n";
+        assert_eq!(parse(&table(fresh), "module.toml", &gives, true).expect("valid")[0].fresh, Some(300));
+        for wrong in [format!("{fresh}public = true\n"), fresh.replace("5m", "5"), fresh.replace("\"5m\"", "300")] {
+            assert!(parse(&table(&wrong), "module.toml", &gives, true).is_err(), "{wrong}");
         }
         for (path, good) in [("/a/{rest:*}", true), ("/{f:*}", true), ("/a/{id}", false), ("/{f:*}/a", false), ("/{:*}", false)] {
             let text = format!("[[routes]]\nmethod = \"GET\"\npath = \"{path}\"\nservice = \"mcp.http/1\"\n");

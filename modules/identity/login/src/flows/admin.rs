@@ -80,6 +80,20 @@ pub(crate) async fn passkeys(state: &State, tenant: &str, id: &str) -> Result<Ve
     Ok(state.store.passkeys_of(&account.id).await?)
 }
 
+/// Every passkey of an account, such as one that a thief added. Ends every session
+/// too: one of them may have begun with it. Gives how many there were. Works with
+/// `passkeys` off in the settings, for those that were added before.
+pub(crate) async fn remove_passkeys(state: &Arc<State>, tenant: &str, id: &str) -> Result<i64, Fault> {
+    let account = user(state, tenant, id).await?;
+    let gone = state.store.remove_passkeys(tenant, &account.id, keep_until(state)).await?;
+    let gone = gone.ok_or(Fault::NotFound)?;
+    ended(state, &account.id, gone.epoch);
+    if gone.passkeys > 0 {
+        notices::changed(state, &account, Change::PasskeysRemovedByAdmin);
+    }
+    Ok(gone.passkeys)
+}
+
 /// Counts for tokens issued from now on, and for API keys within 5 seconds.
 pub(crate) async fn set_permissions(
     state: &State,

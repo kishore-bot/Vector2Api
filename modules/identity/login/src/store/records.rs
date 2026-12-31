@@ -168,6 +168,13 @@ pub(crate) struct Stopped {
     pub(crate) was_on: bool,
 }
 
+/// What an admin who removed the passkeys of an account did.
+pub(crate) struct Cleared {
+    /// The new epoch of the account.
+    pub(crate) epoch: i64,
+    pub(crate) passkeys: i64,
+}
+
 /// What a password reset did.
 pub(crate) struct Reset {
     pub(crate) keys_ended: i64,

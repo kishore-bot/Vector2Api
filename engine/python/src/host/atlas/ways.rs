@@ -130,6 +130,9 @@ fn paths(made: &Made<'_, '_, '_>, explain: &mut Explain) {
             (None, true) => "the engine lets everybody in; the module decides".into(),
             (None, false) => "a signed-in caller".into(),
         };
+        if let Some(seconds) = route.fresh {
+            who.push_str(&format!(", with a login of the last {seconds} seconds"));
+        }
         if REACHING.contains(&route.module.as_str()) {
             who.push_str(". A call of a route keeps the rule of that route");
         }

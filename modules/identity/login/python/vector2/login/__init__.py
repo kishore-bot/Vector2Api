@@ -121,6 +121,11 @@ class Accounts:
         """
         await _ask("login.stop_two_step/1", (tenant, id))
 
+    async def remove_passkeys(self, id: str, *, tenant: str | None = None) -> int:
+        """Removes every passkey of the account, such as one that a thief added, and
+        ends every session. Gives how many there were. API keys stay."""
+        return await _ask("login.remove_passkeys/1", (tenant, id), int)
+
     async def passkeys(self, id: str, *, tenant: str | None = None) -> list[Passkey]:
         """The passkeys of the account, such as to show them to support staff."""
         return await _ask("login.passkeys/1", (tenant, id), list[Passkey])
