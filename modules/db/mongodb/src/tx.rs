@@ -8,6 +8,7 @@ use mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT;
 use mongodb::options::{ReadConcern, WriteConcern};
 use tokio::sync::OwnedSemaphorePermit;
 use v2_db::driver::Fault;
+use v2_db::long_tx::LongTransaction;
 
 use crate::fault::fault;
 use crate::queue::Locks;
@@ -27,6 +28,8 @@ pub struct MongoTx {
     pub(crate) opened: Instant,
     /// The place in the pool.
     pub(crate) _permit: OwnedSemaphorePermit,
+    /// Says at the end of a writing one that it was long.
+    pub(crate) _long: Option<LongTransaction>,
 }
 
 /// Snapshot reads and majority writes: a count after a lock sees every commit

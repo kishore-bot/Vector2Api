@@ -10,6 +10,7 @@ use v2_db::driver::{Begin, Driver, Fault, ReplicaWatch};
 use v2_db::model::Catalog;
 use v2_db::op::Op;
 use v2_sdk::Host;
+use v2_db::long_tx::LongTransaction;
 
 use crate::early::EarlyLock;
 use crate::error::lost;
@@ -32,6 +33,11 @@ pub struct PgDriver {
     row_security: bool,
     security_checked: Option<Arc<AtomicBool>>,
     statement: Duration,
+    /// `transaction_timeout` and `long_transaction` of the entry.
+    transaction: Duration,
+    long: Duration,
+    entry: Arc<str>,
+    host: Option<Host>,
     early_lock: EarlyLock,
 }
 
@@ -47,6 +53,8 @@ impl PgDriver {
         let replicas = Replicas::new(Arc::clone(&pool), settings, host)?;
         Ok(Self {
             pool, replicas, row_security: settings.row_security, security_checked: None, statement: settings.statement,
+            transaction: settings.transaction, long: settings.long_transaction,
+            entry: settings.entry.as_str().into(), host,
             early_lock: EarlyLock::new(settings.lock_early),
         })
     }
@@ -189,7 +197,10 @@ impl Driver for PgDriver {
 
     async fn begin(&self, begin: Begin) -> Result<PgTx, Fault> {
         let lease = self.pool.lease().await?;
-        Ok(PgTx::new(lease, begin, self.statement))
+        let mut tx = PgTx::new(lease, begin, self.statement);
+        let long = self.host.map(|host| LongTransaction::begin(self.long, Arc::clone(&self.entry), host));
+        tx.limit(self.transaction, long);
+        Ok(tx)
     }
 
     async fn begin_locked(&self, begin: Begin, key: i64) -> Result<PgTx, Fault> {

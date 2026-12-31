@@ -2,11 +2,12 @@
 //! statement. After a failed statement only a rollback is sent: COMMIT is never
 //! sent, and a closed transaction takes no statement.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::future::{join, join_all};
 use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Fault};
+use v2_db::long_tx::LongTransaction;
 
 use crate::conn::{Conn, exec, stale};
 use crate::pool::Lease;
@@ -50,6 +51,10 @@ pub struct PgTx {
     early: Option<u64>,
     pub(crate) replica: Option<usize>,
     tenant: Option<String>,
+    /// `transaction_timeout`: nothing runs or is committed after it.
+    deadline: Option<Instant>,
+    /// Says at the end that it was long.
+    long: Option<LongTransaction>,
 }
 
 impl PgTx {
@@ -63,14 +68,22 @@ impl PgTx {
             early: None,
             replica: None,
             tenant: None,
+            deadline: None,
+            long: None,
         }
+    }
+
+    /// The limits of a transaction of the app, from now on.
+    pub(crate) fn limit(&mut self, longest: Duration, long: Option<LongTransaction>) {
+        self.deadline = Some(Instant::now() + longest);
+        self.long = long;
     }
 
     /// Several reads without a transaction. Each statement has the time limit of
     /// the entry, which every connection is opened with, and a dropped call still
     /// closes the connection and cancels what runs (`pool::Lease`).
     pub(crate) fn reads(lease: Lease) -> Self {
-        Self { lease: Some(lease), begin: None, plain: true, state: State::Open, early: None, replica: None, tenant: None }
+        Self { lease: Some(lease), begin: None, plain: true, state: State::Open, early: None, replica: None, tenant: None, deadline: None, long: None }
     }
 
     /// The lock of `lock=` goes with `BEGIN`. The server ends that text, and so
@@ -129,7 +142,14 @@ impl PgTx {
         Ok(())
     }
 
+    fn late(&self) -> bool {
+        self.deadline.is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
     fn check_open(&self) -> Result<(), Fault> {
+        if self.state == State::Open && self.late() {
+            return Err(Fault::TooSlow);
+        }
         match self.state {
             State::Open => Ok(()),
             State::Faulted => Err(Fault::Broken(
@@ -195,6 +215,10 @@ impl PgTx {
             return Err(Fault::Closed);
         };
         self.state = State::Done;
+        if !faulted && !unsent && self.late() {
+            end(&mut lease, "ROLLBACK").await?;
+            return Err(Fault::TooSlow);
+        }
         if faulted && self.plain {
             lease.discard().await;
             return Err(Fault::Broken("a statement failed".into()));

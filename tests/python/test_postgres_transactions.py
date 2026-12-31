@@ -1,0 +1,144 @@
+"""PostgreSQL: `transaction_timeout` and `long_transaction` of the entry, and a
+table that changes under the first statement of a transaction.
+
+Needs VECTOR2_TEST_ONLY_DB, VECTOR2_TEST_DB and VECTOR2_TEST_DB_CONFIG."""
+
+import asyncio
+import logging
+import os
+import subprocess
+
+import pytest
+
+from conftest import TCP, own_database
+from vector2 import App, Caller, _loop, command, unit
+
+if not os.environ.get("VECTOR2_TEST_ONLY_DB") or not os.environ.get("VECTOR2_TEST_DB"):
+    pytest.skip("VECTOR2_TEST_ONLY_DB and VECTOR2_TEST_DB are needed", allow_module_level=True)
+
+from vector2.db import Model, add, change, db, find, get, key  # noqa: E402
+
+ADDRESS, LINES = own_database("v2_pg_transactions_test")
+
+
+class Line(Model, table="pt_line"):
+    id: int = key()
+    title: str
+
+
+@unit(path="/lines")
+class Lines:
+    @db
+    def put(self, title: str) -> int:
+        return add(Line(title=title)).id
+
+    @db
+    def read(self, id: int) -> Line:
+        return get(Line, id)
+
+    @db
+    def all(self) -> list[Line]:
+        return find(Line, order=Line.id, limit=50)
+
+    @db
+    def rename(self, id: int, title: str) -> None:
+        change(Line, where=[Line.id == id], title=title)
+
+    @command(path="/slow/{millis}", allow="open")
+    async def slow(self, millis: int) -> None:
+        await self.put("first")
+        await asyncio.sleep(millis / 1000)
+        await self.put("second")
+
+    @command(path="/last/{millis}", allow="open")
+    async def last(self, millis: int) -> None:
+        await self.put("only")
+        await asyncio.sleep(millis / 1000)
+
+    @command(path="/put/{title}", allow="open")
+    async def make(self, title: str) -> int:
+        return await self.put(title)
+
+    @command(path="/rename/{id}/{title}", allow="open")
+    async def renamed(self, id: int, title: str) -> str:
+        before = await self.read(id)
+        await self.rename(id, title)
+        return before.title
+
+    @command(path="/all", allow="open")
+    async def every(self) -> list[str]:
+        return [line.title for line in await self.all()]
+
+
+class _Migrate:
+    def __init__(self):
+        self.left = [("db.command/1", "", ["migrate"])]
+
+    def next(self):
+        return self.left.pop(0) if self.left else None
+
+    def done(self, code, text):
+        assert code == 0, text
+
+
+def sql(text: str) -> None:
+    subprocess.run(["psql", ADDRESS, "-v", "ON_ERROR_STOP=1", "-qc", text], check=True, capture_output=True)
+
+
+@pytest.fixture
+def served(serving, tmp_path, monkeypatch):
+    """`served(lines)`: the app on a new database, with more lines of `[db]`."""
+    monkeypatch.chdir(tmp_path)
+
+    def start(more: str):
+        sql("drop schema public cascade")
+        sql("create schema public")
+        config = f'{TCP}[modules]\nuse = ["db", "postgres"]\n[db]\n{LINES}\n{more}\n'
+        app = App(Lines, tokens={"ann": Caller("t", "ann", ("open",))}, config=config)
+
+        class Start:
+            async def __aenter__(self):
+                await _loop._command(app, _Migrate(), str(tmp_path), "dev")
+                self.serving = serving(app)
+                client, _ = await self.serving.__aenter__()
+
+                async def post(path: str):
+                    return await client.call("POST", f"/lines/{path}", headers=client.bearer("ann"))
+
+                return post
+
+            async def __aexit__(self, *error):
+                return await self.serving.__aexit__(*error)
+
+        return Start()
+
+    return start
+
+
+async def test_a_transaction_past_its_timeout_is_not_committed(served):
+    async with served('transaction_timeout = "0.4"') as post:
+        for path in ("slow/700", "last/700"):
+            reply = await post(path)
+            assert reply.status == 503, (path, reply.text)
+            assert (await post("all")).json == [], path
+        assert (await post("slow/0")).status == 200
+        assert (await post("all")).json == ["first", "second"]
+
+
+async def test_a_long_transaction_is_logged(served, caplog):
+    with caplog.at_level(logging.WARNING):
+        async with served('long_transaction = "0.3"') as post:
+            assert (await post("slow/0")).status == 200
+            assert not [r for r in caplog.records if "long_transaction" in r.getMessage()]
+            assert (await post("slow/500")).status == 200
+            said = [r.getMessage() for r in caplog.records if "long_transaction" in r.getMessage()]
+    assert len(said) == 1, said
+
+
+async def test_a_changed_table_does_not_stop_the_first_statement(served):
+    async with served('pool = 1') as post:
+        row = (await post("put/one")).json
+        assert (await post(f"rename/{row}/two")).json == "one"
+        sql("alter table pt_line alter column title type varchar(200)")
+        reply = await post(f"rename/{row}/three")
+        assert (reply.status, reply.json) == (200, "two"), reply.text

@@ -105,6 +105,22 @@ host = "/run/postgresql"
 
 In containers, share that folder with the app as a volume.
 
+## How long a transaction may run
+
+```toml
+[db]
+transaction_timeout = "10"   # seconds, the default
+long_transaction = "1"       # seconds, the default
+```
+
+- After `transaction_timeout`, a PostgreSQL or MySQL transaction takes no more
+  statement and is not committed: the call answers 503. A statement that runs at
+  that moment is limited by `statement_timeout`, not stopped by this. MongoDB has
+  the key too.
+- A PostgreSQL or MongoDB transaction that was open longer than
+  `long_transaction` writes a warning to the log when it ends.
+- On PostgreSQL a relative `ca` path starts at the folder of the app.
+
 ## Settings of PostgreSQL: what we measured
 
 Tried one at a time with a small app (PostgreSQL 18, all rows in memory, one laptop,
