@@ -143,13 +143,15 @@ pub(super) unsafe extern "C" fn start(
 ) -> u32 {
     // SAFETY: `this` is a `Core`, and `out` has room for one answer.
     let asker = unsafe { &*this.cast::<Core>() };
-    let answer = guarded(asker, Some(failure(FAILED, "engine", "the engine failed; see the log")), || {
-        match ask(asker, target, ticket, args) {
+    let answer = guarded(asker, None, || {
+        Some(match ask(asker, target, ticket, args) {
             Ok(Started::Later(_)) => None,
             Ok(Started::Now(answer, _)) => Some(answer),
             Err(error) => Some(failure(FAILED, &error.code, &error.message)),
-        }
+        })
     });
+    // Made only after a panic: every ask comes this way.
+    let answer = answer.unwrap_or_else(|| Some(failure(FAILED, "engine", "the engine failed; see the log")));
     match answer {
         None => LATER,
         Some(answer) => {
