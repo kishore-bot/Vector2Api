@@ -65,9 +65,9 @@ impl<B: Backend> Storage<B> {
         let share_text = share_prefix(&named.settings);
         let is_share = text.strip_prefix(&share_text).is_some_and(|rest| rest.starts_with('?'));
         let target = if is_share {
-            share::read(secret, &share_text, text, now)?
+            share::read(secret, &named.name, &share_text, text, now)?
         } else {
-            link::read(secret, prefix, text, now)?
+            link::read(secret, &named.name, prefix, text, now)?
         };
         Ok((named, Key::in_folder(&target.folder, &target.path)?))
     }
