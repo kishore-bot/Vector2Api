@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::kind::Kind;
 use crate::plan::{Answered, Call, Item, Plan, Role};
-use crate::profile::{Limits, Profile};
+use crate::profile::{Limits, Profile, base_address};
 use crate::provider::{self, stream::Parser, sse::Lines, Event, Usage};
 use crate::quota::{Key, Ledger};
 use crate::redact::{Redaction, Restorer};
@@ -355,5 +355,15 @@ fn a_phone_number_with_an_area_code_in_brackets_is_hidden_whole() {
         let hidden = redaction.redact(&format!("call {number} now")).expect("redacted");
         assert!(hidden.starts_with("call [PHONE_") && hidden.ends_with("] now"), "{number}: {hidden}");
         assert_eq!(redaction.restore(&hidden), format!("call {number} now"));
+    }
+}
+
+#[test]
+fn a_model_on_this_computer_may_be_named_by_its_ipv6_address() {
+    for good in ["http://[::1]:8000/v1", "http://[::1]", "http://127.0.0.1:8000"] {
+        assert!(base_address(Kind::OpenAi, good).is_ok(), "{good}");
+    }
+    for bad in ["http://[::2]:8000", "http://[::1].example.com", "http://[::1]example.com"] {
+        assert!(base_address(Kind::OpenAi, bad).is_err(), "{bad}");
     }
 }
