@@ -123,6 +123,23 @@ fn redact_line(line: &str) -> String {
     out
 }
 
+/// How many backslashes stand right before `at`.
+fn slashes(line: &str, at: usize) -> usize {
+    line[..at].bytes().rev().take_while(|byte| *byte == b'\\').count()
+}
+
+/// The name of a header whose value proves who one is.
+fn proof_header(word: &str) -> bool {
+    word.eq_ignore_ascii_case("authorization") || word.eq_ignore_ascii_case("cookie")
+}
+
+/// Whether the value of such a header holds a token or a session, and not words
+/// about it or a type: a long part with a digit.
+fn proves(value: &str) -> bool {
+    let mut parts = value.split([' ', ';', '=']);
+    parts.any(|part| part.len() >= 8 && part.bytes().any(|byte| byte.is_ascii_digit()) && secret_value(part))
+}
+
 fn identifiers(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|word| !word.is_empty())
 }
@@ -137,10 +154,15 @@ fn named(line: &str) -> Vec<(usize, usize)> {
     let mut quote: Option<(char, usize)> = None;
     for (at, c) in line.char_indices() {
         match quote {
-            Some((open, start)) if c == open => {
+            // A quote behind other backslashes than the opening one is part of
+            // the value, as in JSON and in JSON that is itself a text.
+            Some((open, start)) if c == open && slashes(line, at) == slashes(line, start - 1) => {
                 let names_it = identifiers(&line[segment..start - 1]).any(secret_name);
-                if names_it && at > start && !secret_name(&line[start..at]) {
-                    spans.push((start, at));
+                let end = at - slashes(line, at);
+                let header = identifiers(&line[segment..start - 1]).last().is_some_and(proof_header);
+                if (names_it && end > start && !secret_name(&line[start..end])) || (header && proves(&line[start..end]))
+                {
+                    spans.push((start, end));
                 }
                 quote = None;
             }
@@ -153,14 +175,18 @@ fn named(line: &str) -> Vec<(usize, usize)> {
     // Bare values, as in `.env` and YAML.
     for (at, _) in line.match_indices(['=', ':']) {
         let name = identifiers(line[..at].trim_end().trim_end_matches(['"', '\''])).last();
-        if !name.is_some_and(secret_name) {
+        let header = name.is_some_and(proof_header);
+        if !header && !name.is_some_and(secret_name) {
             continue;
         }
         let rest = &line[at + 1..];
         let start = at + 1 + (rest.len() - rest.trim_start().len());
         let value = &line[start..];
-        let end = value.find([' ', ',', ')', '#']).unwrap_or(value.len());
-        if !value.starts_with(['"', '\'']) && secret_value(&value[..end]) {
+        // The value of a header may be several words, as `Bearer x`.
+        let stops: &[char] = if header { &[',', ')', '#', '"', '\''] } else { &[' ', ',', ')', '#'] };
+        let end = value.find(stops).unwrap_or(value.len());
+        let found = if header { proves(&value[..end]) } else { secret_value(&value[..end]) };
+        if !value.starts_with(['"', '\'']) && found {
             spans.push((start, start + end));
         }
     }
