@@ -99,8 +99,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let path = entry
             .map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?
             .path();
-        // Left behind by Python, for one version of it only.
-        if path.ends_with("__pycache__") {
+        if left_behind(&path) {
             continue;
         }
         if path.is_dir() {
@@ -110,6 +109,16 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// What a working folder holds beside the code, and a wheel must not: the cache
+/// of Python, hidden files (such as `.env`), backups, settings with secrets and
+/// old builds. The library of the module is added by the packer itself.
+fn left_behind(path: &Path) -> bool {
+    const ENDS: [&str; 11] = ["bak", "orig", "rej", "swp", "tmp", "env", "pyc", "pyo", "pyd", "so", "dylib"];
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let end = path.extension().and_then(|end| end.to_str()).unwrap_or_default().to_ascii_lowercase();
+    name == "__pycache__" || name.starts_with('.') || name.ends_with('~') || end == "dll" || ENDS.contains(&end.as_str())
 }
 
 /// The path of `path` below `base`, with `/` as the separator on every OS.
@@ -152,6 +161,28 @@ mod tests {
         module.library = false;
         assert!(python_files(&module, "s3").is_err(), "nothing would be in the wheel");
         fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    #[test]
+    fn what_was_left_beside_the_code_stays_out_of_the_wheel() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let own = dir.path().join("python/vector2/csv");
+        fs::create_dir_all(own.join(".vector")).expect("folders");
+        let kept = ["__init__.py", "_read.py", "py.typed", "_read.pyi", "data.json"];
+        let left = [
+            ".env", ".vector/dev.key", "__init__.py~", "_read.py.bak", "_read.py.orig", "_read.py.rej",
+            ".__init__.py.swp", "_read.pyc", "module.so", "module.dll", "module.dylib", "_fast.pyd", "prod.env",
+        ];
+        for name in kept.iter().chain(&left) {
+            fs::write(own.join(name), "x").expect("written");
+        }
+        let toml_path = dir.path().join("module.toml");
+        fs::write(&toml_path, "[module]\nname = \"csv\"\nabout = \"x\"\nstate = \"trial\"\n").expect("written");
+        let module = crate::module::read(&toml_path).expect("valid");
+        let files = python_files(&module, "csv").expect("packed");
+        let mut wanted: Vec<String> = kept.iter().chain(&["module.toml"]).map(|name| format!("vector2/csv/{name}")).collect();
+        wanted.sort();
+        assert_eq!(files.keys().cloned().collect::<Vec<_>>(), wanted);
     }
 
     #[test]
