@@ -28,13 +28,13 @@ pub(crate) fn run_route(route: &Route, mut call: Call, body: Bytes, check: Optio
                 if let Some(way) = &call.way {
                     way.refused("input", &response);
                 }
-                let reply = match &route.refused {
+                return match &route.refused {
                     Some(refused) if response.status == StatusCode::UNPROCESSABLE_ENTITY => {
-                        refused(call.identity.take(), call.access.take(), response)
+                        let (refused, identity, access) = (refused.clone(), call.identity.take(), call.access.take());
+                        after_made(check, move || refused(identity, access, response))
                     }
-                    _ => Reply::Now(response),
+                    _ => after(check, Reply::Now(response)),
                 };
-                return after(check, reply);
             }
         }
     }
@@ -65,6 +65,21 @@ pub(crate) fn run_route(route: &Route, mut call: Call, body: Bytes, check: Optio
     }))
 }
 
+/// Like [`after`], for an answer that runs code of the app: it starts only when
+/// the count says so.
+pub(crate) fn after_made(check: Option<Waiting>, make: impl FnOnce() -> Reply + Send + 'static) -> Reply {
+    let Some(check) = check else { return make() };
+    Reply::Later(Box::pin(async move {
+        if let Err(refusal) = check.0.await {
+            return rate_refused(refusal);
+        }
+        match make() {
+            Reply::Now(response) => response,
+            Reply::Later(work) => work.await,
+        }
+    }))
+}
+
 /// `reply`, or the refusal of a rate that another computer counts.
 pub(crate) fn after(check: Option<Waiting>, reply: Reply) -> Reply {
     let Some(check) = check else { return reply };
@@ -77,4 +92,36 @@ pub(crate) fn after(check: Option<Waiting>, reply: Reply) -> Reply {
             Reply::Later(work) => work.await,
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Waker};
+
+    use v2_core::Response;
+    use v2_security::RateRefusal;
+
+    use super::*;
+
+    #[test]
+    fn an_answer_is_not_made_before_the_rate_says_yes() {
+        for (counted, made_then) in [(Ok(()), true), (Err(RateRefusal::Busy), false)] {
+            let made = Arc::new(AtomicBool::new(false));
+            let seen = made.clone();
+            let check = Waiting(Box::pin(async move { counted }));
+            let reply = after_made(Some(check), move || {
+                seen.store(true, Ordering::SeqCst);
+                Reply::Now(Response::empty(StatusCode::UNPROCESSABLE_ENTITY))
+            });
+            assert!(!made.load(Ordering::SeqCst), "made before the count");
+            let Reply::Later(mut work) = reply else { panic!("the count is not done") };
+            let Poll::Ready(response) = work.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+                panic!("the count is ready");
+            };
+            assert_eq!(made.load(Ordering::SeqCst), made_then);
+            assert_eq!(response.status == StatusCode::UNPROCESSABLE_ENTITY, made_then);
+        }
+    }
 }

@@ -97,6 +97,12 @@ impl StateRun {
         self.method.bind(py).getattr("__qualname__")?.extract()
     }
 
+    /// Whether the app of this run has stopped its `@state` methods.
+    #[getter]
+    fn closed(&self) -> bool {
+        self.states.closed()
+    }
+
     /// Called once, by the task itself, before the first `begin`.
     fn watch(&self, py: Python<'_>) -> PyResult<()> {
         let asyncio = py.import("asyncio")?;

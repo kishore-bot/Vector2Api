@@ -30,10 +30,10 @@ from vector2.db import (  # noqa: E402
 # Importing `userdata` makes every later app of the process need that module, so
 # its start hook is taken back here and lent to each test of this file.
 _before = list(_loop.on_open)
-from vector2.userdata import Userdata  # noqa: E402
+from vector2.userdata import Userdata, _databases  # noqa: E402
 
-_userdata = [hook for hook in _loop.on_open if hook not in _before]
-for _hook in _userdata:
+# Another file may have imported it first.
+for _hook in [hook for hook in _loop.on_open if hook not in _before]:
     _loop.on_open.remove(_hook)
 
 SHARED = ADDRESS
@@ -217,7 +217,7 @@ def entries(tenant, columns="seq,model,action,key,actor,changes"):
 @pytest.fixture(autouse=True)
 def tables(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(_loop, "on_open", [*_loop.on_open, *_userdata])
+    monkeypatch.setattr(_loop, "on_open", [*_loop.on_open, _databases])
     _folder[:] = [tmp_path]
     # 32 bytes, base64: only for this test.
     secrets = [sys.executable, "-m", "vector2", "secrets"]

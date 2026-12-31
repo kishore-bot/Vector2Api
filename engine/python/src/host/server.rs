@@ -123,6 +123,9 @@ pub(super) enum Output {
     Stream(Py<Sink>),
 }
 
+/// Who asked, and how many module calls lead to it: kept for a follow-up.
+pub(super) type By<'a> = (Option<&'a Verified>, u8);
+
 /// A handler that is waiting for something.
 pub(super) struct Waiting {
     pub task: Py<PyAny>,
@@ -130,6 +133,8 @@ pub(super) struct Waiting {
     pub output: Output,
     /// The caller, for an `@on_error` or `@on_success` method.
     pub who: Option<Verified>,
+    /// How many module calls lead to the request, which its follow-ups keep.
+    pub depth: u8,
     /// The session that the handler holds, to wake what waits for it.
     pub session: Option<Py<Session>>,
     /// Its session cookies, which go out when it succeeds.

@@ -6,6 +6,7 @@
 //! same tenant, and a second one could wait for it. The rates count, else a loop in
 //! a module would go around them.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -116,9 +117,14 @@ impl App {
             };
             headers.append(name, value);
         }
+        // An idempotency key means one request, so its line needs the values.
+        let path = match route.keyed && !parts.path.is_empty() {
+            true => Cow::Owned(filled(&route.path, &parts.path)),
+            false => Cow::Borrowed(&*route.path),
+        };
         let head = Head {
             method: &route.method,
-            path: &route.path,
+            path: &path,
             query: &parts.query,
             headers: &headers,
             peer: None,
@@ -150,6 +156,20 @@ impl App {
         let (methods, _) = self.router.find(path)?;
         methods.find(&method)
     }
+}
+
+/// `path` with the values where its `{name}` parts stand. What separates parts
+/// is encoded, so different values never give one text.
+fn filled(path: &str, values: &[Box<str>]) -> String {
+    let mut values = values.iter();
+    let filled = path.split('/').map(|part| match part.starts_with('{') {
+        true => values.next().map_or_else(
+            || part.to_owned(),
+            |value| value.replace('%', "%25").replace('/', "%2F").replace('?', "%3F"),
+        ),
+        false => part.to_owned(),
+    });
+    filled.collect::<Vec<_>>().join("/")
 }
 
 /// A refusal that the module may show: a 422 with the given words.

@@ -1,4 +1,6 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
 use http::header::{ACCEPT, ALLOW, AUTHORIZATION, WWW_AUTHENTICATE};
@@ -9,6 +11,7 @@ use v2_runtime::native::{ListQuery, MemoryTable};
 use v2_runtime::{App, BuildError, Call, Head, InnerParts, Reply, Route, Service};
 use v2_schema::{Value, json};
 use v2_security::{Authenticator, Caller, Identity, IdentityAuthenticator, Refusal, StaticTokens};
+use v2_security::{RateCheck, RateRefusal, RateStore, RouteRate};
 
 fn text(s: &str) -> Value {
     Value::Text(s.into())
@@ -529,6 +532,29 @@ fn a_module_call_for_a_capped_caller_stays_inside_the_cap() {
 }
 
 #[test]
+fn an_idempotency_key_of_a_module_call_means_one_path() {
+    let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
+    let route = Route::new(Method::POST, "/orders/{a}/{b}", ok)
+        .path_params(vec![Param::text("a", 8), Param::text("b", 8)])
+        .keyed(true);
+    let app = App::new(vec![route]).unwrap();
+    let line = |a: &str, b: &str| {
+        let parts = InnerParts {
+            path: vec![a.into(), b.into()],
+            query: String::new(),
+            body: Vec::new(),
+            headers: vec![("idempotency-key".into(), "k1".into())],
+        };
+        let (call, _) = app.admit_inner(0, None, || Ok(parts)).unwrap();
+        call.key.expect("a key").request.to_string()
+    };
+    assert_eq!(line("1", "2"), "POST /orders/1/2?");
+    assert_ne!(line("1", "2"), line("1", "3"));
+    // A slash in a value cannot make two calls read as one.
+    assert_ne!(line("a/b", "c"), line("a", "b/c"));
+}
+
+#[test]
 fn a_stream_is_opened_only_as_a_stream_and_under_the_checks_of_a_call() {
     let route = |path: &str, streams| {
         let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
@@ -608,4 +634,47 @@ fn a_fresh_route_asks_for_a_recent_login_from_a_request_and_from_a_module() {
     // A numbered caller stands for no login.
     let app = App::new(vec![route().bearer(Arc::new(Fixed)).fresh(300)]).unwrap();
     assert_eq!(send(&app, Method::GET, "/", "", &["Bearer x"]).status, 401);
+}
+
+/// Counts on another computer: here the answer is always no.
+struct Refusing;
+
+impl RateStore for Refusing {
+    fn take(&self, _: [u8; 32], _: RouteRate) -> Result<(), RateRefusal> {
+        Ok(())
+    }
+
+    fn ask(&self, _: [u8; 32], _: RouteRate) -> Result<Option<RateCheck>, RateRefusal> {
+        Ok(Some(Box::pin(async { Err(RateRefusal::Busy) })))
+    }
+}
+
+#[test]
+fn a_worded_refusal_waits_for_a_shared_rate() {
+    let made = Arc::new(AtomicUsize::new(0));
+    let seen = made.clone();
+    let route = Route::new(Method::POST, "/a", |_, _| Reply::Now(Response::empty(http::StatusCode::OK)))
+        .caller_rate(RouteRate::new(5, 60).unwrap(), Arc::new(Refusing))
+        .query(QuerySchema::new(vec![Param::int("n", 0, 9)]))
+        .json_body(Some(v2_schema::Type::Int { min: 0, max: 9 }))
+        .on_refused(Arc::new(move |_, _, response| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Reply::Now(response)
+        }));
+    let app = App::new(vec![route]).unwrap();
+    // A wrong query is refused at admission, a wrong body when it is read.
+    for (query, body) in [("n=x", "1"), ("n=1", "\"x\"")] {
+        let mut headers = HeaderMap::new();
+        headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        let head = Head { method: &Method::POST, path: "/a", query, headers: &headers, peer: None };
+        let call = app.admit(&head).unwrap_or_else(|no| panic!("assert {query}: {} {:?}", no.status, no.body));
+        let reply = app.run(call, Bytes::from(body));
+        assert_eq!(made.load(Ordering::SeqCst), 0, "{query} {body}: made before the count");
+        let Reply::Later(mut work) = reply else { panic!("the count is not done") };
+        let Poll::Ready(response) = work.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+            panic!("the count is ready")
+        };
+        assert_eq!(response.status, 503);
+        assert_eq!(made.load(Ordering::SeqCst), 0, "{query} {body}: made for a refused count");
+    }
 }

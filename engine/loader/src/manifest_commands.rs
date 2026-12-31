@@ -12,8 +12,8 @@ use crate::error::LoadError;
 /// Words the engine takes itself. A module cannot use one. `args.rs` of `v2-cli`
 /// reads the same words: keep the two lists equal.
 pub const RESERVED: &[&str] = &[
-    "_child", "advise", "audit", "call", "check", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new",
-    "remove", "run", "secrets", "split",
+    "_child", "advise", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join",
+    "list", "new", "remove", "report", "run", "secrets", "split",
 ];
 
 /// Keys that a `[[commands]]` table may have. Any other key is refused.
@@ -238,7 +238,9 @@ mod tests {
         let base = |name: &str, service: &str, extra: &str| {
             format!("[[commands]]\nname = \"{name}\"\nabout = \"x\"\nservice = \"{service}\"\n{extra}")
         };
-        assert!(read(&base("dev", "db.command/1", "")).is_err(), "a reserved word");
+        for word in ["dev", "config", "report"] {
+            assert!(read(&base(word, "db.command/1", "")).is_err(), "{word} is a reserved word");
+        }
         assert!(read(&base("db", "db.other/1", "")).is_err(), "a service that is not given");
         assert!(read(&base("db", "db.command/1", "color = 1\n")).is_err(), "an unknown key");
         assert!(read(&base("db", "db.command/1", "entry = \"database\"\n")).is_err(), "an entry without --");

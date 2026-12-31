@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ECDSA_P256_SHA256, date_time_ymd};
 use v2_config::private::{private_folder, replace};
+use v2_transport::Tls;
 
 const DAY: u64 = 24 * 60 * 60;
 const VALID_DAYS: u64 = 365;
@@ -36,7 +37,8 @@ pub(crate) fn dev_certificate(project: &Path) -> io::Result<(PathBuf, PathBuf)> 
             .duration_since(made)
             .ok()
             .is_none_or(|age| age < Duration::from_secs(RENEW_AFTER_DAYS * DAY));
-        if fresh {
+        // A crash between the two renames leaves a pair that does not fit.
+        if fresh && Tls::from_pem_files(&cert, &key).is_ok_and(|pair| pair.key_fits()) {
             return Ok((cert, key));
         }
     }
@@ -72,7 +74,6 @@ fn make(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use v2_transport::Tls;
 
     fn project(name: &str) -> PathBuf {
         let folder =
@@ -143,6 +144,14 @@ mod tests {
         dev_certificate(&folder).unwrap();
         assert_ne!(fs::read(&cert).unwrap(), second);
         Tls::from_pem_files(&cert, &key).unwrap();
+        // The key of another pair, as a crash between the two writes leaves it.
+        let other = project("other");
+        let (_, strange) = dev_certificate(&other).unwrap();
+        fs::copy(&strange, &key).unwrap();
+        assert!(!Tls::from_pem_files(&cert, &key).unwrap().key_fits());
+        dev_certificate(&folder).unwrap();
+        assert!(Tls::from_pem_files(&cert, &key).unwrap().key_fits());
+        fs::remove_dir_all(&other).unwrap();
         fs::remove_dir_all(&folder).unwrap();
     }
 }

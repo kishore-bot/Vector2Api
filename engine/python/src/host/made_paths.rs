@@ -38,7 +38,7 @@ fn made(set: &Arc<Set>, module: &str, service: &str, gives: &[String]) -> PyResu
     let none = Cell::list(&[]).unwrap_or(Cell::NULL);
     let answer = set.call_now(target, &none).map_err(|error| failed(error.to_string()))?;
     let odd = || failed(format!("{service} answered in an unknown form"));
-    if answer.shape != shape::CELL {
+    if answer.shape() != shape::CELL {
         return Err(odd());
     }
     let Value::List(rows) = answer.cell() else { return Err(odd()) };

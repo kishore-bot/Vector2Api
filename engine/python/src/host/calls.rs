@@ -130,15 +130,17 @@ impl Server {
         // Download keeps the caller.
         let downloads = handler.operation.out.as_ref().is_some_and(|out| out.download);
         let who = input.who.filter(|_| downloads || handler.catches.is_some() || !handler.after.is_empty());
+        let depth = input.lineage.0;
         match launched {
-            Err(error) => this.end(py, handler, Err(error), output, who.as_ref(), input.jar.as_deref()),
-            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref(), input.jar.as_deref()),
+            Err(error) => this.end(py, handler, Err(error), output, (who.as_ref(), depth), input.jar.as_deref()),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, (who.as_ref(), depth), input.jar.as_deref()),
             Ok(Started::Task(task)) => {
                 let waiting = Waiting {
                     task: task.clone().unbind(),
                     handler: at,
                     output,
                     who,
+                    depth,
                     session: input.session,
                     jar: input.jar,
                 };

@@ -27,6 +27,9 @@ from vector2._scopes import gathering
 
 log = logging.getLogger("vector2")
 
+# How long cancelled calls may clean up.
+_CLEANUP = 5
+
 # Only the classes that write a code of their own.
 _ERRORS = {
     one.code: one
@@ -175,6 +178,12 @@ def _ended(taking):
         log.error("this service takes no calls of other services any more", exc_info=error)
 
 
+async def stop(taking):
+    """At the stop, before the providers and modules close: waits for the calls it cancels."""
+    taking.cancel()
+    await asyncio.wait([taking])
+
+
 async def _take(objects, access, ruled, events):
     tasks, flows = {}, set()
     try:
@@ -200,8 +209,10 @@ async def _take(objects, access, ruled, events):
         if tasks:
             await asyncio.wait(list(tasks.values()))
     finally:
-        for task in list(tasks.values()):
-            task.cancel()
+        if cut := list(tasks.values()):
+            for task in cut:
+                task.cancel()
+            await asyncio.wait(cut, timeout=_CLEANUP)
 
 
 @contextlib.asynccontextmanager

@@ -45,6 +45,13 @@ impl Tls {
         }
     }
 
+    /// Whether the key is that of the first certificate of the chain.
+    #[must_use]
+    pub fn key_fits(&self) -> bool {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        rustls::sign::CertifiedKey::from_der(self.chain.clone(), self.key.clone_key(), &provider).is_ok()
+    }
+
     /// Copy the identity when multiple listeners use the same certificate.
     pub fn clone_identity(&self) -> Self {
         Self {

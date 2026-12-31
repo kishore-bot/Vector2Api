@@ -29,7 +29,7 @@ pub(super) fn opened(set: &Arc<Set>) -> PyResult<Arc<Languages>> {
     let message = modules::target(set, ERROR, "")?;
     let args = Cell::list(&[]).map_err(|_| bad_info())?;
     let info = set.call_now(info, &args).map_err(|_| bad_info())?;
-    if info.shape != shape::CELL {
+    if info.shape() != shape::CELL {
         return Err(bad_info());
     }
     let Value::List(tags) = info.cell() else {
@@ -72,7 +72,7 @@ impl ModuleLanguages {
         let set = self.set.upgrade()?;
         let args = Cell::list(values).ok()?;
         let answer = set.call_now(target, &args).ok()?;
-        if answer.shape != shape::CELL {
+        if answer.shape() != shape::CELL {
             return None;
         }
         match answer.cell() {

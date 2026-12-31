@@ -6,9 +6,9 @@ use std::io::{BufRead, Read};
 use serde::{Deserialize, Deserializer};
 
 /// The longest line, the whole file, and the strings and frames that are kept.
-const MOST_LINE: usize = 4 << 20;
-const MOST_FILE: u64 = 64 << 20;
-const MOST_ENTRIES: usize = 200_000;
+pub(crate) const MOST_LINE: usize = 4 << 20;
+pub(crate) const MOST_FILE: u64 = 64 << 20;
+pub(crate) const MOST_ENTRIES: usize = 200_000;
 /// The version of the records that this reads.
 const VERSION: u32 = 0;
 
@@ -19,13 +19,13 @@ struct Text {
 }
 
 #[derive(Deserialize)]
-struct Frame {
-    frame_id: u32,
-    path_str_id: u32,
-    func_str_id: u32,
+pub(crate) struct Frame {
+    pub frame_id: u32,
+    pub path_str_id: u32,
+    pub func_str_id: u32,
     /// 0: not known.
     #[serde(default, deserialize_with = "line_or_none")]
-    line: u32,
+    pub line: u32,
 }
 
 /// The sampler writes -1 for a line that it could not read. One such frame must
@@ -35,11 +35,11 @@ fn line_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
 }
 
 #[derive(Deserialize)]
-struct Count {
-    frame_id: u32,
+pub(crate) struct Count {
+    pub frame_id: u32,
     #[serde(rename = "self")]
-    own: u64,
-    cumulative: u64,
+    pub own: u64,
+    pub cumulative: u64,
 }
 
 #[derive(Deserialize)]
@@ -148,7 +148,7 @@ struct Row {
 
 /// The frames of one function are one row: the sampler names the line that ran,
 /// not the line of the `def`. The row shows the line with the most samples.
-fn functions(
+pub(crate) fn functions(
     strings: &HashMap<u32, String>,
     frames: &HashMap<u32, Frame>,
     counts: &HashMap<u32, Count>,

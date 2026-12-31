@@ -224,6 +224,12 @@ impl Registry {
         Some(errors.remove(0))
     }
 
+    /// What the module at `asker` may log about its ask. While it opens, the
+    /// problem stays here: it stops the start.
+    pub(crate) fn take_error_of(&self, asker: usize) -> Option<String> {
+        self.open(asker).then(|| self.take_error()).flatten()
+    }
+
     /// Records an open instance, so later modules can find its services.
     pub(crate) fn opened(&self, provider: usize, instance: *mut std::ffi::c_void, core: &Core) {
         let one = &self.providers[provider];
@@ -342,6 +348,22 @@ mod tests {
         assert_eq!(registry.find("storage.put/1", "logs"), NOT_FOUND);
         let message = registry.take_error().expect("an error");
         assert!(message.contains("[db.logs]") && message.contains("[storage.logs]"), "{message}");
+    }
+
+    #[test]
+    fn a_problem_found_while_a_module_opens_stays_for_the_start() {
+        // `asker` is the third module, which is not open yet.
+        let mut asker = open_with("asker", &[]);
+        asker.instance = OnceLock::new();
+        let registry = Registry::new(
+            vec![open_with("local", &["storage.put/1"]), open_with("s3", &["storage.put/1"]), asker],
+            Vec::new(),
+        );
+        assert_eq!(registry.find("storage.put/1", ""), NOT_FOUND);
+        assert_eq!(registry.take_error_of(2), None);
+        assert!(registry.take_error().expect("still there").contains("is given by local and s3"));
+        assert_eq!(registry.find("storage.put/1", ""), NOT_FOUND);
+        assert!(registry.take_error_of(0).is_some(), "an open module logs it at once");
     }
 
     #[test]

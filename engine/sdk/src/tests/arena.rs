@@ -39,6 +39,6 @@ fn block_becomes_an_answer_with_the_status() {
     let arena = Arena::new(&Val::List(vec![Val::Int(3)])).unwrap();
     let answer = arena.into_answer(OK);
     assert_eq!(answer.status, OK);
-    assert_eq!(answer.shape, v2_abi::shape::CELL);
+    assert_eq!(answer.shape(), v2_abi::shape::CELL);
     drop(answer);
 }

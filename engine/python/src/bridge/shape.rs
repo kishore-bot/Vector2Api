@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::prelude::*;
+use pyo3::sync::MutexExt;
 use pyo3::types::PyString;
 
 /// One field of a dataclass.
@@ -32,7 +33,9 @@ static SHAPES: Mutex<Vec<(Py<PyAny>, Arc<Shape>)>> = Mutex::new(Vec::new());
 /// # Errors
 /// The class is not a dataclass, or a field cannot be read.
 pub(crate) fn shape_of(py: Python<'_>, class: &Bound<'_, PyAny>) -> PyResult<Arc<Shape>> {
-    let mut known = SHAPES.lock().unwrap_or_else(PoisonError::into_inner);
+    // Python runs below and may hand the interpreter to another thread, so who
+    // waits for this lock lets it go.
+    let mut known = SHAPES.lock_py_attached(py).unwrap_or_else(PoisonError::into_inner);
     if let Some((_, shape)) = known.iter().find(|(seen, _)| seen.as_ptr() == class.as_ptr()) {
         return Ok(shape.clone());
     }

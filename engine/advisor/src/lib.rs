@@ -65,7 +65,11 @@ pub struct Args {
 pub fn post_json(url: &str, body: &str) -> Result<u16, String> {
     http::post(url, &[], body.as_bytes(), std::time::Duration::from_secs(15))
         .map(|answer| answer.status)
-        .map_err(|_| "the server cannot be reached. Nothing was sent".to_owned())
+        .map_err(|failure| match failure {
+            http::Failure::Connect(_) => "the server cannot be reached. Nothing was sent".to_owned(),
+            // The connection was there, so the text may have arrived.
+            _ => "the server did not answer. The text may have been sent".to_owned(),
+        })
 }
 
 fn input(most: u64) -> Option<String> {
@@ -133,4 +137,26 @@ pub fn run(args: &Args) -> i32 {
         }
     }
     i32::from(answer.error.is_some())
+}
+
+#[cfg(test)]
+mod report_tests {
+    use std::io::Read as _;
+
+    use super::post_json;
+
+    #[test]
+    fn a_server_that_hangs_up_does_not_mean_that_nothing_was_sent() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/report", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            let _ = peer.read(&mut [0; 1024]);
+        });
+        let error = post_json(&url, "{}").unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("may have been sent"), "{error}");
+        let nobody = post_json("http://127.0.0.1:1/report", "{}").unwrap_err();
+        assert!(nobody.contains("Nothing was sent"), "{nobody}");
+    }
 }

@@ -71,7 +71,7 @@ impl<'py> Method<'_, 'py> {
         };
         let function = self.function(false)?;
         let hints = tools.hints(&function, &place)?;
-        tools.check_answer(&hints, &place)?;
+        tools.check_caught_answer(&hints, &place)?;
         let own = match status {
             Some(status) => Some((status, declared(tools, &hints, &place)?)),
             None => None,

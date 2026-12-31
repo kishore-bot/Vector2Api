@@ -61,6 +61,10 @@ pub(super) fn open(
     let Some((provider, core, instance, service)) = route_flow(registry, target) else {
         return Err(faulty("no open module gives this flow"));
     };
+    // Said before the start: a service of one value would run for nothing.
+    if !service.flow {
+        return Err(faulty("this service is not a flow. Call it instead"));
+    }
     // Reserved before the module starts anything, and given back by its drop.
     let counts = &registry.flows.counts[service.provider];
     let place = Place::take(counts).ok_or_else(unavailable)?;

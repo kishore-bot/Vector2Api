@@ -26,9 +26,7 @@ pub(crate) fn open_order(modules: &[Loaded], uses: &[Vec<usize>]) -> Result<Vec<
     }
     let mut needs_of: Vec<Vec<usize>> = vec![Vec::new(); modules.len()];
     for (at, module) in modules.iter().enumerate() {
-        if module.module.is_none() {
-            continue;
-        }
+        // A module without a library is not opened, but what it needs must be in use.
         let mut found = uses.get(at).cloned().unwrap_or_default();
         for need in &module.manifest.needs {
             // The engine's own services need no module to give them.
@@ -110,7 +108,18 @@ fn circle(names: &[&str], needs_of: &[Vec<usize>]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::circle;
+    use super::{circle, open_order};
+    use crate::error::LoadError;
+    use crate::library::Loaded;
+    use crate::manifest;
+
+    #[test]
+    fn a_module_without_a_library_says_what_it_needs() {
+        let manifest = manifest::parse("[module]\nname = \"views\"\nabout = \"x\"\nstate = \"trial\"\nneeds = [\"db\"]\n", "test").unwrap();
+        let only = Loaded { manifest, module: None, services: Vec::new(), flows: Vec::new() };
+        let refused = open_order(&[only], &[Vec::new()]).unwrap_err();
+        assert!(matches!(refused, LoadError::Needs { name, need } if name == "views" && need == "db"));
+    }
 
     #[test]
     fn the_needs_of_a_circle_show_its_path() {
