@@ -23,6 +23,7 @@ pub(crate) const BUMP: Fun = Fun("bump");
 pub(crate) const OVERRIDES: Fun = Fun("overrides");
 pub(crate) const EXISTS: Fun = Fun("exists");
 pub(crate) const TOTAL: Fun = Fun("total");
+pub(crate) const HELD: Fun = Fun("held");
 pub(crate) const SET: Fun = Fun("set");
 pub(crate) const CLEAR: Fun = Fun("clear");
 pub(crate) const AUDIT: Fun = Fun("audit");
@@ -60,6 +61,8 @@ pub(crate) fn functions() -> Vec<Function> {
             .gives(&[ID, TENANT, USER, NAME, VALUE]),
         Function::new(EXISTS, &[A_ID]).then(count(FLAGS).when(ID.eq(A_ID))).gives_count(),
         Function::new(TOTAL, &[A_NS]).then(count(FLAGS).when(NS.eq(A_NS))).gives_count(),
+        Function::new(HELD, &[A_NS, A_TENANT])
+            .then(count(FLAGS).when(NS.eq(A_NS)).when(TENANT.eq(A_TENANT))).gives_count(),
         Function::new(SET, &[A_ID, A_NS, A_TENANT, A_USER, A_NAME, A_VALUE])
             .then(put(FLAGS, &[ID]).set(ID.set(A_ID)).set(NS.set(A_NS)).set(TENANT.set(A_TENANT))
                 .set(USER.set(A_USER)).set(NAME.set(A_NAME)).set(VALUE.set(A_VALUE))

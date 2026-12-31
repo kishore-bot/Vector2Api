@@ -34,4 +34,6 @@ A user override takes precedence over a tenant override, then the default applie
 
 Call `POST /flags` with a token that has `flags:manage` and a JSON body such as `{"name":"new_search","user":"member-1","value":true}`. Omit `user` to change the caller's tenant. Give `null` as the value to clear the override. The request works from `vector2 call` too. The authenticated tenant and actor are recorded with the time of each change.
 
+A namespace holds 16,384 overrides. A tenant can add one only while it holds fewer than are still free, so one tenant gets at most half (8,192) and cannot keep the others from setting theirs. Changing or clearing an override always works.
+
 Each worker refreshes independently. Read `vector2.flags.age()` for the seconds since its snapshot was checked. A failed refresh keeps the last verified values. An app must be able to read its first snapshot before serving.
