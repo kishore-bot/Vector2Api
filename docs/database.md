@@ -531,6 +531,9 @@ What happens to a table when you add or change a field of its class:
 A change that can lose data needs `--approve DIGEST`, which `inspect` shows.
 `--rename table.old=new` says that a column got a new name.
 
+`rollback` drops only tables and fields that are empty. On MySQL, MariaDB and
+MongoDB nothing holds the app between that look and the drop: stop the app first.
+
 A database that already has tables but no history is taken over. Nothing is
 deleted or converted then, also not with `--approve`. On PostgreSQL, MongoDB and
 Neo4j, indexes and rules made by hand stay; on SQLite and MySQL an approved plan
