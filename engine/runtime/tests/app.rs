@@ -529,6 +529,29 @@ fn a_module_call_for_a_capped_caller_stays_inside_the_cap() {
 }
 
 #[test]
+fn an_idempotency_key_of_a_module_call_means_one_path() {
+    let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
+    let route = Route::new(Method::POST, "/orders/{a}/{b}", ok)
+        .path_params(vec![Param::text("a", 8), Param::text("b", 8)])
+        .keyed(true);
+    let app = App::new(vec![route]).unwrap();
+    let line = |a: &str, b: &str| {
+        let parts = InnerParts {
+            path: vec![a.into(), b.into()],
+            query: String::new(),
+            body: Vec::new(),
+            headers: vec![("idempotency-key".into(), "k1".into())],
+        };
+        let (call, _) = app.admit_inner(0, None, || Ok(parts)).unwrap();
+        call.key.expect("a key").request.to_string()
+    };
+    assert_eq!(line("1", "2"), "POST /orders/1/2?");
+    assert_ne!(line("1", "2"), line("1", "3"));
+    // A slash in a value cannot make two calls read as one.
+    assert_ne!(line("a/b", "c"), line("a", "b/c"));
+}
+
+#[test]
 fn a_stream_is_opened_only_as_a_stream_and_under_the_checks_of_a_call() {
     let route = |path: &str, streams| {
         let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
