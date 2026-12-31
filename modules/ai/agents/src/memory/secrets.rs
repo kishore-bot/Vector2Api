@@ -7,8 +7,9 @@ const NAMES: [&str; 10] = [
 ];
 const SPLIT: [(&str, &str); 2] = [("access", "token"), ("private", "key")];
 
+/// The name may be in quotes, as in JSON, also JSON that is itself quoted.
 fn assigned(rest: &str) -> bool {
-    rest.trim_start().starts_with([':', '='])
+    rest.trim_start_matches(['"', '\'', '\\']).trim_start().starts_with([':', '='])
 }
 
 fn named(lower: &str) -> bool {
@@ -60,6 +61,9 @@ mod tests {
             "API_KEY = abc",
             "access token=1",
             "Private-Key : x",
+            r#"{"password": "x"}"#,
+            r#"{'api_key' : 'x'}"#,
+            r#"{\"access_token\": \"x\"}"#,
             "send Bearer abcdef123",
             "sk-abcdefghijklmnop",
             "AKIAABCDEFGHIJKLMNOP",
@@ -67,7 +71,7 @@ mod tests {
         ] {
             assert!(looks_secret(secret), "{secret}");
         }
-        for plain in ["likes green tea", "forgot the password yesterday", "a secret santa on friday", "bearer of news"] {
+        for plain in ["likes green tea", "forgot the password yesterday", "a secret santa on friday", "bearer of news", "the \"password\" page"] {
             assert!(!looks_secret(plain), "{plain}");
         }
     }
