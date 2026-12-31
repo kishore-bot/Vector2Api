@@ -328,7 +328,10 @@ mod tests {
 
     /// A server with the sample app, its debugger attached and connected.
     fn attached() -> (Server, Written) {
-        let root = std::env::temp_dir().join(format!("v2-studio-again-{}", std::process::id()));
+        // A folder for each call: tests run side by side and write the same file.
+        static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("v2-studio-again-{}-{number}", std::process::id()));
         std::fs::create_dir_all(root.join("features/orders")).expect("folder");
         let unit = "class Orders:\n    pass\n\n    async def place(self):\n        return 1\n";
         std::fs::write(root.join("features/orders/unit.py"), unit).expect("unit");
