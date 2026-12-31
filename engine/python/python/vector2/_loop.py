@@ -418,7 +418,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
                 await _end(app, server, loop)
             finally:
                 if remote is not None:
-                    remote.cancel()
+                    await _remote.stop(remote)
 
 
 async def _started(app, kind):
