@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::change::{self, Change, FileChange, Side};
 use crate::finding::{Finding, Level};
 use crate::git;
+use crate::moved;
 use crate::policy;
 use crate::python::{self, Module};
 use crate::rules::{self, Python};
@@ -104,7 +105,7 @@ pub(crate) fn check(
         python::own_marks(&mut file.before, &|name| parts.contains(name));
         python::own_marks(&mut file.after, &|name| parts.contains(name));
     }
-    pair_moved(&mut python);
+    moved::follow(&mut python);
     let areas = rules::borders::areas(root, &paths);
     for file in &python {
         rules::secrets::code(file, policy, &mut out);
@@ -182,35 +183,5 @@ fn parsed(file: &FileChange, out: &mut Vec<Finding>) -> Option<Python> {
     // A broken old side counts as empty, so everything in it is new.
     let before = file.before.as_ref().and_then(Side::text).map(python::read);
     let before = before.and_then(Result::ok).unwrap_or_default();
-    Some(Python { path: file.path.clone(), before, after })
-}
-
-/// A file that was moved and changed is one deleted and one new file. Pair them
-/// by their classes and functions, so that what was lost on the way is seen.
-fn pair_moved(files: &mut Vec<Python>) {
-    let empty = |module: &Module| module.decls.is_empty() && module.imports.is_empty();
-    let shared = |a: &Module, b: &Module| {
-        a.decls.iter().filter(|d| b.decls.iter().any(|other| other.name == d.name)).count()
-    };
-    let mut at = 0;
-    while at < files.len() {
-        if !empty(&files[at].after) || files[at].before.decls.is_empty() || files[at].is_test() {
-            at += 1;
-            continue;
-        }
-        let gone = &files[at].before;
-        let new = files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| empty(&file.before) && shared(gone, &file.after) > 0)
-            .max_by_key(|(_, file)| shared(gone, &file.after))
-            .map(|(index, _)| index);
-        match new {
-            Some(new) => {
-                files[new].before = files[at].before.clone();
-                files.remove(at);
-            }
-            None => at += 1,
-        }
-    }
+    Some(Python { path: file.path.clone(), before, after, moved: Vec::new() })
 }

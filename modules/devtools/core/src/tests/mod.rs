@@ -3,6 +3,7 @@
 mod files;
 mod holes;
 mod holes_files;
+mod moved;
 mod python;
 mod risks;
 mod staged;

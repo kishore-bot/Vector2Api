@@ -111,48 +111,67 @@ pub fn protections(file: &Python, out: &mut Vec<Finding>) {
         return;
     }
     let path = &file.path;
-    let old = |name: &str| file.before.decls.iter().find(|decl| decl.name == name);
     for decl in &file.after.decls {
-        let before = old(&decl.name);
         let name = &decl.name;
-        let mut push = |rule, text: String| out.push(Finding::new(rule, path, decl.line, text));
-        for (rule, text) in permissions(before, decl) {
-            push(rule, text);
-        }
-        let Some(before) = before else { continue };
-        for (was, mark) in pairs(before, decl) {
-            for key in ["guards", "around"] {
-                let kept = names(mark.keyword(key).unwrap_or(""));
-                for lost in names(was.keyword(key).unwrap_or("")) {
-                    if !kept.contains(&lost) {
-                        push(GUARD_REMOVED, format!("{name} no longer runs {lost} of {key}="));
-                    }
-                }
+        // What it was here, and what it may have been in the file it left.
+        let own = file.before.decls.iter().find(|one| one.name == *name);
+        let moved = file.moved.iter().filter(|one| one.name == *name);
+        let olds: Vec<&Decl> = own.into_iter().chain(moved).collect();
+        let mut push = |rule: crate::finding::Rule, text: String| {
+            let said = |one: &Finding| one.rule.id == rule.id && one.line == decl.line && one.text == text;
+            if !out.iter().any(|one| one.file == *path && said(one)) {
+                out.push(Finding::new(rule, path, decl.line, text));
             }
-            for key in LIMITS {
-                if let Some(had) = was.keyword(key)
-                    && may_raise(had, mark.keyword(key))
-                {
-                    push(RAISED, format!("{name}: {key}={had} was raised or removed"));
-                }
-            }
-        }
-        for mark in &before.marks {
-            if (mark.is("guard") || mark.is("around")) && !decl.marks.iter().any(|m| m.name == mark.name) {
-                push(GUARD_REMOVED, format!("{name} is no longer a guard or around"));
-            }
-        }
-        let field = |one: &Decl| one.fields.iter().any(|f| f == "tenant" || f == "tenant_id");
-        let lost = match decl.class {
-            true => field(before) && !field(decl),
-            false => before.tenant > 0 && decl.tenant == 0,
         };
-        if lost {
-            push(TENANT, format!("{name} no longer uses the tenant"));
+        if olds.is_empty() {
+            for (rule, text) in permissions(None, decl) {
+                push(rule, text);
+            }
+        }
+        for before in olds {
+            compare(before, decl, &mut push);
         }
     }
     moved_without_allow(file, out);
     super::guards::renamed(file, out);
+}
+
+/// What `decl` no longer has of what `before` had.
+fn compare(before: &Decl, decl: &Decl, push: &mut impl FnMut(crate::finding::Rule, String)) {
+    let name = &decl.name;
+    for (rule, text) in permissions(Some(before), decl) {
+        push(rule, text);
+    }
+    for (was, mark) in pairs(before, decl) {
+        for key in ["guards", "around"] {
+            let kept = names(mark.keyword(key).unwrap_or(""));
+            for lost in names(was.keyword(key).unwrap_or("")) {
+                if !kept.contains(&lost) {
+                    push(GUARD_REMOVED, format!("{name} no longer runs {lost} of {key}="));
+                }
+            }
+        }
+        for key in LIMITS {
+            if let Some(had) = was.keyword(key)
+                && may_raise(had, mark.keyword(key))
+            {
+                push(RAISED, format!("{name}: {key}={had} was raised or removed"));
+            }
+        }
+    }
+    for mark in &before.marks {
+        if (mark.is("guard") || mark.is("around")) && !decl.marks.iter().any(|m| m.name == mark.name) {
+            push(GUARD_REMOVED, format!("{name} is no longer a guard or around"));
+        }
+    }
+    let field = |one: &Decl| one.fields.iter().any(|f| f == "tenant" || f == "tenant_id");
+    let lost = match decl.class {
+        true => field(before) && !field(decl),
+        false => before.tenant > 0 && decl.tenant == 0,
+    };
+    if lost {
+        push(TENANT, format!("{name} no longer uses the tenant"));
+    }
 }
 
 fn pairs<'a>(before: &'a Decl, after: &'a Decl) -> Vec<(&'a Mark, &'a Mark)> {
@@ -162,6 +181,7 @@ fn pairs<'a>(before: &'a Decl, after: &'a Decl) -> Vec<(&'a Mark, &'a Mark)> {
 /// A renamed or moved route, job or step that lost its permission on the way.
 fn moved_without_allow(file: &Python, out: &mut Vec<Finding>) {
     let gone = |decl: &&Decl, other: &[Decl]| !other.iter().any(|one| one.name == decl.name);
+    let came = |decl: &&Decl| !file.moved.iter().any(|one| one.name == decl.name);
     let lost: Vec<&Decl> = file
         .before
         .decls
@@ -169,7 +189,7 @@ fn moved_without_allow(file: &Python, out: &mut Vec<Finding>) {
         .filter(|decl| gone(decl, &file.after.decls))
         .filter(|decl| own(decl).any(|mark| allow(mark).is_some()))
         .collect();
-    for decl in file.after.decls.iter().filter(|decl| gone(decl, &file.before.decls)) {
+    for decl in file.after.decls.iter().filter(|decl| gone(decl, &file.before.decls) && came(decl)) {
         if own(decl).any(|mark| allow(mark).is_some() || public(mark).is_some()) {
             continue;
         }

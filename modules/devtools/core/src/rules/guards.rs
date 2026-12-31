@@ -104,7 +104,9 @@ pub fn renamed(file: &Python, out: &mut Vec<Finding>) {
         decls.iter().filter(|d| unit(d).is_some()).filter(new).cloned().collect()
     };
     let gone = only(&file.before.decls, &file.after.decls);
-    let new = only(&file.after.decls, &file.before.decls);
+    let mut new = only(&file.after.decls, &file.before.decls);
+    // What came from another file is compared with itself, not with a gone name.
+    new.retain(|one| !file.moved.iter().any(|moved| moved.name == one.name));
     let methods = |decls: &[Decl], class: &str| -> BTreeSet<String> {
         let prefix = format!("{class}.");
         decls.iter().filter_map(|d| d.name.strip_prefix(&prefix).map(str::to_owned)).collect()

@@ -80,6 +80,8 @@ pub struct Python {
     pub path: String,
     pub before: Module,
     pub after: Module,
+    /// The old side of declarations that came here from other files.
+    pub moved: Vec<crate::python::Decl>,
 }
 
 impl Python {
