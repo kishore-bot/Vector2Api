@@ -29,6 +29,8 @@ fn classify(error: &Error, names: Option<&Names>) -> Fault {
         ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Fault::Contended(text),
         // The progress handler stopped the statement: the statement limit.
         ErrorCode::OperationInterrupted => Fault::TooSlow,
+        // A value past what a column or a whole number can hold (`vector2_int`).
+        ErrorCode::TooBig => Fault::Form(text),
         ErrorCode::CannotOpen | ErrorCode::DiskFull => Fault::Unavailable(text),
         _ => Fault::Broken(text),
     }

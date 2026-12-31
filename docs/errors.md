@@ -304,6 +304,9 @@ PostgreSQL would give, `table_column_check`. SQLite does so too. MySQL and Maria
 name the column. MongoDB and Neo4j name unique rules and links. No SQL is ever
 sent; the text of the database is in the log.
 
+A sum, difference or product of whole numbers that passes 64 bits, such as
+`change(T, n=T.n + by)`, is `422 E_VALIDATION` and nothing is stored.
+
 ## A 500 and its id
 
 A fault of the app is `500 E_INTERNAL` with the text `internal error`. When a

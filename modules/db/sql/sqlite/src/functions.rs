@@ -5,7 +5,8 @@ use std::cmp::Ordering;
 use std::time::UNIX_EPOCH;
 
 use rusqlite::functions::{Aggregate, Context, FunctionFlags};
-use rusqlite::{Connection, Error, Result};
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, Error, Result, ffi};
 
 use crate::decimal::{self, Exact};
 use crate::time;
@@ -23,6 +24,7 @@ pub fn register(db: &Connection) -> Result<()> {
     db.create_scalar_function("vector2_sort", 1, FLAGS, |ctx| sort(ctx))?;
     db.create_scalar_function("vector2_search", 2, FLAGS, |ctx| search(ctx))?;
     db.create_scalar_function("vector2_rank", 2, FLAGS, |ctx| rank(ctx))?;
+    db.create_scalar_function("vector2_int", 1, FLAGS, |ctx| whole(ctx))?;
     db.create_aggregate_function("vector2_sum", 1, FLAGS, Sum)?;
     db.create_aggregate_function("vector2_min", 1, FLAGS, Pick { largest: false })?;
     db.create_aggregate_function("vector2_max", 1, FLAGS, Pick { largest: true })?;
@@ -45,6 +47,17 @@ fn clock(ctx: &Context<'_>) -> Result<Option<String>> {
     let micros = i64::try_from(since.as_micros()).map_err(|_| user("the clock is out of range"))?;
     let micros = micros.saturating_add(seconds.saturating_mul(1_000_000));
     time::text(micros).map(Some).map_err(|fault| user(format!("{fault:?}")))
+}
+
+/// A sum or product of whole numbers. SQLite gives a number with a point when it
+/// passes 64 bits: that is refused, with a code that `fault` reads as a bad value.
+fn whole(ctx: &Context<'_>) -> Result<Option<i64>> {
+    match ctx.get_raw(0) {
+        ValueRef::Null => Ok(None),
+        ValueRef::Integer(value) => Ok(Some(value)),
+        // No text: with one, SQLite would lose the code.
+        _ => Err(Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_TOOBIG), None)),
+    }
 }
 
 fn sort(ctx: &Context<'_>) -> Result<Option<String>> {
