@@ -1,7 +1,7 @@
 //! A path, query, header or cookie parameter on its way to Python.
 
 use pyo3::prelude::*;
-use pyo3::types::PyList;
+use pyo3::types::{PyList, PySet};
 use v2_schema::{Data, Value};
 
 use super::build::Builder;
@@ -30,9 +30,12 @@ impl Argument {
         match (data, &self.default) {
             (Data::Value(Value::Null), Some(default)) => {
                 let default = default.bind(py);
-                // A list of its own for each request: a handler may change it.
-                match default.cast_exact::<PyList>() {
-                    Ok(list) => Ok(list.get_slice(0, list.len()).into_any()),
+                // A list or set of its own for each request: a handler may change it.
+                if let Ok(list) = default.cast_exact::<PyList>() {
+                    return Ok(list.get_slice(0, list.len()).into_any());
+                }
+                match default.cast_exact::<PySet>() {
+                    Ok(set) => Ok(PySet::new(py, set.iter())?.into_any()),
                     Err(_) => Ok(default.clone()),
                 }
             }

@@ -29,9 +29,12 @@ pub(in crate::declare) fn refuse_provided<'py>(
     name: &str,
     here: &str,
 ) -> PyResult<()> {
-    let strip = |hint: Bound<'py, PyAny>| match tools.is_origin(&hint, &tools.annotated)? {
-        true => Ok(tools.args(&hint)?.remove(0)),
-        false => PyResult::Ok(hint),
+    let strip = |hint: Bound<'py, PyAny>| {
+        let mut hint = tools.opened(&hint)?;
+        while tools.is_origin(&hint, &tools.annotated)? {
+            hint = tools.opened(&tools.args(&hint)?.remove(0))?;
+        }
+        PyResult::Ok(hint)
     };
     let mut wanted = strip(hint.clone())?;
     if super::super::cookie_session::is_cookie_session(tools, &wanted)? {

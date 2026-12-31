@@ -26,6 +26,8 @@ impl<'py> Handler<'_, 'py> {
     ) -> PyResult<bool> {
         let (tools, class, place, mark) = (self.tools, self.class, &self.place, &self.mark);
         let raw = mark.raw;
+        // `type Who = Caller` is a Caller too, never a value that a client sends.
+        let hint = &tools.opened(hint)?;
         if tools.is_session(hint)? {
             if !mark.session {
                 stop!("{here}: only a @session takes a Session. Mark the method @session.");

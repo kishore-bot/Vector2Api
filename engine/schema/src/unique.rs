@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use crate::types::{Data, Type};
+use crate::types::{Data, Fault, Type};
 use crate::times::parse_duration;
 use crate::{Value, micros};
 
@@ -89,10 +89,66 @@ fn key(item: &Type, value: &Value) -> Option<Key> {
     })
 }
 
+/// Python hashes a number by this prime.
+const PRIME: u128 = (1 << 61) - 1;
+
+/// The inverse of 10 for that prime: for the digits after the point.
+const TENTH: u128 = 2_075_258_708_292_324_556;
+
+/// So many different values of one hash do not come by chance.
+const MOST_ALIKE: usize = 16;
+
+/// What Python's `hash` makes of a UUID or a decimal. Anybody can write many of one
+/// hash, and a `set` compares each new one with all of them (python/cpython#164719).
+/// Texts and times have a hash that nobody outside knows; an `int` of 64 bits and
+/// a `float` have too few values of one hash to matter.
+fn hash(item: &Type, value: &Value) -> Option<(bool, u128)> {
+    let Value::Text(text) = value else { return None };
+    let digits = |text: &str, radix: u32| {
+        text.chars()
+            .filter_map(|one| one.to_digit(radix))
+            .fold(0, |sum, one| (sum * u128::from(radix) + u128::from(one)) % PRIME)
+    };
+    match item {
+        Type::Uuid => Some((false, digits(text, 16))),
+        Type::Decimal => {
+            let part = text.split_once('.').map_or(0, |(_, part)| part.len());
+            let sum = (0..part).fold(digits(text, 10), |sum, _| sum * TENTH % PRIME);
+            Some((text.starts_with('-'), sum))
+        }
+        _ => None,
+    }
+}
+
+/// The position of a value that has the same hash as many others.
+fn crowded(item: &Type, items: &[Data]) -> Option<usize> {
+    if items.len() <= MOST_ALIKE {
+        return None;
+    }
+    let mut hashes: Vec<((bool, u128), usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, data)| match data {
+            Data::Value(value) => hash(item, value).map(|hash| (hash, at)),
+            _ => None,
+        })
+        .collect();
+    hashes.sort_unstable();
+    hashes.windows(MOST_ALIKE + 1).find(|run| run[0].0 == run[MOST_ALIKE].0).map(|run| run[MOST_ALIKE].1)
+}
+
 /// Puts the values of a set in their order, and says which positions, as they
-/// came, hold a value that stands earlier. A list that has a value which already
-/// failed stays as it is.
-pub fn arrange(item: &Type, items: &mut Vec<Data>) -> Vec<usize> {
+/// came, hold a value that stands earlier, or one that would make the set slow. A
+/// list that has a value which already failed stays as it is.
+pub fn arrange(item: &Type, items: &mut Vec<Data>) -> Vec<(usize, Fault)> {
+    if let Some(at) = crowded(item, items) {
+        let message = "has the same hash as many of the others, which only happens on purpose";
+        return vec![(at, Fault::new("crowded", message))];
+    }
+    repeats(item, items).into_iter().map(|at| (at, Fault::new("duplicate", "is given twice"))).collect()
+}
+
+fn repeats(item: &Type, items: &mut Vec<Data>) -> Vec<usize> {
     let keys: Vec<Option<Key>> = items
         .iter()
         .map(|data| match data {
@@ -115,12 +171,60 @@ pub fn arrange(item: &Type, items: &mut Vec<Data>) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::arrange;
+    use super::{MOST_ALIKE, PRIME, arrange, hash};
     use crate::types::{Data, Type};
     use crate::Value;
 
     fn texts(all: &[&str]) -> Vec<Data> {
         all.iter().map(|one| Data::Value(Value::Text((*one).into()))).collect()
+    }
+
+    /// `hash(UUID(...))` and `hash(Decimal(...))` of Python.
+    const HASHES: [(Type, &str, i64); 8] = [
+        (Type::Uuid, "00000000-0000-4000-8000-000000000001", 131_077),
+        (Type::Uuid, "ffffffff-ffff-4fff-bfff-ffffffffffff", 2_305_843_009_213_333_564),
+        (Type::Uuid, "12345678-9abc-4def-8123-456789abcdef", 1_352_761_232_071_736_687),
+        (Type::Decimal, "12.50", 1_152_921_504_606_846_988),
+        (Type::Decimal, "-0.001", -1_035_323_511_136_948_584),
+        (Type::Decimal, "99999999999999999999999999.123456789", 1_752_307_958_941_270_013),
+        (Type::Decimal, "0", 0),
+        (Type::Decimal, "2305843009213693951", 0),
+    ];
+
+    fn places(ty: &Type, items: &mut Vec<Data>) -> Vec<usize> {
+        arrange(ty, items).into_iter().map(|(at, _)| at).collect()
+    }
+
+    #[test]
+    fn a_hash_is_the_one_of_python() {
+        for (ty, text, wanted) in HASHES {
+            let (negative, found) = hash(&ty, &Value::Text(text.into())).expect("a hash");
+            let found = i64::try_from(found).expect("61 bits");
+            assert_eq!(if negative { -found } else { found }, wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn many_values_of_one_hash_are_refused() {
+        // Each multiple of the prime has the hash 0.
+        let decimals = |many: usize| (1..=many as u128).map(|n| (n * PRIME).to_string()).collect::<Vec<_>>();
+        let uuids = |many: usize| {
+            let dashed = |t: String| [&t[..8], &t[8..12], &t[12..16], &t[16..20], &t[20..]].join("-");
+            (1..=many as u128).map(|n| dashed(format!("{:032x}", n * PRIME))).collect::<Vec<_>>()
+        };
+        let of = |all: Vec<String>| all.iter().map(|one| Data::Value(Value::Text(one.as_str().into()))).collect::<Vec<_>>();
+        for (ty, few, many) in [
+            (Type::Decimal, decimals(MOST_ALIKE), decimals(MOST_ALIKE + 1)),
+            (Type::Uuid, uuids(MOST_ALIKE), uuids(MOST_ALIKE + 1)),
+        ] {
+            assert!(arrange(&ty, &mut of(few)).is_empty());
+            let found = arrange(&ty, &mut of(many));
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].1.rule, "crowded");
+        }
+        // Ordinary numbers are never held for that, and texts have no such hash.
+        assert!(arrange(&Type::Decimal, &mut of((0..500).map(|n| format!("{n}.5")).collect())).is_empty());
+        assert!(arrange(&Type::Date, &mut of(decimals(500))).is_empty());
     }
 
     #[test]
@@ -134,9 +238,9 @@ mod tests {
             let mut items = texts(&["9999", pair[0], pair[1]]);
             if !matches!(ty, Type::Decimal) {
                 items.remove(0);
-                assert_eq!(arrange(&ty, &mut items), [1], "{pair:?}");
+                assert_eq!(places(&ty, &mut items), [1], "{pair:?}");
             } else {
-                assert_eq!(arrange(&ty, &mut items), [2], "{pair:?}");
+                assert_eq!(places(&ty, &mut items), [2], "{pair:?}");
             }
         }
     }

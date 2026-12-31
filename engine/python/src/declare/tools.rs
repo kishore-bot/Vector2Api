@@ -161,8 +161,18 @@ impl<'py> Tools<'py> {
         Ok(None)
     }
 
+    /// The type itself behind any `type A = ...`.
+    pub fn opened(&self, hint: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let mut hint = hint.clone();
+        while let Some(meant) = self.aliased(&hint)? {
+            hint = meant;
+        }
+        Ok(hint)
+    }
+
     /// The type of `Inject[X]`.
     pub fn injected(&self, hint: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let hint = &self.opened(hint)?;
         if self.is_origin(hint, &self.declare.getattr("Inject")?)? {
             return Ok(self.args(hint)?.into_iter().next());
         }

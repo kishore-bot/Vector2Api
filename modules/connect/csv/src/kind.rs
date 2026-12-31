@@ -126,7 +126,8 @@ fn date(text: &str) -> bool {
 
 /// A date, then `T` or a space, then `HH:MM[:SS[.ffffff]]`, then `Z` or `+HH:MM`.
 fn date_time(text: &str) -> bool {
-    if text.len() < 17 || !date(&text[..10]) || !matches!(text.as_bytes()[10], b'T' | b't' | b' ') {
+    // Cut only between letters: a cell may hold any text.
+    if text.len() < 17 || !text.is_ascii() || !date(&text[..10]) || !matches!(text.as_bytes()[10], b'T' | b't' | b' ') {
         return false;
     }
     let rest = &text[11..];
@@ -196,5 +197,21 @@ fn days_in_month(year: u32, month: u32) -> u32 {
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, check};
+
+    #[test]
+    fn a_letter_of_many_bytes_is_a_wrong_cell_and_no_crash() {
+        for kind in [Kind::Date, Kind::DateTime, Kind::TimeOfDay, Kind::Duration, Kind::Uuid, Kind::Decimal, Kind::Float] {
+            for at in 0..12 {
+                let text = format!("{}é{}", &"2026-12-31T"[..at.min(11)], "10:00:00+05:30");
+                assert!(check(kind, &text).is_err(), "{kind:?} {text}");
+            }
+        }
+        assert!(check(Kind::DateTime, "2026-12-31T10:00:00+05:30").is_ok());
     }
 }

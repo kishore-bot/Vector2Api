@@ -153,8 +153,8 @@ impl Collector {
     /// The values of a `set[T]` in their order; one that is there twice is refused.
     fn in_order(&mut self, at: usize, item: &Type, name: &str) {
         let mut all: Vec<Data> = std::mem::take(&mut self.got[at].values).into_iter().map(Data::Value).collect();
-        for place in arrange(item, &mut all) {
-            self.problem(&format!("{name}[{place}]"), Fault::new("duplicate", "is given twice"));
+        for (place, fault) in arrange(item, &mut all) {
+            self.problem(&format!("{name}[{place}]"), fault);
         }
         let values = all.into_iter().filter_map(|one| match one {
             Data::Value(value) => Some(value),

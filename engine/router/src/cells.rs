@@ -55,9 +55,9 @@ pub(crate) fn finish(
     };
     let mut data = data;
     if let (Type::List { item, unique: true, .. }, Data::List(items)) = (param.ty.unwrapped(), &mut data) {
-        for at in arrange(item, items) {
+        for (at, fault) in arrange(item, items) {
             let field = format!("{}[{at}]", param.name);
-            problems.push(Problem::new(place, field, Fault::new("duplicate", "is given twice")));
+            problems.push(Problem::new(place, field, fault));
         }
     }
     if let (Type::List { min_len, max_len, .. }, Data::List(items)) = (param.ty.unwrapped(), &data) {

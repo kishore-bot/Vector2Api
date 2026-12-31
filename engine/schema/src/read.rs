@@ -56,10 +56,6 @@ fn parse(ty: &Type, body: &[u8], foreign: bool) -> Result<Data, Vec<Problem>> {
 }
 
 /// A value of a set that stands earlier.
-fn twice() -> Fault {
-    Fault::new("duplicate", "is given twice")
-}
-
 enum Step<'t> {
     Field(&'t str),
     Index(usize),
@@ -271,8 +267,8 @@ impl<'de> Visitor<'de> for Seed<'_, '_> {
             len += 1;
         }
         if *unique {
-            for at in crate::unique::arrange(item, &mut items) {
-                self.report.inside(Step::Index(at), || self.report.add(None, twice()));
+            for (at, fault) in crate::unique::arrange(item, &mut items) {
+                self.report.inside(Step::Index(at), || self.report.add(None, fault));
             }
         }
         Ok(match length(len, *min_len, *max_len, "items") {
