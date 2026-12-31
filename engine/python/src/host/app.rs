@@ -162,10 +162,9 @@ impl App {
     ) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
         let app = slf.get();
-        // `vector2 run` does this before it calls `run`; `serve` has nobody before it.
         let runs = at_start_runs(py, &mut app.config.lock().unwrap_or_else(PoisonError::into_inner))?;
         if runs.is_empty() {
-            return py.import("vector2._loop")?.call_method1("serving", (slf, host, port));
+            return super::checks::said(py, app._enforce(py)?)?.call_method1("serving", (slf, host, port));
         }
         let (folder, flavor, _) = &app.unrun_in;
         let args = (slf, host, port, folder.display().to_string(), flavor, runs);

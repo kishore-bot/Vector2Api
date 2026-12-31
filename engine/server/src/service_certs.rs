@@ -43,7 +43,12 @@ pub fn make_service_certificates(project: &Path, flavor: &str, names: &[String])
     }
     let params = authority()?;
     let key = if ca_key.exists() {
-        KeyPair::from_pem(&fs::read_to_string(&ca_key)?).map_err(io::Error::other)?
+        let key = KeyPair::from_pem(&fs::read_to_string(&ca_key)?).map_err(io::Error::other)?;
+        if !ca_cert.exists() {
+            // The same name and key: the certificates that it signed stay good.
+            replace(&ca_cert, &params.self_signed(&key).map_err(io::Error::other)?.pem(), 0o644)?;
+        }
+        key
     } else if ca_cert.exists() {
         return Err(io::Error::other(format!(
             "{} is missing, so no certificate can be added. Remove the folder and make all again",
@@ -81,4 +86,24 @@ fn authority() -> io::Result<CertificateParams> {
         .distinguished_name
         .push(DnType::CommonName, "vector2 services");
     Ok(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::make_service_certificates;
+    use std::fs;
+
+    #[test]
+    fn a_lost_ca_certificate_is_made_again_from_its_key() {
+        let project = std::env::temp_dir().join(format!("v2-service-certs-{}", std::process::id()));
+        fs::create_dir_all(&project).expect("a folder");
+        let folder = make_service_certificates(&project, "dev", &["orders".into()]).expect("made");
+        let read = |name: &str| fs::read_to_string(folder.join(name)).expect(name);
+        let (key, pair) = (read("ca.key"), read("orders.crt"));
+        fs::remove_file(folder.join("ca.crt")).expect("removed");
+        make_service_certificates(&project, "dev", &["orders".into()]).expect("made again");
+        assert!(read("ca.crt").contains("BEGIN CERTIFICATE"));
+        assert_eq!((read("ca.key"), read("orders.crt")), (key, pair));
+        fs::remove_dir_all(&project).expect("cleaned");
+    }
 }

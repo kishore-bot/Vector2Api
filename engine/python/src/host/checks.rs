@@ -90,3 +90,14 @@ impl App {
         open.map(|one| (one.unit, one.function.as_str(), one.name.as_str())).collect()
     }
 }
+
+/// Logs what the rules of the flavor warn of, for `serve`: it has nobody before it, as
+/// `run` has the command line. Gives the Python module that serves.
+pub(super) fn said(py: Python<'_>, warnings: Vec<String>) -> PyResult<Bound<'_, PyModule>> {
+    let serve = py.import("vector2._loop")?;
+    let log = serve.getattr("log")?;
+    for warning in warnings {
+        log.call_method1("warning", (warning,))?;
+    }
+    Ok(serve)
+}
