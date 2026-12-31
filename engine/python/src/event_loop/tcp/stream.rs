@@ -6,21 +6,28 @@ use pyo3::exceptions::PyNotImplementedError;
 use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyByteArray, PyDict, PyInt, PyString, PyTuple, PyWeakrefMethods, PyWeakrefReference};
+use pyo3::types::{PyByteArray, PyInt, PyString, PyTuple, PyWeakrefMethods, PyWeakrefReference};
 
-/// True when `object.name` is asyncio's own function: neither its class, which
-/// is exactly `class`, nor the object itself has another one.
-fn kept(object: &Bound<'_, PyAny>, class: &Bound<'_, PyAny>, names: &[(&Bound<'_, PyString>, Bound<'_, PyAny>)]) -> PyResult<bool> {
-    let py = object.py();
-    // SAFETY: a new reference to the dict of the object, or null with an error.
-    let own = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyObject_GenericGetDict(object.as_ptr(), std::ptr::null_mut())) }?;
-    let own = own.cast_into::<PyDict>()?;
-    for (name, original) in names {
-        if !class.getattr(*name)?.is(original) || own.contains(*name)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+// `classobject.h` of the public C API, which `pyo3-ffi` does not declare.
+unsafe extern "C" {
+    static mut PyMethod_Type: ffi::PyTypeObject;
+    fn PyMethod_Function(method: *mut ffi::PyObject) -> *mut ffi::PyObject;
+    fn PyMethod_Self(method: *mut ffi::PyObject) -> *mut ffi::PyObject;
+}
+
+/// True when `object.name` is asyncio's own function, bound to this object:
+/// neither the class nor the object has another one. Asked through the attribute,
+/// not through the dict of the object: a dict that was asked for once stays, and
+/// every later read of the object's attributes in Python is slower for it.
+fn kept(object: &Bound<'_, PyAny>, name: &Bound<'_, PyString>, original: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let method = object.getattr(name)?;
+    let method_type = &raw mut PyMethod_Type;
+    // SAFETY: the two are read only of a bound method, and are borrowed from it.
+    Ok(unsafe {
+        ffi::Py_TYPE(method.as_ptr()) == method_type
+            && PyMethod_Function(method.as_ptr()) == original.as_ptr()
+            && PyMethod_Self(method.as_ptr()) == object.as_ptr()
+    })
 }
 
 /// False when this is not the ordinary case; then nothing was done.
@@ -29,8 +36,7 @@ fn kept(object: &Bound<'_, PyAny>, class: &Bound<'_, PyAny>, names: &[(&Bound<'_
 /// feed_data, its _wakeup_waiter).
 pub(super) fn feed(protocol: &Bound<'_, PyAny>, originals: &Bound<'_, PyTuple>, data: &[u8]) -> PyResult<bool> {
     let py = protocol.py();
-    let protocols = originals.get_item(0)?;
-    if !protocol.get_type().is(&protocols) || !kept(protocol, &protocols, &[(intern!(py, "data_received"), originals.get_item(1)?)])? {
+    if !protocol.get_type().is(&originals.get_item(0)?) || !kept(protocol, intern!(py, "data_received"), &originals.get_item(1)?)? {
         return Ok(false);
     }
     let weak = protocol.getattr(intern!(py, "_stream_reader_wr"))?;
@@ -40,11 +46,9 @@ pub(super) fn feed(protocol: &Bound<'_, PyAny>, originals: &Bound<'_, PyTuple>, 
     let Some(reader) = weak.cast::<PyWeakrefReference>()?.upgrade() else {
         return Ok(true);
     };
-    let readers = originals.get_item(2)?;
-    let methods =
-        [(intern!(py, "feed_data"), originals.get_item(3)?), (intern!(py, "_wakeup_waiter"), originals.get_item(4)?)];
-    if !reader.get_type().is(&readers)
-        || !kept(&reader, &readers, &methods)?
+    if !reader.get_type().is(&originals.get_item(2)?)
+        || !kept(&reader, intern!(py, "feed_data"), &originals.get_item(3)?)?
+        || !kept(&reader, intern!(py, "_wakeup_waiter"), &originals.get_item(4)?)?
         // `feed_data` refuses this itself, with its own words.
         || reader.getattr(intern!(py, "_eof"))?.is_truthy()?
     {
