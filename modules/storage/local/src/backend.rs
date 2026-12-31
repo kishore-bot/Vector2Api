@@ -11,7 +11,7 @@ use v2_storage::{Backend, Budget, Fut, Jobs, Key, Kind, Range, Reader, Settings,
 use crate::dirs::{self, Dir};
 use crate::list;
 use crate::reader::LocalReader;
-use crate::upload::LocalUpload;
+use crate::upload::{LocalUpload, UPLOAD};
 
 pub struct LocalBackend {
     root: PathBuf,
@@ -39,6 +39,7 @@ impl Backend for LocalBackend {
         let upload_jobs = self.jobs.clone();
         Box::pin(async move {
             let (folders, name) = split(&key)?;
+            list::check_depth(folders.len())?;
             let upload = jobs.run(move || start(&root, &folders, &name, upload_jobs)).await?;
             Ok(Box::new(upload) as Box<dyn Upload>)
         })
@@ -96,7 +97,7 @@ fn refs(folders: &[String]) -> Vec<&str> {
 }
 
 fn start(root: &std::path::Path, folders: &[String], name: &str, jobs: Jobs) -> Result<LocalUpload, Error> {
-    let temp = format!(".upload-{}", random_hex()?);
+    let temp = format!("{UPLOAD}{}", random_hex()?);
     let mut tries = 0;
     let (dir, file): (Dir, _) = loop {
         let made = dirs::folder(root, &refs(folders), true).and_then(|dir| {

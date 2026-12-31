@@ -143,6 +143,9 @@ they are.
 - `list_files` gives at most 10000 files, in one list.
 - `local` does not sync to disk: after a power cut the newest files may be gone.
 - A link cannot be taken back before its time.
+- `local` takes a path of at most 31 folders: a deeper file would not be listed or
+  counted. A temporary file that a killed process left is removed by a listing a
+  day later.
 - A link is for the storage entry that made it, also where two entries share one
   key. Links of an earlier release stay valid until they expire. While old and new
   workers run side by side, an old one refuses a link of a new one.

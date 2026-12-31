@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::dirs::{self, Entry};
+use v2_storage::Key;
 
 struct Root(PathBuf);
 
@@ -97,4 +98,34 @@ fn no_link_leads_out_of_the_tree() {
     let links = dirs::entries(&dir).unwrap().filter_map(|one| one.unwrap()).filter(|(name, kind)| name == "out" && *kind == Entry::Other);
     assert_eq!(links.count(), 1);
     assert!(other.0.join("secret").exists());
+}
+
+#[test]
+fn a_listing_removes_a_temporary_file_that_nobody_writes_any_more() {
+    let root = Root::new("stale");
+    let key = Key::within("t", "").unwrap();
+    store(&root.0, &[key.tenant_folder()], "kept", b"1");
+    let folder = root.0.join(key.tenant_folder());
+    let (old, new) = (folder.join(".upload-old"), folder.join(".upload-new"));
+    fs::write(&old, "x").unwrap();
+    fs::write(&new, "x").unwrap();
+    let days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+    fs::File::options().write(true).open(&old).unwrap().set_modified(days_ago).unwrap();
+    let found = crate::list::files(&root.0, &key, 10).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(!old.exists() && new.exists());
+}
+
+#[test]
+fn a_file_is_refused_when_the_walk_would_not_reach_it() {
+    let root = Root::new("deep");
+    // The tenant's folder and 31 below it: still listed.
+    let key = Key::within("t", "").unwrap();
+    let mut names = vec!["a"; 32];
+    names[0] = key.tenant_folder();
+    store(&root.0, &names, "x", b"1");
+    assert!(crate::list::check_depth(names.len()).is_ok());
+    let found = crate::list::files(&root.0, &key, 10).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(crate::list::check_depth(names.len() + 1).is_err());
 }
