@@ -1,10 +1,11 @@
-//! Pre-normalization HTTP/1 request framing policy.
+//! Request framing policy: HTTP/1 before normalization, and the rules of a head
+//! that Hyper and h3 leave to the server.
 
 use std::io;
 
 use bytes::Bytes;
-use http::header::HOST;
-use http::{HeaderMap, Version};
+use http::header::{CONNECTION, HOST, TE, TRANSFER_ENCODING, UPGRADE};
+use http::{HeaderMap, Uri, Version};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use v2_core::Error;
 
@@ -105,6 +106,32 @@ fn accepted_head(input: &[u8], max_head: usize) -> Result<bool, Refusal> {
 pub(crate) fn one_host(version: Version, headers: &HeaderMap) -> bool {
     let hosts = headers.get_all(HOST).iter().take(2).count();
     hosts == 1 || (hosts == 0 && version != Version::HTTP_11)
+}
+
+/// HTTP/2 (RFC 9113, section 8.3.1): at most one `Host`, and it names the same
+/// server as `:authority`. The default port may be written or left out.
+pub(crate) fn one_authority(uri: &Uri, headers: &HeaderMap) -> bool {
+    let mut hosts = headers.get_all(HOST).iter();
+    let Some(host) = hosts.next() else { return true };
+    if hosts.next().is_some() {
+        return false;
+    }
+    let Some(authority) = uri.authority() else { return true };
+    let port: &[u8] = if uri.scheme_str() == Some("http") { b":80" } else { b":443" };
+    let plain = |name: &'_ [u8]| name.len() - if name.ends_with(port) { port.len() } else { 0 };
+    let (host, authority) = (host.as_bytes(), authority.as_str().as_bytes());
+    host[..plain(host)].eq_ignore_ascii_case(&authority[..plain(authority)])
+}
+
+/// HTTP/3 (RFC 9114, section 4.2): no field about one connection; `te` may only
+/// ask for trailers. Hyper refuses these for HTTP/2 itself.
+pub(crate) fn no_connection_fields(headers: &HeaderMap) -> bool {
+    !headers.contains_key(CONNECTION)
+        && !headers.contains_key(TRANSFER_ENCODING)
+        && !headers.contains_key(UPGRADE)
+        && !headers.contains_key("keep-alive")
+        && !headers.contains_key("proxy-connection")
+        && headers.get_all(TE).iter().all(|value| value == "trailers")
 }
 
 pub(crate) fn rejection_bytes(

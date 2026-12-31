@@ -25,6 +25,7 @@ use super::shared::{End, Shared};
 use super::write::{WriteEnd, send, send_parts};
 use crate::finishing;
 use crate::flowing;
+use crate::h1_head::no_connection_fields;
 use crate::session::Sessions;
 use crate::webtransport::{self, Server, Takeover};
 
@@ -73,7 +74,7 @@ pub(super) async fn request(
             return;
         }
     };
-    if let Some(takeover) = takeover.filter(|_| webtransport::asks(&head)) {
+    if let Some(takeover) = takeover.filter(|_| webtransport::asks(&head) && no_connection_fields(head.headers())) {
         // A session has its own seats and no request deadline.
         let sessions = shared
             .event_sessions
@@ -116,11 +117,10 @@ pub(super) async fn request(
         }
         return;
     };
-    let uri = head.uri();
     let view = Head {
         method: head.method(),
-        path: uri.path(),
-        query: uri.query().unwrap_or(""),
+        path: head.uri().path(),
+        query: head.uri().query().unwrap_or(""),
         headers: head.headers(),
         peer: Some(peer),
     };
@@ -136,6 +136,7 @@ pub(super) async fn request(
     let mut event_seat = None;
     let mut live_body = None;
     let admitted = catch_unwind(AssertUnwindSafe(|| match trace {
+        _ if !no_connection_fields(head.headers()) => Err(Error::BadRequest.into()),
         None => shared.service.admit(&view),
         Some(trace) => {
             let admission = trace.span(SpanKind::Admission, None);

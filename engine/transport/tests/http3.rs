@@ -227,6 +227,27 @@ async fn bodies_follow_the_rules() {
     assert_eq!(client.get("/ping").await.unwrap().status, 200);
 }
 
+/// RFC 9114, section 4.2: fields about one connection make a request malformed.
+#[tokio::test]
+async fn a_field_about_the_connection_is_refused() {
+    let server = serve(vec![ping()], Limits::default());
+    let client = Client::connect(&server).await;
+    for (name, value, status) in [
+        ("connection", "close", 400),
+        ("connection", "x-forwarded-for", 400),
+        ("keep-alive", "timeout=5", 400),
+        ("proxy-connection", "keep-alive", 400),
+        ("transfer-encoding", "chunked", 400),
+        ("upgrade", "websocket", 400),
+        ("te", "gzip", 400),
+        ("te", "trailers", 200),
+    ] {
+        let get = request("GET", "/ping").header(name, value).body(()).unwrap();
+        let got = client.send(get, b"").await.unwrap();
+        assert_eq!(got.status, status, "{name}: {value}");
+    }
+}
+
 #[tokio::test]
 async fn oversized_headers_get_431() {
     let server = serve(vec![ping()], Limits::default());

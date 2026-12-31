@@ -24,6 +24,7 @@ use tokio_rustls::server::TlsStream;
 use super::State;
 use super::body::{BodyFailure, TcpBody};
 use super::io::{WriteDeadline, replay};
+use crate::h1_head::one_authority;
 
 const H2_FRAME: u32 = 16 * 1024;
 /// Of a public client. A connection of a peer has the limit of its listener: one
@@ -98,7 +99,11 @@ pub(super) async fn h2_connection(mut tls: TlsStream<TcpStream>, state: Arc<Stat
             async move {
                 let waiting = watch.register();
                 let requests = state.requests.as_ref().expect("HTTP/2 requires TCP HTTP");
-                let reply = requests.respond(request, peer).await;
+                let reply = if one_authority(request.uri(), request.headers()) {
+                    requests.respond(request, peer).await
+                } else {
+                    requests.misaddressed(request.method(), request.headers()).await
+                };
                 Ok::<_, Infallible>(reply.map(|body| Watched {
                     body,
                     rest: Bytes::new(),
