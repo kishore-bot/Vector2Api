@@ -429,14 +429,14 @@ pub(crate) fn open_only(py: Python<'_>, plan: Option<&Plan>, names: &[String]) -
 }
 
 fn open_set(py: Python<'_>, plan: &Plan, loaded: &[Loaded]) -> PyResult<()> {
+    super::checks::alone(current().is_ok())?;
     v2_loader::set_sink(delivery::log_line);
     delivery::listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
     delivery::open_log();
     v2_loader::set_test(super::testing::asked() && plan.uses("testing"));
     let set = Set::open(loaded, &plan.sections, plan.kinds.clone(), CALLS);
     let set = set.map_err(|error| {
-        // Writes the lines that say why, and takes the reader away again.
-        close(py);
+        close(py); // Writes the lines that say why, and takes the reader away again.
         startup(error)
     })?;
     let engine = Arc::new(Engine::new());

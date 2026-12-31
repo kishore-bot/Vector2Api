@@ -101,3 +101,12 @@ pub(super) fn said(py: Python<'_>, warnings: Vec<String>) -> PyResult<Bound<'_, 
     }
     Ok(serve)
 }
+
+/// One set of modules for each process: a second one would take the place of the
+/// first, and the stop of one app would close the modules of the other.
+pub(super) fn alone(open: bool) -> PyResult<()> {
+    if open {
+        stop!("another app with modules runs in this process. Stop it first, or start this one in a process of its own");
+    }
+    Ok(())
+}

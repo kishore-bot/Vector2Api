@@ -139,3 +139,34 @@ def test_release_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("VECTOR_FLAVOR", "release")
     with pytest.raises(errors.StartupError, match="testing"):
         loaded(tmp_path).make()
+
+
+def test_a_body_over_the_limit_is_refused_as_for_a_request(tmp_path):
+    module = loaded(tmp_path)
+
+    async def main():
+        async with Client(module.make()) as client:
+            ann = caller("ann", tenant="one", allow=["notes:write"])
+            assert (await client.post("/notes", json={"text": "x" * 500}, caller=ann)).status == 200
+            assert (await client.post("/notes", json={"text": "x" * 5_000}, caller=ann)).status == 422
+            assert (await client.post("/notes", json={"text": "x" * 3_000_000}, caller=ann)).status == 413
+
+    run(main())
+
+
+def test_a_second_app_with_modules_is_refused_and_the_first_goes_on(tmp_path):
+    folders = [tmp_path / name for name in ("first", "second")]
+    for folder in folders:
+        folder.mkdir()
+    first, second = (loaded(folder, f"{folder.name}_test.db") for folder in folders)
+
+    async def main():
+        async with Client(first.make()) as client:
+            with pytest.raises(errors.StartupError, match="another app with modules"):
+                async with Client(second.make()):
+                    pass
+            assert (await client.get("/notes", caller=caller("ann", tenant="one"))).json == []
+        async with Client(second.make()) as client:
+            assert (await client.get("/time")).json == "real"
+
+    run(main())

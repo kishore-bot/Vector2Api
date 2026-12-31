@@ -231,14 +231,21 @@ impl Engine {
         let whole = target.web || target.infos.get(target.index).is_some_and(|info| info.takes_raw);
         let added = raw.as_ref().filter(|_| !whole).map(|(_, sent)| headers_of(sent));
         let sent = raw.filter(|_| whole).and_then(|raw| Some((raw, form.take()?)));
+        // The test client says what a request would get: a server reads no more than this.
+        let most = read(&self.about).as_ref().map_or(usize::MAX, |about| about.max_body);
+        let large = std::cell::Cell::new(false);
         let admitted = app.admit_inner(target.index, target.identity(), || {
             let mut parts = target.parts()?;
+            large.set(target.client && parts.body.len() > most);
             parts.headers.extend(added.into_iter().flatten());
             Ok(parts)
         });
         let (mut call, body) = match admitted {
             Ok(admitted) => admitted,
             Err(mut response) => {
+                if large.get() {
+                    response = Response::from(Error::BodyTooLarge);
+                }
                 if target.client {
                     app.dress(target.index, &[], &mut response);
                 }
@@ -267,6 +274,11 @@ impl Engine {
             call.request = Some(sent_form(&runtime, &kind, body));
         }
         let client = target.client;
+        if large.get() {
+            let mut response = Response::from(Error::BodyTooLarge);
+            app.dress(target.index, &[], &mut response);
+            return done.answer(answer_of(&app, response));
+        }
         let dressed = client.then(|| (target.index, call.path.clone()));
         call.depth = target.depth() + 1;
         call.until = Some(until);
