@@ -38,7 +38,9 @@ fn lock_path(base: &str, slot: usize) -> PathBuf {
 
 fn lock(base: &str, slot: usize) -> Option<File> {
     let path = lock_path(base, slot);
-    let file = File::options().create(true).truncate(false).read(true).write(true).open(&path).ok()?;
+    // A new file, else the one that is there: neither makes a file behind a link.
+    let file = File::options().create_new(true).read(true).write(true).open(&path);
+    let file = file.or_else(|_| File::options().read(true).write(true).open(&path)).ok()?;
     if !plain(&path, &file) {
         return None;
     }
@@ -110,6 +112,12 @@ mod tests {
         std::fs::remove_file(&path).expect("removed");
         std::fs::remove_file(&other).expect("removed");
         assert!(!taken);
+        // A link to a name that is not there must not make that file.
+        std::os::unix::fs::symlink(&other, &path).expect("linked");
+        let taken = lock(&base, 0).is_some();
+        std::fs::remove_file(&path).expect("removed");
+        let made = std::fs::remove_file(&other).is_ok();
+        assert!(!taken && !made);
         assert!(lock(&base, 0).is_some(), "a plain file is taken");
         std::fs::remove_file(&path).expect("removed");
     }
