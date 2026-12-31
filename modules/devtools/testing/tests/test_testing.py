@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from vector2 import errors
-from vector2.testing import Blocking, Client, caller
+from vector2.testing import Blocking, Client, _databases, caller
 
 APP = '''
 from dataclasses import dataclass
@@ -185,3 +185,28 @@ def test_a_cancelled_call_does_not_hang_a_test_that_is_not_async(tmp_path):
             client._waited(cancelled)()
         guard.cancel()
         assert client.get("/time").status == 200
+
+
+def test_one_database_that_cannot_be_dropped_does_not_keep_the_others(monkeypatch):
+    asked = []
+
+    class Opened:
+        def _open_modules(self):
+            pass
+
+        def _close_modules(self):
+            asked.append("closed")
+
+    async def ask(word, values, *_more):
+        asked.append(values[2])
+        if values[2] == "first":
+            raise RuntimeError("in use")
+
+    monkeypatch.setattr(_databases._engine, "module_ask", ask)
+    databases = _databases.Databases(Opened(), fresh=True)
+    databases._made = [("", "first"), ("logs", "second")]
+    with pytest.raises(RuntimeError, match="in use"):
+        run(databases.drop())
+    assert asked == ["first", "second", "closed"]
+    # What is left can be asked for again.
+    assert databases._made == [("", "first")]
