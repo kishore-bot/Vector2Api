@@ -94,9 +94,13 @@ async def test_no_trace_and_no_metric_holds_what_the_client_sent(serving, tmp_pa
                 {"authorization": f"Bearer {HIDDEN}-token", "cookie": f"a={HIDDEN}-cookie", "x-own": HIDDEN},
             )
             assert answer.status == 500
+            # A refused request is exported too.
+            refused = await client.call("POST", f"/enter/a?q={HIDDEN}-query", {"name": "a", "password": HIDDEN})
+            assert refused.status == 422
             until = time.monotonic() + 20
             # The route is the template of the declaration: the canary that shows.
-            while not any(b"/enter/{name}" in one and b"/v1/traces" in one for one in Collector.sent):
+            while not all(any(one.startswith(path) and b"/enter/{name}" in one for one in Collector.sent)
+                          for path in (b"/v1/traces", b"/v1/metrics")):
                 assert time.monotonic() < until, Collector.sent
                 await asyncio.sleep(0.2)
     finally:
