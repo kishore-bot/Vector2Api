@@ -9,9 +9,11 @@ use serde_json::{Map, Value};
 
 /// Every keyword that the engine writes. Another one stops the start, so that no
 /// rule is skipped without anyone knowing.
-const KNOWN: [&str; 17] = [
+const KNOWN: [&str; 18] = [
     "$schema", "type", "properties", "required", "additionalProperties", "items", "minItems", "maxItems",
     "minimum", "maximum", "minLength", "maxLength", "format", "pattern", "enum", "anyOf", "contentEncoding",
+    // Says the limits of a time span in words; the engine checks them when the method runs.
+    "description",
 ];
 
 pub(crate) fn known(schema: &Value) -> Result<(), String> {
@@ -106,5 +108,20 @@ fn takes(schema: &Value, value: &Value) -> bool {
         Some("array") => value.is_array(),
         Some("object") => value.is_object(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::known;
+
+    #[test]
+    fn a_time_span_with_a_limit_is_taken_and_an_unknown_rule_is_not() {
+        // What the engine writes for a `timedelta` with a least value. It checks the limit itself.
+        let span = json!({"type": "string", "format": "iso8601-duration", "pattern": "P", "description": "Least 1s."});
+        assert!(known(&json!({"type": "object", "properties": {"wait": span}})).is_ok());
+        assert!(known(&json!({"type": "array", "uniqueItems": true})).is_err());
     }
 }
