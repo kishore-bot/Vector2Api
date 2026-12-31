@@ -152,21 +152,25 @@ pub(crate) fn write_field(
             if !matches!(fd.kind, Kind::Int | Kind::Float | Kind::Duration) {
                 return Err(format!("arithmetic works on numbers only, and {} is not one", fd.name));
             }
-            let expr = arithmetic(cx, model, fd.kind, put)?;
+            let expr = arithmetic(cx, model, fd, put)?;
             assign.add(&fd.name, expr);
         }
     }
     Ok(())
 }
 
-fn arithmetic(cx: &mut Ctx<'_>, model: &Model, kind: Kind, put: &Put) -> Result<String, String> {
+fn arithmetic(cx: &mut Ctx<'_>, model: &Model, to: &Field, put: &Put) -> Result<String, String> {
     Ok(match put {
-        Put::Slot(slot) => cx.slot(*slot, Enc::Value(kind)),
+        Put::Slot(slot) => cx.slot(*slot, Enc::Value(to.kind)),
         Put::Clock(_) => return Err("the database clock is a whole value, not a part of a sum".into()),
         Put::Column(other) => {
             let from = field_at(model, *other)?;
             if !matches!(from.kind, Kind::Int | Kind::Float | Kind::Duration) {
                 return Err(format!("arithmetic works on numbers only, and {} is not one", from.name));
+            }
+            // Neo4j would store the sum with a point, and no later read takes it.
+            if from.kind == Kind::Float && to.kind != Kind::Float {
+                return Err(format!("{} cannot take a sum with {}: a number with a point", to.name, from.name));
             }
             format!("n.{}", quote(&from.name))
         }
@@ -176,8 +180,8 @@ fn arithmetic(cx: &mut Ctx<'_>, model: &Model, kind: Kind, put: &Put) -> Result<
                 Math::Sub => "-",
                 Math::Mul => "*",
             };
-            let left = arithmetic(cx, model, kind, left)?;
-            let right = arithmetic(cx, model, kind, right)?;
+            let left = arithmetic(cx, model, to, left)?;
+            let right = arithmetic(cx, model, to, right)?;
             format!("({left} {sign} {right})")
         }
     })
