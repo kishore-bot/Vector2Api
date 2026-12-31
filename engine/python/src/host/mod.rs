@@ -27,6 +27,7 @@ mod faults;
 mod gated;
 mod hooked;
 mod languages;
+mod late;
 mod log_line;
 mod made_paths;
 mod make;

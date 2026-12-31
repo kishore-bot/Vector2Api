@@ -312,3 +312,26 @@ def test_the_certificates_are_made_with_the_name_of_each_service(tmp_path):
     assert vector2(tmp_path, "secrets", "services").returncode == 0
     made = {path.name for path in (tmp_path / ".vector/services/dev").iterdir()}
     assert {"ca.crt", "ca.key", "orders.crt", "orders.key", "payments.crt", "payments.key"} <= made
+
+
+@SHAPES
+async def test_a_lazy_service_is_made_by_the_first_call_of_another_service(tmp_path, shape):
+    shop = Shop(tmp_path, shape)
+    file = tmp_path / "features/payments/service.py"
+    text = file.read_text(encoding="utf-8")
+    assert text.count("@service\n") == 1
+    text = text.replace("@service\n", "@service(lazy=True)\n").replace("import service\n", "import on_start, service\n")
+    text += "\n    @on_start\n    async def warm(self) -> None:\n        print('payments are made', flush=True)\n"
+    file.write_text(text, encoding="utf-8")
+    owner = "payments" if shape == "services" else "orders"
+    log = tmp_path / f"{owner}.log"
+    try:
+        for name in ("payments", "orders") if shape == "services" else ("orders",):
+            shop.start(name)
+            await shop.ready(name)
+        assert "payments are made" not in log.read_text()
+        replies = await asyncio.gather(*(shop.client().call("GET", "/orders/price") for _ in range(5)))
+        assert [reply.json for reply in replies] == [5] * 5, log.read_text()
+        assert log.read_text().count("payments are made") == 1
+    finally:
+        shop.stop()

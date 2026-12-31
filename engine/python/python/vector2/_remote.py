@@ -21,6 +21,7 @@ from vector2._engine import (
     remote_served,
 )
 from vector2._flows import scope as sending
+from vector2._late import ready
 from vector2._loop import asker, carried, release, running
 from vector2._scopes import gathering
 
@@ -230,7 +231,10 @@ async def _entered(objects, access, ruled, events, contract, method, tag, tenant
             # No rules here, but the audit log of this service needs the caller.
             box[0] = _rights.Rights((), user or None, permissions)
             _rights.current.set(box)
-        target = objects[contract]
+        target, late = objects[contract]
+        if late is not None:
+            async with asyncio.timeout(seconds):
+                await ready(late)
         try:
             values = target._incoming(method, body)
         except TypeError as error:

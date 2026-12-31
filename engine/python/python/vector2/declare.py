@@ -45,12 +45,14 @@ class ProviderMark:
     name: str | None
     gives: type | None
     flavor: str | tuple[str, ...] | None
+    lazy: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class RoleMark:
     role: Literal["service", "repo"]
     flavor: str | tuple[str, ...] | None
+    lazy: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +145,7 @@ def unit(cls=None, /, *, path=None, max_inflight=None, guards=(), around=(), ans
 
 def provider[T: Callable](
     source: T | None = None, /, *, scope: Literal["app", "request"] = "app", name: str | None = None,
-    gives: type | None = None, flavor: str | tuple[str, ...] | None = None,
+    gives: type | None = None, flavor: str | tuple[str, ...] | None = None, lazy: bool = False,
 ) -> T | Callable[[T], T]:
     """Marks a class or a function as a provider: it is made when a unit or
     another provider asks for its type.
@@ -155,36 +157,39 @@ def provider[T: Callable](
     `gives`: the interface that a class provides, such as a `Protocol`. A
     function says what it gives in its return type.
     `flavor`: where it is used, such as `"release"` or `("dev", "uat")`.
+    `lazy`: a class is made before the first call that can reach it.
     """
-    return _marking("__vector_provider__", ProviderMark(scope, name, gives, flavor), source)
+    return _marking("__vector_provider__", ProviderMark(scope, name, gives, flavor, lazy), source)
 
 
 @overload
 def service[T](cls: type[T], /) -> type[T]: ...
 @overload
-def service[T](*, flavor: str | tuple[str, ...] | None = None) -> Callable[[type[T]], type[T]]: ...
-def service(cls=None, /, *, flavor=None):
+def service[T](*, flavor: str | tuple[str, ...] | None = None, lazy: bool = False) -> Callable[[type[T]], type[T]]: ...
+def service(cls=None, /, *, flavor=None, lazy=False):
     """Marks a class that holds the rules of the business. One is made for the
     app when a unit or another service asks for its type, and it asks the same
     way, with annotated attributes. It may ask services and repos.
 
     `flavor`: where it is used, such as `"release"` or `("dev", "uat")`.
+    `lazy`: made before the first call that can reach it, not at the start.
     """
-    return _marking("__vector_role__", RoleMark("service", flavor), cls)
+    return _marking("__vector_role__", RoleMark("service", flavor, lazy), cls)
 
 
 @overload
 def repo[T](cls: type[T], /) -> type[T]: ...
 @overload
-def repo[T](*, flavor: str | tuple[str, ...] | None = None) -> Callable[[type[T]], type[T]]: ...
-def repo(cls=None, /, *, flavor=None):
+def repo[T](*, flavor: str | tuple[str, ...] | None = None, lazy: bool = False) -> Callable[[type[T]], type[T]]: ...
+def repo(cls=None, /, *, flavor=None, lazy=False):
     """Marks a class that reads and writes data, mostly with `@db` functions.
     It is made like a service. It is asked by units and services, and it never
     asks a service.
 
     `flavor`: where it is used, such as `"release"` or `("dev", "uat")`.
+    `lazy`: made before the first call that can reach it, not at the start.
     """
-    return _marking("__vector_role__", RoleMark("repo", flavor), cls)
+    return _marking("__vector_role__", RoleMark("repo", flavor, lazy), cls)
 
 
 @overload

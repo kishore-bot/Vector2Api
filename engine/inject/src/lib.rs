@@ -12,6 +12,7 @@ mod borders;
 mod choose;
 mod circles;
 mod graph;
+mod late;
 pub mod imports;
 pub mod layers;
 mod plan;
@@ -20,6 +21,7 @@ mod roles;
 mod world;
 
 pub use graph::Graph;
+pub use late::{Late, closure, late};
 pub use plan::{From, Plan, Request, Step};
 pub use world::{
     Found, Kind, Offer, Provider, Role, Scope, SourceId, TypeId, TypeInfo, Want, World,

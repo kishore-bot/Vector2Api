@@ -261,6 +261,60 @@ GET /greetings/read -> 200 "fake"
 `replace=` must match exactly one provider. One that matches nothing stops the
 app with `must match exactly one`.
 
+## Lazy objects
+
+A service that is slow to make, or that few calls need, can wait for its first use:
+
+```python
+from vector2 import App, blocking, on, on_start, query, service, unit
+
+
+@service(lazy=True)
+class ReportModel:
+    @on_start(timeout=60)
+    @on(blocking)
+    def load(self) -> None:
+        self.words = sorted(set(open("words.txt", encoding="utf-8").read().split()))
+
+    def has(self, word: str) -> bool:
+        return word in self.words
+
+
+@unit
+class Reports:
+    model: ReportModel            # nothing else changes
+
+    @query(public=True)
+    async def known(self, word: str) -> bool:
+        return self.model.has(word)
+
+
+app = App(Reports)
+```
+
+`@repo(lazy=True)` and `@provider(lazy=True)` on a class do the same.
+
+- The wiring is checked at the start as always: types, circles, flavors. Only the
+  `__init__` and the `@on_start` wait.
+- It is made before the first call that can reach it: a route, a stream, a session, a
+  job, an `@on_success` or a call of another feature or service. Later calls do not wait.
+- The engine knows what a unit holds, not which method uses it, so the first call of ANY
+  route of `Reports` makes the model. To bind it to one route, take it there:
+  `model: Inject[ReportModel]`.
+- Who may not call a route starts nothing: login, permission and guards come first.
+- Many first calls make one object. A call that is given up does not stop the making.
+- When it fails, the calls that need it get 503 with `Retry-After`; the reason is in the
+  log. The next try comes after 1 second, then 2, up to 30.
+- It is the app's own work: it sees no caller and no tenant of the call that came first.
+- `@on_stop` runs only when it was made.
+- Something that is used at the start is made at the start: a guard, or an object that
+  another one takes in its `__init__` or holds beside an `@on_start`. `vector2 check`
+  says so.
+- A provider function cannot be lazy: write a class.
+
+A slow `__init__` holds up all requests while it runs. Load in an `@on_start` with
+[`@on(blocking)`](threads.md), as above.
+
 ## Lazy imports
 
 Python 3.15 has `lazy import`: a module is loaded when its name is used first. Use it

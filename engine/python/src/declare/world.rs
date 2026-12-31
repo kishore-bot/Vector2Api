@@ -46,6 +46,8 @@ pub(crate) struct PyWorld<'t, 'py> {
     pub provided: Vec<Provided>,
     /// The objects of modules that stand for an entry: they take its name.
     pub with_entry: HashSet<SourceId>,
+    /// The classes with `lazy=True`.
+    pub lazy: HashSet<SourceId>,
     /// The features of the app, for what each class belongs to.
     pub features: Features<'py>,
     /// Who gives each contract.
@@ -76,6 +78,7 @@ impl<'t, 'py> PyWorld<'t, 'py> {
             by_type: HashMap::new(),
             provided,
             with_entry: HashSet::new(),
+            lazy: HashSet::new(),
             contracts: Contracts::default(),
             flows: FlowTypes::default(),
             flags: false,

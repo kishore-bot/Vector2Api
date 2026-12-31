@@ -22,6 +22,8 @@ use super::tag::{self, Of, Tag};
 use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
+use super::late::{LateSet, Reached};
+use super::steps::Steps;
 use super::make::{Made, Maker};
 use super::net::{Net, Opened};
 use super::catches::Catches;
@@ -63,6 +65,8 @@ pub(super) struct Handler {
     pub catches: Option<Catches>,
     /// The places in `Server::afters` of its `@on_success` methods.
     pub after: Box<[usize]>,
+    /// The lazy objects that it reaches.
+    pub late: Reached,
 }
 
 /// What the engine needs of asyncio and of `vector2._loop`.
@@ -210,6 +214,8 @@ pub(crate) struct Server {
     /// Set: each handler gets a scope with its tenant.
     pub(super) flows: Option<Arc<Events>>,
     states: Option<Arc<States>>,
+    /// Set when the app has lazy objects that wait.
+    pub(super) late: Option<Arc<LateSet>>,
     drain: Duration,
     /// Kept only, for `engine.call` without a port.
     _routes: Option<Arc<Routes>>,
@@ -264,6 +270,7 @@ impl Server {
             problem: work.problem,
             flows: work.flows,
             states: work.states,
+            late: None,
             drain: work.drain,
             _routes: work.routes,
             running: Mutex::default(),
@@ -273,6 +280,14 @@ impl Server {
             watch: Mutex::default(),
             port: OnceLock::new(),
             last_stats: OnceLock::new(),
+        }
+    }
+
+    /// The lazy objects of the app that has just started, when some wait.
+    pub(super) fn with_late(&mut self, app: &Steps) {
+        self.late = app.late.as_ref().map(|(late, _)| late.clone());
+        if let Some(late) = &self.late {
+            late.started(&self.values);
         }
     }
 

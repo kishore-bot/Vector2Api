@@ -13,6 +13,8 @@ import sys
 from vector2 import _logs, _rights
 from vector2._engine import Flow, FlowReading, ModuleFlow
 from vector2._flows import scope as sending
+from vector2._late import hooks as start_hooks
+from vector2._late import ready
 from vector2._scopes import allowed, gathering, plain, surrounded
 from vector2.errors import DeadlineExceeded, StartupError, VectorError
 from vector2.hooks import Call
@@ -126,6 +128,8 @@ async def scoped(steps, sink):
             call = Call(hooks.handler, hooks.method, hooks.path, steps.caller, *steps.sent)
             # Before anything is made for the request.
             await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant, rights)
+        if (late := steps.late) is not None:
+            await ready(late)
         if sink is None and steps.plain and len(around) == 1:
             return await plain(steps, around[0](steps.tenant, steps.writes, rights))
         async with contextlib.AsyncExitStack() as stack:
@@ -386,7 +390,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
             error.add_note(steps.note())
             raise
         stack.callback(own.begin)
-        await stack.enter_async_context(_hooks(app._hooks(steps)))
+        await stack.enter_async_context(start_hooks(app._hooks(steps), steps.lazies))
         # Before the server takes the values of the app.
         part = app._part(steps) if listen else None
         server = app._server(steps, loop, loop.create_future(), host, port, shared, listen)
@@ -492,41 +496,6 @@ async def _drain_work(server):
             task.cancel()
         if late:
             await asyncio.wait(late, timeout=_CLEANUP)
-
-
-@contextlib.asynccontextmanager
-async def _hooks(hooks):
-    """Runs the start hooks in order, and the stop hooks in reverse. When a start
-    hook fails, only what was made before it gets its stop hooks."""
-    ready = float("inf")
-    try:
-        for step, name, starts, timeout, call in hooks:
-            if not starts:
-                continue
-            try:
-                async with asyncio.timeout(timeout):
-                    with _rights.owned():
-                        await call()
-            except TimeoutError as error:
-                ready = step
-                raise StartupError(f"{name} did not finish starting within {timeout:g}s. "
-                                   "Make it faster or raise its timeout in @on_start.") from error
-            except Exception as error:
-                ready = step
-                raise StartupError(f"{name} failed while starting: {error}") from error
-        yield
-    finally:
-        for step, name, starts, timeout, call in reversed(hooks):
-            if starts or step >= ready:
-                continue
-            try:
-                async with asyncio.timeout(timeout):
-                    with _rights.owned():
-                        await call()
-            except TimeoutError:
-                log.error("%s did not finish stopping within %gs and was cut off", name, timeout)
-            except Exception:
-                log.error("%s failed while stopping", name, exc_info=True)
 
 
 def run(app, host=None, port=None, ready=None, shared=None):

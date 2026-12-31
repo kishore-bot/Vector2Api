@@ -164,7 +164,8 @@ impl Server {
         let operation = &handler.operation;
         let hooked = handler.hooks.is_some();
         let flows = self.flows.is_some();
-        if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes || operation.session.is_some() {
+        let late = self.late.as_ref().filter(|late| late.missing(&handler.late));
+        if late.is_some() || operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes || operation.session.is_some() {
             let args = self.arguments(py, handler, input, &[])?;
             let sent = hooked.then(|| sent(py, operation, &args)).transpose()?.flatten();
             let mut steps = Steps::of_request(
@@ -197,6 +198,7 @@ impl Server {
             steps.sets = handler.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = flows || operation.passes;
             steps.lineage = input.lineage;
+            steps.late = late.map(|late| (late.clone(), handler.late.clone()));
             steps.carry = handler.carry.clone();
             steps.trace = handler.carry.is_some().then(|| input.trace.clone()).flatten();
             let steps = Bound::new(py, steps)?.into_any();

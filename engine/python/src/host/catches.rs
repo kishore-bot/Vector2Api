@@ -172,6 +172,7 @@ impl Server {
         steps.sets = runnable.sets.as_ref().map(|sets| sets.clone_ref(py));
         steps.flows = self.flows.is_some();
         steps.carry = runnable.carry.clone();
+        steps.late = self.late.as_ref().map(|late| (late.clone(), runnable.late.clone()));
         steps.lineage = (0, Some(Instant::now() + self.deadline));
         let steps = Bound::new(py, steps)?.into_any();
         let seconds = self.deadline.as_secs_f64().into_pyobject(py)?.into_any();

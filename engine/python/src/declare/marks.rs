@@ -38,6 +38,8 @@ pub(crate) struct ProviderMark<'py> {
     pub name: Option<String>,
     pub gives: Option<Bound<'py, PyAny>>,
     pub flavor: Option<Flavors>,
+    /// Made empty, and filled before the first call that reaches it.
+    pub lazy: bool,
 }
 
 /// `@service` and `@repo`.
@@ -46,6 +48,7 @@ pub(crate) struct RoleMark {
     /// "service" or "repo"
     pub role: String,
     pub flavor: Option<Flavors>,
+    pub lazy: bool,
 }
 
 #[derive(FromPyObject)]

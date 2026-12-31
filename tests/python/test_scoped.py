@@ -11,7 +11,7 @@ from vector2 import _loop
 class Steps:
     """A command with one provider that is closed later (how 2: a generator)."""
 
-    asker = hooks = sending = tenant = rights = once = lock = None
+    asker = late = hooks = sending = tenant = rights = once = lock = None
     calls = early = passes = is_async = plain = False
     wraps = writes = True
     name = "Orders.add"

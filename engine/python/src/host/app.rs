@@ -24,6 +24,7 @@ use super::web::Web;
 use super::work::Runnable;
 use crate::declare::Takes;
 use super::dpop;
+use super::late::{LatePlan, LateSet};
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
 use crate::declare::{Hook, Operation, unlisted, unrun};
@@ -67,6 +68,7 @@ pub(crate) struct App {
     pub(super) server: ServerSettings,
     pub(super) limits: LimitSettings,
     pub(super) pools: PoolSettings,
+    pub(super) late: LatePlan,
     /// `[limits] rates = "redis"`.
     pub(super) shared_rates: Option<SharedRates>,
     pub(super) headers: Vec<(&'static str, String)>,
@@ -366,7 +368,7 @@ impl App {
     fn _steps(&self) -> Steps {
         // Before a start hook, which may use them.
         pools::open(self.pools);
-        Steps::of_app(self.start.clone())
+        LateSet::steps(&self.late, &self.start, &self.hooks)
     }
 
     /// The hooks as `(step, name, starts, timeout, call)`.
@@ -455,6 +457,7 @@ impl App {
         let mut found = v2_config::rules::check_all(&config);
         found.extend(self.flow_findings(&self.flavor));
         found.extend(self.session_finding(&self.flavor));
+        found.extend(self.late.findings(&self.flavor));
         found
     }
 
