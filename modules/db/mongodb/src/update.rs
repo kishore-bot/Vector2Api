@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use mongodb::bson::raw::RawDocumentBuf;
 use mongodb::bson::{Bson, Document, doc};
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
@@ -26,6 +27,7 @@ pub(crate) struct Update {
     /// The columns that come back, with their projection.
     give: Option<(Columns, Document)>,
     key: Key,
+    tenant: Option<Key>,
 }
 
 pub(crate) fn prepare(
@@ -56,6 +58,7 @@ pub(crate) fn prepare(
         checks,
         give,
         key: key(model, model.key)?,
+        tenant: model.tenant.map(|id| key(model, id)).transpose()?,
     })
 }
 
@@ -74,8 +77,9 @@ pub(crate) async fn run(
     };
     // The filter may not match after the change, so the keys are read first.
     let name = &*plan.key.name;
+    let tenant = plan.tenant.as_ref().map(|field| &*field.name);
     let ask = Ask {
-        projection: projection([name]),
+        projection: projection([name].into_iter().chain(tenant)),
         limit: Some(MAX_KEYS as i64 + 1),
         ..Ask::default()
     };
@@ -83,21 +87,52 @@ pub(crate) async fn run(
     if found.len() > MAX_KEYS {
         return Err(Fault::Form(format!("more than {MAX_KEYS} rows to change")));
     }
-    let mut keys = Vec::with_capacity(found.len());
-    for document in &found {
-        let raw = document
-            .get(name)
-            .ok()
-            .flatten()
-            .ok_or_else(|| Fault::Form("a stored row has no key".into()))?;
-        keys.push(Bson::try_from(raw).map_err(|_| Fault::Form("a stored key is damaged".into()))?);
-    }
-    if keys.is_empty() {
+    if found.is_empty() {
         return Ok(MongoRows::documents(Vec::new(), Arc::clone(columns)));
     }
-    let picked = one(name, doc! { "$in": keys });
+    let picked = picked(name, tenant, &found)?;
     link.update(coll, picked.clone(), change).await?;
     let ask = Ask { projection: wanted.clone(), ..Ask::default() };
     let documents = link.find(coll, picked, ask).await?;
     Ok(MongoRows::documents(documents, Arc::clone(columns)))
+}
+
+/// The rows that were found, by their keys and their tenant: a row of another
+/// tenant with the same key is never one of them.
+fn picked(key: &str, tenant: Option<&str>, found: &[RawDocumentBuf]) -> Result<Document, Fault> {
+    let value = |document: &RawDocumentBuf, field: &str| {
+        let raw = document.get(field).ok().flatten();
+        raw.map(Bson::try_from).transpose().map_err(|_| Fault::Form("a stored value is damaged".into()))
+    };
+    let mut keys = Vec::with_capacity(found.len());
+    let mut tenants: Vec<Bson> = Vec::new();
+    for document in found {
+        keys.push(value(document, key)?.ok_or_else(|| Fault::Form("a stored row has no key".into()))?);
+        if let Some(field) = tenant {
+            let owner = value(document, field)?.unwrap_or(Bson::Null);
+            if !tenants.contains(&owner) {
+                tenants.push(owner);
+            }
+        }
+    }
+    let mut picked = one(key, doc! { "$in": keys });
+    if let Some(field) = tenant {
+        picked.insert(field, doc! { "$in": tenants });
+    }
+    Ok(picked)
+}
+
+#[cfg(test)]
+mod tests {
+    use mongodb::bson::rawdoc;
+
+    use super::*;
+
+    #[test]
+    fn the_rows_that_were_found_are_changed_by_key_and_tenant() {
+        let found = [rawdoc! { "id": 1, "tenant_id": "one" }, rawdoc! { "id": 2, "tenant_id": "one" }];
+        let wanted = doc! { "id": { "$in": [1, 2] }, "tenant_id": { "$in": ["one"] } };
+        assert_eq!(picked("id", Some("tenant_id"), &found).ok(), Some(wanted));
+        assert_eq!(picked("id", None, &found).ok(), Some(doc! { "id": { "$in": [1, 2] } }));
+    }
 }
