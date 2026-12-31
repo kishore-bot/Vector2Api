@@ -7,10 +7,11 @@ use v2_sdk::{Error, Reply, Val};
 use crate::backend::Backend;
 use crate::cells::{boolean, fields, list, parts, text};
 use crate::decode_model::kind;
+use crate::driver::Driver;
 use crate::fixed::{DdlStep, Statement};
 use crate::fixed_text;
 use crate::glue::Glue;
-use crate::glue_load::{fixed_hides_deleted, fixed_names_no_ruled_table};
+use crate::glue_load::{fixed_hides_deleted, fixed_names_no_ruled_table, unbound_names_no_tenant_table};
 use crate::rules::Rules;
 use crate::model::Catalog;
 
@@ -65,6 +66,12 @@ impl<B: Backend> Glue<B> {
         if let Some((at, twice)) = steps.iter().enumerate().find(|(at, one)| steps[..*at].iter().any(|other| other.name == one.name)) {
             return Err(Error::refused("E_VALIDATION", format!("schema step {at} has the name {:?} again", twice.name)));
         }
+        let unbound: Vec<(usize, String)> = statements
+            .iter()
+            .enumerate()
+            .filter(|(_, statement)| !statement.tenant)
+            .map(|(at, statement)| (at, statement.sql.clone()))
+            .collect();
         let _one_at_a_time = self.inner.loading.lock().unwrap_or_else(PoisonError::into_inner);
         let texts: Vec<String> = statements.iter().map(|statement| statement.sql.clone()).collect();
         let shared = {
@@ -81,6 +88,9 @@ impl<B: Backend> Glue<B> {
             }
             for load in on_entry() {
                 fixed_names_no_ruled_table(owner, &texts, &load.ruled)?;
+                if load.db.driver.tenant_scoped() {
+                    unbound_names_no_tenant_table(owner, &unbound, load.db.catalog())?;
+                }
                 if load.owner != owner {
                     fixed_hides_deleted(owner, &texts, load.db.catalog())?;
                 }
@@ -89,7 +99,7 @@ impl<B: Backend> Glue<B> {
         };
         let mut db = self.open_or_join(name, shared, Catalog::default(), &[], &Rules::default(), None)?;
         db.add_fixed(owner, &statements)?;
-        Ok(self.keep(name, owner, db, (true, steps), (Vec::new(), texts), None))
+        Ok(self.keep(name, owner, db, (true, steps), (Vec::new(), texts, unbound), None))
     }
 
     /// The schema steps of every module of an entry, in the order of their loads,

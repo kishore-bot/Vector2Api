@@ -97,6 +97,8 @@ pub(crate) struct Load<D: Driver> {
     pub(crate) ruled: Vec<Arc<str>>,
     /// The texts of fixed SQL, to look for those tables in.
     pub(crate) texts: Vec<String>,
+    /// The texts that say they have no tenant, with their numbers.
+    pub(crate) unbound: Vec<(usize, String)>,
     /// The personal data of the app's models, ready to be shown and erased.
     pub(crate) person: Option<Arc<Person<D>>>,
 }

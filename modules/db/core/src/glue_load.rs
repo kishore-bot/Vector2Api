@@ -68,6 +68,9 @@ impl<B: Backend> Glue<B> {
                     return Err(Error::refused("E_CONFLICT", format!("the entry {name:?} is loaded already")));
                 }
                 fixed_names_no_ruled_table(&load.owner, &load.texts, &ruled)?;
+                if load.db.driver.tenant_scoped() {
+                    unbound_names_no_tenant_table(&load.owner, &load.unbound, &catalog)?;
+                }
                 if load.owner != owner {
                     fixed_hides_deleted(&load.owner, &load.texts, &catalog)?;
                 }
@@ -124,7 +127,7 @@ impl<B: Backend> Glue<B> {
             Some(raw) if owner.is_empty() => Some(Arc::new(Person::build_audited(&db, name, raw, audit.as_ref())?)),
             _ => None,
         };
-        Ok(self.keep(name, owner, db, (false, steps), (ruled, Vec::new()), person))
+        Ok(self.keep(name, owner, db, (false, steps), (ruled, Vec::new(), Vec::new()), person))
     }
 
     /// `replica=True` on a read of a table with a tenant does nothing beside row
@@ -183,7 +186,7 @@ impl<B: Backend> Glue<B> {
         owner: &str,
         db: Db<B::Driver, TokioPause>,
         (fixed, ddl): (bool, Vec<DdlStep>),
-        (ruled, texts): (Vec<Arc<str>>, Vec<String>),
+        (ruled, texts, unbound): Guarded,
         person: Option<Arc<Person<B::Driver>>>,
     ) -> Reply {
         let count = u64::try_from(db.plan_count()).unwrap_or(u64::MAX);
@@ -200,6 +203,7 @@ impl<B: Backend> Glue<B> {
             ddl,
             ruled,
             texts,
+            unbound,
             person,
         });
         let numbers = (first..first + count).map(|number| Val::Int(i64::try_from(number).unwrap_or(i64::MAX)));
@@ -230,6 +234,10 @@ impl<B: Backend> Glue<B> {
     }
 }
 
+/// The ruled tables of a load, its fixed texts, and the texts of them that have
+/// no tenant, with their numbers.
+pub(crate) type Guarded = (Vec<Arc<str>>, Vec<String>, Vec<(usize, String)>);
+
 /// Reads of `@db` leave out rows that are only marked as deleted. Fixed SQL does it
 /// itself, so a text that names such a table must name the column too.
 pub(crate) fn fixed_hides_deleted(owner: &str, texts: &[String], catalog: &Catalog) -> Result<(), Error> {
@@ -257,4 +265,65 @@ pub(crate) fn fixed_names_no_ruled_table(owner: &str, texts: &[String], ruled: &
         }
     }
     Ok(())
+}
+
+/// With row security the database shows the rows of a tenant only to a call that
+/// binds one. `unbound` are the statements that say they belong to no tenant, with
+/// their numbers: on such a table they would read no row and say nothing.
+pub(crate) fn unbound_names_no_tenant_table(owner: &str, unbound: &[(usize, String)], catalog: &Catalog) -> Result<(), Error> {
+    let tables: Vec<Arc<str>> =
+        catalog.models.iter().filter(|model| model.tenant.is_some()).map(|model| Arc::from(&*model.table)).collect();
+    for (at, sql) in unbound {
+        if let Some(table) = named_table(sql, &tables) {
+            let message = format!(
+                "statement {at} of the fixed SQL of {owner} names the table {table}, whose rows belong to tenants, and says it has none. With row_security it would read no row: write :tenant in it"
+            );
+            return Err(Error::refused("E_VALIDATION", message));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod unbound_tests {
+    use super::*;
+    use crate::model::{Field, FieldId, Kind, Model};
+
+    fn catalog(tenant: Option<FieldId>) -> Catalog {
+        let field = |name: &str| Field {
+            name: name.into(),
+            kind: Kind::Text,
+            nullable: false,
+            made: None,
+            default: None,
+            refers: None,
+            encrypted: false,
+            searchable: false,
+            max_bytes: 0,
+            shape: None,
+        };
+        let model = Model {
+            name: "Order".into(),
+            table: "orders".into(),
+            fields: vec![field("id"), field("tenant")],
+            key: FieldId(0),
+            tenant,
+            version: None,
+            deleted: None,
+            unique: Vec::new(),
+            index: Vec::new(),
+        };
+        Catalog { models: vec![model] }
+    }
+
+    #[test]
+    fn a_statement_of_no_tenant_may_not_read_a_table_of_tenants() {
+        let of_tenants = catalog(Some(FieldId(1)));
+        let text = |sql: &str| [(3, sql.to_owned())];
+        let refused = unbound_names_no_tenant_table("geo", &text("SELECT id FROM Orders"), &of_tenants);
+        let message = refused.expect_err("refused").message().to_owned();
+        assert!(message.contains("statement 3") && message.contains("geo") && message.contains(":tenant"), "{message}");
+        assert!(unbound_names_no_tenant_table("geo", &text("SELECT id FROM v2_own"), &of_tenants).is_ok());
+        assert!(unbound_names_no_tenant_table("geo", &text("SELECT id FROM orders"), &catalog(None)).is_ok());
+    }
 }
