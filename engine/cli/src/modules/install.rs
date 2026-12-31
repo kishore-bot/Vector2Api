@@ -24,9 +24,9 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
     }
     let roots = checked_roots(names)?;
     let in_use = env.in_use()?;
-    let mut present: Vec<String> = in_use.clone();
-    present.extend(super::env::installed_names(env).iter().filter_map(|m| m.name.map(String::from)));
-    let plan = needs::plan(&roots, catalog::MODULES, &present)?;
+    let installed: Vec<String> =
+        super::env::installed_names(env).iter().filter_map(|m| m.name.map(String::from)).collect();
+    let plan = needs::plan_listed(&roots, catalog::MODULES, &installed, &in_use)?;
     let to_install: Vec<&Module> = plan
         .iter()
         .copied()
