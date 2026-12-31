@@ -75,7 +75,7 @@ pub(super) unsafe extern "C" fn find(this: *mut c_void, service: Text, entry: Te
             return number;
         }
         let found = core.registry.find(service, entry);
-        if let Some(problem) = core.registry.take_error() {
+        if let Some(problem) = core.registry.take_error_of(core.index as usize) {
             core.log(level::ERROR, &problem);
         }
         // A flow is read only through `uses`: there the SDK closes it with the
