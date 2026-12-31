@@ -29,14 +29,16 @@ impl<B: Backend> Glue<B> {
     /// `db.load/1`: `[entry, catalog, plans, owner]`, with `""` as the owner for the
     /// app, and for the app as a fifth value the rules of `only`
     /// ([`crate::rules::decode`]) or NULL, and as a sixth `[[plan, seconds], ...]`
-    /// for `@cached`, each plan by its place in `plans`, and as a seventh the marks of
-    /// personal data ([`crate::person`]). Gives the plan numbers.
+    /// for `@cached`, each plan by its place in `plans`, as a seventh the marks of
+    /// personal data ([`crate::person`]), as an eighth the audited models, and as a
+    /// ninth the names of the `replica=True` reads of tables with a tenant. Gives the
+    /// plan numbers.
     /// It runs at startup only.
     ///
     /// # Errors
     /// The owner is loaded already, a table name is not allowed, or a plan is wrong.
     pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, items.len().clamp(4, 8), AT)?;
+        let f = parts(items, items.len().clamp(4, 9), AT)?;
         let name = text(&f[0], AT)?;
         let owner = text(&f[3], AT)?;
         if !owner.is_empty() {
@@ -106,6 +108,10 @@ impl<B: Backend> Glue<B> {
             steps.extend(B::own_steps(&self.inner.settings, name, &catalog)?);
         }
         let mut db = self.open_or_join(name, shared, catalog, &plans, &rules, audit.as_ref())?;
+        if let Some(raw) = f.get(8).filter(|_| db.driver.tenant_scoped()) {
+            let names = list(raw, AT)?.iter().map(|name| text(name, AT)).collect::<Result<Vec<_>, _>>()?;
+            self.say_unused_replica(&names);
+        }
         if let Some(kept) = f.get(5) {
             for pair in list(kept, AT)? {
                 let pair = fields(pair, 2, AT)?;
@@ -119,6 +125,19 @@ impl<B: Backend> Glue<B> {
             _ => None,
         };
         Ok(self.keep(name, owner, db, (false, steps), (ruled, Vec::new()), person))
+    }
+
+    /// `replica=True` on a read of a table with a tenant does nothing beside row
+    /// security, which binds the tenant in a transaction of the primary.
+    fn say_unused_replica(&self, names: &[&str]) {
+        if !names.is_empty() {
+            let text = format!(
+                "vector2: replica=True has no effect with row_security = true, for {}: reads of tables with a \
+                 tenant go to the primary. Remove replica=True there, or turn row_security off",
+                names.join(", ")
+            );
+            self.inner.host.log(Level::Warn, &text);
+        }
     }
 
     /// The database of the plans of one owner: the driver of the entry when it is
