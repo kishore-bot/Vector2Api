@@ -25,8 +25,8 @@ def pytest_pyfunc_call(pyfuncitem):
     names = pyfuncitem._fixtureinfo.argnames
     kwargs = {name: pyfuncitem.funcargs[name] for name in names}
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
-    if os.environ.get("VECTOR_LOOP") == "vector2":
-        from vector2._event_loop import Loop as factory
+    if os.environ.get("VECTOR_LOOP", "").lower() == "vector2loop":
+        from vector2._event_loop import Vector2Loop as factory
     asyncio.run(pyfuncitem.obj(**kwargs), loop_factory=factory)
     return True
 

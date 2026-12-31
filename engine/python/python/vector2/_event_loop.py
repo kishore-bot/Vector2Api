@@ -1,6 +1,6 @@
-"""Which event loop runs the app, and the face of our own one.
+"""Which event loop runs the app, and the face of our own one, vector2Loop.
 
-`Loop` is asyncio's selector loop with the queues, the timers and the watched
+`Vector2Loop` is asyncio's selector loop with the queues, the timers and the watched
 files in Rust (`event_loop/` of the engine). What it does not name here or
 there stays asyncio's own code: signals, subprocesses, DNS, TLS, UDP, servers."""
 
@@ -204,7 +204,7 @@ def _build():
 
     transport = _transport_class()
 
-    class Loop(LoopCore, asyncio.SelectorEventLoop):
+    class Vector2Loop(LoopCore, asyncio.SelectorEventLoop):
         def __init__(self):
             super().__init__(_Selector(self))
             self._ready = _Ready(self)
@@ -260,14 +260,14 @@ def _build():
         def _slow(self, handle, took):
             base_events.logger.warning("Executing %s took %.3f seconds", base_events._format_handle(handle), took)
 
-    Loop.__module__ = __name__
-    Loop.__qualname__ = "Loop"
-    return Loop
+    Vector2Loop.__module__ = __name__
+    Vector2Loop.__qualname__ = "Vector2Loop"
+    return Vector2Loop
 
 
 def __getattr__(name):
     # Made when first asked for: the engine has no loop outside Linux.
-    if name == "Loop" and sys.platform == "linux":
+    if name == "Vector2Loop" and sys.platform == "linux":
         return _build()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -276,12 +276,13 @@ def chosen(wants_uvloop, uvloop):
     """The factory for `asyncio.run`: what VECTOR_LOOP says, else what
     `[server] loop` says. `uvloop` gives the factory of uvloop."""
     wanted = os.environ.get("VECTOR_LOOP") or ("uvloop" if wants_uvloop else "asyncio")
-    if wanted == "vector2":
+    # Its name is written vector2Loop: any case chooses it.
+    if wanted.lower() == "vector2loop":
         if sys.platform != "linux":
-            raise StartupError("VECTOR_LOOP=vector2 is for Linux only. Set it to asyncio, or take it away.")
+            raise StartupError("VECTOR_LOOP=vector2loop is for Linux only. Set it to asyncio, or take it away.")
         return _build()
     if wanted not in ("uvloop", "asyncio"):
-        raise StartupError(f"Set VECTOR_LOOP to uvloop, asyncio or vector2, not {wanted!r}.")
+        raise StartupError(f"Set VECTOR_LOOP to uvloop, asyncio or vector2loop, not {wanted!r}.")
     if sys.platform == "win32":
         return asyncio.SelectorEventLoop
     return None if wanted == "asyncio" else uvloop()

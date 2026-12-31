@@ -1,6 +1,7 @@
-//! Our own asyncio event loop for Linux, chosen with `VECTOR_LOOP=vector2`.
+//! vector2Loop, our own asyncio event loop for Linux, chosen with
+//! `VECTOR_LOOP=vector2loop`.
 //!
-//! `vector2._event_loop.Loop` is this `LoopCore` before asyncio's selector
+//! `vector2._event_loop.Vector2Loop` is this `LoopCore` before asyncio's selector
 //! loop: what runs often is here, the cold parts stay Python's own.
 
 use std::collections::VecDeque;

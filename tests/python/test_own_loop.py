@@ -1,4 +1,4 @@
-"""Our own event loop (`VECTOR_LOOP=vector2`) does what asyncio's loop does.
+"""Our own event loop (vector2Loop, `VECTOR_LOOP=vector2loop`) does what asyncio's loop does.
 
 Each check returns what happened and runs on asyncio's loop, on uvloop and on
 ours. Ours must give what asyncio gives. uvloop runs the same checks, so that a
@@ -28,9 +28,9 @@ def _factory(name):
         return asyncio.SelectorEventLoop
     if name == "uvloop":
         return pytest.importorskip("uvloop").new_event_loop
-    from vector2._event_loop import Loop
+    from vector2._event_loop import Vector2Loop
 
-    return Loop
+    return Vector2Loop
 
 
 def _run(name, check, debug=False):
@@ -58,13 +58,13 @@ def test_the_loop_is_ours():
     async def kind():
         return type(asyncio.get_running_loop()).__name__
 
-    assert _run("vector2", kind)[0] == "Loop"
+    assert _run("vector2loop", kind)[0] == "Vector2Loop"
 
 
 async def test_the_tests_run_on_the_chosen_loop():
-    # With VECTOR_LOOP=vector2 the whole of tests/python proves something only so.
+    # With VECTOR_LOOP=vector2loop the whole of tests/python proves something only so.
     ours = type(asyncio.get_running_loop()).__module__ == "vector2._event_loop"
-    assert ours == (os.environ.get("VECTOR_LOOP") == "vector2")
+    assert ours == (os.environ.get("VECTOR_LOOP", "").lower() == "vector2loop")
 
 
 # -- callbacks and timers
@@ -1107,7 +1107,7 @@ async def a_float_limit_still_pauses():
 
 
 @pytest.mark.parametrize("name", sorted(CHECKS))
-@pytest.mark.parametrize("loop", ["uvloop", "vector2"])
+@pytest.mark.parametrize("loop", ["uvloop", "vector2loop"])
 def test_as_asyncio(name, loop):
     if loop == "uvloop":
         pytest.importorskip("uvloop")
@@ -1125,7 +1125,7 @@ def test_as_asyncio(name, loop):
 
 @pytest.mark.parametrize("name", sorted(CHECKS))
 def test_as_asyncio_in_debug_mode(name):
-    assert _run("vector2", CHECKS[name], debug=True) == _run("asyncio", CHECKS[name], debug=True)
+    assert _run("vector2loop", CHECKS[name], debug=True) == _run("asyncio", CHECKS[name], debug=True)
 
 
 def test_a_plain_stream_takes_the_short_way():
@@ -1147,7 +1147,7 @@ def test_a_plain_stream_takes_the_short_way():
         await server.wait_closed()
         return got, "data_received" in calls, "feed_data" in calls
 
-    assert _run("vector2", look)[0] == (b"abc\n", False, False)
+    assert _run("vector2loop", look)[0] == (b"abc\n", False, False)
     assert _run("asyncio", look)[0] == (b"abc\n", True, True)
 
 
@@ -1160,7 +1160,7 @@ def test_cancelled_timers_leave_the_heap(debug):
         await asyncio.sleep(0.01)
         return loop._timer_count()
 
-    assert _run("vector2", look, debug=debug)[0] < 200
+    assert _run("vector2loop", look, debug=debug)[0] < 200
 
 
 def test_debug_mode_refuses_what_asyncio_refuses():
@@ -1188,7 +1188,7 @@ def test_debug_mode_refuses_what_asyncio_refuses():
         await asyncio.sleep(0.05)
         return seen
 
-    assert _run("vector2", wrong, debug=True) == _run("asyncio", wrong, debug=True)
+    assert _run("vector2loop", wrong, debug=True) == _run("asyncio", wrong, debug=True)
 
 
 def test_a_slow_callback_is_logged_in_debug_mode(caplog):
@@ -1197,12 +1197,12 @@ def test_a_slow_callback_is_logged_in_debug_mode(caplog):
         asyncio.get_running_loop().call_soon(time.sleep, 0.03)
         await asyncio.sleep(0.05)
 
-    _run("vector2", slow, debug=True)
+    _run("vector2loop", slow, debug=True)
     assert any("took" in record.message and "sleep" in record.message for record in caplog.records)
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, SystemExit])
-@pytest.mark.parametrize("loop", ["asyncio", "vector2"])
+@pytest.mark.parametrize("loop", ["asyncio", "vector2loop"])
 def test_an_interrupt_leaves_the_loop(loop, error):
     loop, seen = _factory(loop)(), []
 
@@ -1229,7 +1229,7 @@ def ctrl_c():
 
 
 def test_ctrl_c_reaches_a_sleeping_loop(ctrl_c):
-    loop = _factory("vector2")()
+    loop = _factory("vector2loop")()
     timer = threading.Timer(0.1, signal.pthread_kill, (threading.get_ident(), signal.SIGINT))
     timer.start()
     loop.call_later(10, loop.stop)
@@ -1262,7 +1262,7 @@ def test_async_generators_are_closed_at_the_end():
             runner.run(main())
         return closed
 
-    assert ran("vector2") == ran("asyncio") == ["closed"]
+    assert ran("vector2loop") == ran("asyncio") == ["closed"]
 
 
 def test_loops_one_after_the_other_leave_nothing():
@@ -1272,7 +1272,7 @@ def test_loops_one_after_the_other_leave_nothing():
         return weakref.ref(asyncio.get_running_loop())
 
     def once():
-        with asyncio.Runner(loop_factory=_factory("vector2")) as runner:
+        with asyncio.Runner(loop_factory=_factory("vector2loop")) as runner:
             return runner.run(work())
 
     once()
@@ -1285,7 +1285,7 @@ def test_loops_one_after_the_other_leave_nothing():
 
 
 def test_a_loop_that_is_not_closed_is_collected_and_says_so():
-    loop = _factory("vector2")()
+    loop = _factory("vector2loop")()
     loop.call_later(10, print, loop)
     left, right = socket.socketpair()
     loop.add_reader(left, print, loop)
@@ -1305,13 +1305,13 @@ def test_a_forked_child_has_a_loop_of_its_own():
         await asyncio.sleep(0.01)
         return 7
 
-    loop = _factory("vector2")()
+    loop = _factory("vector2loop")()
     assert loop.run_until_complete(work()) == 7
     child = os.fork()
     if child == 0:
         code = 1
         try:
-            with asyncio.Runner(loop_factory=_factory("vector2")) as runner:
+            with asyncio.Runner(loop_factory=_factory("vector2loop")) as runner:
                 code = 0 if runner.run(work()) == 7 else 1
         finally:
             os._exit(code)
@@ -1321,18 +1321,24 @@ def test_a_forked_child_has_a_loop_of_its_own():
 
 
 def test_the_variable_chooses_the_loop(monkeypatch):
-    from vector2._event_loop import Loop
+    from vector2._event_loop import Vector2Loop
     from vector2._loop import loop_factory
 
     class App:
         _wants_uvloop = True
 
-    monkeypatch.setenv("VECTOR_LOOP", "vector2")
-    assert loop_factory(App()) is Loop
+    for said in ("vector2loop", "vector2Loop", "VECTOR2LOOP"):
+        monkeypatch.setenv("VECTOR_LOOP", said)
+        assert loop_factory(App()) is Vector2Loop
+    assert Vector2Loop.__qualname__ == "Vector2Loop"
     monkeypatch.setenv("VECTOR_LOOP", "other")
     from vector2.errors import StartupError
 
-    with pytest.raises(StartupError, match="vector2"):
+    with pytest.raises(StartupError, match="uvloop, asyncio or vector2loop"):
+        loop_factory(App())
+    # The name it had before it was released is not known.
+    monkeypatch.setenv("VECTOR_LOOP", "vector2")
+    with pytest.raises(StartupError, match="vector2loop"):
         loop_factory(App())
 
 
@@ -1344,4 +1350,4 @@ def test_as_asyncio_without_the_short_way_for_streams(monkeypatch, name):
     from vector2 import _event_loop
 
     monkeypatch.setattr(_event_loop, "FAST_STREAMS", False)
-    assert _run("vector2", CHECKS[name]) == _run("asyncio", CHECKS[name])
+    assert _run("vector2loop", CHECKS[name]) == _run("asyncio", CHECKS[name])
