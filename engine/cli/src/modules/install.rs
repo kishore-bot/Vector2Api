@@ -79,6 +79,7 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
     match edit_files(env, &plan, py_text, cfg_text, &to_use, published.as_ref()) {
         Ok(()) => {
             report(env, &to_install, &to_use, published.is_some());
+            name_other_lists(env, &to_use);
             name_the_database(env, &to_use);
             Ok(())
         }
@@ -174,18 +175,7 @@ fn edit_files(
             }
         }
     }
-    let mut cfg = cfg_text.clone();
-    for module in to_use {
-        let Some(name) = module.name else { continue };
-        let mut text = project::add(cfg.as_deref(), &USE, name)?;
-        // A list of dev of its own would hide the new module in dev.
-        if let Some(own) = locate(&text, &DEV_USE)?
-            && !own.array.elems.iter().any(|one| one.value == name)
-        {
-            text = project::add(Some(&text), &DEV_USE, name)?;
-        }
-        cfg = Some(text);
-    }
+    let cfg = new_config(cfg_text.as_deref(), to_use)?;
     let changed_py = py != py_text;
     let changed_cfg = cfg != cfg_text;
     if changed_py {
@@ -203,6 +193,55 @@ fn edit_files(
         return Err(error);
     }
     Ok(())
+}
+
+/// `vector.toml` with the modules in its lists.
+fn new_config(text: Option<&str>, to_use: &[&Module]) -> Result<Option<String>, String> {
+    let mut cfg = text.map(str::to_owned);
+    for module in to_use {
+        let Some(name) = module.name else { continue };
+        let mut text = project::add(cfg.as_deref(), &USE, name)?;
+        // A list of dev of its own would hide the new module in dev.
+        if let Some(own) = locate(&text, &DEV_USE)?
+            && !own.array.elems.iter().any(|one| one.value == name)
+        {
+            text = project::add(Some(&text), &DEV_USE, name)?;
+        }
+        cfg = Some(text);
+    }
+    // A list written in another way, such as `modules.use =`, is not found, and
+    // a second table would make the file invalid.
+    if let Some(new) = &cfg
+        && cfg.as_deref() != text
+    {
+        let names: Vec<&str> = to_use.iter().filter_map(|module| module.name).collect();
+        let lists = project::module_lists(new).unwrap_or_default();
+        let listed = |name: &&str| lists.iter().any(|(table, all)| table == "modules" && all.iter().any(|one| one == name));
+        if !names.iter().all(listed) {
+            return Err(format!(
+                "vector.toml writes its list of modules in a way that vector2 cannot change. \
+                 Add {} to [modules] use by hand",
+                names.join(", ")
+            ));
+        }
+    }
+    Ok(cfg)
+}
+
+/// A list of uat or release of its own does not get the new module: what runs
+/// there is chosen by hand.
+fn name_other_lists(env: &Env, to_use: &[&Module]) {
+    let Ok(Some(text)) = file::read_optional(&env.config()) else { return };
+    let names: Vec<&str> = to_use.iter().filter_map(|module| module.name).collect();
+    for (table, all) in project::module_lists(&text).unwrap_or_default() {
+        if table == "modules" || table == "flavors.dev.modules" {
+            continue;
+        }
+        let missing: Vec<&str> = names.iter().copied().filter(|name| !all.iter().any(|one| one == name)).collect();
+        if !missing.is_empty() {
+            println!("note: [{table}] use is a list of its own. Add {} there if that flavor needs it", missing.join(", "));
+        }
+    }
 }
 
 fn write_or_delete(path: &Path, after: Option<&str>) -> Result<(), String> {
@@ -236,6 +275,24 @@ mod tests {
     use super::install;
     use crate::catalog;
     use crate::modules::Env;
+
+    /// `[ modules ]` is the same table; a list written as `modules.use =` or in
+    /// `{}` is one that cannot be edited, and is then left alone.
+    #[test]
+    fn a_vector_toml_is_never_made_invalid() {
+        let with = |config: &str| {
+            let to_use = [catalog::installable("csv").expect("csv")];
+            super::new_config(Some(config), &to_use)
+        };
+        let spaced = with("[ modules ]\nuse = [\"db\"]\n").expect("spaces").expect("text");
+        assert_eq!(spaced, "[ modules ]\nuse = [\"db\", \"csv\"]\n");
+        let spaced = with("[flavors . dev . modules]\nuse = [\"db\"]\n").expect("flavor").expect("text");
+        assert!(spaced.contains("[flavors . dev . modules]\nuse = [\"db\", \"csv\"]"), "{spaced}");
+        for config in ["modules.use = [\"db\"]\n", "modules = { use = [\"db\"] }\n", "[\"modules\"]\nuse = [\"db\"]\n"] {
+            let why = with(config).expect_err(config);
+            assert!(why.contains("Add csv"), "{why}");
+        }
+    }
 
     /// A failed install must leave both files exactly as they were.
     #[test]
