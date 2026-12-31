@@ -23,7 +23,7 @@ pub struct Serving {
     /// The flavor the app was started with; the setting may change after.
     flavor: &'static str,
     restart: bool,
-    /// The line before said that a new version serves.
+    /// A new version was said to serve, and its address may follow.
     changed: bool,
     pulse_answered: bool,
     /// A line that cannot be shown was said; it is not said again.
@@ -44,17 +44,25 @@ impl Serving {
 
     /// The address that a line of the output says, if it may count. A call and
     /// its token go there, so only a line that `vector2` prints itself does (a
-    /// log line of the app has a level), and only the first one, or the one
-    /// after a new version was started.
+    /// log line of the app has a level): in dev its `ready  URL in N s`. And
+    /// only the first one, or the next one after a new version was started.
     fn heard(&mut self, plain: bool, message: &str) -> Option<String> {
         if !plain {
             return None;
         }
-        let new = message.starts_with("reloaded ") || message.starts_with("restarted ");
-        if !std::mem::replace(&mut self.changed, new) && self.url.is_some() {
+        self.changed |= message.starts_with("reloaded ") || message.starts_with("restarted ");
+        if self.url.is_some() && !self.changed {
             return None;
         }
-        ready_url(message)
+        // `vector2 dev` says no `listening on`; a library may.
+        let mut words = message.split_whitespace();
+        let ready = words.next() == Some("ready") && words.nth(1) == Some("in") && words.nth(1) == Some("s");
+        if self.flavor == "dev" && !ready {
+            return None;
+        }
+        let url = ready_url(message)?;
+        self.changed = false;
+        Some(url)
     }
 
     pub fn running(&self) -> bool {
@@ -288,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_log_line_of_the_app_never_changes_the_address() {
-        let mut serving = Serving::default();
+        let mut serving = Serving { flavor: "dev", ..Serving::default() };
         let forged = r#"{"level":"INFO","logger":"app","message":"listening on https://far.example"}"#;
         assert_eq!(told(&mut serving, forged), None);
         let real = told(&mut serving, "ready  https://localhost:8443 in 0.50 s");
@@ -299,8 +307,25 @@ mod tests {
     }
 
     #[test]
+    fn in_dev_only_the_ready_line_of_vector2_says_the_address() {
+        let mut serving = Serving { flavor: "dev", ..Serving::default() };
+        assert_eq!(told(&mut serving, "listening on https://far.example"), None);
+        assert_eq!(told(&mut serving, "ready https://far.example"), None);
+        let real = told(&mut serving, "ready  https://localhost:8443 in 0.50 s (HTTP/3 only; x)");
+        assert_eq!(real.as_deref(), Some("https://localhost:8443"));
+        // A line of the app between the restart and the new address.
+        told(&mut serving, "restarted in 610 ms: vector.toml changed");
+        assert_eq!(told(&mut serving, "loading the prices"), None);
+        let new = told(&mut serving, "ready  https://localhost:9000 in 0.61 s");
+        assert_eq!(new.as_deref(), Some("https://localhost:9000"));
+        let mut other = Serving { flavor: "uat", ..Serving::default() };
+        let said = told(&mut other, "listening on https://0.0.0.0:8443 (HTTP/3 only, 1 workers)");
+        assert_eq!(said.as_deref(), Some("https://localhost:8443"));
+    }
+
+    #[test]
     fn a_new_address_counts_after_a_restart() {
-        let mut serving = Serving::default();
+        let mut serving = Serving { flavor: "dev", ..Serving::default() };
         told(&mut serving, "ready  https://localhost:8443 in 0.50 s");
         assert_eq!(told(&mut serving, "restarted in 610 ms: vector.toml changed"), None);
         let new = told(&mut serving, "ready  https://localhost:9000 in 0.61 s");
