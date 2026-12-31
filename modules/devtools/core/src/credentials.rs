@@ -128,6 +128,20 @@ fn slashes(line: &str, at: usize) -> usize {
     line[..at].bytes().rev().take_while(|byte| *byte == b'\\').count()
 }
 
+/// Whether the quote at `at` ends the text that the one at `opening` began. In
+/// JSON, and in JSON that is itself a text, a quote of the value stands behind
+/// more backslashes, and a backslash of the value doubles.
+fn closes(line: &str, opening: usize, at: usize) -> bool {
+    let outer = slashes(line, opening);
+    slashes(line, at) % (2 * (outer + 1)) == outer
+}
+
+/// Whether the quoted `value` is hidden, by what stands before it.
+fn hides(before: &str, value: &str) -> bool {
+    let named = identifiers(before).any(secret_name) && !value.is_empty() && !secret_name(value);
+    named || (identifiers(before).last().is_some_and(proof_header) && proves(value))
+}
+
 /// The name of a header whose value proves who one is.
 fn proof_header(word: &str) -> bool {
     word.eq_ignore_ascii_case("authorization") || word.eq_ignore_ascii_case("cookie")
@@ -154,14 +168,9 @@ fn named(line: &str) -> Vec<(usize, usize)> {
     let mut quote: Option<(char, usize)> = None;
     for (at, c) in line.char_indices() {
         match quote {
-            // A quote behind other backslashes than the opening one is part of
-            // the value, as in JSON and in JSON that is itself a text.
-            Some((open, start)) if c == open && slashes(line, at) == slashes(line, start - 1) => {
-                let names_it = identifiers(&line[segment..start - 1]).any(secret_name);
-                let end = at - slashes(line, at);
-                let header = identifiers(&line[segment..start - 1]).last().is_some_and(proof_header);
-                if (names_it && end > start && !secret_name(&line[start..end])) || (header && proves(&line[start..end]))
-                {
+            Some((open, start)) if c == open && closes(line, start - 1, at) => {
+                let end = at - slashes(line, start - 1);
+                if hides(&line[segment..start - 1], &line[start..end]) {
                     spans.push((start, end));
                 }
                 quote = None;
@@ -171,6 +180,13 @@ fn named(line: &str) -> Vec<(usize, usize)> {
             None if matches!(c, ',' | '(' | '{') => segment = at + 1,
             None => {}
         }
+    }
+    // A value that is cut off: what is left of it is hidden.
+    if let Some(('"', start)) = quote
+        && line[..start - 1].trim_end_matches('\\').trim_end().ends_with([':', '='])
+        && hides(&line[segment..start - 1], &line[start..])
+    {
+        spans.push((start, line.len()));
     }
     // Bare values, as in `.env` and YAML.
     for (at, _) in line.match_indices(['=', ':']) {
