@@ -246,3 +246,17 @@ async fn serve<M: Module>(local: Rc<Local<M>>) -> u64 {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::Inbox;
+
+    /// What bounds the work of a module, such as answers that wait to be compressed.
+    #[test]
+    fn more_calls_than_the_limit_are_refused_until_one_is_answered() {
+        let inbox = Inbox::new(16);
+        assert!((0..16).all(|_| inbox.admit()));
+        assert!(!inbox.admit(), "the seventeenth");
+        inbox.release();
+        assert!(inbox.admit() && !inbox.admit());
+    }
+}
