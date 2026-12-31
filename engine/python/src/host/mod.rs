@@ -68,7 +68,7 @@ mod workers;
 mod workers;
 
 pub(crate) use debug::{routes as debugged_routes, switch_on as switch_debug_on};
-pub(crate) use log_line::json_line;
+pub(crate) use log_line::{json_line, printable};
 pub(crate) use tag::Tag;
 pub(crate) use app::{App, seal};
 #[cfg(target_os = "linux")]

@@ -65,7 +65,7 @@ mod _engine {
     #[pymodule_export]
     use crate::host::RawIn;
     #[pymodule_export]
-    use crate::host::{Tag, json_line};
+    use crate::host::{Tag, json_line, printable};
     #[pymodule_export]
     use crate::values::{Caller, ClientAddress, LastEventId, Secret, redact};
 }

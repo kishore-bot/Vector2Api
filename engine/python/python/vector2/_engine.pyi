@@ -42,6 +42,7 @@ __all__ = [
     "remote_served",
     "remote_scope",
     "redact",
+    "printable",
 ]
 
 
@@ -451,6 +452,10 @@ def delta_text(value: timedelta) -> str: ...
 def set_items(value: set | frozenset) -> list: ...
 def redact(text: str) -> str:
     """`text` without the values of `secrets.toml`, for logs."""
+
+
+def printable(text: str) -> str:
+    """`text` with every control character but the new line and the tab as its escape."""
 
 
 class Tag:

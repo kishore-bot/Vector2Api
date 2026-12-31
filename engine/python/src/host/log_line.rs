@@ -94,18 +94,29 @@ pub(crate) fn json_line(
 /// written as its escape, such as `\n`.
 pub(super) fn sink_line(line: &str) -> Cow<'_, str> {
     // Before escaping: a secret may hold a new line itself.
-    let line = v2_config::redact::redact(line);
-    if !line.chars().any(breaks) {
-        return line;
+    escaped(v2_config::redact::redact(line), breaks)
+}
+
+fn escaped(text: Cow<'_, str>, hidden: fn(char) -> bool) -> Cow<'_, str> {
+    if !text.chars().any(hidden) {
+        return text;
     }
-    let mut out = String::with_capacity(line.len() + 16);
-    for one in line.chars() {
-        match breaks(one) {
+    let mut out = String::with_capacity(text.len() + 16);
+    for one in text.chars() {
+        match hidden(one) {
             true => out.extend(one.escape_default()),
             false => out.push(one),
         }
     }
     Cow::Owned(out)
+}
+
+/// A record in the text form, whose traceback keeps its lines. Everything else
+/// that is no text is written as its escape, so that the message of an error, which
+/// may hold text of a client, moves no terminal.
+#[pyfunction]
+pub(crate) fn printable(text: &str) -> Cow<'_, str> {
+    escaped(Cow::Borrowed(text), |one| one != '\n' && breaks(one))
 }
 
 /// Control characters but the tab, and the two Unicode line ends.

@@ -54,7 +54,9 @@ client cannot choose its id. A sent `X-Request-Id` is never used.
 
 A line that a module writes stays one line: a new line or another control
 character in it, which may come from a client or another service, is written as
-its escape, such as `\n`.
+its escape, such as `\n`. In the text form the engine also writes a
+control character of a traceback this way, such as an escape in the message of
+an error; the traceback keeps its lines.
 
 ## `[server] log`
 
