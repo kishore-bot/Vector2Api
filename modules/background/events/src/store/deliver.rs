@@ -9,7 +9,6 @@ use crate::state::{DEAD, DROPPED, HELD, READY, RUNNING, WAITING};
 use crate::store::tables::*;
 
 pub(crate) const PENDING_OF: Fun = Fun("pending_of");
-pub(crate) const FORWARD_OF: Fun = Fun("forward_of");
 pub(crate) const HEAD_TURN: Fun = Fun("head_turn");
 pub(crate) const LAST_TURN: Fun = Fun("last_turn");
 pub(crate) const BUSY_KEY: Fun = Fun("busy_key");
@@ -95,11 +94,9 @@ fn adding() -> Function {
 
 fn placing() -> Vec<Function> {
     vec![
-        Function::new(PENDING_OF, &[A_TENANT])
-            .then(count(DELIVERIES).when(TENANT.eq(A_TENANT)).when(STATE.ne(DEAD)))
-            .gives_count(),
-        // The part of them that waits for brokers.
-        Function::new(FORWARD_OF, &[A_TENANT, A_NAMES])
+        // The unfinished deliveries of a tenant to these receivers. One that the
+        // app no longer has takes nothing, so it does not count.
+        Function::new(PENDING_OF, &[A_TENANT, A_NAMES])
             .then(
                 count(DELIVERIES)
                     .when(TENANT.eq(A_TENANT))

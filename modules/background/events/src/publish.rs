@@ -14,7 +14,7 @@ use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::core::Core;
 use crate::ids;
-use crate::store::{ADD_EVENT, FORWARD_OF, PENDING_OF, UNPLACED_OF};
+use crate::store::{ADD_EVENT, PENDING_OF, UNPLACED_OF};
 
 /// The most bytes of one event, as the engine limits it too.
 const MOST_DATA: usize = 64 * 1024;
@@ -66,7 +66,9 @@ async fn store(core: &Core, event: New) -> Result<String, Error> {
     let tenant = [event.tenant.as_str().into()];
     // Counted before the add, so adds at the same moment may pass it by a few.
     let unplaced = core.run_in(transaction, UNPLACED_OF, &tenant).await?.count()?;
-    let pending = core.run_in(transaction, PENDING_OF, &tenant).await?.count()?;
+    let known = core.registry().await?.receivers(&core.settings.forward);
+    let args = [event.tenant.as_str().into(), known.into()];
+    let pending = core.run_in(transaction, PENDING_OF, &args).await?.count()?;
     // The second count only when the first one could refuse, so it costs nothing
     // while all is well.
     let least = core.settings.max_waiting.min(core.settings.max_forward);
@@ -74,7 +76,7 @@ async fn store(core: &Core, event: New) -> Result<String, Error> {
         0
     } else {
         let args = [event.tenant.as_str().into(), core.settings.forward.clone().into()];
-        core.run_in(transaction, FORWARD_OF, &args).await?.count()?
+        core.run_in(transaction, PENDING_OF, &args).await?.count()?
     };
     if forward >= core.settings.max_forward {
         return Err(Error::refused(

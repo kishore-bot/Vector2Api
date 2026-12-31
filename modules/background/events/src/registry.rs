@@ -43,6 +43,13 @@ impl Registry {
         &self.listeners
     }
 
+    /// Every name that takes deliveries: the listeners, their old names and the
+    /// brokers of `forward`.
+    pub(crate) fn receivers(&self, forward: &[String]) -> Vec<String> {
+        let own = self.listeners.iter().flat_map(|one| std::iter::once(&one.name).chain(&one.aliases));
+        own.chain(forward).cloned().collect()
+    }
+
     /// The listeners of one event type.
     pub(crate) fn of_event<'a>(&'a self, event: &'a str) -> impl Iterator<Item = &'a Listener> {
         self.listeners.iter().filter(move |listener| listener.event == event)
@@ -139,5 +146,6 @@ mod tests {
         let registry = Registry::of(vec![one("A.a", &["A.old"])]).expect("good");
         assert_eq!(registry.of_event("Paid").count(), 1);
         assert_eq!(registry.of_event("Other").count(), 0);
+        assert_eq!(registry.receivers(&["kafka/out".into()]), ["A.a", "A.old", "kafka/out"]);
     }
 }

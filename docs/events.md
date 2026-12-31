@@ -65,6 +65,8 @@ of the event type (injected values are fine too).
 - Events that send events: at most 16 in a chain.
 - A new listener gets events only from when all processes run its code. A renamed
   one keeps its waiting events with `aliases=("Receipts.old",)`.
+- What waits for a listener or a broker that was taken out stays in the table,
+  but no longer counts against `max_waiting` of its tenant.
 
 ## Live readers
 

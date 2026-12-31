@@ -138,6 +138,23 @@ pub fn open_on(data: &Path, kind: &str, entry: Section, made: bool) -> App {
 
 /// The app before its tables are made and before `ready`.
 pub fn unmade(data: &Path, kind: &str, entry: Section) -> App {
+    let mut events = Section::empty();
+    events.set("poll", Setting::Text("50ms".into()));
+    events.set("forward", Setting::List(vec![Setting::Text(BROKER.into())]));
+    unmade_with(data, kind, entry, events)
+}
+
+/// The app on its SQLite file as it is, with these lines of `[events]`.
+pub fn reopen(data: &Path, events: Section) -> App {
+    let mut entry = Section::empty();
+    entry.set("kind", Setting::Text("sqlite".into()));
+    entry.set("name", Setting::Text("events.db".into()));
+    let app = unmade_with(data, "sqlite", entry, events);
+    app.call("events.ready/1", &[]).expect("ready");
+    app
+}
+
+fn unmade_with(data: &Path, kind: &str, entry: Section, events: Section) -> App {
     let root = TempDir::new().expect("temp");
     let db = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\n";
     install(root.path(), "db", db, false);
@@ -152,9 +169,6 @@ pub fn unmade(data: &Path, kind: &str, entry: Section) -> App {
     let mut database = Section::empty();
     database.set("folder", Setting::Text(data.display().to_string()));
     database.add_entry("", entry);
-    let mut events = Section::empty();
-    events.set("poll", Setting::Text("50ms".into()));
-    events.set("forward", Setting::List(vec![Setting::Text(BROKER.into())]));
     let kinds = vec![KindEntry { entry: String::new(), module: kind.into(), section: "db".into() }];
     let sections = [(kind.into(), database), ("events".into(), events)];
     let set = Arc::new(Set::open(&loaded, &sections, kinds, 64).expect("opens"));
@@ -177,10 +191,15 @@ impl App {
     }
 
     pub fn publish_as(&self, tenant: &str, key: &str, number: i64) {
+        self.try_publish(tenant, key, number).expect("stored");
+    }
+
+    /// The code of the refusal, when the event was not stored.
+    pub fn try_publish(&self, tenant: &str, key: &str, number: i64) -> Result<(), String> {
         let data = number.to_string();
         let data = Cell::bytes(data.as_bytes()).expect("short");
         let args = [text("Paid"), data, text(key), text(tenant), Cell::NULL];
-        self.call("events.publish/1", &args).expect("stored");
+        self.call("events.publish/1", &args).map(drop).map_err(|error| error.code.to_string())
     }
 
     pub fn take(&self) -> Vec<Taken> {
