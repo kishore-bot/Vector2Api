@@ -238,13 +238,14 @@ fn new_config(text: Option<&str>, to_use: &[&Module]) -> Result<Option<String>, 
     Ok(cfg)
 }
 
-/// A list of uat or release of its own does not get the new module: what runs
-/// there is chosen by hand.
+/// Says which lists of flavors lack the new module: what runs in uat or release
+/// is chosen by hand.
 fn name_other_lists(env: &Env, to_use: &[&Module]) {
     let Ok(Some(text)) = file::read_optional(&env.config()) else { return };
     let names: Vec<&str> = to_use.iter().filter_map(|module| module.name).collect();
     for (table, all) in project::module_lists(&text).unwrap_or_default() {
-        if table == "modules" || table == "flavors.dev.modules" {
+        // The list of dev was edited too, when it is written in a way that can be.
+        if table == "modules" {
             continue;
         }
         let missing: Vec<&str> = names.iter().copied().filter(|name| !all.iter().any(|one| one == name)).collect();
