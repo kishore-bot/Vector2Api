@@ -113,3 +113,17 @@ fn a_feature_named_tests_is_not_a_test_folder() {
         assert_eq!(code(test), Vec::<&str>::new(), "{test}");
     }
 }
+
+#[test]
+fn a_namesake_from_another_file_does_not_cover_a_rename() {
+    let route = text(&[HEAD, ROUTE]);
+    let renamed = text(&[HEAD, &ROUTE.replace("allow=\"orders.read\", ", "").replace("def mine", "def other")]);
+    let namesake = "async def other(tenant: str):\n    return tenant\n";
+    let found = rules(&[(A, Some(namesake), None), (B, Some(&route), Some(&renamed))]);
+    assert!(found.contains(&"auth.allow_removed"), "{found:?}");
+    let unit = text(&[HEAD, UNIT]);
+    let bare = text(&[HEAD, &UNIT.replace("(guards=(Owner,))", "").replace("class Orders", "class Sales")]);
+    let namesake = "class Sales:\n    tenant: str\n";
+    let found = rules(&[(A, Some(namesake), None), (B, Some(&unit), Some(&bare))]);
+    assert!(found.contains(&"auth.guard_removed"), "{found:?}");
+}

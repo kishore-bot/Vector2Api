@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::{GUARD_REMOVED, Python, added};
 use crate::finding::Finding;
+use crate::moved::keeps;
 use crate::python::{Call, Decl, Mark};
 
 const KEYS: [&str; 2] = ["guards", "around"];
@@ -105,8 +106,8 @@ pub fn renamed(file: &Python, out: &mut Vec<Finding>) {
     };
     let gone = only(&file.before.decls, &file.after.decls);
     let mut new = only(&file.after.decls, &file.before.decls);
-    // What came from another file is compared with itself, not with a gone name.
-    new.retain(|one| !file.moved.iter().any(|moved| moved.name == one.name));
+    // What came unchanged from another file is no heir of a gone name.
+    new.retain(|one| !file.moved.iter().any(|moved| moved.name == one.name && keeps(one, moved)));
     let methods = |decls: &[Decl], class: &str| -> BTreeSet<String> {
         let prefix = format!("{class}.");
         decls.iter().filter_map(|d| d.name.strip_prefix(&prefix).map(str::to_owned)).collect()

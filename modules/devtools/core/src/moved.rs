@@ -19,7 +19,7 @@ fn named<'a>(decls: &'a [Decl], name: &str) -> Option<&'a Decl> {
 }
 
 /// Whether `new` has all that `old` had, written the same way.
-fn keeps(new: &Decl, old: &Decl) -> bool {
+pub(crate) fn keeps(new: &Decl, old: &Decl) -> bool {
     let marks = |decl: &Decl| -> Vec<(String, Vec<(String, String)>)> {
         let own = decl.marks.iter().filter(|mark| mark.name.starts_with("vector2."));
         own.map(|mark| (mark.name.clone(), mark.keywords.clone())).collect()

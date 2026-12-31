@@ -7,6 +7,7 @@ use super::{
 use super::guards::names;
 use crate::credentials::secret_name;
 use crate::finding::Finding;
+use crate::moved::keeps;
 use crate::python::{Call, Decl, Mark};
 
 /// Keywords of a route or unit that bound what it may take.
@@ -181,7 +182,8 @@ fn pairs<'a>(before: &'a Decl, after: &'a Decl) -> Vec<(&'a Mark, &'a Mark)> {
 /// A renamed or moved route, job or step that lost its permission on the way.
 fn moved_without_allow(file: &Python, out: &mut Vec<Finding>) {
     let gone = |decl: &&Decl, other: &[Decl]| !other.iter().any(|one| one.name == decl.name);
-    let came = |decl: &&Decl| !file.moved.iter().any(|one| one.name == decl.name);
+    // Only one that came over unchanged: a namesake must not hide a rename.
+    let came = |decl: &&Decl| !file.moved.iter().any(|one| one.name == decl.name && keeps(decl, one));
     let lost: Vec<&Decl> = file
         .before
         .decls
