@@ -105,15 +105,33 @@ fn devices(args: Args<'_>, index: usize) -> Result<Option<Vec<String>>, Error> {
     Ok(Some(found))
 }
 
+/// The address of the mail, refused here: later only a job could say so.
+fn address(args: Args<'_>, index: usize) -> Result<Option<String>, Error> {
+    if args.is_null(index) {
+        return Ok(None);
+    }
+    let address = text(args, index, "address", 320)?;
+    receivers::address(&address)?;
+    Ok(Some(address))
+}
+
+fn title(args: Args<'_>, index: usize) -> Result<String, Error> {
+    let title = text(args, index, "title", 200)?;
+    if title.trim().is_empty() {
+        return Err(invalid("pass a title"));
+    }
+    Ok(title)
+}
+
 fn asked(args: Args<'_>) -> Result<Asked, Error> {
     Ok(Asked {
         tenant: tenant(args)?,
         transaction: if args.is_null(2) { None } else { Some(args.int(2)?) },
         user: text(args, 3, "user", 255)?,
         kind: kind(args, 4)?,
-        title: text(args, 5, "title", 200)?,
+        title: title(args, 5)?,
         text: text(args, 6, "text", 8192)?,
-        address: if args.is_null(7) { None } else { Some(text(args, 7, "address", 320)?) },
+        address: address(args, 7)?,
         key: if args.is_null(8) { None } else { Some(text(args, 8, "key", 200)?) },
         phone: phone(args, 9)?,
         devices: devices(args, 10)?,
