@@ -10,7 +10,7 @@ use crate::access::Caller;
 use crate::holders::{marked, unsearched};
 use crate::people::People;
 use crate::report::{Report, Table};
-use crate::service::{hash, same_export};
+use crate::service::{hash, planned, same_export};
 use crate::walk::{Book, Count, Progress, Ran, count, plan_digest, run};
 
 /// Rows of `(tenant, user)` in named tables; a table with a reason keeps them.
@@ -147,6 +147,14 @@ fn rows_of_the_app_under_the_name_of_a_table_that_keeps_its_rows_are_not_skipped
     let book = Dies { good: Cell::new(99) };
     let mut progress = Progress::default();
     assert_eq!(block_on(run(&people, &book, "acme", "ann", &mut progress, 100)).unwrap(), Ran::Later);
+}
+
+#[test]
+fn a_report_adds_up_two_kinds_of_rows_under_one_name() {
+    let count = |rows, kept: &str| Count { table: "payments".into(), rows, kept: kept.into() };
+    let report = planned(&[count(3, ""), count(1, "a record of charges")], Vec::new());
+    let table = &report.tables["payments"];
+    assert_eq!((table.planned, table.kept.as_str()), (4, ""));
 }
 
 #[test]
