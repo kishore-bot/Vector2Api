@@ -312,7 +312,7 @@ pub(super) fn server<'py>(
     let app = app
         .with_clock(v2_loader::test_now)
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)
-        .with_headers(headers);
+        .with_headers(headers).with_ways(app_of.flavor == "dev");
     let app = Arc::new(app);
     let works: Vec<Runnable> = app_of
         .works

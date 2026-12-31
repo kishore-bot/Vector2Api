@@ -173,6 +173,10 @@ fn print_answer(py: Python<'_>, answer: &Answer, json: bool) -> Result<(), Faile
         return Ok(());
     }
     println!("{} in {:.1} ms", answer.status, answer.time_ms);
+    for step in answer.way.iter().filter(|_| answer.status >= 400) {
+        let mark = if step.ok { "ok" } else { "REFUSED" };
+        println!("  {:<11}{mark:<9}{}", step.step, step.said);
+    }
     for header in &answer.headers {
         println!("{}: {}", header.name, header.value);
     }

@@ -33,7 +33,7 @@ mod schema;
 
 pub use advise::{Advise, Advised, AiStatus, Change};
 pub use agents::{AgentRun, AgentStep, AgentsView, ToolAsk};
-pub use call::{Call, Header};
+pub use call::{Call, Header, Step};
 pub use check::{Check, Edit, Fix, Level, Problem};
 pub use explain::{
     Contract, Event, Explain, Feature, Function, Method, MethodKind, OpenRead, Raised, Role, Route, Table,

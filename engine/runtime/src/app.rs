@@ -6,26 +6,25 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use bytes::Bytes;
-use http::StatusCode;
 use http::header::VARY;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
-use v2_core::error::{invalid, problem_details};
+use v2_core::error::problem_details;
 use v2_core::parent::Parent;
-use v2_core::pulse::{Pulse, SpanKind, Trace};
+use v2_core::pulse::{Pulse, Trace};
 use v2_core::{ErrorForm, Response, etag};
 use v2_router::Router;
-use v2_schema::{Value, parse_json};
+use v2_schema::Value;
 use v2_security::edge::Extra;
 use v2_security::{Adaptive, Cors, Proxies, WriteRule, valid_permission};
 
-use crate::admission::rate_refused;
 use crate::dpop::Dpop;
 use crate::grant::seconds;
 use crate::media::accept_query;
-use crate::request::{Call, Head, Waiting};
+use crate::request::{Call, Head};
 use crate::route::Route;
+use crate::running::{after, run_route};
 use crate::service::{Reply, Service};
-use crate::session::{SessionRule, upgrade_needed};
+use crate::session::SessionRule;
 use crate::web::{Asked, Compression, Languages, PendingEncode, gone_version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +80,8 @@ pub struct App {
     pub(crate) unrouted: u16,
     /// What the age of a login is measured with.
     pub(crate) clock: Clock,
+    /// Dev: a caller of this computer may see the way of its request (`way.rs`).
+    pub(crate) ways: bool,
 }
 
 impl fmt::Debug for App {
@@ -139,6 +140,7 @@ impl App {
             forms,
             unrouted: 0,
             clock: SystemTime::now,
+            ways: false,
         })
     }
 
@@ -362,6 +364,9 @@ impl Service for App {
     }
 
     fn run(&self, mut call: Call, body: Bytes) -> Reply {
+        if let Some(way) = call.told.take() {
+            return way.end(self.run(call, body));
+        }
         let route = &self.routes[call.route];
         let permit = call.adaptive_permit.take();
         let sample = route.adaptive.as_ref().map(Adaptive::sample);
@@ -432,62 +437,6 @@ impl Service for App {
             Reply::Later(work) => Reply::Later(Box::pin(async move { finish(work.await) })),
         }
     }
-}
-
-fn run_route(route: &Route, mut call: Call, body: Bytes, check: Option<Waiting>) -> Reply {
-    if route.session.is_some() && call.session.is_none() {
-        return after(check, Reply::Now(upgrade_needed()));
-    }
-    if let Some(ty) = &route.body_type {
-        let _validation = call
-            .trace
-            .as_ref()
-            .map(|trace| trace.span(SpanKind::Validation, call.endpoint));
-        match parse_json(ty, &body) {
-            Ok(data) => call.data = Some(data),
-            Err(problems) => {
-                let response = invalid(&problems);
-                let reply = match &route.refused {
-                    Some(refused) if response.status == StatusCode::UNPROCESSABLE_ENTITY => {
-                        refused(call.identity.take(), call.access.take(), response)
-                    }
-                    _ => Reply::Now(response),
-                };
-                return after(check, reply);
-            }
-        }
-    }
-    if let Some(raw) = call.request.as_deref_mut() {
-        raw.body = body.clone();
-    }
-    let Some(check) = check else {
-        return (route.operation)(call, body);
-    };
-    // The operation runs only when the count of the rate says so.
-    let operation = route.operation.clone();
-    Reply::Later(Box::pin(async move {
-        if let Err(refusal) = check.0.await {
-            return rate_refused(refusal);
-        }
-        match operation(call, body) {
-            Reply::Now(response) => response,
-            Reply::Later(work) => work.await,
-        }
-    }))
-}
-
-/// `reply`, or the refusal of a rate that another computer counts.
-fn after(check: Option<Waiting>, reply: Reply) -> Reply {
-    let Some(check) = check else { return reply };
-    Reply::Later(Box::pin(async move {
-        if let Err(refusal) = check.0.await {
-            return rate_refused(refusal);
-        }
-        match reply {
-            Reply::Now(response) => response,
-            Reply::Later(work) => work.await,
-        }
-    }))
 }
 
 #[cfg(test)]

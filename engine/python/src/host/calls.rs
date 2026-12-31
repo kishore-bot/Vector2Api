@@ -13,7 +13,7 @@ use v2_inject::From;
 use v2_router::Origin;
 use v2_schema::{Data, Value};
 use v2_core::pulse::Trace;
-use v2_runtime::{Jar, RawRequest};
+use v2_runtime::{Jar, RawRequest, Way};
 use v2_security::Verified;
 
 use super::form_in::Filled;
@@ -57,6 +57,7 @@ struct Input {
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
     trace: Option<Arc<Trace>>,
+    way: Option<Arc<Way>>,
 }
 
 impl Server {
@@ -88,6 +89,7 @@ impl Server {
             raw: job.raw,
             jar: job.jar,
             trace: job.trace,
+            way: job.way,
             // A stream has no end of its own.
             lineage: (
                 job.depth,
@@ -201,6 +203,10 @@ impl Server {
             steps.late = late.map(|late| (late.clone(), handler.late.clone()));
             steps.carry = handler.carry.clone();
             steps.trace = handler.carry.is_some().then(|| input.trace.clone()).flatten();
+            if let Some(way) = input.way.as_ref().filter(|_| hooked) {
+                way.enter("guard");
+                steps.way = Some(way.clone());
+            }
             let steps = Bound::new(py, steps)?.into_any();
             let sink = match sink {
                 Some(sink) => sink.into_any(),

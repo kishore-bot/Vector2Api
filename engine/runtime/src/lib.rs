@@ -17,8 +17,10 @@ mod pieces;
 pub mod native;
 mod request;
 mod route;
+mod running;
 mod service;
 mod session;
+mod way;
 mod web;
 
 pub use app::{App, BuildError, valid_path};
@@ -35,4 +37,5 @@ pub use session::{
     Frame, Incoming, Received, Sent, SessionEvent, SessionInput, SessionLimits, SessionLink,
     SessionRule,
 };
+pub use way::{WAY, Way};
 pub use web::{Accepted, Asked, Coding, Compression, Encoded, Encoder, LanguageCatalog, Languages, PendingEncode, Version};

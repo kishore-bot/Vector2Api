@@ -17,6 +17,7 @@ use v2_security::{Access, AdaptivePermit, Caller, Identity};
 use crate::idempotency::Keyed;
 use crate::jar::Jar;
 use crate::session::SessionLink;
+use crate::way::Way;
 
 /// Request line and headers, before any body is read.
 pub struct Head<'a> {
@@ -109,6 +110,10 @@ pub struct Call {
     /// The thumbprint of the key that the request proved (DPoP, RFC 9449), for
     /// a module that binds tokens to it.
     pub proven: Option<Box<str>>,
+    /// In dev, for a caller who asks: what the request passed.
+    pub way: Option<Arc<Way>>,
+    /// The same until `App::run` takes it, which puts it into the answer.
+    pub(crate) told: Option<Arc<Way>>,
 }
 
 /// The request as a route with `request` set receives it. `App::run` fills in

@@ -126,8 +126,8 @@ async def scoped(steps, sink):
         hooks = steps.hooks
         if hooks is not None:
             call = Call(hooks.handler, hooks.method, hooks.path, steps.caller, *steps.sent)
-            # Before anything is made for the request.
             await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant, rights)
+            steps.let_in()  # Nothing was made for the request yet.
         if (late := steps.late) is not None:
             await ready(late)
         if sink is None and steps.plain and len(around) == 1:

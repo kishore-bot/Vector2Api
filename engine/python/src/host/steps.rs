@@ -7,6 +7,7 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyTuple};
 use v2_core::pulse::Trace;
+use v2_runtime::Way;
 use v2_security::Verified;
 
 use super::asker::Asker;
@@ -94,6 +95,8 @@ pub(crate) struct Steps {
     pub(super) carry: Option<Arc<Carry>>,
     /// The record of the request, for the trace of those calls.
     pub(super) trace: Option<Arc<Trace>>,
+    /// The way of the request, when somebody asked for it and guards look at it.
+    pub(super) way: Option<Arc<Way>>,
     /// The app sends or reads events, so the request gets a `Scope`.
     pub(crate) flows: bool,
     /// The lazy objects of the app, and which of them this call reaches.
@@ -235,6 +238,14 @@ impl Steps {
     fn hooks(&self, py: Python<'_>) -> Option<Py<Hooks>> {
         let hooks = self.target.as_ref()?.hooks.as_ref()?;
         Some(hooks.clone_ref(py))
+    }
+
+    /// Every guard let the request in.
+    fn let_in(&self) {
+        if let Some(way) = &self.way {
+            way.passed("guard", "");
+            way.enter("handler");
+        }
     }
 
     /// The scope of the events of this request. None when the app has none. A
