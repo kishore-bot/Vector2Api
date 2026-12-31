@@ -1,10 +1,12 @@
 //! The connection to the broker: one channel that publishes with confirms and one
 //! that consumes.
 
+use std::cell::Cell;
+use std::future::ready;
 use std::time::Duration;
 
-use futures_util::stream::{LocalBoxStream, SelectAll};
-use futures_util::{FutureExt, StreamExt};
+use futures_util::stream::{self, LocalBoxStream, SelectAll};
+use futures_util::{FutureExt, Stream, StreamExt};
 use lapin::message::Delivery;
 use lapin::options::{
     BasicAckOptions, BasicConsumeOptions, BasicNackOptions, BasicPublishOptions, BasicQosOptions,
@@ -26,8 +28,53 @@ const PERSISTENT: u8 = 2;
 const NOT_CONNECTED: Fault = Fault::Down("the broker does not answer. Check servers, tls, vhost and the login");
 const CHANNEL: Fault = Fault::Down("the channel was closed. Check exchange and the queues of receive");
 
-/// Each message with the queue it came from.
-type Queues = SelectAll<LocalBoxStream<'static, (String, Result<Delivery, lapin::Error>)>>;
+/// Each message with the queue it came from. `None`: the consumer of that queue
+/// has ended, as when the broker cancelled it.
+type Watched<T> = (String, Option<T>);
+type Queues = SelectAll<LocalBoxStream<'static, Watched<Result<Delivery, lapin::Error>>>>;
+
+/// One consumer of `queue`, which says when it ends: [`SelectAll`] alone drops
+/// an ended one without a word.
+fn watched<S>(queue: String, consumer: S) -> LocalBoxStream<'static, Watched<S::Item>>
+where
+    S: Stream + 'static,
+{
+    let ended = (queue.clone(), None);
+    consumer.map(move |item| (queue.clone(), Some(item))).chain(stream::once(ready(ended))).boxed_local()
+}
+
+/// What is there now: at most `most` items, after a wait for the first. `lost`
+/// is set when a consumer ended or failed; what came before it is still given.
+async fn gather<T, E>(
+    queues: &mut SelectAll<LocalBoxStream<'static, Watched<Result<T, E>>>>,
+    most: usize,
+    lost: &Cell<bool>,
+) -> Result<Vec<(String, T)>, Fault> {
+    if lost.get() {
+        return Err(CHANNEL);
+    }
+    let mut found = Vec::new();
+    let Ok(first) = timeout(WAIT, queues.next()).await else { return Ok(found) };
+    let mut next = first;
+    loop {
+        match next {
+            Some((source, Some(Ok(item)))) => found.push((source, item)),
+            _ => {
+                lost.set(true);
+                break;
+            }
+        }
+        if found.len() >= most {
+            break;
+        }
+        // Only what is there already.
+        match queues.next().now_or_never() {
+            Some(more) => next = more,
+            None => break,
+        }
+    }
+    if found.is_empty() && lost.get() { Err(CHANNEL) } else { Ok(found) }
+}
 
 pub struct RabbitLink {
     connection: Connection,
@@ -35,6 +82,8 @@ pub struct RabbitLink {
     consuming: Channel,
     exchange: String,
     queues: Mutex<Queues>,
+    /// A consumer is gone: nothing more is received, so the connection is made again.
+    lost: Cell<bool>,
 }
 
 /// Host and port of `host:port`.
@@ -97,11 +146,11 @@ pub(crate) async fn connect(config: &Config) -> Result<RabbitLink, Fault> {
             .basic_consume(name, "".into(), BasicConsumeOptions::default(), FieldTable::default())
             .await
             .map_err(|_| CHANNEL)?;
-        let queue = queue.clone();
-        queues.push(consumer.map(move |delivery| (queue.clone(), delivery)).boxed_local());
+        queues.push(watched(queue.clone(), consumer));
     }
     let exchange = config.extra("exchange", "").to_owned();
-    Ok(RabbitLink { connection, publishing, consuming, exchange, queues: Mutex::new(queues) })
+    let lost = Cell::new(false);
+    Ok(RabbitLink { connection, publishing, consuming, exchange, queues: Mutex::new(queues), lost })
 }
 
 fn received(source: String, delivery: Delivery) -> Received<Delivery> {
@@ -152,26 +201,8 @@ impl Link for RabbitLink {
             return Err(NOT_CONNECTED);
         }
         let mut queues = self.queues.lock().await;
-        let mut found = Vec::new();
-        let Ok(first) = timeout(WAIT, queues.next()).await else { return Ok(found) };
-        let mut next = first;
-        loop {
-            match next {
-                Some((source, Ok(delivery))) => found.push(received(source, delivery)),
-                // What came before is still handled.
-                _ if !found.is_empty() => break,
-                _ => return Err(CHANNEL),
-            }
-            if found.len() >= most {
-                break;
-            }
-            // Only what is there already.
-            match queues.next().now_or_never() {
-                Some(more) => next = more,
-                None => break,
-            }
-        }
-        Ok(found)
+        let found = gather(&mut queues, most, &self.lost).await?;
+        Ok(found.into_iter().map(|(source, delivery)| received(source, delivery)).collect())
     }
 
     async fn ack(&self, token: Delivery, poison: bool) -> Result<(), Fault> {
@@ -194,5 +225,26 @@ impl Link for RabbitLink {
 
     async fn close(self) {
         let _ = self.connection.close(200, "the app stops".into()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use futures_util::stream;
+
+    use super::{SelectAll, gather, watched};
+
+    #[tokio::test]
+    async fn a_consumer_that_ends_is_noticed_beside_one_that_goes_on() {
+        let mut queues = SelectAll::new();
+        // The broker cancelled this one after a message; the other one is quiet.
+        queues.push(watched("gone".to_owned(), stream::iter([Ok::<_, ()>(1)])));
+        queues.push(watched("quiet".to_owned(), stream::pending::<Result<i32, ()>>()));
+        let lost = Cell::new(false);
+        let found = gather(&mut queues, 10, &lost).await.expect("what came first");
+        assert_eq!(found, [("gone".to_owned(), 1)]);
+        assert!(gather(&mut queues, 10, &lost).await.is_err());
     }
 }
