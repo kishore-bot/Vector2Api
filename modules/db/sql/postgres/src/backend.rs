@@ -3,7 +3,7 @@
 //! turns this into the module the SDK loads.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -25,6 +25,7 @@ pub struct PostgresSettings {
 
 impl Settings for PostgresSettings {
     fn parse(args: Args<'_>) -> Result<Self, Error> {
+        let folder = PathBuf::from(args.folder()?);
         let mut entries: Vec<(String, Vec<(String, String)>)> = Vec::new();
         for (name, inner) in args.entries()? {
             if entries.iter().any(|(seen, _)| seen == name) {
@@ -34,7 +35,7 @@ impl Settings for PostgresSettings {
                 ));
             }
             // In a test the entry may have a database of its own.
-            entries.push((name.to_owned(), crate::command::applied(name, pairs_of(&inner)?)));
+            entries.push((name.to_owned(), under(&folder, crate::command::applied(name, pairs_of(&inner)?))));
         }
         // Every entry is read here, so a wrong one is refused before the server starts.
         let checked = PgSettings::from_entries(&entries)
@@ -55,6 +56,18 @@ impl PostgresSettings {
             .find(|(name, _)| name == entry)
             .map(|(_, pairs)| pairs.as_slice())
     }
+}
+
+/// A relative `ca` is a file of the app, wherever the server was started.
+fn under(folder: &Path, pairs: Vec<(String, String)>) -> Vec<(String, String)> {
+    let join = |(key, value): (String, String)| {
+        if key != "ca" || Path::new(&value).is_absolute() {
+            return (key, value);
+        }
+        let found = folder.join(&value).to_string_lossy().into_owned();
+        (key, found)
+    };
+    pairs.into_iter().map(join).collect()
 }
 
 /// The module backend: what `export_db!` needs.
@@ -259,6 +272,16 @@ mod tests {
         let pairs = &mut config.entries[0].1;
         pairs.push(("replicas".into(), "localhost:5433".into()));
         assert!(PostgresBackend::check(&config).is_err());
+    }
+
+    #[test]
+    fn a_relative_ca_starts_at_the_folder_of_the_app() {
+        let pair = |value: &str| vec![("ca".to_owned(), value.to_owned()), ("name".to_owned(), "certs/a".to_owned())];
+        let folder = Path::new("/srv/app");
+        let found = under(folder, pair("certs/ca.pem"));
+        assert_eq!(Path::new(&found[0].1), folder.join("certs/ca.pem"));
+        assert_eq!(found[1].1, "certs/a");
+        assert_eq!(under(folder, pair("/etc/ca.pem")), pair("/etc/ca.pem"));
     }
 
     #[test]
