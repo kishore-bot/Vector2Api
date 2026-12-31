@@ -52,6 +52,10 @@ With `[pulse] enabled = true`, the id is the trace id of the request. A
 `traceparent` header counts only from the addresses in `[pulse] trust`, so a
 client cannot choose its id. A sent `X-Request-Id` is never used.
 
+A line that a module writes stays one line: a new line or another control
+character in it, which may come from a client or another service, is written as
+its escape, such as `\n`.
+
 ## `[server] log`
 
 How a line looks while the app configures no logging. As Python does then, only
