@@ -187,6 +187,17 @@ fn a_flow_service_is_not_a_call_and_a_call_gives_no_flow() {
 }
 
 #[test]
+fn a_service_that_gives_no_flow_does_not_run_when_opened_as_one() {
+    let app = app();
+    let values = [Cell::int(3)];
+    let args = Cell::list(&values).expect("short");
+    let Err(refused) = app.set.open_flow(app.target("relay.sum/1"), &args, Some("acme")) else {
+        panic!("opened")
+    };
+    assert!(refused.message.contains("is not a flow"), "{}", refused.message);
+}
+
+#[test]
 fn modules_read_flows_of_modules() {
     let app = app();
     let answer = app.call("relay.sum/1", &[Cell::int(1_000)]).expect("sums");
