@@ -13,8 +13,8 @@ const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 /// How long a client may keep the list of tools.
 const KEEP_MS: u64 = 3_600_000;
 
-const INSTRUCTIONS: &str = "What this project has. Call find before writing code, who_uses before \
-changing something, check after a change. `ask` findings need a person; never work around them.";
+const INSTRUCTIONS: &str = "What this project has. Call find and guide before writing code, who_uses before \
+changing something, check after a change, finish at the end. `ask` findings need a person; never work around them.";
 
 pub fn too_long() -> Vec<u8> {
     error(None, v2_jsonrpc::INVALID_REQUEST, "The message is over 256 KiB.", None)

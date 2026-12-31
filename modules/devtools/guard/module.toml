@@ -19,3 +19,8 @@ program = "v2-guard"
 name = "task"
 about = "The files an agent may change now: start, show, end"
 program = "v2-task"
+
+[[programs]]
+name = "connect"
+about = "Lets a coding agent work with this app: claude, codex, cursor, copilot, antigravity"
+program = "v2-connect"

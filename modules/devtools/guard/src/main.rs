@@ -17,8 +17,9 @@ const HELP: &str = "vector2 guard: checks what a coding agent (or you) changed.
   gate                                        before a commit: checks what is staged
   grant                                       a person allows what is staged, once, 10 minutes
   rules                                       every rule with its level
-  setup claude|codex|copilot|git [--write]    show, then write, the files for an agent
-  hook claude|codex|copilot before|after      what the hooks of an agent call
+  setup CLIENT|git [--write]                  show, then write, the files for an agent.
+                                              All in one command: vector2 connect CLIENT
+  hook CLIENT before|after|end                what the hooks of an agent call
 
 Exit codes of check and gate: 0 fine, 1 refused, 2 a person must allow it.
 What it cannot do: a program with a free shell as your user can skip the hooks,

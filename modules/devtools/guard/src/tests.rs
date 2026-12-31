@@ -92,3 +92,24 @@ fn a_file_of_the_user_is_never_replaced() {
     assert_eq!(step("a.json", Some("{}"), "x", "m"), Step::ByHand("x".into()));
     assert_eq!(step("a.json", Some("{m}"), "x", "m"), Step::Done);
 }
+
+#[test]
+fn every_client_gets_an_answer_that_it_understands() {
+    // As each one sends a command.
+    let grant = "vector2 guard grant";
+    for event in [
+        json!({ "tool_input": { "command": grant } }),
+        json!({ "toolArgs": format!("{{\"command\": \"{grant}\"}}") }),
+        json!({ "toolCall": { "name": "run_command", "CommandLine": grant } }),
+        json!({ "command": grant, "cwd": "/x" }),
+    ] {
+        assert!(hook::denied(&event).is_some(), "{event}");
+    }
+    assert!(hook::denied(&json!({ "command": "ls", "cwd": "/x" })).is_none());
+    assert!(hook::denied(&json!({ "toolCall": { "name": "edit_file", "Path": "a.md", "Target": grant } })).is_none());
+    // Sent back once, never in a circle.
+    assert!(!hook::again(&json!({ "stop_hook_active": false, "loop_count": 0 })));
+    assert!(hook::again(&json!({ "stop_hook_active": true })));
+    assert!(hook::again(&json!({ "continuationActive": true })));
+    assert!(hook::again(&json!({ "loop_count": 1 })));
+}

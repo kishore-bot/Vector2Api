@@ -14,7 +14,10 @@ use crate::{decisions, search};
 const MOST_ANSWER: usize = 6_000;
 
 pub struct Project {
+    /// The top of the repository.
     pub root: PathBuf,
+    /// The folder of the app: the one with `vector.toml`.
+    pub app: PathBuf,
     pub home: PathBuf,
     pub asked: Asked,
 }
@@ -22,15 +25,20 @@ pub struct Project {
 /// Name, what it does, and its arguments with `true` for a needed one.
 type Tool = (&'static str, &'static str, &'static [(&'static str, &'static str, bool)]);
 
-const TOOLS: [Tool; 9] = [
+const TOOLS: [Tool; 11] = [
     ("map", "Features, routes, contracts, tables, events and jobs, with file and line.",
      &[("feature", "Only this feature", false)]),
     ("find", "What exists for a task, by the words of its name or meaning.",
      &[("words", "Such as `cancel an order`", true)]),
+    ("guide", "How Vector2API does it, from the docs of this version, with a tested example. Ask before you write: it \
+               is not FastAPI.",
+     &[("topic", "Such as `jobs`, `login passkey`, `upload a file`", true)]),
     ("who_uses", "The files and lines that name a class or function.",
      &[("name", "Such as `PaymentService`", true)]),
     ("rules", "The rules your change is checked against.", &[]),
     ("check", "Check your change now. Says what is refused and what a person must allow.", &[]),
+    ("finish", "Call it when you think you are done: the guard, `vector2 check` and the tests of what changed. Imports \
+                the app and runs its tests.", &[]),
     ("problems", "What the last `vector2 check` found, with why and the ways out, such as circles.",
      &[("code", "Only codes that start so, such as `circle.`", false)]),
     ("advise", "Ask the AI that the developer allowed about this app. It knows the guides of Vector2API, the \
@@ -93,10 +101,12 @@ fn run(
         "map" => map(project, text("feature")),
         "find" => find(project, text("words")),
         "who_uses" => uses(project, text("name")),
+        "guide" => Ok(crate::guide::answer(text("topic"))),
+        "finish" => crate::finish::answer(project),
         "rules" => Ok(rules_of(project)),
         "check" => check(project),
         "problems" => problems(project, text("code")),
-        "advise" => crate::advise::ask(&project.root, text("question")),
+        "advise" => crate::advise::ask(&project.app, text("question")),
         "decisions" => decisions::list(&project.root, text("words"), false).map(|list| list.text),
         _ => {
             let about: Vec<String> = arguments.get("about").map(|_| text("about").to_owned()).into_iter().collect();
@@ -197,7 +207,7 @@ fn rules_of(project: &Project) -> String {
 /// server does not run it, because that runs the code of the app.
 fn problems(project: &Project, code: &str) -> Result<String, String> {
     let again = "Run: vector2 check, then ask again";
-    let path = project.root.join(".vector/check.json");
+    let path = project.app.join(".vector/check.json");
     let answer = std::fs::read(path).map_err(|_| format!("no check has run yet. {again}"))?;
     let answer: Value = serde_json::from_slice(&answer).map_err(|error| format!("{error}. {again}"))?;
     Ok(told(&answer, code))

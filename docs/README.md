@@ -96,6 +96,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 ## 🛠️ Tools for you
 
 - [tools.md](tools.md): `vector2 new`, `split`, `join`, `explain` and `call`.
+- [coding-agents.md](coding-agents.md): `vector2 connect`, so that Codex, Claude Code, Cursor, Copilot or Antigravity write good code here.
 - [dev.md](dev.md): `vector2 dev`, which loads only the edited feature again.
 - [debugger.md](debugger.md): breakpoints in your app, with VS Code and others.
 - [circles.md](circles.md): chains that come back to their start, found and explained.
