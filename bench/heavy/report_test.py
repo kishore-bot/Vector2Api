@@ -83,6 +83,33 @@ class Saved(unittest.TestCase):
         self.assertEqual(rows["jobs that never ran"], "PASS: 0 after 1.0 s")
         self.assertIn("| worker |", text)
 
+    def calm(self, start: dict, change=None) -> dict[str, str]:
+        """The rows, with `start` in the first line and `change` on each calm second."""
+        path = self.folder / "load.jsonl"
+        load = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        load[0] |= start
+        for line in load:
+            if change and line["type"] == "tick" and line["t"] <= 1020:
+                change(line["groups"]["quiet"])
+        path.write_text("".join(json.dumps(one) + "\n" for one in load), encoding="utf-8")
+        return self.rows()[0]
+
+    def test_a_calm_part_that_is_kept_up_with_passes(self):
+        rows = self.calm({"rate": 10, "tenants": 1})
+        self.assertTrue(rows["the calm part keeps up"].startswith("PASS"), rows)
+        self.assertTrue(rows["p99 of the calm part"].startswith("PASS"), rows)
+
+    def test_a_slow_server_does_not_pass_because_it_is_evenly_slow(self):
+        rows = self.calm({"rate": 100, "tenants": 1})
+        self.assertTrue(rows["the calm part keeps up"].startswith("FAIL"), rows)
+        rows = self.calm({"rate": 10}, lambda quiet: quiet.update(missed=2))
+        self.assertTrue(rows["the calm part keeps up"].startswith("FAIL"), rows)
+        rows = self.calm({}, lambda quiet: quiet.update(missed=0, hist={str(bucket(3000)): 10}))
+        self.assertTrue(rows["p99 of the calm part"].startswith("FAIL"), rows)
+
+    def test_a_run_that_does_not_say_its_rate_is_not_judged_by_it(self):
+        self.assertTrue(self.calm({})["the calm part keeps up"].startswith("not judged"))
+
     def test_a_folder_without_a_load_fails(self):
         (self.folder / "load.jsonl").unlink()
         rows, _, passed = self.rows()

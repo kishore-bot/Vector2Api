@@ -16,6 +16,10 @@ SLOPE_NEEDS = 300.0  # seconds of samples for a slope that means something
 WORSE, SLACK_MS = 1.5, 20.0  # a p99 is "as before" up to WORSE * before + SLACK_MS
 NORMAL_SECONDS = 30.0  # normal again within
 NORMAL_RUN = 5  # that many good seconds in a row
+# The other limits compare the run with itself. These two hold the calm part to
+# what was asked for, so a server that is slow all the time does not pass.
+ANSWERED, MISSED = 0.9, 0.01  # of the planned requests: answered at least, given up at most
+CALM_P99_MS = 1000.0
 
 
 def lines(path: Path) -> list[dict]:
@@ -135,6 +139,20 @@ def memory(page: Page, samples: list[dict], start: float, end: float, workers: i
     page.judge("memory growth (last two thirds)", found if long else f"{found} (too short to judge)",
                f"<= {SLOPE_MB_MIN} MiB/min, at least {SLOPE_NEEDS:.0f} s",
                worst <= SLOPE_MB_MIN if long else None)
+
+
+def kept_up(page: Page, ticks: list[dict], start: dict, warm: float, calm: float) -> None:
+    """The calm part against the rate that was asked for, and a fixed time."""
+    hist, outcomes, missed = merge(ticks, warm, calm)
+    planned = start.get("rate", 0) * start.get("tenants", 0) * max(0.0, calm - warm)
+    answered = sum(outcomes.values())
+    page.judge("the calm part keeps up",
+               f"{answered} answered, {missed} given up, of {planned:.0f} planned" if planned else "no rate in this run",
+               f">= {ANSWERED:.0%} answered and <= {MISSED:.0%} given up",
+               answered >= planned * ANSWERED and missed <= planned * MISSED if planned else None)
+    p99 = percentile(hist, 0.99)
+    page.judge("p99 of the calm part", f"{ms(p99)} ms", f"<= {CALM_P99_MS:.0f} ms",
+               None if p99 is None else p99 <= CALM_P99_MS)
 
 
 def latency(page: Page, ticks: list[dict], times: dict[str, float]) -> None:
@@ -259,6 +277,7 @@ def build(folder: Path) -> tuple[str, bool]:
                  "end": min(ticks[-1]["t"], first["t"] + first["seconds"] + 0.5)}
         memory(page, samples, times["start"], times["end"], app["workers"])
         latency(page, ticks, times)
+        kept_up(page, ticks, first, times["start"] + min(30.0, (times["calm"] - times["start"]) * 0.25), times["calm"])
         errors(page, ticks, times, [line for line in load if line["type"] == "fault"])
         opened = [s["connections"] for s in samples if s["connections"] is not None]
         most = app["workers"] * app["pool"] + 5
