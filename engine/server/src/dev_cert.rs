@@ -38,7 +38,7 @@ pub(crate) fn dev_certificate(project: &Path) -> io::Result<(PathBuf, PathBuf)> 
             .ok()
             .is_none_or(|age| age < Duration::from_secs(RENEW_AFTER_DAYS * DAY));
         // A crash between the two renames leaves a pair that does not fit.
-        if fresh && Tls::from_pem_files(&cert, &key).is_ok() {
+        if fresh && Tls::from_pem_files(&cert, &key).is_ok_and(|pair| pair.key_fits()) {
             return Ok((cert, key));
         }
     }
@@ -148,8 +148,9 @@ mod tests {
         let other = project("other");
         let (_, strange) = dev_certificate(&other).unwrap();
         fs::copy(&strange, &key).unwrap();
+        assert!(!Tls::from_pem_files(&cert, &key).unwrap().key_fits());
         dev_certificate(&folder).unwrap();
-        Tls::from_pem_files(&cert, &key).unwrap();
+        assert!(Tls::from_pem_files(&cert, &key).unwrap().key_fits());
         fs::remove_dir_all(&other).unwrap();
         fs::remove_dir_all(&folder).unwrap();
     }
