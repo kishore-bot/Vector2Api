@@ -7,6 +7,7 @@
 
 use std::fs::{File, TryLockError};
 use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use v2_brokers::{fingerprint, unique_name};
@@ -29,15 +30,37 @@ pub(crate) fn default_base(folder: &str) -> String {
     format!("v2-{id}")
 }
 
-fn lock(base: &str, slot: usize) -> Option<File> {
+fn lock_path(base: &str, slot: usize) -> PathBuf {
     let mut name = fingerprint(&[base]);
     name.truncate(16);
-    let path = std::env::temp_dir().join(format!("vector2-mqtt-{name}-{slot}.lock"));
-    let file = File::options().create(true).truncate(false).read(true).write(true).open(path).ok()?;
+    std::env::temp_dir().join(format!("vector2-mqtt-{name}-{slot}.lock"))
+}
+
+fn lock(base: &str, slot: usize) -> Option<File> {
+    let path = lock_path(base, slot);
+    let file = File::options().create(true).truncate(false).read(true).write(true).open(&path).ok()?;
+    if !plain(&path, &file) {
+        return None;
+    }
     match file.try_lock() {
         Ok(()) => Some(file),
         Err(TryLockError::WouldBlock | TryLockError::Error(_)) => None,
     }
+}
+
+/// Whether the name is the file itself. The temp folder is open to every user of
+/// the computer: a link under the name would have this process write elsewhere.
+#[cfg(unix)]
+fn plain(path: &Path, file: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(named), Ok(opened)) = (std::fs::symlink_metadata(path), file.metadata()) else { return false };
+    named.is_file() && named.nlink() == 1 && (named.dev(), named.ino()) == (opened.dev(), opened.ino())
+}
+
+/// The temp folder of Windows is the user's own.
+#[cfg(not(unix))]
+fn plain(_path: &Path, _file: &File) -> bool {
+    true
 }
 
 /// `BASE-SLOT`, taken once for the process.
@@ -70,4 +93,24 @@ pub(crate) fn remember(filters: &[String]) -> bool {
     let mut file: &File = file;
     let text = filters.join("\n");
     file.set_len(0).and_then(|()| file.rewind()).and_then(|()| file.write_all(text.as_bytes())).is_ok()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{lock, lock_path};
+
+    #[test]
+    fn a_link_under_the_name_of_a_lock_file_is_not_followed() {
+        let base = format!("v2-test-{}", std::process::id());
+        let path = lock_path(&base, 0);
+        let other = std::env::temp_dir().join(format!("{base}-other"));
+        std::fs::write(&other, "keep").expect("written");
+        std::os::unix::fs::symlink(&other, &path).expect("linked");
+        let taken = lock(&base, 0).is_some();
+        std::fs::remove_file(&path).expect("removed");
+        std::fs::remove_file(&other).expect("removed");
+        assert!(!taken);
+        assert!(lock(&base, 0).is_some(), "a plain file is taken");
+        std::fs::remove_file(&path).expect("removed");
+    }
 }
