@@ -228,6 +228,7 @@ mod tests {
 
     /// The same for a `.py` file.
     const PYTHON: &[Case] = &[
+        ("jwt = \"hunter2.hunter2.hunter2\"", "hunter2", "jwt ="),
         ("r = get(url, auth=(\"ann\", \"hunter2\"))", "hunter2", "get(url, auth="),
         ("auth = HTTPBasicAuth(\"ann\", \"hunter2\")", "hunter2", "auth ="),
         ("headers = {\"Cookie\": \"sid=hunter2\"}", "hunter2", "headers"),

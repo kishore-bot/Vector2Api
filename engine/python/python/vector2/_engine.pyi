@@ -455,7 +455,8 @@ def redact(text: str) -> str:
 
 
 def printable(text: str) -> str:
-    """`text` with every control character but the new line and the tab as its escape."""
+    """A record of the text log form: every line after the first is set further in,
+    and each control character but the new line and the tab is written as its escape."""
 
 
 class Tag:

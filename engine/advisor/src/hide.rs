@@ -94,8 +94,8 @@ pub(crate) fn at_of(text: &str, at: usize) -> u8 {
 }
 
 /// Parts of a name, lower case and with `_` for `-`, that make it a secret.
-const NAMES: [&str; 25] = [
-    "password", "passwd", "pwd", "passphrase", "passcode", "session_id", "sessionid", "secret", "token", "api_key", "apikey",
+const NAMES: [&str; 26] = [
+    "password", "passwd", "pwd", "passphrase", "passcode", "session_id", "sessionid", "jwt", "secret", "token", "api_key", "apikey",
     "private_key", "privatekey", "credential", "access_key", "accesskey", "secretkey",
     "signing_key", "signingkey", "encryption_key", "encryptionkey", "authorization", "bearer",
     "cookie", "dsn",
