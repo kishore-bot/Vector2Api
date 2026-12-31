@@ -147,6 +147,42 @@ class PublishTest(unittest.TestCase):
                              {name: tool.hashlib.sha256(one.read_bytes()).hexdigest() for name, one in files.items()})
             self.assertTrue(record.startswith(f"{tool.LIST},sha256=") and record.endswith("vector2/a.py,,\n"))
 
+    def tried(self):
+        self.publish()
+        tool.publish(REPO, self.top / "linux", self.top / "windows", self.top / "try", "http://127.0.0.1:18499/")
+        return self.top / "out", self.top / "try"
+
+    def rewrite(self, wheel, member, data):
+        with zipfile.ZipFile(wheel) as old:
+            members = [(one, old.read(one)) for one in old.infolist()]
+        with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as new:
+            for one, was in members:
+                new.writestr(one, data(was) if one.filename == member else was)
+
+    def test_the_tried_wheels_are_the_published_ones_but_for_the_address(self):
+        out, tried = self.tried()
+        self.assertEqual(tool.same(out, tried), [])
+        engine = sorted((tried / "index").iterdir())[0]
+        for member, change in (
+            ("vector2/a.py", lambda was: was + b"# not the same"),
+            (tool.LIST, lambda was: was.replace(b"  vector2api_", b"  other_", 1)),
+            ("vector2api-2.0.0b1.dist-info/RECORD", lambda was: was + b"vector2/b.py,,\n"),
+        ):
+            keep = engine.read_bytes()
+            self.rewrite(engine, member, change)
+            faults = tool.same(out, tried)
+            self.assertEqual(len(faults), 1, faults)
+            self.assertIn(member, faults[0])
+            engine.write_bytes(keep)
+
+    def test_another_set_of_files_is_not_the_same(self):
+        out, tried = self.tried()
+        next((tried / "release").glob("vector2api_csv-*")).write_bytes(b"other")
+        sorted((tried / "index").iterdir())[0].unlink()
+        faults = "\n".join(tool.same(out, tried))
+        self.assertIn("vector2api_csv", faults)
+        self.assertIn("index", faults)
+
     def test_a_release_that_is_not_whole_is_refused(self):
         next((self.top / "windows").glob("vector2api_kafka-*")).unlink()
         with self.assertRaisesRegex(SystemExit, "windows: missing .*kafka"):

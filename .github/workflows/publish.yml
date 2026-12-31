@@ -194,6 +194,8 @@ jobs:
           python3 -I bench/release/tool.py publish . linux windows out "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/"
           # The same files for a test on one computer, with another address in the list.
           python3 -I bench/release/tool.py publish . linux windows try http://127.0.0.1:18499/
+          # What the jobs below test is what is published, but for that address.
+          python3 -I bench/release/tool.py same out try
           ls -l out/index; ls out/release | wc -l; du -sh out/release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
