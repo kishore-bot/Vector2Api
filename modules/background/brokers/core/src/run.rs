@@ -118,7 +118,7 @@ impl<D: Driver> Core<D> {
 }
 
 /// Ends the loops of one connection: the app stops, or the connection is lost.
-pub(crate) struct Halt(watch::Sender<bool>);
+pub(crate) struct Halt(pub(crate) watch::Sender<bool>);
 
 impl Halt {
     pub(crate) fn set(&self) {

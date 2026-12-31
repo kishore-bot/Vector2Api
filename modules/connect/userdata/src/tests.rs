@@ -10,7 +10,7 @@ use crate::access::Caller;
 use crate::holders::{marked, unsearched};
 use crate::people::People;
 use crate::report::{Report, Table};
-use crate::service::{hash, same_export};
+use crate::service::{hash, planned, same_export};
 use crate::walk::{Book, Count, Progress, Ran, count, plan_digest, run};
 
 /// Rows of `(tenant, user)` in named tables; a table with a reason keeps them.
@@ -134,6 +134,27 @@ fn a_place_that_must_wait_does_not_hold_back_the_others() {
     people.busy.set(None);
     assert_eq!(block_on(run(&people, &book, "acme", "ann", &mut progress, 100)).unwrap(), Ran::Done);
     assert_eq!(people.left(0, "acme", "ann"), 0);
+}
+
+#[test]
+fn rows_of_the_app_under_the_name_of_a_table_that_keeps_its_rows_are_not_skipped() {
+    // The table of a module, which keeps its rows, and an export of the app of the same name.
+    let mut people = Memory::with(&[(0, "acme", "ann", 1), (1, "acme", "ann", 3)]);
+    people.tables = vec![("payments", "a record of charges"), ("payments", "")];
+    people.busy.set(Some(1));
+    let counts = block_on(count(&people, "acme", "ann")).unwrap();
+    assert!(counts.iter().any(|one| one.kept.is_empty() && one.rows == 3), "{counts:?}");
+    let book = Dies { good: Cell::new(99) };
+    let mut progress = Progress::default();
+    assert_eq!(block_on(run(&people, &book, "acme", "ann", &mut progress, 100)).unwrap(), Ran::Later);
+}
+
+#[test]
+fn a_report_adds_up_two_kinds_of_rows_under_one_name() {
+    let count = |rows, kept: &str| Count { table: "payments".into(), rows, kept: kept.into() };
+    let report = planned(&[count(3, ""), count(1, "a record of charges")], Vec::new());
+    let table = &report.tables["payments"];
+    assert_eq!((table.planned, table.kept.as_str()), (4, ""));
 }
 
 #[test]

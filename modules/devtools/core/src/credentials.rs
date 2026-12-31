@@ -123,6 +123,37 @@ fn redact_line(line: &str) -> String {
     out
 }
 
+/// How many backslashes stand right before `at`.
+fn slashes(line: &str, at: usize) -> usize {
+    line[..at].bytes().rev().take_while(|byte| *byte == b'\\').count()
+}
+
+/// Whether the quote at `at` ends the text that the one at `opening` began. In
+/// JSON, and in JSON that is itself a text, a quote of the value stands behind
+/// more backslashes, and a backslash of the value doubles.
+fn closes(line: &str, opening: usize, at: usize) -> bool {
+    let outer = slashes(line, opening);
+    slashes(line, at) % (2 * (outer + 1)) == outer
+}
+
+/// Whether the quoted `value` is hidden, by what stands before it.
+fn hides(before: &str, value: &str) -> bool {
+    let named = identifiers(before).any(secret_name) && !value.is_empty() && !secret_name(value);
+    named || (identifiers(before).last().is_some_and(proof_header) && proves(value))
+}
+
+/// The name of a header whose value proves who one is.
+fn proof_header(word: &str) -> bool {
+    word.eq_ignore_ascii_case("authorization") || word.eq_ignore_ascii_case("cookie")
+}
+
+/// Whether the value of such a header holds a token or a session, and not words
+/// about it or a type: a long part with a digit.
+fn proves(value: &str) -> bool {
+    let mut parts = value.split([' ', ';', '=']);
+    parts.any(|part| part.len() >= 8 && part.bytes().any(|byte| byte.is_ascii_digit()) && secret_value(part))
+}
+
 fn identifiers(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|word| !word.is_empty())
 }
@@ -137,10 +168,10 @@ fn named(line: &str) -> Vec<(usize, usize)> {
     let mut quote: Option<(char, usize)> = None;
     for (at, c) in line.char_indices() {
         match quote {
-            Some((open, start)) if c == open => {
-                let names_it = identifiers(&line[segment..start - 1]).any(secret_name);
-                if names_it && at > start && !secret_name(&line[start..at]) {
-                    spans.push((start, at));
+            Some((open, start)) if c == open && closes(line, start - 1, at) => {
+                let end = at - slashes(line, start - 1);
+                if hides(&line[segment..start - 1], &line[start..end]) {
+                    spans.push((start, end));
                 }
                 quote = None;
             }
@@ -150,17 +181,28 @@ fn named(line: &str) -> Vec<(usize, usize)> {
             None => {}
         }
     }
+    // A value that is cut off: what is left of it is hidden.
+    if let Some(('"', start)) = quote
+        && line[..start - 1].trim_end_matches('\\').trim_end().ends_with([':', '='])
+        && hides(&line[segment..start - 1], &line[start..])
+    {
+        spans.push((start, line.len()));
+    }
     // Bare values, as in `.env` and YAML.
     for (at, _) in line.match_indices(['=', ':']) {
         let name = identifiers(line[..at].trim_end().trim_end_matches(['"', '\''])).last();
-        if !name.is_some_and(secret_name) {
+        let header = name.is_some_and(proof_header);
+        if !header && !name.is_some_and(secret_name) {
             continue;
         }
         let rest = &line[at + 1..];
         let start = at + 1 + (rest.len() - rest.trim_start().len());
         let value = &line[start..];
-        let end = value.find([' ', ',', ')', '#']).unwrap_or(value.len());
-        if !value.starts_with(['"', '\'']) && secret_value(&value[..end]) {
+        // The value of a header may be several words, as `Bearer x`.
+        let stops: &[char] = if header { &[',', ')', '#', '"', '\''] } else { &[' ', ',', ')', '#'] };
+        let end = value.find(stops).unwrap_or(value.len());
+        let found = if header { proves(&value[..end]) } else { secret_value(&value[..end]) };
+        if !value.starts_with(['"', '\'']) && found {
             spans.push((start, start + end));
         }
     }

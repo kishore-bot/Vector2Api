@@ -73,6 +73,13 @@ async fn list(core: &Core, states: &[i64]) -> Result<String, Error> {
     Ok(text)
 }
 
+/// Whether a delivery that could be dropped held its key, from its state at the
+/// look before. One that ran then was no longer running at the drop: it ended for
+/// a new try, which does not wait for the lock of the counter.
+fn held_its_key(was: i64) -> bool {
+    was != HELD && was != DEAD
+}
+
 /// Runs a dead one again, or drops one that does not run. Under the lock of the
 /// counter, so the order of its key stays right.
 async fn change(core: &Core, id: &str, retry: bool) -> Result<bool, Error> {
@@ -92,7 +99,7 @@ async fn change(core: &Core, id: &str, retry: bool) -> Result<bool, Error> {
     } else {
         let count = transaction.run(DROP, None, &[id.into()]).await?.count()?;
         // One that held its key frees it.
-        if count == 1 && !key.is_empty() && (was == READY || was == WAITING) {
+        if count == 1 && !key.is_empty() && held_its_key(was) {
             release(&transaction, &listener, &tenant, &key).await?;
         }
         count
@@ -145,7 +152,15 @@ pub(crate) fn command(call: Call<Arc<Core>>) -> Work {
 
 #[cfg(test)]
 mod tests {
-    use super::{Order, parse};
+    use super::{Order, held_its_key, parse};
+    use crate::state::{DEAD, HELD, READY, RUNNING, WAITING};
+
+    #[test]
+    fn a_dropped_delivery_that_held_its_key_frees_it() {
+        // RUNNING: it was running at the look and waited for a new try at the drop.
+        assert!([READY, WAITING, RUNNING].into_iter().all(held_its_key));
+        assert!(![HELD, DEAD].into_iter().any(held_its_key));
+    }
 
     #[test]
     fn a_change_outside_dev_needs_its_id_again() {

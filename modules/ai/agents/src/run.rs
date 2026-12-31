@@ -10,7 +10,7 @@ use v2_sdk::Error;
 
 use crate::book::{Allowance, Book};
 use crate::declare::Agent;
-use crate::memo::{Answered, Run, State, Step, Turn};
+use crate::memo::{Answered, Run, State, Step, Turn, written};
 use crate::memory;
 use crate::memory::meaning::{self, Embedder};
 use crate::model::{Request, Said, request};
@@ -294,7 +294,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
             let text = "Refused: you were not given this tool.".to_owned();
             // The name is the model's own words, so it is not kept.
             trace.guard(UNKNOWN_TOOL, "refused");
-            Self::answer(run, &call.name, "refused", text);
+            Self::answer(run, &written(&call.name), "refused", text);
             return Ok(None);
         };
         if run.body.inflight.as_deref() == Some(place.as_str()) {

@@ -164,8 +164,10 @@ fn running() -> Vec<Function> {
             .gives_count(),
         // A delivery that is done leaves the table.
         Function::new(DONE, &[A_ID, A_TOKEN]).then(mine(remove(DELIVERIES))).gives_count(),
+        // A dead one leaves the fair turns: before all of them, so the newest live
+        // turn of its tenant is found first.
         Function::new(DIE, &[A_ID, A_TOKEN, A_ERROR, A_MESSAGE])
-            .then(ended(mine(change(DELIVERIES))).set(STATE.set(DEAD)).set(FINISHED.set(clock())))
+            .then(ended(mine(change(DELIVERIES))).set(STATE.set(DEAD)).set(FINISHED.set(clock())).set(TURN.set(-1)))
             .gives_count(),
         // `tries_back` 1 gives the try back; `claims_back` 1 when nothing ran, so
         // the claim uses no free run either.
@@ -246,6 +248,8 @@ fn admin() -> Vec<Function> {
                     .when(ID.eq(A_ID))
                     .when(STATE.eq(DEAD))
                     .set(STATE.set(A_STATE))
+                    // A new try runs soon.
+                    .set(TURN.set(0))
                     .set(ATTEMPT.set(0))
                     .set(LEFT.set(TRIES))
                     .set(FINISHED.set(none()))

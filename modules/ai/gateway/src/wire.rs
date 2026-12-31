@@ -17,6 +17,18 @@ impl Route {
     }
 }
 
+pub(crate) trait Reported {
+    /// `self`, or `unreported` when the provider said nothing: a call always has
+    /// input, so 0 input tokens means that no usage came.
+    fn or(self, unreported: Usage) -> Usage;
+}
+
+impl Reported for Usage {
+    fn or(self, unreported: Usage) -> Usage {
+        if self.input == 0 { unreported } else { self }
+    }
+}
+
 pub(crate) trait Cost {
     /// The cost in micro-units: each kind of token at its own rate.
     fn cost(&self, route: &Route) -> u64;

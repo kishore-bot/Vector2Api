@@ -119,7 +119,7 @@ pub(crate) fn send(call: Call<Arc<State>>) -> Work {
     let asked = call.args().and_then(|args| read(&state, &args));
     Box::pin(async move {
         let (remote, tenant, user, text) = asked?;
-        let place = state.running.enter(&tenant, &user, state.config.running);
+        let place = state.running.asking(&tenant, &user, state.config.running);
         let _place = place.map_err(|busy| Error::refused("E_OVERLOAD", busy.message))?;
         let name = &remote.server.name;
         match remote.ask(&text).await {

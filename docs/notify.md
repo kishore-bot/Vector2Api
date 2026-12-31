@@ -43,7 +43,9 @@ done = await self.notifier.send(
     address=email, phone="+15005550006", devices=tokens)
 ```
 
-Pass what the ways of the user need. `done.state` is `sent`, `again` (the same
+Pass what the ways of the user need. An `address` that is no plain address, and
+an empty title, are refused by `send` itself. A title of several lines is one line
+as the subject of a mail. `done.state` is `sent`, `again` (the same
 `key=` was used) or `limited` (nothing was stored). An SMS has the text only, at
 most 1600 characters. A push has title and text, at most 4000 bytes, to at most
 10 devices.

@@ -10,6 +10,10 @@ vector2 secrets set webhooks.data        # 32 random bytes in base64
 
 It needs a database and the module `jobs`, both on the same `[db]` entry.
 
+A new `webhooks.data`: keep the old one as `webhooks.previous_data`. A stored secret moves to the new key when it is
+used: at a delivery to its endpoint, or at a good call of its sender. Keep `previous_data` until every endpoint and
+sender was used; one that was not can no longer be opened without it.
+
 ## Take calls of another system
 
 Mark a method of a unit. You write no code for headers, bytes, time or secrets.

@@ -122,9 +122,22 @@ pub(crate) fn server(name: &str, pairs: Vec<(String, Val)>) -> Result<Server, Er
     Ok(server)
 }
 
+/// Whether a plain HTTP address names this computer: the client sends to no other.
+fn this_computer(url: &str) -> bool {
+    let authority = url.strip_prefix("http://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(inside) => inside.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 fn check(place: &str, server: &Server) -> Result<(), Error> {
     let https = server.url.starts_with("https://");
     let plain = server.private && server.url.starts_with("http://");
+    if plain && !this_computer(&server.url) {
+        return Err(refuse(place, "url may be http:// only to this computer, such as http://127.0.0.1; else use https://"));
+    }
     if !(https || plain) || server.url.contains(['?', '#', '@', ' ']) {
         return Err(refuse(place, "url must be https://... without a query or a user"));
     }
@@ -182,5 +195,20 @@ impl Config {
 impl Settings for Config {
     fn parse(args: Args<'_>) -> Result<Self, Error> {
         Self::from_pairs(settings::pairs("mcp_client", args)?)
+    }
+}
+
+#[cfg(test)]
+mod plain_http {
+    use super::this_computer;
+
+    #[test]
+    fn only_an_address_of_this_computer_may_be_plain_http() {
+        for good in ["http://localhost:8080/x", "http://127.0.0.1", "http://[::1]:9/", "http://LOCALHOST"] {
+            assert!(this_computer(good), "{good}");
+        }
+        for bad in ["http://10.0.0.5/", "http://tools.internal", "http://[fd00::1]:9", "http://localhost.example.com"] {
+            assert!(!this_computer(bad), "{bad}");
+        }
     }
 }

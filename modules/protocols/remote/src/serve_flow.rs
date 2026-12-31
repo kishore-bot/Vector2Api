@@ -49,7 +49,11 @@ pub(crate) fn serve(shared: &Shared, headers: &http::HeaderMap, body: &[u8]) -> 
     running
         .queue
         .try_send(Item::Flow(Box::new(job)))
-        .map_err(|_| unavailable("too many calls wait"))?;
+        .map_err(|_| {
+            // It never ran, so there is nothing to cancel.
+            running.flows.finish(id);
+            unavailable("too many calls wait")
+        })?;
     let parts = Parts::new(Bytes::new(), move |cx| {
         let _ = &open;
         match frames.poll_recv(cx) {

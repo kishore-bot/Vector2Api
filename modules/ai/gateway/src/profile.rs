@@ -247,7 +247,7 @@ fn secret_key(text: Option<&str>) -> Option<Secret> {
 }
 
 /// The address to call. A `base_url` is HTTPS, or plain HTTP to a loopback address.
-fn base_address(kind: Kind, value: &str) -> Result<String, &'static str> {
+pub(crate) fn base_address(kind: Kind, value: &str) -> Result<String, &'static str> {
     if value.is_empty() {
         return Ok(kind.default_base().to_owned());
     }
@@ -262,7 +262,14 @@ fn base_address(kind: Kind, value: &str) -> Result<String, &'static str> {
     }
     if let Some(rest) = value.strip_prefix("http://") {
         let authority = rest.split('/').next().unwrap_or("");
-        let host = authority.trim_start_matches('[').split([']', ':']).next().unwrap_or("");
+        let host = match authority.strip_prefix('[') {
+            // An IPv6 address holds `:`; only a port may follow its bracket.
+            Some(inside) => match inside.split_once(']') {
+                Some((host, rest)) if rest.is_empty() || rest.starts_with(':') => host,
+                _ => "",
+            },
+            None => authority.split(':').next().unwrap_or(""),
+        };
         let loopback = host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
         return if loopback { Ok(value.trim_end_matches('/').to_owned()) } else { Err("use HTTPS. Plain HTTP is allowed only for a loopback address") };
     }

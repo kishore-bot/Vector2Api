@@ -49,6 +49,14 @@ impl Cache {
     }
 }
 
+/// The text of this call: quoting can make it longer than the estimate before the read.
+fn within(whole: Arc<Whole>, limit: usize) -> Result<Arc<Whole>, Error> {
+    if whole.context.text.len() > limit {
+        return Err(too_large());
+    }
+    Ok(whole)
+}
+
 fn too_large() -> Error {
     invalid("The RAG source is larger than this call allows. Use @rag for it.")
 }
@@ -87,7 +95,7 @@ pub(crate) async fn read(core: &Core, tenant: &str, source: &str, limit: usize) 
         return Ok(Arc::new(Whole { context, digest: version }));
     }
     if let Some(found) = core.cache.get(&key) {
-        return Ok(found);
+        return within(found, limit);
     }
     let rows = core.fixed_run(sql::WHOLE, None, tenant, &[source.into(), (limit as i64).into()]).await?;
     if rows.rows().is_empty() {
@@ -126,6 +134,14 @@ mod tests {
         let two = [("a".to_owned(), 2, "2026-01-01".to_owned())];
         assert_ne!(versions("x", "s", &one).0, versions("y", "s", &one).0);
         assert_ne!(versions("x", "s", &one).1, versions("x", "s", &two).1);
+    }
+
+    #[test]
+    fn a_kept_text_is_held_to_the_limit_of_the_call() {
+        let context = Context { text: "x".repeat(100), citations: Vec::new() };
+        let whole = Arc::new(Whole { context, digest: String::new() });
+        assert!(within(Arc::clone(&whole), 100).is_ok());
+        assert!(within(whole, 99).is_err());
     }
 
     #[test]

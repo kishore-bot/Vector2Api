@@ -95,6 +95,15 @@ fn own_folders(python: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(["bin", "lib"].map(|one| prefix.join(one)).into_iter().filter(|one| one.is_dir()).collect())
 }
 
+/// Whether the folder that the server runs from can be a project with secrets,
+/// and not a part of the system that the code needs.
+fn is_project(current: &Path) -> bool {
+    const PARTS: [&str; 8] = ["bin", "sbin", "lib", "lib64", "libexec", "include", "share", "local"];
+    let part_of_usr = current.parent() == Some(Path::new("/usr"))
+        && PARTS.iter().any(|part| current.ends_with(part));
+    current.components().count() > 2 && !part_of_usr && !SYSTEM.iter().any(|system| Path::new(system) == current)
+}
+
 /// Where packages are installed below a `lib` folder.
 fn packages(lib: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(lib) else { return };
@@ -141,8 +150,7 @@ impl Plan {
         hidden.extend(["/usr/src", "/usr/local/src", "/usr/local/etc"].map(PathBuf::from));
         // The server may run from the project while the app file lies deeper in it.
         if let Ok(current) = std::env::current_dir()
-            && !SYSTEM.iter().any(|system| Path::new(system) == current)
-            && current.components().count() > 3
+            && is_project(&current)
         {
             hidden.push(current);
         }
@@ -211,5 +219,22 @@ impl Plan {
             cpu: limits.seconds + 1,
             _made: made,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::is_project;
+
+    #[test]
+    fn a_project_of_two_names_below_usr_is_hidden_and_the_system_is_not() {
+        for project in ["/usr/app", "/srv/app", "/usr/app/api"] {
+            assert!(is_project(Path::new(project)), "{project}");
+        }
+        for system in ["/", "/usr", "/lib", "/usr/local", "/usr/lib", "/usr/share", "/usr/lib64"] {
+            assert!(!is_project(Path::new(system)), "{system}");
+        }
     }
 }

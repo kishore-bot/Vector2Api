@@ -58,7 +58,8 @@ except Refused as error:          # from vector2.http import Http, Refused
 ```
 
 Not caught, it is a 503 for your client. What the service wrote is never kept.
-A path with `..` in it is refused, so a value of a user cannot leave the base.
+A path with `..` in it is refused, also written with `%2e`, `%2f` or `\`, so a value
+of a user cannot leave the base.
 
 For a write, use `await self.rates.request("POST", "/refresh", body=data,
 answer=Rates, idempotency_key=operation_id)`. `body` is a class or JSON bytes, the key a stable

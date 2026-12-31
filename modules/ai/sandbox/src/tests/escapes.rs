@@ -125,7 +125,7 @@ fn it_cannot_make_namespaces_mounts_or_reach_the_kernel_interfaces() {
 import ctypes, errno
 libc = ctypes.CDLL(None, use_errno=True)
 for name, args in [('unshare', (0x10000000,)), ('mount', (b'none', b'/work', b'tmpfs', 0, None)),
-                   ('chroot', (b'/work',)), ('ptrace', (0, 0, 0, 0))]:
+                   ('chroot', (b'/work',)), ('ptrace', (0, 0, 0, 0)), ('prctl', (1, 0, 0, 0, 0))]:
     ctypes.set_errno(0)
     assert getattr(libc, name)(*args) == -1 and ctypes.get_errno() == errno.EPERM, name
 print('ok')"

@@ -79,13 +79,18 @@ fn forward(value: &Val) -> Result<Vec<String>, Error> {
     if items.len() > 8 {
         return Err(refused());
     }
-    items
-        .iter()
-        .map(|item| match item {
-            Val::Text(name) if module_name(name) => Ok(name.clone()),
-            _ => Err(refused()),
-        })
-        .collect()
+    let mut names = Vec::with_capacity(items.len());
+    for item in items {
+        let Val::Text(name) = item else { return Err(refused()) };
+        if !module_name(name) {
+            return Err(refused());
+        }
+        if names.contains(name) {
+            return Err(wrong(format!("[events] forward names {name} twice; write it once")));
+        }
+        names.push(name.clone());
+    }
+    Ok(names)
 }
 
 impl EventSettings {
@@ -153,6 +158,8 @@ mod tests {
         assert_eq!(read("keep", Val::Text("1h".into())).expect("good").keep, 3600);
         assert!(read("forward", Val::list([Val::from("kafka/out")])).is_ok());
         assert!(read("forward", Val::list([Val::from("Orders.pay")])).is_err());
+        let twice = read("forward", Val::list([Val::from("nats/out"), Val::from("nats/out")]));
+        assert!(twice.err().is_some_and(|error| error.message().contains("nats/out twice")));
         assert!(read("worker", Val::Int(1)).is_err());
     }
 }
