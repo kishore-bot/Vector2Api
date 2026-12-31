@@ -94,6 +94,8 @@ for `[ai]`, else the name of `[ai.NAME]`. A proposed tool call runs nothing.
 `vector2 secrets set ai.api_key --flavor release` stores a key. Limits are per
 tenant and per user, in each worker. A call first reserves `max_input +
 max_output`, so with the defaults three calls at once fit, not four.
+When a provider's answer names no usage, the call counts as the estimate of its
+input (a byte as a token) plus `max_output`, also for cost.
 
 ## `@agent` and `[agents]`
 | `@agent(instruct, ...)` | Default | Limit and meaning |

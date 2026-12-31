@@ -12,6 +12,7 @@ use crate::error::{not_found, refused};
 use crate::kind::Kind;
 use crate::plan::{Answered, Call, Item, Plan};
 use crate::profile::Profile;
+use crate::provider::Usage;
 use crate::quota::{Key, Ledger, Seat};
 use crate::redact::Redaction;
 use crate::upstream::{Probe, Upstreams};
@@ -25,6 +26,9 @@ pub(crate) struct Prepared {
     pub(crate) probe: Probe,
     pub(crate) seat: Seat,
     pub(crate) texts: Vec<String>,
+    /// What a chat call counts as when its provider reports no usage: the estimate
+    /// of its input and the whole output it may use.
+    pub(crate) unreported: Usage,
 }
 
 /// The estimate of one token per byte plus an allowance per part, as in 1.0.0.
@@ -57,7 +61,8 @@ pub(crate) fn chat(
     let cost = route.input_price.saturating_mul(route.max_input).saturating_add(route.output_price.saturating_mul(max_output));
     let probe = upstreams.enter(route.kind, &route.base)?;
     let seat = ledger.admit(Key::of(asker), profile.limits, tokens, cost)?;
-    Ok(Prepared { profile: Arc::clone(&profile), plan: sent, max_output, redaction, probe, seat, texts: Vec::new() })
+    let unreported = Usage { input, output: max_output, ..Usage::default() };
+    Ok(Prepared { profile: Arc::clone(&profile), plan: sent, max_output, redaction, probe, seat, texts: Vec::new(), unreported })
 }
 
 /// Admits one embedding call. The texts are redacted, then checked against the embedding model.
@@ -89,7 +94,8 @@ pub(crate) fn embed(
     let probe = upstreams.enter(route.kind, &route.base)?;
     let seat = ledger.admit(Key::of(asker), profile.limits, tokens, cost)?;
     let empty = Plan::default();
-    Ok(Prepared { profile: Arc::clone(&profile), plan: empty, max_output: 0, redaction, probe, seat, texts: sent })
+    let unreported = Usage::default();
+    Ok(Prepared { profile: Arc::clone(&profile), plan: empty, max_output: 0, redaction, probe, seat, texts: sent, unreported })
 }
 
 fn make_redaction(profile: &Profile, asker: Option<&Asker>) -> Result<Option<Redaction>, Error> {

@@ -38,6 +38,7 @@ class Model:
         self.status = 200
         self.text = "Order 7 is cancelled."
         self.asked: list[dict] = []
+        self.usage: dict | None = {"prompt_tokens": 10, "completion_tokens": 3}
 
 
 @contextlib.contextmanager
@@ -52,8 +53,10 @@ def model():
             if body.get("tools") and not any(one["role"] == "tool" for one in body["messages"]):
                 function = {"name": "Orders__cancel", "arguments": '{"order": 7}'}
                 message = {"content": "", "tool_calls": [{"id": "c1", "type": "function", "function": function}]}
-            out = json.dumps({"choices": [{"message": message, "finish_reason": "stop"}],
-                              "usage": {"prompt_tokens": 10, "completion_tokens": 3}}).encode()
+            answer = {"choices": [{"message": message, "finish_reason": "stop"}]}
+            if seen.usage:
+                answer["usage"] = seen.usage
+            out = json.dumps(answer).encode()
             self.send_response(seen.status)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(out)))
@@ -127,6 +130,18 @@ async def test_the_faults_of_the_page(tmp_path, monkeypatch, serving):
             assert (await client.call("POST", "/help/shorten?text=b", headers=ann)).status == 200
             over = await client.call("POST", "/help/shorten?text=c", headers=ann)
             assert (over.status, over.error) == (429, "E_RATE_LIMIT"), over.text
+
+
+async def test_an_answer_without_usage_counts(tmp_path, monkeypatch, serving):
+    # A call reserves 1000 tokens. Without the fix, one that reports nothing gives them all back.
+    more = 'max_input = 900\nmax_output = 100\ntokens = 1100\n'
+    with model() as (seen, url), app_of_the_page(tmp_path, monkeypatch, url, more) as app:
+        seen.usage = None
+        async with serving(app) as (client, _):
+            ann = client.bearer("ann-token")
+            assert (await client.call("POST", "/help/shorten?text=a", headers=ann)).status == 200
+            over = await client.call("POST", "/help/shorten?text=b", headers=ann)
+            assert over.status == 429 and over.error == "E_RATE_LIMIT", over.text
 
 
 async def test_the_key_is_stored_as_the_page_says(tmp_path, monkeypatch, serving):

@@ -7,7 +7,7 @@ use v2_sdk::Error;
 use crate::error::{deadline, refused, unavailable};
 use crate::prepare::Prepared;
 use crate::profile::Route;
-use crate::wire::Cost;
+use crate::wire::{Cost, Reported};
 use crate::provider::{Reply, build_chat, build_embed, read_chat, read_embed};
 use crate::restore;
 use crate::send::{Failure, open};
@@ -26,7 +26,7 @@ fn chat_reserve(route: &Route, max_output: u64) -> (u64, u64) {
 
 /// Runs one chat call to its end: the answer, or the error the caller sees.
 pub(crate) async fn chat(client: &Client, prepared: Prepared) -> Result<Reply, Error> {
-    let Prepared { profile, plan, max_output, redaction, probe, seat, .. } = prepared;
+    let Prepared { profile, plan, max_output, redaction, probe, seat, unreported, .. } = prepared;
     let route = &profile.chat;
     let built = match build_chat(&route.endpoint(), &plan, max_output, false) {
         Ok(built) => built,
@@ -56,6 +56,7 @@ pub(crate) async fn chat(client: &Client, prepared: Prepared) -> Result<Reply, E
             return Err(error);
         }
     };
+    reply.usage = reply.usage.or(unreported);
     let usage = reply.usage;
     let tokens = usage.input.saturating_add(usage.output);
     let cost = usage.cost(route);
