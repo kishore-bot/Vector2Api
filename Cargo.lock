@@ -6744,6 +6744,7 @@ version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "rumqttc-v5-next",
+ "rustix",
  "rustls",
  "serde_json",
  "tokio",

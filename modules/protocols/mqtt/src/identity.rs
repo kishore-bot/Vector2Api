@@ -53,13 +53,20 @@ fn lock(base: &str, slot: usize) -> Option<File> {
     }
 }
 
-/// Whether the name is the file itself. The temp folder is open to every user of
-/// the computer: a link under the name would have this process write elsewhere.
+/// Whether the name is the file itself, and ours. The temp folder is open to every
+/// user of the computer: a link under the name would have this process write
+/// elsewhere, and a file of another user would say what to unsubscribe.
 #[cfg(unix)]
 fn plain(path: &Path, file: &File) -> bool {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let (Ok(named), Ok(opened)) = (std::fs::symlink_metadata(path), file.metadata()) else { return false };
-    named.is_file() && named.nlink() == 1 && (named.dev(), named.ino()) == (opened.dev(), opened.ino())
+    let me = rustix::process::geteuid().as_raw();
+    named.is_file()
+        && named.nlink() == 1
+        && (named.dev(), named.ino()) == (opened.dev(), opened.ino())
+        && opened.uid() == me
+        // An earlier version left it open to others.
+        && (opened.mode() & 0o077 == 0 || file.set_permissions(std::fs::Permissions::from_mode(0o600)).is_ok())
 }
 
 /// The temp folder of Windows is the user's own.
@@ -103,6 +110,28 @@ pub(crate) fn remember(filters: &[String]) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{MOST_LIST, client_id, lock, lock_path, remember, subscribed};
+
+    /// Run as root, the one who can give a file away; else it says nothing.
+    #[test]
+    fn a_file_of_another_user_under_the_name_is_not_taken() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = format!("v2-test-owner-{}", std::process::id());
+        let path = lock_path(&base, 0);
+        std::fs::write(&path, "a/b").expect("written");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).expect("open to all");
+        if std::os::unix::fs::chown(&path, Some(65_534), None).is_ok() {
+            let taken = lock(&base, 0).is_some();
+            std::fs::remove_file(&path).expect("removed");
+            assert!(!taken, "a file of another user");
+            std::fs::write(&path, "a/b").expect("written");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).expect("set");
+        }
+        // Our own file of an earlier version is taken and closed to others.
+        assert!(lock(&base, 0).is_some());
+        let mode = std::fs::metadata(&path).expect("there").permissions().mode();
+        std::fs::remove_file(&path).expect("removed");
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     #[test]
     fn a_huge_list_in_the_file_of_a_slot_is_read_only_to_its_bound() {

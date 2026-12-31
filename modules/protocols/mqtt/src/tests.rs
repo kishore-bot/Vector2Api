@@ -129,10 +129,8 @@ fn filters_that_can_get_one_topic_are_refused() {
     assert!(!topics::valid_filter("a/#/b") && !topics::valid_filter("a/b*+"));
 }
 
-/// A broker that says a packet of 256 MB follows: the connection ends at the head,
-/// before anything is held for it.
-#[tokio::test]
-async fn a_packet_over_the_limit_ends_the_connection_at_its_head() {
+/// A broker on this computer that answers CONNECT and then sends `bytes`.
+async fn linked(bytes: Vec<u8>) -> (link::MqttLink, tokio::task::JoinHandle<()>, usize) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bound");
     let server = listener.local_addr().expect("address").to_string();
@@ -141,14 +139,84 @@ async fn a_packet_over_the_limit_ends_the_connection_at_its_head() {
         let mut connect = [0; 512];
         assert!(wire.read(&mut connect).await.expect("read") > 0);
         wire.write_all(&[0x20, 0x03, 0x00, 0x00, 0x00]).await.expect("sent");
-        // PUBLISH with the largest length that MQTT can say, and nothing behind it.
-        wire.write_all(&[0x30, 0xff, 0xff, 0xff, 0x7f]).await.expect("sent");
+        // The client may leave before all of it is there.
+        wire.write_all(&bytes).await.ok();
         wire.read_to_end(&mut Vec::new()).await.ok();
     });
     let pairs = vec![("servers".to_owned(), texts(&[&server])), ("tls".to_owned(), Val::Bool(false))];
     let config = MqttSettings::from_pairs(pairs).expect("good").config;
     let link = crate::connect::connect(&config).await.expect("connected");
+    (link, broker, config.max_open)
+}
+
+/// One PUBLISH of MQTT 5 with a short topic; `id` makes it QoS 1.
+fn publish(topic: &[u8], id: Option<u16>) -> Vec<u8> {
+    let mut rest = vec![0, topic.len() as u8];
+    rest.extend_from_slice(topic);
+    rest.extend(id.map(u16::to_be_bytes).into_iter().flatten());
+    rest.extend_from_slice(&[0, b'{', b'}']);
+    let mut packet = vec![if id.is_some() { 0x32 } else { 0x30 }, rest.len() as u8];
+    packet.extend(rest);
+    packet
+}
+
+/// All that the link holds, and whether it ended.
+async fn drained(link: &link::MqttLink) -> (Vec<Received<Publish>>, bool) {
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let mut all = Vec::new();
+    loop {
+        match v2_brokers::Link::receive(link, 7).await {
+            Ok(found) if found.is_empty() => return (all, false),
+            Ok(found) => all.extend(found),
+            Err(_) => return (all, true),
+        }
+    }
+}
+
+/// A broker that says a packet of 256 MB follows: the connection ends at the head,
+/// before anything is held for it.
+#[tokio::test]
+async fn a_packet_over_the_limit_ends_the_connection_at_its_head() {
+    // PUBLISH with the largest length that MQTT can say, and nothing behind it.
+    let (link, broker, _) = linked(vec![0x30, 0xff, 0xff, 0xff, 0x7f]).await;
     let ended = async { while v2_brokers::Link::receive(&link, 1).await.is_ok() {} };
     tokio::time::timeout(std::time::Duration::from_secs(5), ended).await.expect("the connection ends");
     broker.abort();
+}
+
+/// Nobody takes the messages: without acknowledgement only so many wait and the
+/// rest is dropped; with one, a broker that sends more than it may is left.
+#[tokio::test]
+async fn a_flood_holds_no_more_than_the_queue() {
+    let (link, broker, open) = linked(publish(b"a/b", None).repeat(20_000)).await;
+    let (held, ended) = drained(&link).await;
+    assert!(!ended && !held.is_empty() && held.len() <= open * 2 + 16, "{ended} {}", held.len());
+    broker.abort();
+
+    let many = (1..=2_000).flat_map(|id| publish(b"a/b", Some(id))).collect();
+    let (link, broker, open) = linked(many).await;
+    let (held, ended) = drained(&link).await;
+    assert!(ended && held.len() <= open * 2 + 16, "{ended} {}", held.len());
+    broker.abort();
+}
+
+#[tokio::test]
+async fn a_topic_that_is_no_text_or_that_nobody_takes_reaches_no_method() {
+    let mut sent = publish(&[b'm', 0xff, b'/', b'7'], None);
+    sent.extend(publish(b"elsewhere/7", None));
+    let (link, broker, _) = linked(sent).await;
+    let (held, _) = drained(&link).await;
+    let plan = plan("meters/+", "meters");
+    // A topic that is no text either ends the connection or names no method.
+    assert!(held.iter().all(|message| plan.method(&message.source).is_none()), "{}", held.len());
+    broker.abort();
+}
+
+#[test]
+fn a_wrong_signature_is_refused_before_the_json_is_read() {
+    let plan = plan("meters/+", "meters");
+    let method = plan.method("meters/7").expect("matches");
+    let mut bad = signed("meters/7", "meters/7", NOW);
+    bad.body = b"{not json".to_vec();
+    assert_eq!(tenant(method, &bad), Err("the signature is wrong"));
 }
