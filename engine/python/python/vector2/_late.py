@@ -76,6 +76,10 @@ async def hooks(hooks, late):
             except Exception as error:
                 ready = step
                 raise StartupError(f"{name} failed while starting: {error}") from error
+            except BaseException:
+                # Ctrl+C in this hook: what comes after it was never started.
+                ready = step
+                raise
         yield
     finally:
         if late is not None:
