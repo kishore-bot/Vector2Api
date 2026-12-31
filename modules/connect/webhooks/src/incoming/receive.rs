@@ -88,6 +88,12 @@ pub(crate) async fn receive(
             };
             let good = signed(&keys);
             let Some(found) = found.filter(|_| good) else { return Ok(Answer::Refused) };
+            let bound = belongs(&found.tenant, &found.id);
+            if let Some(renewed) = sealer.renewed(&found.secret, found.old_secret.as_deref(), &bound) {
+                // Only after a good signature, so a stranger writes nothing. A fault
+                // leaves them as they were, and the next call tries again.
+                let _ = repo.renew_sender(&found.tenant, &found.id, renewed).await;
+            }
             // By the sender, not the path: a copy of a call must not run another method.
             (found.tenant, found.id)
         }

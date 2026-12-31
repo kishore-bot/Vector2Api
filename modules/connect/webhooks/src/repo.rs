@@ -1,6 +1,7 @@
 //! What delivery and the inbox need from the database and the job queue. A trait,
 //! so that their tests need neither.
 
+use crate::seal::Renewed;
 use v2_db_use::Time;
 use v2_sdk::Error;
 
@@ -81,6 +82,9 @@ pub(crate) trait Repo {
     async fn dropped(&self, tenant: &str, delivery: &Delivery, why: &str) -> Result<(), Error>;
 
     async fn sender(&self, id: &str) -> Result<Option<Sender>, Error>;
+    /// Stores the secrets of an endpoint, or of a sender, that were sealed again.
+    async fn renew_endpoint(&self, tenant: &str, id: &str, renewed: Renewed) -> Result<(), Error>;
+    async fn renew_sender(&self, tenant: &str, id: &str, renewed: Renewed) -> Result<(), Error>;
     /// Stores the call and its job together, or neither. False: it was there.
     async fn take_once(&self, taken: &Taken<'_>) -> Result<bool, Error>;
     /// The body of a stored call, byte for byte.

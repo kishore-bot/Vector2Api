@@ -5,8 +5,11 @@ use v2_db_use::Time;
 use crate::deliver::{PAUSES, Running, Sending, belongs};
 use crate::net::{Https, Lost, Net, Post};
 use crate::repo::{Delivery, Endpoint};
+use crate::seal::Sealer;
 use crate::sign;
-use crate::tests::fake::{Fake, FakeNet, NOW, sealer};
+use crate::tests::fake::{Fake, FakeNet, KEY, NOW, sealer};
+
+const NEW_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 
 const SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
 const OLD: &str = "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -55,6 +58,23 @@ async fn while_a_secret_is_changed_both_sign() {
         let alone = sign::header(&key, id, *stamp, body.as_bytes());
         assert!(signature.split(' ').any(|value| value == alone));
     }
+}
+
+/// `previous_data` is the key that `sealer()` has, and `data` a new one.
+fn changed() -> Sealer {
+    Sealer::new(NEW_KEY, KEY).unwrap()
+}
+
+#[tokio::test]
+async fn a_secret_that_is_used_moves_to_the_new_key() {
+    let (fake, net) = (fake(), FakeNet::default());
+    let (sealer, running) = (changed(), Running::default());
+    let sending = Sending { repo: &fake, net: &net, sealer: &sealer, running: &running, per_endpoint: 1 };
+    sending.one("acme", "d1", 0, NOW).await.unwrap();
+    let endpoint = fake.endpoint.borrow().clone().unwrap();
+    let alone = Sealer::new(NEW_KEY, "").unwrap();
+    assert!(alone.open(&endpoint.secret, &belongs("acme", "e1")).is_ok());
+    assert!(alone.open(endpoint.old_secret.as_deref().unwrap(), &belongs("acme", "e1")).is_ok());
 }
 
 #[tokio::test]

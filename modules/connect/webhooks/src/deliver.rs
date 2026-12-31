@@ -105,6 +105,11 @@ impl<R: Repo, N: Net> Sending<'_, R, N> {
 
     async fn send(&self, tenant: &str, delivery: &Delivery, to: &Endpoint, body: &str, now: Time) -> Result<(), Error> {
         let keys = self.keys(tenant, to, now)?;
+        let bound = belongs(tenant, &to.id);
+        if let Some(renewed) = self.sealer.renewed(&to.secret, to.old_secret.as_deref(), &bound) {
+            // A fault leaves them as they were, and the next delivery tries again.
+            let _ = self.repo.renew_endpoint(tenant, &to.id, renewed).await;
+        }
         // The time of this try; the id stays the same over all tries.
         let timestamp = now.0 / 1_000_000;
         let signature = sign::header(&keys, &delivery.event, timestamp, body.as_bytes());
