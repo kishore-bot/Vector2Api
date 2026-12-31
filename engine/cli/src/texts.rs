@@ -9,8 +9,9 @@ vector2: Vector2API, typed Python classes served by a Rust engine.
 Usage:
   vector2 dev [TARGET] [--host HOST] [--port PORT] [--full] [--debug [PORT]] [--debug-wait]
       Serve the app. Load it again after each change of a .py or .toml file.
-      A mistake in the code keeps the old version running. --full starts a
-      fresh process for every change. --debug opens a port for a debugger on
+      A mistake in the code keeps the old version running; one in a start hook
+      does not, as the old one has stopped by then. --full starts a fresh
+      process for every change. --debug opens a port for a debugger on
       this computer (5678); --debug-wait waits for it before the app is loaded.
   vector2 run [TARGET] [--flavor FLAVOR] [--host HOST] [--port PORT] [--migrate]
       Serve the app as vector.toml says. FLAVOR is release (the default), uat or dev.
