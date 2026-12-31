@@ -6,7 +6,7 @@ writes the answers.
 
 ## Install
 
-Python 3.15 on Linux or Windows, x86-64:
+Python 3.15, 3.14 or 3.13 on Linux or Windows, x86-64:
 
 ```bash
 uv venv --python 3.15
@@ -17,6 +17,14 @@ This is a test version; [PyPI](https://pypi.org/project/vector2api/#history) sho
 it is out. Without the exact number uv and pip give you an older version that works in
 another way. Run the commands below with `uv run --no-project vector2 ...`, or
 activate `.venv` first.
+
+3.15 is the best choice for a new app. On the older two:
+
+| | 3.14 | 3.13 |
+| --- | --- | --- |
+| `lazy import` as a word in the code | no, use [`[imports] lazy`](injection.md#lazy-imports) | no, the same |
+| A class that names a class further down the file | works | write the name as a text: `-> "Later"` |
+| `vector2 profiler`, "Slow code" in Studio | no | no |
 
 ## A new app
 

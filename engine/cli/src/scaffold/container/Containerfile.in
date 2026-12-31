@@ -14,17 +14,17 @@
 # for this processor, of vector2api, of its modules and of uvloop into wheels/.
 # Libraries of your own come from requirements.lock, with hashes. List only
 # them (never vector2api) in requirements.in, then:
-#   uv pip compile requirements.in --generate-hashes --python-version 3.15 --python-platform linux -o requirements.lock
+#   uv pip compile requirements.in --generate-hashes --python-version @PYTHON@ --python-platform linux -o requirements.lock
 # Name each of your libraries in pyproject.toml too: what is named there is
 # installed, and each one must be locked in requirements.lock.
 #
 # More processes on the port: [server] workers = 2 in vector.toml. Not for a split
 # app: a service runs with one worker, so start more copies of it.
 
-# Versions looked up on 2026-12-27. Change the version and the digest together.
+# Versions looked up on 2026-12-27 (uv) and 2026-12-31 (Python). Change the version and the digest together.
 FROM docker.io/astral/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
-FROM docker.io/library/python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS build
+FROM docker.io/library/python:@PYTHON_IMAGE@ AS build
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_NO_CACHE=1 UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never
 COPY . /src
@@ -46,7 +46,7 @@ RUN if [ -f requirements.lock ]; then \
 RUN uv pip install --python /opt/venv --no-index --find-links wheels -r pyproject.toml || { echo "error: a package is missing: a wheel of vector2api in wheels/, or a library of your own in requirements.lock" >&2; exit 1; }
 RUN /opt/venv/bin/python -m compileall -q /src && rm -rf /src/wheels && chmod -R a+rX,go-w /src
 
-FROM docker.io/library/python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
+FROM docker.io/library/python:@PYTHON_IMAGE@
 ENV PATH=/opt/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 VECTOR_KEY_FILE=/run/secrets/vector.key
 # /data is the one folder that the app can write to. Put databases there.
 RUN mkdir /data && chown 10001:10001 /data

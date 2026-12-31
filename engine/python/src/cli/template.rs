@@ -109,8 +109,9 @@ pub(super) fn template_process(py: Python<'_>, child: &Child) -> Outcome {
                 leave(py);
             }
         } else if line == "version" {
-            restore_signals(py, &before)?;
+            // Before the signals: on Python 3.14 it imports, and Ctrl+C would show a traceback.
             py.import("importlib")?.call_method0("invalidate_caches")?;
+            restore_signals(py, &before)?;
             return version(py, child, reader, writer);
         } else if let Some(pid) = line.strip_prefix("reap ") {
             copies.extend(pid.parse::<i32>().ok());

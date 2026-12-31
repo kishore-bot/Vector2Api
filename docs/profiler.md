@@ -6,7 +6,7 @@ vector2 profiler [--pid PID] [--seconds N] [--rate HZ] [--json]
 ```
 
 It samples one running worker with `python -m profiling.sampling` (Python
-3.15) and writes a report: the functions with the most CPU time, in themselves
+3.15 or newer) and writes a report: the functions with the most CPU time, in themselves
 and with what they call. A function is one row, with its busiest line. The
 number with what it calls can be too high for a function that calls itself.
 

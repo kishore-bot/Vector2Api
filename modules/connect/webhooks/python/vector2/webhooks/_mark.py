@@ -1,11 +1,11 @@
 """The mark that `@webhook` leaves. The module checks the values when the app
 starts."""
 
-import annotationlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from vector2 import Caller, Rate, StartupError
+from vector2._hints import annotations_of
 
 from vector2.webhooks._mail import MailGateway
 from vector2.webhooks._senders import HMAC_FIELDS, Delivery, GitHub, Hmac, Sender, Standard, Stored, Stripe
@@ -75,7 +75,7 @@ def webhook[F: Callable](
         place = fn.__qualname__
         if getattr(fn, "__vector_work__", None) is not None:
             raise StartupError(f"{place} has two marks for work. Keep one, and call a shared method from both")
-        hints = annotationlib.get_annotations(fn, format=annotationlib.Format.FORWARDREF)
+        hints = annotations_of(fn)
         hints.pop("return", None)
         if any(hint is Caller or hint == "Caller" for hint in hints.values()):
             raise StartupError(f"{place}: a webhook has no caller; the sender is who calls. Remove the Caller")

@@ -10,7 +10,7 @@ use crate::catalog;
 use crate::modules::Env;
 
 pub(super) fn check(report: &mut Report, facts: &Facts, folder: &std::path::Path, used: &[String]) {
-    let env = Env { python: String::new(), folder: folder.to_path_buf(), package: facts.package.clone() };
+    let env = Env { python: String::new(), version: facts.python, folder: folder.to_path_buf(), package: facts.package.clone() };
     // A module that one in use needs by name is in use too, as at the start.
     let mut used: Vec<String> = used.to_vec();
     let mut at = 0;

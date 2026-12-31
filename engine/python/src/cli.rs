@@ -98,7 +98,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Template(_) => Err(Failed::Say("this system has no templates".into())),
         Command::New(asked) => new_command(py, &asked),
         Command::NewFeature(asked) => feature_command(py, &asked),
-        Command::NewContainer(target) => container_command(&target),
+        Command::NewContainer(target) => container_command(py, &target),
         Command::Reshape(asked) => reshape_command(py, &asked),
         Command::Modules(job) => return modules_command(py, &job),
         Command::Secrets(action) => return secrets_command(&action),
@@ -144,8 +144,10 @@ fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {
     let python: String = py.import("sys")?.getattr("executable")?.extract()?;
     let file: String = py.import("vector2")?.getattr("__file__")?.extract()?;
     let package = PathBuf::from(file).parent().map(Path::to_path_buf).unwrap_or_default();
+    let version = py.version_info();
     Ok(v2_cli::ModuleEnv {
         python,
+        version: (version.major, version.minor),
         folder: std::env::current_dir()?,
         package,
     })
@@ -154,9 +156,8 @@ fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {
 /// `vector2 doctor`: hands over what only this Python knows.
 fn doctor_command(py: Python<'_>, asked: &v2_cli::Doctor) -> i32 {
     let facts = module_env(py).map(|env| {
-        let version = py.version_info();
         v2_cli::Facts {
-            python: (version.major, version.minor),
+            python: env.version,
             uvloop: py.import("uvloop").map(drop).map_err(|error| error.to_string()),
             package: env.package,
         }

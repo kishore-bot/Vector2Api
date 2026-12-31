@@ -8,6 +8,7 @@ use std::process::Command;
 
 use crate::modules::Env;
 use crate::modules::installer::{self, Tool};
+use crate::pythons;
 
 /// The version of the wheel `dist` in `folder`, from its file name.
 pub(super) fn wheel_version(folder: &Path, dist: &str) -> Option<String> {
@@ -76,6 +77,8 @@ pub(super) fn install_release(tool: Tool, folder: &Path, specs: &[String]) -> Re
 
 fn env_of(folder: &Path) -> Env {
     Env {
+        // Only installs into it: the version is not asked for.
+        version: pythons::NEWEST,
         python: python_of(folder).display().to_string(),
         folder: folder.to_path_buf(),
         package: PathBuf::new(),

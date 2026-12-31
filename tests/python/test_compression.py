@@ -2,7 +2,6 @@
 Needs the module installed."""
 
 import gzip
-from compression import zstd
 
 import pytest
 
@@ -36,7 +35,7 @@ class Texts:
 
 @installed
 @pytest.mark.parametrize("name, size", [("middle", 5_000), ("large", 200_000)])
-@pytest.mark.parametrize("coding, unpack", [("gzip", gzip.decompress), ("zstd", zstd.decompress)])
+@pytest.mark.parametrize("coding, unpack", [("gzip", gzip.decompress), ("zstd", None)])
 async def test_an_answer_is_compressed_when_the_client_takes_it(serving, name, size, coding, unpack):
     async with serving(App(Texts, config=USE)) as (client, _):
         reply = await client.call("GET", f"/texts/{name}", None, {"accept-encoding": coding})
@@ -44,6 +43,9 @@ async def test_an_answer_is_compressed_when_the_client_takes_it(serving, name, s
     assert reply.headers["content-encoding"] == coding
     assert reply.headers["vary"] == "Accept-Encoding"
     assert int(reply.headers["content-length"]) == len(reply.body) < size
+    if unpack is None:
+        # Python has it since 3.14.
+        unpack = pytest.importorskip("compression.zstd").decompress
     assert unpack(reply.body) == b'"' + b"a" * size + b'"'
 
 

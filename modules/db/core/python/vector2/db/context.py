@@ -24,11 +24,9 @@ import logging
 from contextvars import ContextVar, Token
 from typing import Any
 
+from vector2 import _engine
 from vector2._rights import Rights
 from vector2.errors import VectorError
-
-# Lazy: the engine module is loaded on the first call, not at import (PEP 810, Python 3.15).
-lazy from vector2 import _engine
 
 log = logging.getLogger("vector2.db")
 SECOND_WRITER = (

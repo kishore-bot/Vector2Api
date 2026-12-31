@@ -53,7 +53,8 @@ def examples():
             if kind == "toml":
                 tomllib.loads(body)
             elif kind == "python":
-                ast.parse(body)
+                if sys.version_info >= (3, 15) or not re.search(r"^lazy ", body, re.M):
+                    ast.parse(body)
                 if not re.search(r"^app = App\(", body, re.M):
                     continue
                 before = blocks[index - 1] if index else None

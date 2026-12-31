@@ -7,7 +7,8 @@
 # test. Everything it made is removed at the end.
 #
 # Settings, all by environment:
-#   V2_PYTHON      a Python 3.15 with uvloop and pytest. Unset: a venv is made with uv.
+#   V2_PYTHON      a Python with uvloop and pytest. Unset: a venv is made with uv.
+#   V2_VERSION     the Python of that venv: 3.13, 3.14 or 3.15 (default).
 #   V2_PROFILE     cargo profile, "dev" (default) or "release".
 #   V2_PG_BIN      folder of initdb and pg_ctl. Unset: from PATH or pg_config.
 #   V2_PG_HOST     use this server and make no cluster. Also V2_PG_PORT, V2_PG_USER.
@@ -63,7 +64,7 @@ if [ -n "${V2_PYTHON:-}" ]; then
     PY=$V2_PYTHON
 else
     say "making a venv"
-    uv venv -q -p 3.15 "$OUT/venv"
+    uv venv -q -p "${V2_VERSION:-3.15}" "$OUT/venv"
     uv pip install -q -p "$OUT/venv/bin/python" uvloop==0.24.0 pytest==9.0.3 debugpy==1.8.23
     PY=$OUT/venv/bin/python
 fi

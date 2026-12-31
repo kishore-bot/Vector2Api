@@ -44,7 +44,7 @@ with this command:** names such as `vector2api-csv` are not ours on PyPI.
 
 ## What it runs on
 
-Python 3.15 on Linux (x86-64, glibc 2.28 or newer) and Windows 10 or 11 (x86-64). The
+Python 3.13, 3.14 and 3.15 on Linux (x86-64, glibc 2.28 or newer) and Windows 10 or 11 (x86-64). The
 Windows files are not signed yet, so Smart App Control may block them.
 
 ## More

@@ -497,7 +497,7 @@ async def test_on_success_and_on_error_wait_too(serving):
 
 @guard
 class Clever:
-    model: P.Model
+    model: "P.Model"
 
     def allow(self, call: Call) -> bool:
         return self.model.ask() == 42

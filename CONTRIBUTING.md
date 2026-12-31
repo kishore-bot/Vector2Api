@@ -14,7 +14,8 @@ Thank you for helping. Small changes are the easiest to take.
 
 You need Linux or Windows on x86-64, Python 3.15, [uv](https://docs.astral.sh/uv/) and
 Rust; [rust-toolchain.toml](rust-toolchain.toml) names the version. The page and the
-extension for VS Code need [Bun](https://bun.sh) 1.5 or newer.
+extension for VS Code need [Bun](https://bun.sh) 1.5 or newer. The engine also runs on
+Python 3.13 and 3.14: `V2_VERSION=3.13 bash tests/fixtures.sh` runs the tests there.
 
 ```sh
 git clone https://github.com/kishore-bot/Vector2Api.git

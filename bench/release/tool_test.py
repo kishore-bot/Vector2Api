@@ -88,7 +88,8 @@ class PublishTest(unittest.TestCase):
         self.names = [name.replace("-", "_") for name in tool.catalog(REPO)]
         for system, tag in (("linux", "manylinux_2_28_x86_64"), ("windows", "win_amd64")):
             (self.top / system).mkdir()
-            self.wheel(system, f"vector2api-2.0.0b1-cp315-cp315-{tag}.whl")
+            for python in tool.PYTHONS:
+                self.wheel(system, f"vector2api-2.0.0b1-{python}-{python}-{tag}.whl")
             for name in self.names:
                 self.wheel(system, f"vector2api_{name}-2.0.0b1-py3-none-{'any' if name == 'db' else tag}.whl", system)
 
@@ -105,7 +106,7 @@ class PublishTest(unittest.TestCase):
         files = {one.name: one for one in (self.top / "out/release").glob("*.whl")}
         self.assertEqual(len(files), 2 * len(self.names) - 1)
         engines = list((self.top / "out/index").iterdir())
-        self.assertEqual(len(engines), 2)
+        self.assertEqual(len(engines), 2 * len(tool.PYTHONS))
         for engine in engines:
             with zipfile.ZipFile(engine) as archive:
                 base, *lines = archive.read(tool.LIST).decode().splitlines()
@@ -118,6 +119,11 @@ class PublishTest(unittest.TestCase):
     def test_a_release_that_is_not_whole_is_refused(self):
         next((self.top / "windows").glob("vector2api_kafka-*")).unlink()
         with self.assertRaisesRegex(SystemExit, "windows: missing .*kafka"):
+            self.publish()
+
+    def test_a_python_without_an_engine_is_refused(self):
+        next((self.top / "linux").glob("vector2api-*-cp313-*")).unlink()
+        with self.assertRaisesRegex(SystemExit, "linux: engines for .*cp314"):
             self.publish()
 
     def test_two_versions_are_refused(self):

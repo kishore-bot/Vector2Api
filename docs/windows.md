@@ -1,6 +1,6 @@
 # Windows
 
-The engine and its modules run on Windows 10 and 11 (x86-64) with Python 3.15. The
+The engine and its modules run on Windows 10 and 11 (x86-64) with Python 3.13, 3.14 and 3.15. The
 commands are the same: `vector2 new`, `check`, `dev`, `run`, `test`, `migrate`.
 
 ## What is different
@@ -14,7 +14,7 @@ commands are the same: `vector2 new`, `check`, `dev`, `run`, `test`, `migrate`.
 | Local storage | `A.txt` and `a.txt` are one file, as everywhere on Windows |
 | `.vector/` | Has the rights of the app folder, so keep the app in your own user folder |
 | `sandbox` | Needs Linux |
-| `vector2 profiler`, Studio "Slow code" | Works without administrator rights, tried with a running app and Python 3.15.3 |
+| `vector2 profiler`, Studio "Slow code" | Needs Python 3.15. Works without administrator rights, tried with a running app and 3.15.3 |
 | `localhost` | The server listens on 127.0.0.1. Some programs, such as `urllib` of Python, try `::1` first and lose 2 seconds for each call: write `https://127.0.0.1:8443` there |
 
 For a server with much traffic use Linux.

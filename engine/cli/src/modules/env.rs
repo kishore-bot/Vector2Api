@@ -10,6 +10,8 @@ use crate::edit::{file, project};
 /// The Python that runs the command, from `sys.executable`, and the app folder.
 pub struct Env {
     pub python: String,
+    /// Of that Python: major and minor.
+    pub version: (u8, u8),
     pub folder: PathBuf,
     /// The `vector2` folder of the running Python (its parent is site-packages).
     pub package: PathBuf,

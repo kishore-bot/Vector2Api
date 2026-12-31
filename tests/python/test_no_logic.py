@@ -17,7 +17,8 @@ GLUE = {"_loop.py", "_logs.py", "_scopes.py", "_flows.py", "_remote.py", "_right
 GLUE |= {"_at_start.py", "_forward.py"}
 # Run by `vector2 check` only: it reads the source of the app, as `_at_start.py` does.
 GLUE |= {"_costs.py"}
-ALLOWED_IMPORTS = {"vector2", "uvloop"} | set(sys.stdlib_module_names)
+# `annotationlib` is there since Python 3.14; `_hints.py` asks for the version first.
+ALLOWED_IMPORTS = {"vector2", "uvloop", "annotationlib"} | set(sys.stdlib_module_names)
 # A declaration may build small values, but never decide anything at run time.
 FORBIDDEN = (
     ast.If, ast.For, ast.While, ast.Try, ast.With, ast.AsyncFor, ast.AsyncWith,

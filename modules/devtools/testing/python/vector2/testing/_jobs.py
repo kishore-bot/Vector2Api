@@ -1,11 +1,10 @@
 """The jobs of a test: what was put in, and how a run of the due ones ended."""
 
-import annotationlib
 import dataclasses
-import inspect
 from datetime import datetime
 from typing import get_type_hints
 
+from vector2._hints import signature_of
 from vector2.testing._typed import built
 
 
@@ -27,7 +26,7 @@ class SentJob:
         """The argument `name` as the parameter of the job `method` says it is,
         such as its dataclass."""
         function = getattr(method, "__func__", method)
-        if name not in inspect.signature(function, annotation_format=annotationlib.Format.STRING).parameters:
+        if name not in signature_of(function).parameters:
             raise TypeError(f"{function.__qualname__} has no parameter {name}")
         hint = get_type_hints(function, include_extras=True)[name]
         return built(hint, self.input[name])

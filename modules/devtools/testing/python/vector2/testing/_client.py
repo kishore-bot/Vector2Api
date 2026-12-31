@@ -1,12 +1,10 @@
 """The client. It only declares and waits: matching a route, building its input
 and every check are in Rust."""
 
-import annotationlib
 import base64
 import contextlib
 import dataclasses
 import enum
-import inspect
 import json
 import secrets
 import sys
@@ -18,6 +16,7 @@ from uuid import UUID
 
 from vector2 import _engine, _loop, errors
 from vector2._engine import App, Caller, Secret, delta_text, set_items
+from vector2._hints import signature_of
 from vector2.testing._clock import MovedClock
 from vector2.testing._databases import Databases, marked, whole
 from vector2.testing._jobs import JobFailed, JobRun
@@ -233,7 +232,7 @@ class Client:
         and so on. A refusal is raised as its error class of `vector2.errors`."""
         function = getattr(method, "__func__", method)
         name = ".".join(function.__qualname__.split(".")[-2:])
-        signature = inspect.signature(function, annotation_format=annotationlib.Format.STRING)
+        signature = signature_of(function)
         names = list(signature.parameters)[1:]
         values = (name, names, _json(args), _json(kwargs))
         response = await self._send("testing.call/1", values, caller)

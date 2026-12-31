@@ -24,7 +24,7 @@ class Held:
 class Locks:
     """Inject by type into a unit. Enter the returned context in a signed-in route."""
 
-    def hold(self, name: str, *, seconds: int = 30, wait: int = 0) -> _Hold:
+    def hold(self, name: str, *, seconds: int = 30, wait: int = 0) -> "_Hold":
         """Acquire a lock, waiting up to `wait` seconds if it is held."""
         if type(wait) is not int or not 0 <= wait <= 60:
             raise Invalid("lock wait must be a whole number of seconds from 0 to 60")

@@ -29,6 +29,7 @@ mod doctor;
 mod link;
 mod notify;
 mod process;
+mod pythons;
 pub mod report;
 mod supervise;
 mod target;

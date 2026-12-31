@@ -1,6 +1,6 @@
 """Typed feature flags evaluated against the request's verified caller."""
 
-from annotationlib import get_annotations
+from inspect import get_annotations
 from typing import get_type_hints
 
 from vector2 import StartupError, _engine, _loop, provider

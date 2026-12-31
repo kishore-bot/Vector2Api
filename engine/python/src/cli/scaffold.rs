@@ -71,10 +71,10 @@ pub(super) fn feature_command(py: Python<'_>, asked: &NewFeature) -> Outcome {
     Ok(0)
 }
 
-pub(super) fn container_command(target: &Target) -> Outcome {
+pub(super) fn container_command(py: Python<'_>, target: &Target) -> Outcome {
     let root = target.folder();
     let root = std::path::absolute(&root).unwrap_or(root);
-    let added = scaffold::new_container(&root, target).map_err(Failed::Say)?;
+    let added = scaffold::new_container(&root, target, module_env(py)?.version).map_err(Failed::Say)?;
     println!("made the container file:");
     for file in &added.files {
         println!("  {file}");

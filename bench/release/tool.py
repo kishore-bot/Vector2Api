@@ -128,6 +128,8 @@ def about(out: Path, facts: list[str]) -> str:
 
 
 LIST = "vector2/_modules.txt"
+# Only the engine is built for each of them.
+PYTHONS = ["cp313", "cp314", "cp315"]
 
 
 def parts(wheel: Path) -> tuple[str, str]:
@@ -162,6 +164,7 @@ def publish(src: Path, linux: Path, windows: Path, out: Path, base: str) -> list
     found = {"linux": sorted(linux.glob("*.whl")), "windows": sorted(windows.glob("*.whl"))}
     ends = {"linux": "x86_64.whl", "windows": "win_amd64.whl"}
     versions, engines, modules = set(), [], {}
+    pythons = {system: [] for system in found}
     for system, wheels in found.items():
         names = set()
         for wheel in wheels:
@@ -173,6 +176,7 @@ def publish(src: Path, linux: Path, windows: Path, out: Path, base: str) -> list
                 raise SystemExit(f"tool: {wheel.name} is no wheel for {system}")
             if name == "vector2api":
                 engines.append(wheel)
+                pythons[system].append(wheel.name.split("-")[2])
             elif pure and system == "windows":
                 # The one of Linux has the same name and is for both.
                 continue
@@ -181,8 +185,11 @@ def publish(src: Path, linux: Path, windows: Path, out: Path, base: str) -> list
         wanted = {"vector2api"} | {"vector2api_" + name.replace("-", "_") for name in catalog(src)}
         if names != wanted:
             raise SystemExit(f"tool: {system}: missing {sorted(wanted - names)}, too much {sorted(names - wanted)}")
-    if len(versions) != 1 or len(engines) != 2:
-        raise SystemExit(f"tool: versions {sorted(versions)}, {len(engines)} engines")
+    if len(versions) != 1:
+        raise SystemExit(f"tool: versions {sorted(versions)}")
+    for system, tags in pythons.items():
+        if sorted(tags) != PYTHONS:
+            raise SystemExit(f"tool: {system}: engines for {sorted(tags)}, not for {PYTHONS}")
     if faults := scan([*engines, *modules.values()]):
         raise SystemExit("\n".join(faults))
     for folder in ("index", "release"):

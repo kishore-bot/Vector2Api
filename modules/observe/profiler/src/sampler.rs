@@ -51,8 +51,22 @@ fn ended_in_time(child: &mut Child, limit: Duration) -> Result<bool, String> {
     }
 }
 
+/// The sampler came with Python 3.15.
+fn too_old() -> bool {
+    let asked = Command::new(python())
+        .args(["-I", "-c", "import sys; sys.exit(3 if sys.version_info < (3, 15) else 0)"])
+        .stdin(Stdio::null())
+        .status();
+    asked.is_ok_and(|status| status.code() == Some(3))
+}
+
 /// Samples `pid` into `out`, which is there already and only its owner reads.
 pub(crate) fn run(pid: u32, seconds: u32, rate: u32, out: &Path) -> Result<(), String> {
+    if too_old() {
+        return Err("the profiler needs Python 3.15, and the environment of the app has an older one. \
+                    The app itself runs on it as before."
+            .to_owned());
+    }
     let mut child = Command::new(python())
         .args(words(pid, seconds, rate, out))
         .stdin(Stdio::null())
@@ -64,7 +78,7 @@ pub(crate) fn run(pid: u32, seconds: u32, rate: u32, out: &Path) -> Result<(), S
     Err(
         "the sampler failed, see its message above. When it is not allowed to read the process: \
          Linux lets one process read another only with kernel.yama.ptrace_scope = 0 or with the \
-         right CAP_SYS_PTRACE. Python 3.15 and the same Python version as the app are needed."
+         right CAP_SYS_PTRACE. The same Python version as the app is needed."
             .to_owned(),
     )
 }

@@ -4,13 +4,14 @@ use std::path::Path;
 
 use super::Facts;
 use super::report::Report;
+use crate::pythons;
 
 pub(super) fn runtime(report: &mut Report, facts: &Facts) {
     match facts.python {
-        (3, 15) => report.ok("python", "3.15"),
+        (major, minor) if pythons::is_known(facts.python) => report.ok("python", format!("{major}.{minor}")),
         (major, minor) => report.fault(
             "python",
-            format!("{major}.{minor}, the engine is built for 3.15"),
+            format!("{major}.{minor}, the engine is built for {}", pythons::named()),
             "Make the environment again: uv venv --python 3.15, then uv sync",
         ),
     }

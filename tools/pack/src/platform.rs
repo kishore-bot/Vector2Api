@@ -8,7 +8,7 @@ use std::process::Command;
 use crate::target::Target;
 
 /// `py3-none-any` for a pure module, else `py3-none-<platform>` for this host.
-/// The library has no Python ABI, so the Python part is always `py3`, never `cp315`.
+/// The library has no Python ABI, so the Python part is always `py3`, never such as `cp315`.
 pub fn compatibility_tag(has_library: bool) -> Result<String, String> {
     if has_library {
         Ok(format!("py3-none-{}", host_platform()?))

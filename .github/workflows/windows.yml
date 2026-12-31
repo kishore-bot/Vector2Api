@@ -30,6 +30,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        id: py313
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        id: py314
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        id: py315
         with:
           python-version: "3.15"
       - name: Tools
@@ -37,7 +46,7 @@ jobs:
           rustup toolchain install 1.101.0 --profile minimal
           python -m pip install --quiet --require-hashes --only-binary :all: -r bench/release/tools/maturin.txt
       - name: Engine
-        run: maturin build --profile dist -i python --out wheels
+        run: maturin build --profile dist -i "${{ steps.py313.outputs.python-path }}" "${{ steps.py314.outputs.python-path }}" "${{ steps.py315.outputs.python-path }}" --out wheels
       - name: Tests of the files, memory and processor code
         run: cargo test --profile dist -p v2-beneath -p v2-storage-local -p v2-static -p v2-pulse -p v2-observe-wire
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

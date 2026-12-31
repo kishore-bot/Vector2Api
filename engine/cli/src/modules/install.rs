@@ -252,6 +252,7 @@ mod tests {
         fs::write(folder.join("vector.toml"), config).unwrap();
         let env = Env {
             python: PathBuf::from("/no/such/python").display().to_string(),
+            version: (3, 15),
             folder: folder.clone(),
             package: folder.join("no-package"),
         };

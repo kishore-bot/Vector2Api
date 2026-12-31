@@ -6,6 +6,8 @@
 use std::fmt::Write;
 use std::process::Command;
 
+use crate::pythons;
+
 const CONTAINERFILE: &str = include_str!("container/Containerfile.in");
 const DOCKERIGNORE: &str = include_str!("container/dockerignore.in");
 
@@ -36,11 +38,13 @@ pub struct Setup {
     pub sealed: bool,
     /// The app, when it is not `app.py`.
     pub target: Option<String>,
+    /// The Python of the app, which is that of the container.
+    pub python: (u8, u8),
 }
 
 impl Setup {
     /// A new app, as `templates.rs` writes it.
-    pub(super) fn new_app(name: &str, services: bool) -> Self {
+    pub(super) fn new_app(name: &str, services: bool, python: (u8, u8)) -> Self {
         Self {
             image: name.to_owned(),
             services: if services { vec!["main".into()] } else { Vec::new() },
@@ -51,6 +55,7 @@ impl Setup {
             service_certs: ".vector/services/release".into(),
             sealed: false,
             target: None,
+            python,
         }
     }
 }
@@ -174,6 +179,8 @@ fn containerfile(setup: &Setup) -> String {
         .replace("@EXPOSE@", &format!("EXPOSE {port}/udp{tcp}"))
         .replace("@HEALTH@", &health)
         .replace("@TARGET@", &target)
+        .replace("@PYTHON@", &format!("{}.{}", setup.python.0, setup.python.1))
+        .replace("@PYTHON_IMAGE@", pythons::image(setup.python))
 }
 
 /// The service that clients reach: `main`, else the first one.
