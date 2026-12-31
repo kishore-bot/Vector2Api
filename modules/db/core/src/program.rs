@@ -26,6 +26,8 @@ pub const DEFAULT_ROWS: i64 = 1_000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CursorSpec {
     pub arg: u16,
+    /// Where the text is inside the argument: empty when the argument is it.
+    pub path: Box<[u16]>,
     pub kinds: Vec<Kind>,
 }
 

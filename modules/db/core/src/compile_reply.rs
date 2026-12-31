@@ -62,11 +62,11 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         .iter()
         .map(|item| b.field(*model, item.field).map(|found| found.kind))
         .collect::<Res<Vec<Kind>>>()?;
-    if let Some((arg, _)) = cursor {
-        if b.cursors.iter().any(|known| known.arg == arg) {
+    if let Some((arg, path)) = cursor {
+        if b.cursors.iter().any(|known| known.arg == arg && *known.path == path[..]) {
             return Err(b.fail("two pages read one cursor argument; give each page its own"));
         }
-        b.cursors.push(crate::program::CursorSpec { arg, kinds });
+        b.cursors.push(crate::program::CursorSpec { arg, path: path.clone().into_boxed_slice(), kinds });
     }
     let filter = b.scope(*model, wheres)?;
     let mut cols = b.needed[index].clone();
