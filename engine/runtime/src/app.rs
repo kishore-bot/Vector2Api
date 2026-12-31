@@ -22,7 +22,7 @@ use crate::grant::seconds;
 use crate::media::accept_query;
 use crate::request::{Call, Head};
 use crate::route::Route;
-use crate::running::{after, run_route};
+use crate::running::{after, after_made, run_route};
 use crate::service::{Reply, Service};
 use crate::session::SessionRule;
 use crate::web::{Asked, Compression, Languages, PendingEncode, gone_version};
@@ -384,7 +384,10 @@ impl Service for App {
             Some(version) if version.retired() => after(check, Reply::Now(gone_version())),
             _ => match (call.refusal.take(), &route.refused) {
                 // Refused at admission; the answer is the app's.
-                (Some(refusal), Some(refused)) => after(check, refused(call.identity.take(), call.access.take(), *refusal)),
+                (Some(refusal), Some(refused)) => {
+                    let (refused, identity, access) = (refused.clone(), call.identity.take(), call.access.take());
+                    after_made(check, move || refused(identity, access, *refusal))
+                }
                 _ => run_route(route, call, body, check),
             },
         };
