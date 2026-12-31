@@ -7,6 +7,7 @@ pub mod config;
 pub mod files;
 pub mod guards;
 mod packages;
+pub mod risks;
 pub mod secrets;
 pub mod tests_weakened;
 
@@ -46,6 +47,18 @@ rules! {
     BORDER_CORE = "border.core", Refuse, "core/ never imports a feature";
     BORDER_MODELS = "border.models", Refuse, "Ask the other feature through its @contract";
     FORBIDDEN = "import.forbidden", Refuse, "Use an allowed module. vector.guard.toml forbids this one";
+    EVAL = "unsafe.eval", Refuse, "Never run text as code. Read it into a typed class";
+    LOAD = "unsafe.load", Refuse, "This format runs code while it loads. Use JSON and a typed class";
+    SHELL = "unsafe.command", Refuse, "Do not start a shell. Give the program and its words as a list";
+    PROGRAM = "unsafe.program", Ask, "Use a library, or have a person confirm the program";
+    PATH = "unsafe.path", Ask, "A client can name any file. Use the module storage, which keeps names inside its folder";
+    URL = "unsafe.url", Ask, "A client can reach inner addresses. Use the module http, which refuses them";
+    HIDDEN_WORDS = "auth.hidden", Refuse, "Write the words of the mark out, so that everybody sees public= and allow=";
+    SWALLOWED = "error.swallowed", Refuse, "Catch the class you expect, and raise an error of vector2.errors or log it";
+    BLOCKS = "async.blocking", Refuse, "This stops every request. Put it in a def with @on(blocking) and await that";
+    SHARED = "state.global", Ask, "Each worker has its own copy, and all tenants share it. Use a service, @cached or the database";
+    LONG_FUNCTION = "size.function", Tell, "Split it: one function does one thing";
+    LONG_FILE = "size.file", Tell, "Split it by what it is about";
     TEST_DELETED = "test.deleted", Ask, "Keep the test and make the code pass it";
     TEST_SKIPPED = "test.skipped", Ask, "Run the test and make the code pass it";
     TEST_WEAKENED = "test.weakened", Ask, "Keep the checks of the test";

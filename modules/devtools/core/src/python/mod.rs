@@ -49,6 +49,8 @@ pub struct Decl {
     pub checks: u32,
     /// `skip()`, `xfail()` and `importorskip()` calls inside.
     pub skips: u32,
+    /// The length of a function. 0 for a class.
+    pub lines: u32,
 }
 
 impl Decl {
@@ -110,8 +112,26 @@ pub struct Module {
     pub sql: Vec<(u32, String)>,
     /// Checks of TLS or of a token that are switched off: what and line.
     pub weak: Vec<(String, u32)>,
+    /// What opens a hole or hides a fault: the kind, where, and the line.
+    pub risks: Vec<(Risk, String, u32)>,
+    pub lines: u32,
     /// Marks of skipping on the module itself (`pytestmark`).
     pub module_skips: u32,
+}
+
+/// A kind of code that a rule refuses or asks about (`walk/risks.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Risk {
+    Eval,
+    Load,
+    Shell,
+    Program,
+    Path,
+    Url,
+    Blocks,
+    Swallowed,
+    Shared,
+    Hidden,
 }
 
 /// Why a file cannot be read as Python: line and message.

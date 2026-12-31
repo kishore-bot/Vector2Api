@@ -107,6 +107,7 @@ pub(crate) fn check(
         rules::code::protections(file, &mut out);
         rules::code::calls(file, &mut out);
         rules::code::sql(file, &mut out);
+        rules::risks::check(file, &mut out);
         // The `vector.toml` of the app that holds the file says its shape.
         let apart = shape(&root.join(rules::borders::app_of(&file.path))) != Some("monolith".to_owned());
         rules::borders::check(file, &areas, apart, policy, &mut out);

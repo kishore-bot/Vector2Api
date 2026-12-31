@@ -19,12 +19,14 @@ impl Walker<'_> {
         call.arguments.keywords.iter().filter_map(text).collect()
     }
 
-    pub(super) fn mark(&self, expr: &Expr, range: TextRange) -> Mark {
+    pub(super) fn mark(&mut self, expr: &Expr, range: TextRange) -> Mark {
         let keywords = match expr {
             Expr::Call(call) => self.keywords(call),
             _ => Vec::new(),
         };
-        Mark { name: self.resolve(expr), keywords, line: self.line(range) }
+        let name = self.resolve(expr);
+        self.hidden_words(expr, &name);
+        Mark { name, keywords, line: self.line(range) }
     }
 
     pub(super) fn call(&mut self, call: &ExprCall) {
@@ -36,6 +38,7 @@ impl Walker<'_> {
         if matches!(short.as_str(), "skip" | "xfail" | "importorskip") {
             self.each_open(|decl| decl.skips += 1);
         }
+        self.dangerous(call, &name);
         let mut reads = Reads::default();
         for argument in &call.arguments.args {
             reads.visit_expr(argument);
