@@ -172,6 +172,19 @@ async fn the_host_rule_holds_for_every_request_of_a_connection() {
         let second = String::from_utf8_lossy(&second[..size]);
         assert!(second.starts_with("HTTP/1.1 400"), "{bad:?}: {second}");
     }
+    // Both framing headers: Hyper reads the body as chunked and then closes, as
+    // RFC 9112 section 6.1 asks.
+    let socket = open(loopback(2), addr, 1).await.pop().unwrap();
+    let mut connection = tls(socket, &identity.cert).await;
+    connection.write_all(good.as_bytes()).await.unwrap();
+    let mut first = [0; 1024];
+    assert!(connection.read(&mut first).await.unwrap() > 0);
+    let both = "GET /ping HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\
+                Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    connection.write_all(both.as_bytes()).await.unwrap();
+    let mut rest = Vec::new();
+    support::soon(connection.read_to_end(&mut rest)).await.unwrap();
+    assert!(rest.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&rest));
     server.stop();
     server.finished().await;
 }
