@@ -72,6 +72,10 @@ impl<'py> Tools<'py> {
             );
         }
         let Ok(class) = base.cast::<PyType>() else {
+            // `sentinel()` of Python 3.15, and that of typing_extensions.
+            if matches!(&*base.get_type().name()?.to_cow()?, "sentinel" | "Sentinel") {
+                stop!("{here} has the sentinel {}. An answer cannot hold it: use None.", base.repr()?);
+            }
             return Ok(());
         };
         let is = |name: &str| class.is_subclass(&self.abc.getattr(name)?);

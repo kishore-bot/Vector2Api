@@ -1,6 +1,7 @@
 """Handler declarations: every mistake is found when the app is made, and the
 message says what to change. A correct declaration gives the right routes."""
 
+import builtins
 from dataclasses import dataclass
 from typing import AsyncIterator
 
@@ -79,6 +80,23 @@ def test_handler_returning_a_plain_dict_is_refused():
             return {}
 
     _refused(Plain, "Return a dataclass")
+
+
+@pytest.mark.skipif(not hasattr(builtins, "sentinel"), reason="Python 3.15 has sentinel()")
+def test_a_sentinel_in_the_type_of_an_answer_field_is_refused():
+    missing = builtins.sentinel("MISSING")
+
+    @dataclass
+    class Out:
+        v: int | missing = missing
+
+    @unit
+    class Times:
+        @query(public=True)
+        def value(self) -> Out:
+            return Out()
+
+    _refused(Times, "sentinel")
 
 
 def test_unsupported_parameter_type_is_named():
