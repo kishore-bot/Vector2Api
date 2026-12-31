@@ -2,11 +2,11 @@
 
 use super::html::Html;
 
-/// The V of the project.
-pub const MARK: &str = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M0 5.5h7.8l3.7 6.2-3.75 6.9H7.5z M16.35 5.5h7.55L16 18.6H9.1z\"></path></svg>";
+/// The mark of the project: two bars of glass that cross to a V, as the documentation has it.
+pub const MARK: &str = "<svg class=\"mark\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M19 4.6 12.6 19\"></path><path d=\"M5 4.6 11.4 19\"></path></svg>";
 
 /// What the drawings share: the colour that runs out below a chart line.
-pub const PAINTS: &str = "<svg class=\"reader\" aria-hidden=\"true\"><defs><linearGradient id=\"fade\" x2=\"0\" y2=\"1\"><stop class=\"fade-a\"></stop><stop class=\"fade-b\" offset=\"1\"></stop></linearGradient><linearGradient id=\"shine\"><stop class=\"shine-a\"></stop><stop class=\"shine-b\" offset=\"1\"></stop></linearGradient></defs></svg>";
+pub const PAINTS: &str = "<svg class=\"reader\" aria-hidden=\"true\"><defs><linearGradient id=\"fade\" x2=\"0\" y2=\"1\"><stop class=\"fade-a\"></stop><stop class=\"fade-b\" offset=\"1\"></stop></linearGradient></defs></svg>";
 
 /// The drawing of a tab, 24 by 24, lines only.
 pub fn icon(tab: &str) -> &'static str {

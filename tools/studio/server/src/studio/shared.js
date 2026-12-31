@@ -17,6 +17,18 @@ addEventListener("pointerdown", ({ target, clientX, clientY }) => {
 });
 addEventListener("animationend", ({ target }) => target.classList.remove("wave"));
 
+// The light on the glass comes from the pointer, once for each frame.
+let lit = false;
+addEventListener("pointermove", ({ clientX, clientY }) => {
+  if (lit || still()) return;
+  lit = true;
+  requestAnimationFrame(() => {
+    lit = false;
+    document.body.style.setProperty("--lx", (1 - (clientX / innerWidth) * 2).toFixed(2));
+    document.body.style.setProperty("--ly", (1 - (clientY / innerHeight) * 2).toFixed(2));
+  });
+}, { passive: true });
+
 // A changed region keeps the focus: on the same control, else on the region.
 function put(region, html) {
   const held = region.contains(document.activeElement) ? document.activeElement : null;
