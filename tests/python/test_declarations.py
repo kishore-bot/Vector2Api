@@ -7,6 +7,7 @@ from typing import AsyncIterator, Protocol
 
 import pytest
 
+from vector2.errors import VectorError
 from vector2 import App, Inject, Rate, StartupError, command, on_start, query, stream, unit
 from conftest import TCP
 
@@ -95,7 +96,7 @@ class _Holds:
     one: _Plain
 
 
-@pytest.mark.parametrize("returned", [_Plain, _Shown, list[_Plain], _Holds, Item | _Plain])
+@pytest.mark.parametrize("returned", [_Plain, _Shown, list[_Plain], _Holds, Item | _Plain, VectorError, Item | VectorError])
 def test_a_return_type_that_is_no_dataclass_is_refused(returned):
     @unit
     class Plain:
