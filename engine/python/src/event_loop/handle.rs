@@ -144,20 +144,17 @@ impl Handle {
         let (call, context) = if self.again {
             self.held(py)
         } else {
+            // The context stays for `get_context`: one lock for a run.
             let mut body = lock(&self.body);
-            (body.call.take(), body.context.take())
+            (body.call.take(), body.context.as_ref().map(|context| context.clone_ref(py)))
         };
         let (Some(call), Some(context)) = (call, context) else {
             return Ok(());
         };
         let result = enter(py, &context, &call);
-        if !self.again {
-            // `get_context` and, for a failure, the exception handler still ask.
-            let mut body = lock(&self.body);
-            body.context = Some(context);
-            if result.is_err() {
-                body.call = Some(call.clone_ref(py));
-            }
+        if !self.again && result.is_err() {
+            // The exception handler still asks what was called.
+            lock(&self.body).call = Some(call.clone_ref(py));
         }
         result.map_err(|error| Failed { error, call })
     }

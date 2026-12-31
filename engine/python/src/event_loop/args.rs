@@ -3,7 +3,6 @@
 
 use pyo3::exceptions::PyTypeError;
 use pyo3::ffi;
-use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
@@ -91,14 +90,15 @@ unsafe fn read<'a, 'py>(
         let keywords_given = unsafe { Bound::from_borrowed_ptr(py, keywords) }.cast_into::<PyTuple>()?;
         for (at, name) in keywords_given.iter().enumerate() {
             let value = unsafe { *args.add(positional + at) };
-            // The C `Task` and `Future` name it on every step: no String for that.
-            if name.is(intern!(py, "context")) {
+            // The C `Task` and `Future` name it on every step, with a string object
+            // of their own: compared by its text, and no String is made for it.
+            // SAFETY: a keyword name is a string.
+            if unsafe { ffi::PyUnicode_CompareWithASCIIString(name.as_ptr(), c"context".as_ptr()) } == 0 {
                 context = value;
                 continue;
             }
             let name: String = name.extract()?;
             match names.iter().position(|&known| known == name) {
-                _ if name == "context" => context = value,
                 Some(place) if fixed[place].is_null() => fixed[place] = value,
                 Some(_) => return Err(PyTypeError::new_err(format!("{method}() got multiple values for argument '{name}'"))),
                 None => return Err(PyTypeError::new_err(format!("{method}() got an unexpected keyword argument '{name}'"))),
