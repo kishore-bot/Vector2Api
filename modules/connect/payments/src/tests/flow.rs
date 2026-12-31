@@ -7,7 +7,7 @@ use crate::payment;
 use crate::repo::{State, Stored};
 use crate::request::Request;
 use crate::tests::fake::*;
-use crate::work::Method;
+use crate::work::{Caller, Method};
 use crate::wire;
 
 /// What a careful client sends with each try.
@@ -71,6 +71,25 @@ fn one_payment_pays_once_and_a_repeat_gets_the_same_answer() {
         let other = world.call(good(), r#"{"x":1}"#).await;
         assert_eq!((other.status, other.headers.len()), (409, 0));
         assert_eq!((world.method.runs.get(), world.net.settles.get()), (1, 1));
+    });
+}
+
+#[test]
+fn a_user_of_an_app_without_tenants_gets_the_answer_again_without_a_key() {
+    run(async {
+        let world = World::new();
+        let settings = settings();
+        let rules = Rules { settings: &settings, mandates: None };
+        for (user, again_status) in [("ann", 200), ("", 409)] {
+            world.ledger.rows.borrow_mut().clear();
+            let caller = (!user.is_empty()).then(|| Caller { user: user.into(), ..Caller::default() });
+            let request = Request { call: "A.make".into(), signature: good(), body: "{}".into(), caller, ..Request::default() };
+            let method = method();
+            for status in [200, again_status] {
+                let reply = pay(&rules, &world.ledger, &world.net, &world.method, &method, &request, &|_| {}).await;
+                assert_eq!(reply.status, status, "user {user:?}");
+            }
+        }
     });
 }
 

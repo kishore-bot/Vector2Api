@@ -82,7 +82,8 @@ pub(crate) async fn pay<L: Ledger, F: Facilitator, R: Runner>(
         &request.body,
         key.as_bytes(),
     ]);
-    let proven = !caller.tenant.is_empty() || !key.is_empty();
+    // The binding names who asks: a token proves it, also one of an app without tenants.
+    let proven = !caller.tenant.is_empty() || !caller.user.is_empty() || !key.is_empty();
     // A payment that is stored is answered before any rule of today is applied to
     // it: a client that lost its answer must never be asked to pay again.
     match ledger.find(&payment.id).await {
