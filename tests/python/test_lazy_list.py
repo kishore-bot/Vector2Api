@@ -240,3 +240,11 @@ def test_the_report_says_what_costs_and_what_could_wait(project):
     assert 'lazy = ["heavy", "keys", "ns.cloud", "slow", "used"]' in text, text
     # Nothing of it stays: the app is what it was.
     assert "GET     /reports/total -> Reports.total" in text, text
+
+
+def test_the_report_in_a_python_that_has_loaded_little(project):
+    # In some environments the engine is the first that needs `importlib.util`.
+    code = ("import importlib, sys, vector2._engine as engine\nsys.modules.pop('importlib.util', None)\n"
+            "vars(importlib).pop('util', None)\nsys.argv = ['vector2', 'check', '--imports']\nsys.exit(engine.main())")
+    done = subprocess.run([sys.executable, "-c", code], cwd=project, env=around(project), capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "heavy  waits" in done.stdout, done.stdout + done.stderr

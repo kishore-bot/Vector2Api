@@ -156,6 +156,9 @@ def test_a_debugger_that_crashed_or_holds_the_port_costs_no_app(project: Path) -
         # Gone without a word, while the app was held.
         thread.join(20)
         assert box == [10] and running.get("/orders/one?id=1") == 2
+        # debugpy 1.8.23 takes no client any more when one comes in the half second after
+        # another crashed: it still writes to that one. No editor starts again that fast.
+        time.sleep(1)
         # A client that does not hang up when the app has ended keeps the port.
         end = time.monotonic() + 20
         while True:

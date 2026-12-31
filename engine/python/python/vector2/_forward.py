@@ -7,6 +7,7 @@ it is a text."""
 import dataclasses
 import dis
 import inspect
+import sys
 import types
 import typing
 
@@ -72,6 +73,14 @@ def _read(code):
     return loaded[0], attributes[0], attributes[1], tuple(values[:split]), tuple(zip(keywords, values[split:]))
 
 
+def _documented(code):
+    """Whether its first constant is a docstring. Python 3.13 has no flag for it, and
+    keeps that place in every function."""
+    if sys.version_info >= (3, 14):
+        return bool(code.co_flags & _HAS_DOC)
+    return bool(code.co_consts) and isinstance(code.co_consts[0], str)
+
+
 def _same(code, found):
     """Compiles the forwarding function that was guessed and compares what runs."""
     own, attribute, method, positional, named = found
@@ -85,7 +94,7 @@ def _same(code, found):
     if code.co_kwonlyargcount:
         parameters += ["*", *names[code.co_argcount :]]
     arguments = ", ".join([*positional, *(f"{key}={value}" for key, value in named)])
-    document = '    "d"\n' if code.co_flags & _HAS_DOC else ""
+    document = '    "d"\n' if _documented(code) else ""
     source = f"async def f({', '.join(parameters)}):\n{document}    return await {own}.{attribute}.{method}({arguments})\n"
     try:
         module = compile(source, "<forward>", "exec", dont_inherit=True)
@@ -107,7 +116,7 @@ def _parts(code):
             steps.extend((single, name) for name in one.argval)
         else:
             steps.append((one.opname, one.argval))
-    constants = code.co_consts[1:] if code.co_flags & _HAS_DOC else code.co_consts
+    constants = code.co_consts[1:] if _documented(code) else code.co_consts
     handled = tuple((one.depth, one.lasti) for one in dis.Bytecode(code).exception_entries)
     return (
         steps, handled, code.co_names, constants, code.co_varnames, code.co_argcount,

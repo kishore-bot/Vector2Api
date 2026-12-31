@@ -30,6 +30,8 @@ pub(crate) struct Tools<'py> {
     pub annotated: Bound<'py, PyAny>,
     alias: Bound<'py, PyAny>,
     pub union: Bound<'py, PyAny>,
+    /// The kind of `X | None` on Python 3.13; since 3.14 it is `union`.
+    written_union: Bound<'py, PyAny>,
     pub literal: Bound<'py, PyAny>,
     pub any: Bound<'py, PyAny>,
     pub class_var: Bound<'py, PyAny>,
@@ -97,6 +99,7 @@ impl<'py> Tools<'py> {
             annotated: typing.getattr("Annotated")?,
             alias: typing.getattr("TypeAliasType")?,
             union: typing.getattr("Union")?,
+            written_union: py.import("types")?.getattr("UnionType")?,
             literal: typing.getattr("Literal")?,
             any: typing.getattr("Any")?,
             class_var: typing.getattr("ClassVar")?,
@@ -128,8 +131,12 @@ impl<'py> Tools<'py> {
         }
     }
 
+    /// `union` for every union, however it is written.
     pub fn origin(&self, hint: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let origin = self.get_origin.call1((hint,))?;
+        if origin.is(&self.written_union) {
+            return Ok(Some(self.union.clone()));
+        }
         Ok((!origin.is_none()).then_some(origin))
     }
 

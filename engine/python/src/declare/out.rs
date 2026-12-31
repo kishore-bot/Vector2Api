@@ -145,7 +145,7 @@ pub(crate) fn split<'py>(tools: &Tools<'py>, hints: &Bound<'py, PyDict>, place: 
     let py = tools.py;
     let mut out = Out::none(Classes::read(py)?);
     let mut members = vec![hint.clone()];
-    if tools.origin(&hint)?.is_some_and(|origin| origin.is(&tools.union) || is_union_type(py, &origin)) {
+    if tools.is_origin(&hint, &tools.union)? {
         members = tools.args(&hint)?;
     }
     let count = members.len();
@@ -174,10 +174,6 @@ pub(crate) fn split<'py>(tools: &Tools<'py>, hints: &Bound<'py, PyDict>, place: 
     };
     hints.set_item("return", left)?;
     Ok(Some(out))
-}
-
-fn is_union_type(py: Python<'_>, origin: &Bound<'_, PyAny>) -> bool {
-    py.import("types").and_then(|types| types.getattr("UnionType")).is_ok_and(|union| origin.is(&union))
 }
 
 enum Taken<'py> {

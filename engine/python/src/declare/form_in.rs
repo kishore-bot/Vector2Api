@@ -172,9 +172,7 @@ fn files<'py>(
         } else if !many && tools.is_list(&hint)? {
             many = true;
             hint = tools.args(&hint)?.remove(0);
-        } else if let Some(origin) = tools.origin(&hint)?
-            && (origin.is(&tools.union) || origin.str()?.to_string_lossy().contains("UnionType"))
-        {
+        } else if tools.is_origin(&hint, &tools.union)? {
             let members = tools.args(&hint)?;
             let [first, second] = members.as_slice() else { return Ok(None) };
             hint = match (first.is(&none), second.is(&none)) {

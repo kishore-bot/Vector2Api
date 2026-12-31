@@ -81,7 +81,10 @@ impl Watch {
         let py = args.py();
         let import = self.import.bind(py);
         let name = args.get_item(0).and_then(|name| name.extract::<String>()).unwrap_or_default();
-        if name.is_empty() || DEPTH.load(Relaxed) > 0 {
+        // `from .part import x` stays inside its package.
+        let level = args.get_item(4).ok().or(named.map(|named| named.get_item("level")).transpose()?.flatten());
+        let near = level.is_some_and(|level| level.is_truthy().unwrap_or(false));
+        if near || name.is_empty() || DEPTH.load(Relaxed) > 0 {
             return import.call(args, named);
         }
         // The questions import as well, and must not come here again.
