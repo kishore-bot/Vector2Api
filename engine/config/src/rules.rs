@@ -287,21 +287,28 @@ fn weakness(value: &str) -> Option<String> {
 pub fn line_of(config: &Config, section: &str, key: &str) -> String {
     let text = std::fs::read_to_string(config.folder.join(FILE)).unwrap_or_default();
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    // Without the key anywhere: the header of the first table of the section.
+    let mut header_at = None;
     for header in [
         format!("[flavors.{}.{section}]", config.flavor),
         format!("[{section}]"),
     ] {
         if let Some(start) = lines.iter().position(|line| *line == header) {
-            let inside = lines[start + 1..]
+            header_at.get_or_insert(start + 1);
+            let mut inside = lines[start + 1..]
                 .iter()
                 .take_while(|line| !line.starts_with('['));
             let named = |line: &&str| {
                 let rest = line.strip_prefix(key);
                 rest.is_some_and(|rest| rest.trim_start().starts_with('='))
             };
-            let at = inside.clone().position(named);
-            return format!("{FILE} line {}", start + 1 + at.map_or(0, |at| at + 1));
+            if let Some(at) = inside.position(named) {
+                return format!("{FILE} line {}", start + 2 + at);
+            }
         }
+    }
+    if let Some(line) = header_at {
+        return format!("{FILE} line {line}");
     }
     format!("{FILE} [{section}]")
 }
@@ -329,5 +336,21 @@ mod tests {
     fn a_wrong_value_is_still_found() {
         let found = texts("[app]\nname = 5\n", true);
         assert!(found.len() == 1 && found[0].contains("[app]"), "{found:?}");
+    }
+}
+#[cfg(test)]
+mod lines {
+    use super::line_of;
+    use crate::file::Config;
+
+    #[test]
+    fn a_key_of_the_base_is_named_also_when_the_flavor_has_the_section() {
+        let folder = tempfile::tempdir().unwrap();
+        let text = "[server]\ncert = \"a.pem\"\n[flavors.uat.server]\nport = 1\n";
+        std::fs::write(folder.path().join("vector.toml"), text).unwrap();
+        let config = Config::open(folder.path(), "uat", true).unwrap();
+        assert_eq!(line_of(&config, "server", "cert"), "vector.toml line 2");
+        assert_eq!(line_of(&config, "server", "port"), "vector.toml line 4");
+        assert_eq!(line_of(&config, "server", "nothing"), "vector.toml line 3");
     }
 }

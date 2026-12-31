@@ -27,7 +27,7 @@ fn not_checked(folder: &Path, flavors: &[String]) -> Vec<String> {
         };
         let changes = config.all_changes.get(flavor).and_then(Toml::as_table);
         for name in config.base.keys().chain(changes.into_iter().flat_map(|table| table.keys())) {
-            if !ENGINE.contains(&name.as_str()) && name != "services" && name != crate::MODULES_SECTION {
+            if !ENGINE.contains(&name.as_str()) && name != "services" && name != crate::MODULES_SECTION && name != crate::advisor::SECTION {
                 found.insert(name.clone());
             }
         }

@@ -137,3 +137,11 @@ fn a_table_that_a_flavor_gives_again_says_so() {
     let out = text(&folder, &ConfigAction::Show { flavor: flavor("uat") });
     assert!(out.contains("logs.port = not set  (not set: the flavor replaces the table that holds it)"), "{out}");
 }
+
+#[test]
+fn check_does_not_call_the_advisor_section_unchecked() {
+    let folder = app("[advisor]\nprovider = \"off\"\n[shop]\ncurrency = \"EUR\"\n");
+    let (out, _) = run(&ConfigAction::Check { flavor: None, json: true }, folder.path()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value["not_checked"], serde_json::json!(["shop"]), "{out}");
+}
