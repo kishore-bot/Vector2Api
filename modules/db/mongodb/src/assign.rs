@@ -99,23 +99,33 @@ fn expression(to: &Key, put: &Put, values: &[Datum]) -> Result<Bson, Fault> {
         Put::Math { operator, left, right } => {
             let math = one(operator, vec![expression(to, left, values)?, expression(to, right, values)?]);
             // An int that overflows becomes a double without an error; `$toLong` refuses it.
-            Bson::Document(if matches!(to.kind, Kind::Int | Kind::Duration) { one("$toLong", math) } else { math })
+            // It refuses Infinity too, which a float would otherwise keep.
+            Bson::Document(match to.kind {
+                Kind::Int | Kind::Duration => one("$toLong", math),
+                Kind::Float => finite(math),
+                _ => math,
+            })
         }
     })
 }
 
-/// `column = column + value` on a required number: `$inc` does it, and answers
-/// an overflow with an error itself.
+fn finite(math: Document) -> Document {
+    let small = doc! { "$lte": [{ "$abs": math.clone() }, f64::MAX] };
+    doc! { "$cond": [small, math.clone(), { "$toLong": math }] }
+}
+
+/// `column = column + value` on a required whole number: `$inc` does it, and
+/// answers an overflow with an error itself. A float past its range it would keep.
 fn increment(set: &Set, values: &[Datum]) -> Result<Option<Bson>, Fault> {
     let Put::Math { operator, left, right } = &set.put else { return Ok(None) };
     let (Put::Column(column), Put::Slot(slot)) = (&**left, &**right) else {
         return Ok(None);
     };
-    if *column != set.key.name || set.key.nullable || !matches!(set.key.kind, Kind::Int | Kind::Float | Kind::Duration) {
+    if *column != set.key.name || set.key.nullable || !matches!(set.key.kind, Kind::Int | Kind::Duration) {
         return Ok(None);
     }
     Ok(match (*operator, fill::slot(values, *slot)?) {
-        ("$add", value @ (Datum::Int(_) | Datum::Float(_) | Datum::Duration(_))) => Some(value::bson(set.key.kind, value)?),
+        ("$add", value @ (Datum::Int(_) | Datum::Duration(_))) => Some(value::bson(set.key.kind, value)?),
         ("$subtract", Datum::Int(number)) => match number.checked_neg() {
             Some(number) => Some(value::bson(set.key.kind, &Datum::Int(number))?),
             None => None,
@@ -124,7 +134,6 @@ fn increment(set: &Set, values: &[Datum]) -> Result<Option<Bson>, Fault> {
             Some(number) => Some(value::bson(set.key.kind, &Datum::Duration(number))?),
             None => None,
         },
-        ("$subtract", Datum::Float(number)) => Some(Bson::Double(-number)),
         _ => None,
     })
 }

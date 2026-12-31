@@ -25,6 +25,7 @@ pub fn register(db: &Connection) -> Result<()> {
     db.create_scalar_function("vector2_search", 2, FLAGS, |ctx| search(ctx))?;
     db.create_scalar_function("vector2_rank", 2, FLAGS, |ctx| rank(ctx))?;
     db.create_scalar_function("vector2_int", 1, FLAGS, |ctx| whole(ctx))?;
+    db.create_scalar_function("vector2_float", 1, FLAGS, |ctx| finite(ctx))?;
     db.create_aggregate_function("vector2_sum", 1, FLAGS, Sum)?;
     db.create_aggregate_function("vector2_min", 1, FLAGS, Pick { largest: false })?;
     db.create_aggregate_function("vector2_max", 1, FLAGS, Pick { largest: true })?;
@@ -57,6 +58,15 @@ fn whole(ctx: &Context<'_>) -> Result<Option<i64>> {
         ValueRef::Integer(value) => Ok(Some(value)),
         // No text: with one, SQLite would lose the code.
         _ => Err(Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_TOOBIG), None)),
+    }
+}
+
+/// A sum or product with a float. SQLite keeps Infinity, which no answer can show.
+fn finite(ctx: &Context<'_>) -> Result<Option<f64>> {
+    let value = ctx.get::<Option<f64>>(0)?;
+    match value {
+        Some(number) if !number.is_finite() => Err(Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_TOOBIG), None)),
+        other => Ok(other),
     }
 }
 
