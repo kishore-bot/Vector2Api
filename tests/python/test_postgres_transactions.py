@@ -57,6 +57,33 @@ class Lines:
         two = add(Line(title=title))
         return Pair(one=one, two=two)
 
+    @db
+    def add_unread(self, title: str) -> str:
+        line = add(Line(title=title))
+        find(Line, order=Line.id, limit=50)
+        return line.title
+
+    @db
+    def add_two_unread(self, title: str) -> str:
+        line = add(Line(title=title))
+        find(Line, order=Line.id, limit=50)
+        find(Line, order=Line.id, limit=50)
+        return line.title
+
+    @db
+    def two_unread(self) -> str:
+        find(Line, order=Line.id, limit=50)
+        find(Line, order=Line.id, limit=50)
+        return "read"
+
+    @command(path="/unread/{title}", allow="open")
+    async def unread(self, title: str) -> list[str]:
+        return [await self.add_unread(title), await self.add_two_unread(title), await self.two_unread()]
+
+    @command(path="/alone", allow="open")
+    async def alone(self) -> str:
+        return await self.two_unread()
+
     @command(path="/both/{title}", allow="open")
     async def both(self, title: str) -> str:
         return (await self.add_two(title)).two.title
@@ -168,3 +195,10 @@ async def test_a_changed_table_does_not_stop_statements_sent_together(served):
         for title in ("b", "c"):
             reply = await post(f"both/{title}")
             assert (reply.status, reply.json) == (200, title), reply.text
+
+
+async def test_reads_whose_rows_are_not_used_are_sent_together(served):
+    async with served("") as post:
+        reply = await post("unread/a")
+        assert (reply.status, reply.json) == (200, ["a", "a", "read"]), reply.text
+        assert (await post("alone")).json == "read"

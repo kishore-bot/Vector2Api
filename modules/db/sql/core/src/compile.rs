@@ -124,7 +124,8 @@ pub fn compile_together(catalog: &Catalog, ops: &[Op], dialect: &dyn Dialect) ->
             _ => return Err("only reads and counts go into one statement".into()),
         };
         parts.push(format!("ARRAY(SELECT ROW(\"j{place}\".*) FROM ({sql}) AS \"j{place}\")"));
-        widths.push(found.len());
+        // A read whose rows are not used selects a `1`: its records have one field.
+        widths.push(found.len().max(1));
         columns.extend(found);
     }
     let binds = cx.finish()?;
