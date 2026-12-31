@@ -51,7 +51,7 @@ pub(super) fn id(feature: Option<&str>, name: &str) -> String {
 pub(super) fn place(made: &Made<'_, '_, '_>, object: &Bound<'_, PyAny>) -> Option<Place> {
     let (file, line, column) = place_of(object, made.folder)?;
     let outside = std::path::Path::new(&file).is_absolute() || file.contains("site-packages");
-    (!outside).then_some(Place { file, line, column })
+    (!outside).then_some(Place { file, line, column, end_column: 0 })
 }
 
 fn node<'py>(made: &Made<'_, '_, 'py>, step: &Step) -> Node<'py> {

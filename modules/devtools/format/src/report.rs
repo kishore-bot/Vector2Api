@@ -22,7 +22,7 @@ pub fn problem(code: &str, level: Level, file: &str, text: impl Into<String>) ->
         code: code.to_owned(),
         level,
         text: text.into(),
-        at: Some(Place { file: file.to_owned(), line: 1, column: 1 }),
+        at: Some(Place { file: file.to_owned(), line: 1, column: 1, end_column: 0 }),
         fix: None,
         why: None,
         ideas: Vec::new(),

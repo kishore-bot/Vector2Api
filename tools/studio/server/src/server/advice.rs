@@ -109,6 +109,7 @@ impl Server {
                     file,
                     line,
                     column: 1,
+                    end_column: 0,
                 }),
         };
         if let Some(at) = at {

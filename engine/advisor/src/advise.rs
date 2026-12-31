@@ -162,6 +162,7 @@ fn told(change: &Proposed, edits: Vec<Edit>, checked: bool) -> Change {
         file: edit.file.clone(),
         line: edit.line,
         column: edit.column,
+        end_column: 0,
     });
     Change { title: change.title.clone(), at, edits, checked }
 }

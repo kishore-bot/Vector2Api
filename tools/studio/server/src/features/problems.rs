@@ -24,7 +24,7 @@ fn range(text: Option<&str>, problem: &Problem) -> Value {
         return json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}});
     };
     let start = position(text, at.line, at.column.max(1));
-    let end = position(text, at.line, 4096);
+    let end = position(text, at.line, if at.end_column > at.column { at.end_column } else { 4096 });
     let end = if text.is_some() { end } else { start.clone() };
     json!({"start": start, "end": end})
 }

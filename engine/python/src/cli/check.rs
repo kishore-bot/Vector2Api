@@ -14,6 +14,7 @@ use v2_studio_format::{FORMAT, Level, Problem};
 
 use super::commands::commands_in_use;
 use super::load::load;
+use super::pointer;
 use super::{Failed, Outcome, set_flavor};
 use crate::checking::{self, at, problem};
 use crate::circles::import_circle;
@@ -107,6 +108,11 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     }
     let refused = |one: &Found| one.1.level == Level::Error;
     let errors = found.iter().filter(|one| refused(one)).count();
+    let raised = ended.as_ref().and_then(|failed| match failed {
+        Failed::Raise(error) => Some(error),
+        Failed::Say(_) => None,
+    });
+    pointer::point(py, raised, &folder, found.iter_mut().chain(&mut unprinted));
     // Every problem says why and how to get out. The lines for the terminal are made already.
     for (_, problem) in found.iter_mut().chain(&mut unprinted) {
         v2_advisor::complete(problem);
@@ -267,12 +273,16 @@ pub(super) fn of_failure(py: Python<'_>, failed: &Failed, folder: &Path) -> Prob
         let column: Option<u32> = value.getattr("offset").and_then(|v| v.extract()).ok();
         let one = problem("python.syntax", text);
         return match file {
-            Some(file) => at(
-                one,
-                shown(&file, folder),
-                line.unwrap_or(1),
-                column.unwrap_or(1).max(1),
-            ),
+            Some(file) => {
+                let mut one = at(one, shown(&file, folder), line.unwrap_or(1), column.unwrap_or(1).max(1));
+                let number = |key: &str| value.getattr(key).ok()?.extract::<u32>().ok();
+                if let Some(place) = one.at.as_mut()
+                    && number("end_lineno") == Some(place.line)
+                {
+                    place.end_column = number("end_offset").unwrap_or(0);
+                }
+                one
+            }
             None => one,
         };
     }

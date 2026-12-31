@@ -69,4 +69,13 @@ pub struct Place {
     pub line: u32,
     #[serde(default)]
     pub column: u32,
+    /// The end of the word that is meant, on the same line and not included. 0: only
+    /// the start is known.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub end_column: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde gives a reference
+fn is_zero(number: &u32) -> bool {
+    *number == 0
 }

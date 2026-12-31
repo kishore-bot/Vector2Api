@@ -11,6 +11,7 @@ pub(crate) mod commands;
 mod explain;
 mod jobs;
 mod load;
+mod pointer;
 mod loaded;
 mod scaffold;
 #[cfg(target_os = "linux")]
@@ -32,6 +33,7 @@ use self::child::child_process;
 use self::commands::{before_serving, help_text, named_command};
 use self::explain::explain_app;
 use self::load::load;
+use self::pointer::Pointer;
 use self::scaffold::{container_command, feature_command, new_command, reshape_command};
 use crate::checking;
 use crate::circles::import_circle;
@@ -288,7 +290,9 @@ fn raised(py: Python<'_>, error: PyErr, folder: Option<&Path>) -> i32 {
         return code.unwrap_or(0);
     }
     if error.is_instance_of::<StartupError>(py) {
-        eprintln!("error: {}", error.value(py));
+        let text = error.value(py).to_string();
+        let spot = folder.and_then(|folder| Pointer::new(py, Some(&error), folder, &[]).find(&text));
+        eprintln!("{}", spot.map_or_else(|| format!("error: {text}"), |spot| spot.drawn(&text)));
         return 1;
     }
     print_trace(py, &error, folder);

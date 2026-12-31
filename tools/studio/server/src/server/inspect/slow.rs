@@ -102,7 +102,7 @@ impl Server {
         let Some(one) = profile.functions.get(number) else {
             return;
         };
-        let at = Place { file: one.file.clone(), line: one.line, column: 1 };
+        let at = Place { file: one.file.clone(), line: one.line, column: 1, end_column: 0 };
         if let Some(location) = self.location(&at) {
             self.effect(serde_json::json!({"kind": "goto", "location": location}));
         }

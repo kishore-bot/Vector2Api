@@ -125,7 +125,7 @@ impl<'py> Tools<'py> {
         match self.get_type_hints.call((target,), Some(&options)) {
             Ok(found) => Ok(found.cast_into()?),
             Err(error) if error.is_instance_of::<PyNameError>(self.py) => {
-                stop!("{place}: cannot resolve a type ({})", error.value(self.py))
+                stop!("{place}: {}", error.value(self.py))
             }
             Err(error) => Err(error),
         }
