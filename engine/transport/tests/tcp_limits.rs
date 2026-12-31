@@ -150,3 +150,28 @@ async fn a_trusted_proxy_is_not_limited_as_one_client() {
     drop(open_sockets);
     server.finished().await;
 }
+
+#[tokio::test]
+async fn the_host_rule_holds_for_every_request_of_a_connection() {
+    let identity = Identity::new();
+    let (mut server, addr) = start(&identity, Limits::default()).await;
+    let good = "GET /ping HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    for bad in [
+        "GET /ping HTTP/1.1\r\n\r\n",
+        "GET /ping HTTP/1.1\r\nHost: localhost\r\nHost: other\r\n\r\n",
+    ] {
+        let socket = open(loopback(2), addr, 1).await.pop().unwrap();
+        let mut connection = tls(socket, &identity.cert).await;
+        connection.write_all(good.as_bytes()).await.unwrap();
+        let mut first = [0; 1024];
+        let size = connection.read(&mut first).await.unwrap();
+        assert!(first[..size].starts_with(b"HTTP/1.1 200"));
+        connection.write_all(bad.as_bytes()).await.unwrap();
+        let mut second = [0; 1024];
+        let size = connection.read(&mut second).await.unwrap();
+        let second = String::from_utf8_lossy(&second[..size]);
+        assert!(second.starts_with("HTTP/1.1 400"), "{bad:?}: {second}");
+    }
+    server.stop();
+    server.finished().await;
+}

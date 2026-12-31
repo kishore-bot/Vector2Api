@@ -3,6 +3,8 @@
 use std::io;
 
 use bytes::Bytes;
+use http::header::HOST;
+use http::{HeaderMap, Version};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use v2_core::Error;
 
@@ -95,6 +97,14 @@ fn accepted_head(input: &[u8], max_head: usize) -> Result<bool, Refusal> {
         return Err(Refusal::Malformed);
     }
     Ok(true)
+}
+
+/// The `Host` rule of [`accepted_head`] for a later request of a connection. The
+/// rules of `Content-Length` and `Transfer-Encoding` cannot be asked here: Hyper
+/// has joined or dropped those headers by then.
+pub(crate) fn one_host(version: Version, headers: &HeaderMap) -> bool {
+    let hosts = headers.get_all(HOST).iter().take(2).count();
+    hosts == 1 || (hosts == 0 && version != Version::HTTP_11)
 }
 
 pub(crate) fn rejection_bytes(

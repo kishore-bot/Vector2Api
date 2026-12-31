@@ -22,7 +22,7 @@ use v2_security::edge::add_missing;
 use super::body::TcpBody;
 use super::io::{WriteDeadline, replay};
 use super::State;
-use crate::h1_head::{read_head, rejection_bytes};
+use crate::h1_head::{one_host, read_head, rejection_bytes};
 use crate::live::Opening;
 use crate::websocket::{self, has_token};
 
@@ -72,6 +72,13 @@ pub(super) async fn h1_connection(
             let (state, sender, served) = (state.clone(), sender.clone(), served.clone());
             async move {
                 let number = served.fetch_add(1, Relaxed) + 1;
+                // The first request was checked on its bytes.
+                if number > 1 && !one_host(request.version(), request.headers()) {
+                    let mut reply = refused(state.service.format_error(v2_core::Error::BadRequest.into()));
+                    add_missing(reply.headers_mut(), state.service.default_headers());
+                    reply.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+                    return Ok(reply);
+                }
                 let mut reply = match &state.requests {
                     // Another protocol, such as h2c, is only offered: the request is
                     // answered as it came (RFC 9110, section 7.8).
