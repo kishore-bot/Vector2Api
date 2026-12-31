@@ -99,6 +99,9 @@ impl<'py> Tools<'py> {
         {
             stop!("{here} returns {}. A set holds single values; return a list of classes.", type_name(hint));
         }
+        if !built_in && !self.is_dataclass(base)? && !self.is_written(class)? {
+            stop!("{here} returns {}, which is no dataclass. {USE_A_CLASS}.", type_name(hint));
+        }
         // An async generator also names what it is sent, which no client sees.
         let shown = if streams { 1 } else { inner.len() };
         for member in inner.iter().take(shown) {
@@ -114,5 +117,21 @@ impl<'py> Tools<'py> {
             }
         }
         Ok(())
+    }
+
+    /// A class of the standard kinds, or one that comes from them.
+    fn is_written(&self, class: &Bound<'py, PyType>) -> PyResult<bool> {
+        let builtins = self.py.import("builtins")?;
+        for name in ["str", "int", "float", "bytes", "bytearray", "memoryview", "list", "tuple", "set", "frozenset"] {
+            if class.is_subclass(&builtins.getattr(name)?)? {
+                return Ok(true);
+            }
+        }
+        for known in [&self.date, &self.time, &self.timedelta, &self.uuid, &self.decimal, &self.enum_class] {
+            if class.is_subclass(known)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }

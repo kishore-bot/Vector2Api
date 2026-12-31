@@ -3,7 +3,7 @@ message says what to change. A correct declaration gives the right routes."""
 
 import builtins
 from dataclasses import dataclass
-from typing import AsyncIterator
+from typing import AsyncIterator, Protocol
 
 import pytest
 
@@ -79,6 +79,31 @@ def test_handler_returning_a_plain_dict_is_refused():
         def value(self) -> dict:
             return {}
 
+    _refused(Plain, "Return a dataclass")
+
+
+class _Plain:
+    secret = "x"
+
+
+class _Shown(Protocol):
+    name: str
+
+
+@dataclass
+class _Holds:
+    one: _Plain
+
+
+@pytest.mark.parametrize("returned", [_Plain, _Shown, list[_Plain], _Holds, Item | _Plain])
+def test_a_return_type_that_is_no_dataclass_is_refused(returned):
+    @unit
+    class Plain:
+        @query(public=True)
+        def value(self):
+            return None
+
+    Plain.value.__annotations__["return"] = returned
     _refused(Plain, "Return a dataclass")
 
 
