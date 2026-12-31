@@ -120,6 +120,8 @@ long_transaction = "1"       # seconds, the default
 - A PostgreSQL or MongoDB transaction that was open longer than
   `long_transaction` writes a warning to the log when it ends.
 - On PostgreSQL a relative `ca` path starts at the folder of the app.
+- A PostgreSQL connection of the pool is replaced after 30 to 35 minutes, when it
+  is not in use.
 
 ## Settings of PostgreSQL: what we measured
 

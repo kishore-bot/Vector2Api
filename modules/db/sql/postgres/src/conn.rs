@@ -1,8 +1,9 @@
 //! One connection, used by one request at a time. It keeps the prepared
 //! statements it made, so a repeated statement is prepared once.
 
+use std::hash::{BuildHasher as _, RandomState};
 use std::num::NonZeroUsize;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::TryStreamExt;
 use futures_util::future::join;
@@ -28,17 +29,30 @@ pub(crate) struct Conn {
     tls: MakeRustlsConnect,
     driver: JoinHandle<()>,
     statements: LruCache<Box<str>, Statement>,
+    /// After this the pool does not use it again.
+    until: Instant,
 }
 
 impl Conn {
     pub(crate) fn new(client: Client, driver: JoinHandle<()>, tls: MakeRustlsConnect) -> Self {
         Self {
+            // The random keys of a new hasher: a number without another crate.
+            until: Instant::now() + crate::pool::life(RandomState::new().hash_one(0_u8)),
             cancel: client.cancel_token(),
             client,
             tls,
             driver,
             statements: LruCache::new(STATEMENTS),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn end_at(&mut self, until: Instant) {
+        self.until = until;
+    }
+
+    pub(crate) fn past_life(&self) -> bool {
+        Instant::now() >= self.until
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -129,6 +143,7 @@ impl Conn {
             tls,
             mut driver,
             statements,
+            until: _,
         } = self;
         let _ = tokio::time::timeout(STOP_TIMEOUT, cancel.cancel_query(tls)).await;
         drop((statements, client));
