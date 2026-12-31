@@ -12,6 +12,8 @@ database. It looks at the wiring, the contracts, the [borders](borders.md), the
 settings of every flavor, who may call each route, and the commands of the
 modules.
 
+A `@db` function that the start would refuse is an error here too.
+
 It also says a wrong order of the files of a feature and a table that a route
 answers with ([borders](borders.md#the-order-inside-a-feature)).
 
