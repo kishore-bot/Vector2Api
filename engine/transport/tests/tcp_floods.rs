@@ -262,15 +262,19 @@ async fn a_flood_of_streams_runs_no_more_than_the_limit() {
 async fn resets_that_the_client_provokes_are_counted() {
     let under = Under::start(Limits::default()).await;
     let mut attacker = under.h2(&[]).await;
-    // A window update of zero makes the server reset the stream itself.
-    let mut burst = Vec::new();
-    for n in 0..1_000u32 {
-        burst.extend(get(1 + 2 * n, "/wait"));
-        burst.extend(frame(WINDOW_UPDATE, 0, 1 + 2 * n, &[0; 4]));
+    // A window that overflows makes the server reset the stream itself. One
+    // request at a time, so that each handler starts first.
+    let mut id = 1;
+    let mut cut = false;
+    while id < 800 && !cut {
+        send(&mut attacker, &get(id, "/wait")).await;
+        let overflow = 0x7fff_ffffu32.to_be_bytes();
+        send(&mut attacker, &frame(WINDOW_UPDATE, 0, id, &overflow)).await;
+        cut = told_to_go(&mut attacker, Duration::from_millis(20)).await;
+        id += 2;
     }
-    send(&mut attacker, &burst).await;
-    assert!(told_to_go(&mut attacker, Duration::from_secs(5)).await);
-    assert!(under.seen.most.load(SeqCst) <= 160);
+    assert!(cut, "not cut after {} streams", id / 2);
+    assert!(under.seen.most.load(SeqCst) <= 32, "{}", under.seen.most.load(SeqCst));
     under.still_serves().await;
     under.end().await;
 }
