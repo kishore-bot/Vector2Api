@@ -28,6 +28,8 @@ pub struct Serving {
     pulse_answered: bool,
     /// A line that cannot be shown was said; it is not said again.
     pulse_complained: bool,
+    /// The last line of pulse on standard error, to say why it ended.
+    pulse_error: String,
 }
 
 impl Serving {
@@ -217,6 +219,7 @@ impl Server {
         let events = self.events.clone();
         self.serving.pulse_answered = false;
         self.serving.pulse_complained = false;
+        self.serving.pulse_error.clear();
         let told = move |told| events.send(Event::Pulse(number, told)).is_ok();
         self.serving.pulse = Live::start(&spec, told).ok();
     }
@@ -230,6 +233,9 @@ impl Server {
                 self.log("pulse", &clean::line(line));
             } else {
                 self.keep_pulse(line);
+                if !line.trim().is_empty() && matches!(told, Told::Line { error: true, .. }) {
+                    self.serving.pulse_error = clean::line(line);
+                }
             }
         }
         match told {
@@ -249,13 +255,17 @@ impl Server {
                 }
             }
             Told::Line { .. } => {}
-            Told::Ended(_) => {
+            Told::Ended(code) => {
                 let by_itself =
                     number == self.serving.number && self.serving.pulse.take().is_some();
                 if by_itself && !self.serving.pulse_answered && !self.app_tab.pulse_off {
-                    let text = read::Refused::TooOld.text("pulse");
+                    let why = read::no_answer(&self.serving.pulse_error, "", Some(code));
+                    let text = why.text("pulse");
                     self.log("pulse", &text);
-                    self.missing.insert("pulse", text);
+                    // Only a word that is not there stays away; a fault may pass.
+                    if why == read::Refused::TooOld {
+                        self.missing.insert("pulse", text);
+                    }
                 }
             }
         }
