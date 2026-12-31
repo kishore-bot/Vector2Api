@@ -52,10 +52,11 @@ impl State {
         })
     }
 
-    /// The routes of the app as `engine.routes/1` lists them.
+    /// The routes of the app that `engine.call/1` can run, as `engine.routes/1`
+    /// lists them.
     pub(crate) async fn routes(&self) -> Result<Vec<Route>, Error> {
         let odd = || Error::failed("routes", "engine.routes/1 answered in an unknown form. Update vector2api.");
-        match self.routes.ask(Val::list([])).await? {
+        match self.routes.ask(Val::list([Val::from("callable")])).await? {
             Reply::Value(Val::List(rows)) => rows.into_iter().map(|row| route(row).ok_or_else(odd)).collect(),
             _ => Err(odd()),
         }

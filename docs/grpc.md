@@ -15,6 +15,10 @@ streams work, over HTTP/2 and HTTP/3. gRPC has no trailers over HTTP/1.1.
 
 ## The same checks
 
+Routes that only an HTTP client can use are not offered: `@raw`, an answer that
+is HTML, text, bytes, a file or a redirect, and a `CookieSession`. A `.proto`
+file that still lists them stays good.
+
 A call runs the route itself, as a request from outside would: the token or
 cookie, permission, tenant, rate limits, types and `@paid` are the same. Send the
 token in the metadata `authorization`.

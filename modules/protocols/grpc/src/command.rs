@@ -16,7 +16,7 @@ async fn write(state: &State, app: &str, words: &[String]) -> Result<String, Str
     if words != ["proto"] {
         return Err(USAGE.to_owned());
     }
-    let routes = state.routes().await.map_err(|error| error.message().to_owned())?;
+    let routes = state.routes(true).await.map_err(|error| error.message().to_owned())?;
     let (api, left_out) = model::build(&routes)?;
     let name = &state.config.proto;
     let file = Path::new(app).join(name);

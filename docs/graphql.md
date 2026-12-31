@@ -37,7 +37,8 @@ be null, so one refused field does not take the others with it.
 
 A union, a `dict` and a dataclass without fields cannot be said in GraphQL. Such
 a route is left out, and the log names it once. `@session` routes are not
-offered. A `@stream` route that gives `AsyncIterator[Order]` is a field of
+offered, and neither are routes that only an HTTP client can use: `@raw`, an
+answer that is HTML, text, bytes, a file or a redirect, and a `CookieSession`. A `@stream` route that gives `AsyncIterator[Order]` is a field of
 `Subscription` with the fields of `Order`; an item without a schema is `JSON`.
 
 `vector2 graphql schema` writes the schema to `schema.graphql` (setting

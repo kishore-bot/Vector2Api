@@ -4,13 +4,14 @@ skipped. The test client speaks HTTP/1.1, so it sees the status of a refusal and
 the messages of an answer, but not the trailers."""
 
 import os
+from dataclasses import dataclass
 
 import pytest
 
 if not os.environ.get("VECTOR2_TEST_GRPC"):
     pytest.skip("VECTOR2_TEST_GRPC is not set", allow_module_level=True)
 
-from vector2 import App, Caller, Rate, StartupError, query, unit  # noqa: E402
+from vector2 import App, Caller, CookieSession, Html, Rate, StartupError, command, query, unit  # noqa: E402
 from conftest import TCP  # noqa: E402
 
 CONFIG = TCP + '[modules]\nuse = ["grpc"]\n'
@@ -78,3 +79,62 @@ async def test_a_file_that_does_not_fit_stops_the_start(serving, tmp_path, monke
     with pytest.raises(StartupError, match="does not fit the app"):
         async with serving(App(Secure, tokens=TOKENS, config=CONFIG)):
             pass
+
+
+@dataclass
+class Kept:
+    seen: int = 0
+
+
+@unit
+class Shown:
+    @query(public=True)
+    def plain(self) -> int:
+        return 1
+
+    @query(public=True)
+    def page(self) -> Html:
+        return Html("<p>hi</p>")
+
+    @command(public=True)
+    def keep(self, kept: CookieSession[Kept]) -> None:
+        pass
+
+
+ONE = """  rpc Plain(ShownPlainRequest) returns (ShownPlainResponse);
+"""
+BOTH = """  rpc Keep(ShownKeepRequest) returns (ShownKeepResponse);
+  rpc Page(ShownPageRequest) returns (ShownPageResponse);
+"""
+PLAIN = """message ShownPlainRequest {
+}
+message ShownPlainResponse {
+  optional int64 value = 1;
+}
+"""
+UNREACHABLE = """message ShownKeepRequest {
+}
+message ShownKeepResponse {
+  optional bytes value = 1;
+}
+message ShownPageRequest {
+}
+message ShownPageResponse {
+  optional bytes value = 1;
+}
+"""
+
+
+# The second file is one that was written when these routes were still offered.
+@pytest.mark.parametrize("rpcs, messages", [(ONE, PLAIN), (BOTH + ONE, UNREACHABLE + PLAIN)], ids=["new", "old"])
+async def test_what_only_an_http_client_can_use_has_no_path(serving, tmp_path, monkeypatch, rpcs, messages):
+    monkeypatch.chdir(tmp_path)
+    proto = 'syntax = "proto2";\npackage app;\nservice Shown {\n' + rpcs + "}\n" + messages
+    (tmp_path / "grpc.proto").write_text(proto)
+    config = CONFIG + f'[session]\nkey = "{"k" * 32}"\n'
+    async with serving(App(Shown, config=config)) as (client, _):
+        headers = {"content-type": "application/grpc", "te": "trailers"}
+        answered = await client.call("POST", "/app.Shown/Plain", EMPTY, headers)
+        assert answered.body == b"\0\0\0\0\x02\x08\x01", answered.headers
+        for method in ("Page", "Keep"):
+            assert (await client.call("POST", f"/app.Shown/{method}", EMPTY, headers)).status == 404, method

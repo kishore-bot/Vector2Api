@@ -14,7 +14,9 @@ import pytest
 if not os.environ.get("VECTOR2_TEST_GRAPHQL"):
     pytest.skip("VECTOR2_TEST_GRAPHQL is not set", allow_module_level=True)
 
-from vector2 import App, Call, Caller, Rate, Session, command, guard, query, session, stream, unit  # noqa: E402
+from vector2 import (  # noqa: E402
+    App, Call, Caller, CookieSession, Html, Rate, Session, command, guard, query, session, stream, unit,
+)
 from conftest import TCP  # noqa: E402
 from test_session import BINARY, Socket  # noqa: E402
 
@@ -354,3 +356,33 @@ async def test_an_error_in_the_middle_ends_the_subscription_without_its_words(se
             assert (await one.hear())["payload"] == {"data": {"feedBreaks": "one"}}
             said = await one.hear()
             assert refusal(said) == "E_INTERNAL" and "secret" not in json.dumps(said)
+
+
+@dataclass
+class Kept:
+    seen: int = 0
+
+
+@unit
+class Shown:
+    @query(public=True)
+    def plain(self) -> int:
+        return 1
+
+    @query(public=True)
+    def page(self) -> Html:
+        return Html("<p>hi</p>")
+
+    @command(public=True)
+    def keep(self, kept: CookieSession[Kept]) -> None:
+        pass
+
+
+async def test_what_only_an_http_client_can_use_is_no_field(serving):
+    extra = f'[graphql]\nintrospection = true\n[session]\nkey = "{"k" * 32}"\n'
+    async with serving(App(Shown, config=CONFIG + extra)) as (client, _):
+        shown = await ask(client, "{__schema{types{fields{name}}}}")
+        assert shown.status == 200 and "shownPlain" in shown.text, shown.text
+        assert "shownPage" not in shown.text and "shownKeep" not in shown.text, shown.text
+        assert (await ask(client, "{shownPage}")).status == 422
+        assert (await ask(client, "{shownPlain}")).json == {"data": {"shownPlain": 1}}
