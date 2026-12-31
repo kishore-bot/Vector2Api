@@ -66,6 +66,12 @@ fn a_change_outside_the_task() {
     assert!(found(&in_task, &Policy::default(), Some(&task)).is_empty());
     let new = [("docs/decisions/0001-a.md", None, Some("a"))];
     assert!(found(&new, &Policy::default(), Some(&task)).is_empty());
+    // Only a decision file, as `context` names it, passes the borders of a task.
+    for other in ["docs/decisions/unit.py", "docs/decisions/0001-a/x.py", "docs/decisions/notes.md", "docs/decisions/1-a.md"] {
+        let new = [(other, None, Some("x = 1\n"))];
+        let ids: Vec<&str> = found(&new, &Policy::default(), Some(&task)).iter().map(|one| one.rule.id).collect();
+        assert!(ids.contains(&"scope.outside"), "{other}: {ids:?}");
+    }
     let out = [("features/orders/unit.py", None, Some("x = 1\n"))];
     let found = found(&out, &Policy::default(), Some(&task));
     assert_eq!(found.iter().map(|one| one.rule.id).collect::<Vec<_>>(), ["scope.outside"]);

@@ -81,7 +81,7 @@ pub(crate) fn check(
     let mut python = Vec::new();
     for file in &change.files {
         // A new decision is what `context` writes while a task runs.
-        let decision = file.before.is_none() && file.path.starts_with("docs/decisions/");
+        let decision = file.before.is_none() && decision_file(&file.path);
         if let Some(task) = task
             && !decision
             && !task.allows(&file.path)
@@ -123,6 +123,14 @@ pub(crate) fn check(
     rules::guards::calls(&others, &mut out);
     rules::tests_weakened::check(&tests, &mut out);
     out
+}
+
+/// `docs/decisions/0001-some-words.md`, as `context` names a decision.
+fn decision_file(path: &str) -> bool {
+    let name = path.strip_prefix("docs/decisions/").and_then(|name| name.strip_suffix(".md"));
+    let Some((number, words)) = name.and_then(|name| name.split_once('-')) else { return false };
+    let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    number.len() == 4 && number.bytes().all(|byte| byte.is_ascii_digit()) && words.chars().all(word)
 }
 
 /// The first names a module of this project can have: the usual folders, those
