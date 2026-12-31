@@ -58,7 +58,12 @@ impl Files for Memory {
     }
 
     async fn used(&self, _: &Val) -> Result<u64, Error> {
-        Ok(self.files.borrow().values().map(|data| data.len() as u64).sum())
+        // So that requests at the same moment take turns here.
+        tokio::task::yield_now().await;
+        // The notes are another tenant's in storage.
+        let files = self.files.borrow();
+        let mine = files.iter().filter(|(path, _)| !path.starts_with("_index/"));
+        Ok(mine.map(|(_, data)| data.len() as u64).sum())
     }
 
     async fn quota(&self) -> Result<Option<u64>, Error> {

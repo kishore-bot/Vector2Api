@@ -43,11 +43,15 @@ async fn open_uploads(files: &impl Files, who: &Caller, now: u64) -> Result<Open
 }
 
 /// Whether `length` more bytes, with what the open uploads still have to send,
-/// pass the quota of `[files]`.
-async fn over_quota(files: &impl Files, who: &Caller, waiting: u64, length: u64) -> Result<bool, Error> {
+/// pass the quota of `[files]`. `noted` of what is stored is this upload's own.
+async fn over_quota(files: &impl Files, who: &Caller, waiting: u64, length: u64, noted: u64) -> Result<bool, Error> {
     let Some(quota) = files.quota().await? else { return Ok(false) };
-    let used = files.used(&who.asker).await?;
+    let used = files.used(&who.asker).await?.saturating_sub(noted);
     Ok(used.saturating_add(waiting).saturating_add(length) > quota)
+}
+
+fn no_room() -> Answer {
+    Answer::refuse(507, "this file would pass the quota. Delete files or ask for more space")
 }
 
 fn too_many() -> Answer {
@@ -82,8 +86,8 @@ pub(super) async fn create(
     if open.count >= config.max_open {
         return Ok(too_many());
     }
-    if over_quota(files, who, open.waiting, length).await? {
-        return Ok(Answer::refuse(507, "this file would pass the quota. Delete files or ask for more space"));
+    if over_quota(files, who, open.waiting, length, 0).await? {
+        return Ok(no_room());
     }
     let id = new_id()?;
     let expires = now.saturating_add(config.seconds);
@@ -91,12 +95,21 @@ pub(super) async fn create(
     // hourly run removes.
     crate::sweep::note(files, who, &id, expires).await?;
     let info = format!("{}/{id}/i{expires}.{length}", who.folder);
+    let noted = metadata.len() as u64;
     files.put(&who.asker, &info, metadata.into_bytes()).await?;
     // Counted again with this one written: of requests at the same moment, the
-    // last one to write sees all the others, so the limit is never passed.
-    if open_uploads(files, who, now).await?.count > config.max_open {
+    // last one to write sees all the others, so neither limit is ever passed.
+    let open = open_uploads(files, who, now).await?;
+    let refused = if open.count > config.max_open {
+        Some(too_many())
+    } else if over_quota(files, who, open.waiting, 0, noted).await? {
+        Some(no_room())
+    } else {
+        None
+    };
+    if let Some(refused) = refused {
         files.delete(&who.asker, &info).await?;
-        return Ok(too_many());
+        return Ok(refused);
     }
     Ok(Answer::new(201)
         .header("location", format!("{}?id={id}", config.path))

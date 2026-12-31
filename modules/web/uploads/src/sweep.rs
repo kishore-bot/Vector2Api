@@ -33,6 +33,12 @@ pub(crate) async fn note(files: &impl Files, who: &Caller, id: &str, expires: u6
     files.put(&asker(SYSTEM), &entry(expires, id), line.into_bytes()).await
 }
 
+/// Removes the note of an upload that is gone, so that an hour holds notes of
+/// uploads that are there. One that stays is removed by the hourly run.
+pub(crate) async fn forget(files: &impl Files, expires: u64, id: &str) {
+    let _ = files.delete(&asker(SYSTEM), &entry(expires, id)).await;
+}
+
 /// A file that another worker removed first is no failure.
 pub(crate) fn gone_is_fine(result: Result<(), Error>) -> Result<(), Error> {
     match result {
