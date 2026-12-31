@@ -6,7 +6,7 @@ use v2_sdk::{Ask, Call, Error, Host, Level, Reply, Val, Work};
 
 use crate::card;
 use crate::catalogue::Catalogue;
-use crate::limits::Counter;
+use crate::limits::{Calls, Counter};
 use crate::ops::{Agents, Doors};
 use crate::remote::Remote;
 use crate::settings::Config;
@@ -37,7 +37,7 @@ pub struct State {
     unfinished: Option<Ask>,
     resume: Option<Ask>,
     pub(crate) ready: OnceLock<Ready>,
-    pub(crate) running: Counter,
+    pub(crate) running: Calls,
     pub(crate) streams: Counter,
     pub(crate) remotes: Vec<Arc<Remote>>,
 }
@@ -62,7 +62,7 @@ impl State {
             unfinished: uses.maybe_ask(UNFINISHED)?,
             resume: uses.maybe_ask(RESUME)?,
             ready: OnceLock::new(),
-            running: Counter::default(),
+            running: Calls::default(),
             streams: Counter::default(),
         })
     }
