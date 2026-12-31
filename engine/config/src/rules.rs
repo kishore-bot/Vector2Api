@@ -132,7 +132,7 @@ pub fn check(config: &mut Config) -> Result<Vec<Finding>, StartupError> {
             SERVER_CERTIFICATE,
             "server.cert",
             line_of(config, "server", "cert"),
-            "set cert and key in [server]. Only dev makes its own certificate".into(),
+            "set cert and key in [server]. Only dev makes its own certificate. To try the app here: vector2 dev".into(),
         );
     }
     if cors.is_some_and(|cors| cors.any_origin()) {
