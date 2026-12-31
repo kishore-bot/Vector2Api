@@ -60,7 +60,7 @@ async fn run(link: &Noted, messages: &[(&str, i32)]) -> Vec<u32> {
     let take = async |message: &Received<(i32, u32)>| {
         tried.borrow_mut().push(message.token.1);
         match message.tenant.as_deref() {
-            Some("full") => Taken::Again(Error::refused("E_UNAVAILABLE", "full")),
+            Some(tenant) if tenant == "full" || tenant.starts_with("down") => Taken::Again(Error::refused("E_UNAVAILABLE", "full")),
             _ => Taken::Stored,
         }
     };
@@ -77,6 +77,16 @@ async fn a_tenant_that_is_full_does_not_hold_up_the_others() {
     assert_eq!(*link.later.borrow(), [0, 2]);
     // What comes behind a refused one of the same tenant is not even tried.
     assert_eq!(tried, [0, 1, 3]);
+}
+
+#[tokio::test]
+async fn when_no_sender_can_be_stored_the_rest_is_not_tried() {
+    let link = Noted::default();
+    // As with a database that is away: every one of another tenant fails too.
+    let tried = run(&link, &[("down-1", 0), ("down-2", 0), ("down-3", 0), ("down-4", 0), ("ann", 0)]).await;
+    assert_eq!(tried, [0, 1, 2]);
+    assert_eq!(*link.later.borrow(), [0, 1, 2, 3, 4]);
+    assert!(link.acked.borrow().is_empty());
 }
 
 #[tokio::test]

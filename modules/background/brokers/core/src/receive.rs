@@ -21,6 +21,10 @@ async fn take<D: Driver>(core: &Core<D>, message: &Received<<D::Link as Link>::T
     }
 }
 
+/// After so many senders could not be stored, the rest of the batch comes again
+/// untried: with a database that is away each try would wait for it.
+const MOST_REFUSED: usize = 3;
+
 /// What a batch left behind.
 #[derive(Default)]
 struct Settled {
@@ -49,7 +53,10 @@ async fn settle<L: Link>(
     for message in messages {
         if !back.is_empty() {
             let lane = link.lane(&message.token);
-            if tenants.contains(&sender(&message)) || lane.as_ref().is_some_and(|lane| lanes.contains(lane)) {
+            let held = tenants.len() >= MOST_REFUSED
+                || tenants.contains(&sender(&message))
+                || lane.as_ref().is_some_and(|lane| lanes.contains(lane));
+            if held {
                 lanes.extend(lane);
                 back.push(message.token);
                 continue;
