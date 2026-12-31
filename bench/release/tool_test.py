@@ -78,6 +78,37 @@ class ToolTest(unittest.TestCase):
             self.assertEqual(text.count(".whl"), 2)
 
 
+class ScanTest(unittest.TestCase):
+    def found(self, data):
+        with tempfile.TemporaryDirectory() as folder:
+            wheel = Path(folder, "a.whl")
+            with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("vector2/module.pyd", data)
+            return tool.scan([wheel])
+
+    def test_the_folders_of_windows_and_macos_computers(self):
+        for data in (
+            rb"\0C:\Users\runneradmin\.cargo\registry\x.c\0",
+            rb"C:/Users/someone/x.c",
+            rb"d:\Users\someone\x.c",
+            rb"D:\a\repo\repo\x.c",
+            rb"D:/a/repo/x.c",
+            b"\0/Users/runner/work/x.c",
+        ):
+            self.assertEqual(len(self.found(data)), 1, data)
+
+    def test_words_that_are_no_path_of_a_computer(self):
+        for data in (
+            rb"cargo\registry\x.c",
+            rb"C:\v2\target\release",
+            rb"C:\abc\x",
+            b"https://example.org/Users/ann/",
+            b"GET /Users/{id}/",
+            b"api/Users/ann/",
+        ):
+            self.assertEqual(self.found(data), [], data)
+
+
 class PublishTest(unittest.TestCase):
     BASE = "https://example.org/v/"
 

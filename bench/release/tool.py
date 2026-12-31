@@ -20,7 +20,12 @@ from pathlib import Path
 
 # Crates that are linked into the engine alone.
 ENGINE_CRATES = ("_engine", "v2_server")
-FORBIDDEN = re.compile(rb"(/root/|/home/|/mnt/c/Users)[^\x00\"']{0,60}")
+# Linux, WSL, macOS (not after a word: that is an address of a web page) and Windows,
+# where `D:\a` is the work folder of the runners of GitHub.
+FORBIDDEN = re.compile(
+    rb"(/root/|/home/|/mnt/c/Users|(?<![\w.:/-])/Users/[\w.-]+/"
+    rb"|(?<![A-Za-z])[A-Za-z]:[\\/]+(?:(?i:users)|a)[\\/])[^\x00\"']{0,60}"
+)
 
 
 def catalog(src: Path) -> dict[str, tuple[Path, dict]]:
