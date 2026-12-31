@@ -24,7 +24,8 @@ async def ask(self, body: Question) -> Answer:
 
 - Everything runs inside a request, with the rights of its caller. The engine checks each tool call again.
 - A tool is only a route that you name. A route that changes something goes into `writes`, and `approve` is asked
-  before each call of it. These are not the stored approvals of the module `agents`.
+  before each call of it. It gets the name as the model sees it, with `__` for the dot (`Orders__cancel`), and the
+  arguments. These are not the stored approvals of the module `agents`.
 - Do not name routes that approve something.
 - Model calls count against the quota and limits of `[ai]`.
 - Only async methods (`ainvoke`, `astream` gives the whole answer at once). Messages are plain text, in any
