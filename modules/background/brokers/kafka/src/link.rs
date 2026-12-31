@@ -196,6 +196,10 @@ impl Link for KafkaLink {
         Ok(())
     }
 
+    fn lane(&self, token: &Token) -> Option<(Arc<str>, i32)> {
+        Some((Arc::clone(&token.topic), token.partition))
+    }
+
     /// Each partition goes back to its first record that was not stored.
     async fn later(&self, tokens: Vec<Token>) -> Result<(), Fault> {
         let Some(consumer) = self.consumer.clone() else { return Ok(()) };
