@@ -122,7 +122,8 @@ impl<'py> Tools<'py> {
     /// A class of the standard kinds, or one that comes from them.
     fn is_written(&self, class: &Bound<'py, PyType>) -> PyResult<bool> {
         let builtins = self.py.import("builtins")?;
-        for name in ["str", "int", "float", "bytes", "bytearray", "memoryview", "list", "tuple", "set", "frozenset"] {
+        // An `@on_error` method names the error that it returns.
+        for name in ["BaseException", "str", "int", "float", "bytes", "bytearray", "memoryview", "list", "tuple", "set", "frozenset"] {
             if class.is_subclass(&builtins.getattr(name)?)? {
                 return Ok(true);
             }
