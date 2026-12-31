@@ -240,7 +240,11 @@ pub(crate) async fn serve(shared: &Shared, headers: &http::HeaderMap, body: &[u8
     running
         .queue
         .try_send(Item::Call(Box::new(job)))
-        .map_err(|_| unavailable("too many calls wait"))?;
+        .map_err(|_| {
+            // It never ran, so there is nothing to cancel.
+            running.forget(id);
+            unavailable("too many calls wait")
+        })?;
     // From here the method may run, so no failure says that it did not.
     let lost = |code: &str, why: &str| failure(StatusCode::BAD_GATEWAY, code, why, false);
     let outcome = tokio::time::timeout(left, answer)
