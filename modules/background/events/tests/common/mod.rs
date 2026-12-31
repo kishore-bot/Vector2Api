@@ -1,6 +1,8 @@
 //! An app with the modules `events` and `sqlite` on a database file. A broker of
 //! `[events] forward` takes and finishes, so a test decides every end itself.
 
+#![allow(dead_code)] // each test file uses a part
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -171,9 +173,13 @@ impl App {
 
     /// Stores an event of the tenant "acme" with `number` as its data.
     pub fn publish(&self, key: &str, number: i64) {
+        self.publish_as("acme", key, number);
+    }
+
+    pub fn publish_as(&self, tenant: &str, key: &str, number: i64) {
         let data = number.to_string();
         let data = Cell::bytes(data.as_bytes()).expect("short");
-        let args = [text("Paid"), data, text(key), text("acme"), Cell::NULL];
+        let args = [text("Paid"), data, text(key), text(tenant), Cell::NULL];
         self.call("events.publish/1", &args).expect("stored");
     }
 
@@ -221,6 +227,12 @@ impl App {
             },
             Err(error) => Err(error.code.to_string()),
         }
+    }
+
+    /// `events.finish/1` with "dead".
+    pub fn die(&self, one: &Taken) {
+        let args = [text(&one.id), text(&one.token), text("dead"), text("broken"), text("no")];
+        self.call("events.finish/1", &args).expect("ended");
     }
 
     /// All ends at one time: the database is held until every one of them waits.
