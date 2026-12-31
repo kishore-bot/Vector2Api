@@ -17,6 +17,7 @@ use v2_security::Verified;
 
 use crate::bridge::encode::Encoder;
 use super::results::public;
+use super::server::By;
 use super::server::{Handler, Server};
 use super::steps::Steps;
 use super::who::caller_object;
@@ -91,7 +92,7 @@ impl Server {
         handler: &Handler,
         error: PyErr,
         reply: oneshot::Sender<Answer>,
-        who: Option<&Verified>,
+        by: By<'_>,
     ) -> PyResult<Untaken> {
         let Some(catches) = &handler.catches else {
             return Ok(Some((error, reply)));
@@ -119,7 +120,7 @@ impl Server {
             name: name.clone(),
         };
         let caught = Bound::new(py, caught)?;
-        if let Err(broken) = self.run_fault(py, handler, catch.run, error, who, &caught) {
+        if let Err(broken) = self.run_fault(py, handler, catch.run, error, by, &caught) {
             caught.get().failed(py, broken)?;
         }
         Ok(None)
@@ -131,7 +132,7 @@ impl Server {
         handler: &Handler,
         run: usize,
         error: PyErr,
-        who: Option<&Verified>,
+        (who, depth): By<'_>,
         caught: &Bound<'_, Caught>,
     ) -> PyResult<()> {
         let runnable = &self.faults[run];
@@ -173,7 +174,7 @@ impl Server {
         steps.flows = self.flows.is_some();
         steps.carry = runnable.carry.clone();
         steps.late = self.late.as_ref().map(|late| (late.clone(), runnable.late.clone()));
-        steps.lineage = (0, Some(Instant::now() + self.deadline));
+        steps.lineage = (depth, Some(Instant::now() + self.deadline));
         let steps = Bound::new(py, steps)?.into_any();
         let seconds = self.deadline.as_secs_f64().into_pyobject(py)?.into_any();
         let run = self.event_loop.caught.bind(py);
@@ -204,7 +205,7 @@ impl Server {
                 return self.report(py, &handler.operation.name, broken);
             }
         };
-        if let Some((_, reply)) = self.catch(py, handler, error, reply, who)? {
+        if let Some((_, reply)) = self.catch(py, handler, error, reply, (who, 0))? {
             let _ = reply.send(Answer::Full(response));
         }
         Ok(())

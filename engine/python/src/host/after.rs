@@ -4,9 +4,8 @@
 use std::time::Instant;
 
 use pyo3::prelude::*;
-use v2_security::Verified;
 
-use super::server::{Handler, Server};
+use super::server::{By, Handler, Server};
 use super::steps::Steps;
 use super::who::caller_object;
 use crate::bridge::invoke;
@@ -20,10 +19,10 @@ impl Server {
         handler: &Handler,
         // What the method returned.
         value: &Bound<'_, PyAny>,
-        who: Option<&Verified>,
+        by: By<'_>,
     ) -> PyResult<()> {
         for &run in &handler.after {
-            if let Err(error) = self.follow(py, handler, run, value, who) {
+            if let Err(error) = self.follow(py, handler, run, value, by) {
                 self.report(py, &self.afters[run].method.info.name, error)?;
             }
         }
@@ -36,7 +35,7 @@ impl Server {
         handler: &Handler,
         run: usize,
         value: &Bound<'_, PyAny>,
-        who: Option<&Verified>,
+        (who, depth): By<'_>,
     ) -> PyResult<()> {
         let runnable = &self.afters[run];
         let caller = who.map(|who| caller_object(py, who)).transpose()?;
@@ -71,7 +70,8 @@ impl Server {
         steps.flows = self.flows.is_some();
         steps.carry = runnable.carry.clone();
         steps.late = self.late.as_ref().map(|late| (late.clone(), runnable.late.clone()));
-        steps.lineage = (0, Some(Instant::now() + self.deadline));
+        // The depth stays: a route that reaches itself this way is stopped too.
+        steps.lineage = (depth, Some(Instant::now() + self.deadline));
         let steps = Bound::new(py, steps)?.into_any();
         let name = runnable.method.info.name.as_str().into_pyobject(py)?.into_any();
         let seconds = self.deadline.as_secs_f64().into_pyobject(py)?.into_any();
