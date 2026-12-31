@@ -32,13 +32,42 @@ fn walk(root: &Path, dir: &Path, name: &str, found: &mut Vec<String>) {
                 continue;
             };
             let shown = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-            for (at, line) in text.lines().enumerate() {
-                if imports_module(line, name) {
-                    found.push(format!("{shown}:{}", at + 1));
-                }
-            }
+            found.extend(lines_that_import(&text, name).into_iter().map(|at| format!("{shown}:{at}")));
         }
     }
+}
+
+/// The lines, from 1, that import the module. `from vector2 import (` goes on until
+/// its `)`, and a line that ends with `\` goes on in the next one.
+fn lines_that_import(text: &str, name: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut open: Option<char> = None;
+    for (at, line) in text.lines().enumerate() {
+        let code = line.split('#').next().unwrap_or_default().trim();
+        let many = code.strip_prefix("from ").and_then(|rest| {
+            let (from, names) = rest.trim_start().split_once(" import")?;
+            (from.trim_end() == "vector2").then(|| names.trim_start())
+        });
+        let names = match (many, open) {
+            (Some(names), _) => names,
+            (None, Some(_)) => code,
+            (None, None) => {
+                if imports_module(line, name) {
+                    found.push(at + 1);
+                }
+                continue;
+            }
+        };
+        let plain = names.trim_matches(['(', ')', '\\', ' ', '\t']);
+        if plain.split(',').any(|item| item.split_whitespace().next() == Some(name)) {
+            found.push(at + 1);
+        }
+        open = match open.or(names.starts_with('(').then_some(')')) {
+            Some(')') if !names.contains(')') => Some(')'),
+            _ => names.ends_with('\\').then_some('\\'),
+        };
+    }
+    found
 }
 
 /// One line of code: does it import `vector2.NAME`?
@@ -66,7 +95,16 @@ pub fn imports_module(line: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::imports_module;
+    use super::{imports_module, lines_that_import};
+
+    #[test]
+    fn an_import_over_several_lines_is_found() {
+        let text = "from vector2 import (\n    db,  # rows\n    csv as c,\n)\nfrom vector2 import db, \\\n    csv\ncsv = 1\nfrom other import (\n    csv,\n)\n";
+        assert_eq!(lines_that_import(text, "csv"), [3, 6]);
+        assert_eq!(lines_that_import(text, "db"), [2, 5]);
+        assert_eq!(lines_that_import("import vector2.csv\n", "csv"), [1]);
+        assert!(lines_that_import("# from vector2 import csv\n", "csv").is_empty());
+    }
 
     #[test]
     fn recognises_the_ways_to_import_a_module() {
