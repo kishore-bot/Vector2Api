@@ -88,9 +88,19 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
             if installed.is_empty() {
                 return Err(error);
             }
-            let _ = installer::uninstall(tool, env, &installed);
-            Err(format!("{error}\nthe install was undone"))
+            Err(after_undo(error, installer::uninstall(tool, env, &installed), &installed))
         }
+    }
+}
+
+/// The failure of an install, and what became of what it had installed.
+fn after_undo(error: String, undone: Result<(), String>, installed: &[String]) -> String {
+    match undone {
+        Ok(()) => format!("{error}\nthe install was undone"),
+        Err(why) => format!(
+            "{error}\nthe install could NOT be undone, still installed: {}. Uninstall them by hand.\n{why}",
+            installed.join(", ")
+        ),
     }
 }
 
@@ -292,6 +302,15 @@ mod tests {
             let why = with(config).expect_err(config);
             assert!(why.contains("Add csv"), "{why}");
         }
+    }
+
+    #[test]
+    fn a_failed_undo_is_not_called_undone() {
+        let dists = ["vector2api-csv".to_owned()];
+        assert_eq!(super::after_undo("x".into(), Ok(()), &dists), "x\nthe install was undone");
+        let said = super::after_undo("x".into(), Err("uv failed".into()), &dists);
+        assert!(!said.contains("was undone"), "{said}");
+        assert!(said.contains("still installed: vector2api-csv") && said.contains("uv failed"), "{said}");
     }
 
     /// A failed install must leave both files exactly as they were.
