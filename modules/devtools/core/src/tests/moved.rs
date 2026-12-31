@@ -94,3 +94,22 @@ fn a_move_over_a_function_of_the_same_name_is_still_compared() {
     let found = rules(&[(A, Some(&text(&[HEAD, ROUTE])), None), (B, Some(&weak), Some(&new))]);
     assert_eq!(found, ["auth.allow_removed"]);
 }
+
+#[test]
+fn a_feature_named_tests_is_not_a_test_folder() {
+    let route = text(&[HEAD, ROUTE]);
+    let open = route.replace("allow=\"orders.read\", ", "");
+    let code = |path| rules(&[(path, Some(route.as_str()), Some(open.as_str()))]);
+    for app in ["features/tests/unit.py", "services/shop/features/tests/deep/unit.py"] {
+        assert_eq!(code(app), ["auth.allow_removed"], "{app}");
+    }
+    let tests = [
+        "features/orders/tests/unit.py",
+        "tests/features/orders.py",
+        "features/tests/test_unit.py",
+        "features/tests/tests/unit.py",
+    ];
+    for test in tests {
+        assert_eq!(code(test), Vec::<&str>::new(), "{test}");
+    }
+}

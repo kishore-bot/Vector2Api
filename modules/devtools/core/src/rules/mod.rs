@@ -97,7 +97,15 @@ pub fn is_test(path: &str) -> bool {
         && (name.starts_with("test_")
             || name.ends_with("_test.py")
             || name == "conftest.py"
-            || path.split('/').any(|part| part == "tests"))
+            || test_folder(path))
+}
+
+/// A folder `tests` of the path. Directly under `features/` it is a feature of
+/// that name, and its code is the app's.
+fn test_folder(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let feature = |at: usize| at > 0 && parts[at - 1] == "features";
+    parts.iter().enumerate().any(|(at, part)| *part == "tests" && !feature(at))
 }
 
 /// The items of `after` that `before` does not have, counted: two equal ones
