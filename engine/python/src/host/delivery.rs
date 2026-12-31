@@ -43,20 +43,21 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 
 /// A line of a module, on any thread. It never waits for Python.
 pub(super) fn log_line(level: u32, line: &str) {
+    // A line can hold a value of `secrets.toml`, such as a password in an
+    // address, and text of a client or of a peer.
+    let line = log_line::sink_line(line);
     if level == v2_abi::level::ERROR {
-        faults::of_line(line);
+        faults::of_line(&line);
     }
     if let (true, Some(wake)) = (LISTENING.load(Relaxed), WAKE.get()) {
         let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
         if logged.len() < LINES {
-            logged.push((level, line.to_owned()));
+            logged.push((level, line.into_owned()));
             drop(logged);
             wake.signal();
             return;
         }
     }
-    // A line can hold a value of `secrets.toml`, such as a password in an address.
-    let line = v2_config::redact::redact(line);
     match log_line::JSON.load(Relaxed) {
         true => eprintln!("{}", log_line::unhandled(level, &line)),
         false => eprintln!("{line}"),
