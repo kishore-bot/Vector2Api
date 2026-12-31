@@ -20,14 +20,27 @@ pub struct Table {
 /// MongoDB and Neo4j is made with, which a server may have chosen otherwise.
 pub const NAMED: char = '\u{1f}';
 
-/// Equal when the quotes are ignored. The database quotes a name only when it must.
+/// Equal when the quotes around names are ignored: the database quotes a name only
+/// when it must. A quote inside a text in `'...'`, such as a default, counts.
 #[must_use]
 pub fn same_text(left: &str, right: &str) -> bool {
-    let counted = |text: &str| -> String {
-        let text = text.split(NAMED).next().unwrap_or(text);
-        text.chars().filter(|c| *c != '"').collect()
-    };
     counted(left) == counted(right)
+}
+
+fn counted(text: &str) -> String {
+    let text = text.split(NAMED).next().unwrap_or(text);
+    let (mut name, mut value) = (false, false);
+    text.chars()
+        .filter(|&c| {
+            if c == '\'' && !name {
+                value = !value;
+            } else if c == '"' && !value {
+                name = !name;
+                return false;
+            }
+            true
+        })
+        .collect()
 }
 
 /// Differs, where a missing value is different from any text.
@@ -87,4 +100,18 @@ pub fn difference(before: &Snapshot, after: &Snapshot) -> String {
         }
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_quotes_around_names_are_ignored() {
+        assert!(same_text(r#"UNIQUE ("Name")"#, "UNIQUE (Name)"));
+        assert!(same_text(r#"text DEFAULT 'it''s'::"Kind""#, "text DEFAULT 'it''s'::Kind"));
+        // An apostrophe inside a quoted name starts no text.
+        assert!(same_text(r#"("o'brien", "b")"#, "(o'brien, b)"));
+        assert!(!same_text(r#"DEFAULT 'say "hi"'"#, "DEFAULT 'say hi'"));
+    }
 }
