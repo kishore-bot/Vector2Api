@@ -26,6 +26,13 @@ CASES = {
                          "Helo", "name 'Helo' is not defined", "did you mean Hello?"),
     "an unknown class in a text": (UNIT + "    @query(public=True)\n    def hello(self) -> 'list[Helo]': ...",
                                    "Helo", "name 'Helo' is not defined", "did you mean Hello?"),
+    "an unknown parameter type": (UNIT + "    @query(public=True)\n    def hello(\n        self,\n        x: list[Helo],\n"
+                                  "    ) -> Hello: ...", "Helo", "name 'Helo' is not defined", "did you mean Hello?"),
+    "an unknown type of a field": ("@dataclass\nclass Bad:\n    b: Helo\n\n\n" + UNIT
+                                   + "    @query(public=True)\n    def hello(self) -> Bad: ...",
+                                   "Helo", "name 'Helo' is not defined", "did you mean Hello?"),
+    "an unknown type of a unit": (UNIT + "    clock: Helo\n\n    @query(public=True)\n    def hello(self) -> Hello: ...",
+                                  "Helo", "name 'Helo' is not defined", "did you mean Hello?"),
     "a wrong parameter": (UNIT + "    @query(public=True)\n    def hello(self, ä: int, x: object) -> Hello: ...",
                           "object", "Greetings.hello(x): object is not supported", ""),
     "a parameter without a type": (UNIT + "    @query(public=True)\n    def hello(self, count) -> Hello: ...",
@@ -110,3 +117,17 @@ def test_a_syntax_error_gives_the_editor_its_end(tmp_path):
     answer = json.loads(ran(tmp_path, "check", "--json").stdout.splitlines()[-1])
     at = answer["problems"][0]["at"]
     assert at["line"] == 12 and at["column"] > 1 and at.get("end_column", 0) >= at["column"], at
+
+
+def test_an_unknown_name_outside_a_type_keeps_its_traceback(tmp_path):
+    app(tmp_path, "made = Helo()\n\n\n" + UNIT + "    @query(public=True)\n    def hello(self) -> Hello: ...")
+    shown = ran(tmp_path, "check").stderr
+    assert "Traceback" in shown and "made = Helo()" in shown, shown
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 14), reason="from 3.14 a type may be declared further down")
+@pytest.mark.parametrize("name", ["Later", "Greetings"])
+def test_a_type_declared_further_down_gets_no_wrong_hint(tmp_path, name):
+    app(tmp_path, UNIT + f"    @query(public=True)\n    def hello(self) -> {name}: ...\n\n\n@dataclass\nclass Later:\n    a: str")
+    shown = ran(tmp_path, "check").stderr
+    assert underlined(shown)[1:] == (name, "") and "Traceback" not in shown, shown

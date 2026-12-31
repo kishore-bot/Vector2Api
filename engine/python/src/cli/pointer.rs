@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use pyo3::exceptions::PyNameError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 use v2_studio_format::{Place, Problem};
@@ -190,6 +191,39 @@ impl<'py> Pointer<'py> {
         })
     }
 
+    /// Who declares the type at `line` of this file that uses `name`, such as
+    /// `Greetings.hello`, as the engine names it in its errors.
+    fn declares(&self, path: &Path, line: u32, name: &str) -> Option<String> {
+        let file = self.files.iter().find(|file| file.path == path)?;
+        let uses = |node: &Bound<'py, PyAny>| {
+            let args = node.getattr("args").ok();
+            let mut types = Vec::new();
+            if let Some(args) = args {
+                for key in ["posonlyargs", "args", "kwonlyargs"] {
+                    types.extend(self.list(&args, key).iter().map(|one| one.getattr("annotation")));
+                }
+                for key in ["vararg", "kwarg"] {
+                    types.push(args.getattr(key).and_then(|one| one.getattr("annotation")));
+                }
+            }
+            types.extend([node.getattr("returns"), node.getattr("annotation")]);
+            types.into_iter().flatten().any(|one| {
+                let here = self.range(&one).is_some_and(|(first, ..)| {
+                    let last = one.getattr("end_lineno").and_then(|last| last.extract::<u32>());
+                    first <= line && last.is_ok_and(|last| line <= last)
+                });
+                here && self.walk(&one).iter().any(|part| self.is(part, "Name") && self.has(part, "id", name))
+            })
+        };
+        for class in self.walk(&file.tree).into_iter().filter(|node| self.is(node, "ClassDef")) {
+            if let Some(member) = self.list(&class, "body").iter().find(|node| uses(node)) {
+                let class = self.name(&class)?;
+                return Some(self.name(member).map_or_else(|| class.clone(), |member| format!("{class}.{member}")));
+            }
+        }
+        self.list(&file.tree, "body").iter().find(|node| uses(node)).and_then(|node| self.name(node))
+    }
+
     /// The word inside a method, field or class that the text is about.
     fn inside(
         &self,
@@ -289,6 +323,10 @@ impl<'py> Pointer<'py> {
                 known.extend(text("asname").or_else(|| text("name")));
             }
         }
+        // Declared further down, which only Python before 3.14 refuses: not a slip of the pen.
+        if known.iter().any(|one| one == name) {
+            return None;
+        }
         let builtins = self.py.import("builtins").and_then(|names| names.dir()?.extract::<Vec<String>>());
         known.extend(builtins.unwrap_or_default());
         let difflib = self.py.import("difflib").ok()?;
@@ -342,6 +380,25 @@ impl Spot {
         }
         out.trim_end().to_owned()
     }
+}
+
+/// Before Python 3.14 a type is looked up while the app is imported, so a name that
+/// is not defined ends the import. Later the engine finds it, and says it with the
+/// line. This is that text for the earlier versions. `None`: any other error.
+pub(super) fn unknown_type(py: Python<'_>, error: &PyErr, folder: &Path) -> Option<String> {
+    if py.version_info() >= (3, 14) || !error.is_instance_of::<PyNameError>(py) {
+        return None;
+    }
+    let name: String = error.value(py).getattr("name").ok()?.extract().ok()?;
+    // Where it was raised, not a line that only led there.
+    let mut last = error.traceback(py)?.into_any();
+    while let Some(next) = last.getattr("tb_next").ok().filter(|next| !next.is_none()) {
+        last = next;
+    }
+    let path: PathBuf = last.getattr("tb_frame").ok()?.getattr("f_code").ok()?.getattr("co_filename").ok()?.extract().ok()?;
+    let line = last.getattr("tb_lineno").ok()?.extract().ok()?;
+    let owner = Pointer::new(py, Some(error), folder, &[]).declares(&path, line, &name)?;
+    Some(format!("{owner}: name '{name}' is not defined"))
 }
 
 /// Gives each error of the start its exact place, and the lines for a terminal.

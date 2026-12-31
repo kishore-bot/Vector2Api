@@ -7,8 +7,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use v2_cli::Target;
 
-use super::Failed;
+use super::{Failed, pointer};
 use crate::declare::load_names;
+use crate::errors::StartupError;
 use crate::host::App;
 
 /// Imports the app named by `target`. Errors leave nothing half loaded behind.
@@ -19,10 +20,21 @@ pub(super) fn load<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, A
         load_module(py, target)
     };
     let module = module.map_err(|failed| match failed {
-        Failed::Raise(error) => not_installed(py, error),
+        Failed::Raise(error) => not_installed(py, unknown_type(py, target, error)),
         said => said,
     })?;
     find_app(&module, target)
+}
+
+/// A type with an unknown name becomes an error of the start, shown like all others.
+fn unknown_type(py: Python<'_>, target: &Target, error: PyErr) -> PyErr {
+    let folder = std::path::absolute(target.folder()).unwrap_or_else(|_| target.folder());
+    let Some(text) = pointer::unknown_type(py, &error, &folder) else {
+        return error;
+    };
+    let pointed = StartupError::new_err(text);
+    pointed.set_traceback(py, error.traceback(py));
+    pointed
 }
 
 /// An import of `vector2.NAME` for a module of the catalog that is not installed
