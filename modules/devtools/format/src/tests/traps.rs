@@ -145,3 +145,29 @@ fn two_files_do_not_count_on_each_other() {
     // Now that the first one is empty, the second has to keep it.
     stays("b/two.py", one, &[base, ("a/one.py", "")]);
 }
+
+#[test]
+fn a_script_does_not_make_a_module_loaded() {
+    let base = ("features/shop/base.py", "Money = int\n");
+    let source = "from features.shop.base import Money\n\nx = 1\n";
+    let import = "import features.shop.base\n";
+    let guarded = "import features.shop.base\n\nif __name__ == \"__main__\":\n    pass\n";
+    let scripts = [
+        ("seed.py", import),
+        ("scripts/seed.py", import),
+        ("services/pay/tools/fill.py", import),
+        ("features/pay/fill.py", guarded),
+    ];
+    for script in scripts {
+        stays(UNIT, source, &[base, script]);
+    }
+    // The file that starts the app is one, also with such a block.
+    for app in [("app.py", guarded), ("services/shop/main.py", import)] {
+        let done = formatted(UNIT, source, &[base, app]).map(|done| done.text().to_owned());
+        assert_eq!(done.as_deref(), Ok("x = 1\n"), "{}", app.0);
+    }
+    // And a file at the top that the app imports.
+    let top = [("wiring.py", import), ("app.py", "import wiring\n")];
+    let done = formatted(UNIT, source, &[base, top[0], top[1]]).map(|done| done.text().to_owned());
+    assert_eq!(done.as_deref(), Ok("x = 1\n"));
+}
