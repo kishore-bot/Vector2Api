@@ -137,6 +137,19 @@ fn a_place_that_must_wait_does_not_hold_back_the_others() {
 }
 
 #[test]
+fn rows_of_the_app_under_the_name_of_a_table_that_keeps_its_rows_are_not_skipped() {
+    // The table of a module, which keeps its rows, and an export of the app of the same name.
+    let mut people = Memory::with(&[(0, "acme", "ann", 1), (1, "acme", "ann", 3)]);
+    people.tables = vec![("payments", "a record of charges"), ("payments", "")];
+    people.busy.set(Some(1));
+    let counts = block_on(count(&people, "acme", "ann")).unwrap();
+    assert!(counts.iter().any(|one| one.kept.is_empty() && one.rows == 3), "{counts:?}");
+    let book = Dies { good: Cell::new(99) };
+    let mut progress = Progress::default();
+    assert_eq!(block_on(run(&people, &book, "acme", "ann", &mut progress, 100)).unwrap(), Ran::Later);
+}
+
+#[test]
 fn a_changed_plan_has_another_digest() {
     let count = |rows| vec![Count { table: "notes".into(), rows, kept: String::new() }];
     let first = plan_digest("acme", "ann", &count(2));

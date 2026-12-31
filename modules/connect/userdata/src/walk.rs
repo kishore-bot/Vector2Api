@@ -28,15 +28,17 @@ fn stuck(name: &str) -> Error {
 
 /// Counts every table by walking the export. Nothing is kept of the rows.
 pub(crate) async fn count(people: &impl People, tenant: &str, user: &str) -> Result<Vec<Count>, Error> {
-    let mut found: BTreeMap<String, (i64, String)> = BTreeMap::new();
+    // With the reason in the key: a method of the app may be named as a table of a
+    // module whose rows stay, and its own rows must still be seen.
+    let mut found: BTreeMap<(String, String), i64> = BTreeMap::new();
     for (at, name) in people.names().iter().enumerate() {
         let mut ask = Ask { tenant: tenant.to_owned(), user: user.to_owned(), after: None };
         let mut blocks = 0;
         loop {
             let (parts, next) = people.export(at, &ask).await?;
             for part in parts {
-                let one = found.entry(part.table).or_insert((0, part.kept));
-                one.0 += i64::try_from(part.rows.len()).unwrap_or(i64::MAX);
+                let rows = found.entry((part.table, part.kept)).or_insert(0);
+                *rows += i64::try_from(part.rows.len()).unwrap_or(i64::MAX);
             }
             blocks += 1;
             match next {
@@ -48,7 +50,7 @@ pub(crate) async fn count(people: &impl People, tenant: &str, user: &str) -> Res
             }
         }
     }
-    Ok(found.into_iter().map(|(table, (rows, kept))| Count { table, rows, kept }).collect())
+    Ok(found.into_iter().map(|((table, kept), rows)| Count { table, rows, kept }).collect())
 }
 
 /// What a confirmation confirms: tenant, user and the rows that would go. Each
