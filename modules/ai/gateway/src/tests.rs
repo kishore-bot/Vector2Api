@@ -346,3 +346,14 @@ fn every_provider_gets_the_conversation_in_its_order() {
         assert!(sent[2].to_string().contains("found"), "{name}");
     }
 }
+
+#[test]
+fn a_phone_number_with_an_area_code_in_brackets_is_hidden_whole() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(false, true, Some(&key), "acme").expect("state").expect("on");
+    for number in ["(555) 123-4567", "+1 (555) 123-4567", "+44(20) 7946 0958", "555.123.4567"] {
+        let hidden = redaction.redact(&format!("call {number} now")).expect("redacted");
+        assert!(hidden.starts_with("call [PHONE_") && hidden.ends_with("] now"), "{number}: {hidden}");
+        assert_eq!(redaction.restore(&hidden), format!("call {number} now"));
+    }
+}
