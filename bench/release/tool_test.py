@@ -78,6 +78,46 @@ class ToolTest(unittest.TestCase):
             self.assertEqual(text.count(".whl"), 2)
 
 
+class VersionTest(unittest.TestCase):
+    def repository(self, folder: str) -> Path:
+        src = Path(folder)
+        files = {
+            "pyproject.toml": '[project]\nname = "vector2api"\nversion = "2.0.0b2"\n',
+            "Cargo.toml": '[workspace.package]\nversion = "2.0.0-beta.2"\n[dependencies]\nx = { version = "2.0.0" }\n',
+            "Cargo.lock": '[[package]]\nname = "v2-core"\nversion = "2.0.0-beta.2"\n[[package]]\nname = "v2-x"\nversion = "1.0.0"\nsource = "registry"\n',
+            "CHANGELOG.md": "# Changes\n\n## 2.0.0b2\n\nOne thing.\n\n### New\n\n- Two.\n\n## 2.0.0b1\n\nOld.\n",
+        }
+        files |= dict.fromkeys(tool.TOLD, 'Install "vector2api==2.0.0b2". The stable version is 1.0.0. Python 3.15.3\n')
+        for name, text in files.items():
+            (src / name).parent.mkdir(parents=True, exist_ok=True)
+            (src / name).write_text(text, encoding="utf-8")
+        return src
+
+    def test_a_version_is_written_everywhere_and_a_forgotten_place_is_told(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = self.repository(folder)
+            self.assertEqual(tool.version_faults(src), [])
+            self.assertEqual(tool.notes(src), "One thing.\n\n### New\n\n- Two.\n")
+            changed = tool.bump(src, "2.0.0rc1")
+            self.assertEqual(len(changed), 2 + len(tool.TOLD))
+            self.assertIn('version = "2.0.0-rc.1"\n[dependencies]\nx = { version = "2.0.0" }', (src / "Cargo.toml").read_text())
+            self.assertIn("The stable version is 1.0.0. Python 3.15.3", (src / "README.md").read_text())
+            faults = tool.version_faults(src)
+            self.assertEqual([fault.split(":")[0] for fault in faults], ["Cargo.lock", "tool"], faults)
+            (src / "README.md").write_text("vector2api==2.0.0b2, now 2.0.0rc1")
+            self.assertTrue(any(fault.startswith("README.md") for fault in tool.version_faults(src)))
+
+    def test_only_a_version_is_taken(self):
+        self.assertEqual([tool.cargo_version(one) for one in ("2.1.0", "2.1.0a3", "2.1.0b12")], ["2.1.0", "2.1.0-alpha.3", "2.1.0-beta.12"])
+        for wrong in ("2.1", "2.1.0-beta.1", "v2.1.0", "2.1.0b", "2.1.0 "):
+            with self.assertRaises(SystemExit):
+                tool.cargo_version(wrong)
+
+    def test_the_places_of_this_repository_are_there(self):
+        for name in tool.TOLD:
+            self.assertIn(tool.current(REPO), (REPO / name).read_text(encoding="utf-8"), name)
+
+
 class ScanTest(unittest.TestCase):
     def found(self, data):
         with tempfile.TemporaryDirectory() as folder:

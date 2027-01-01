@@ -36,6 +36,14 @@ jobs:
           persist-credentials: false
       - name: Tests of the release tool
         run: python3 -I bench/release/tool_test.py
+      - name: Every place names the same version, and the change notes are there
+        run: |
+          python3 -I bench/release/tool.py version .
+          python3 -I bench/release/tool.py notes . > notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notes
+          path: notes.md
       - id: read
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
@@ -296,6 +304,10 @@ jobs:
         with:
           name: out
           path: out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: notes
+          path: notes
       - name: Draft on GitHub
         id: draft
         env:
@@ -313,9 +325,14 @@ jobs:
             echo "resumed=true" >> "$GITHUB_OUTPUT"
           else
             grep -q "release not found" why || { cat why; exit 1; }
+            {
+              printf 'Install: `uv pip install "vector2api==%s"`. ' "$VERSION"
+              printf 'The files below are its modules: `vector2 install NAME` takes them from here and checks their SHA-256.\n\n'
+              cat notes/notes.md
+            } > release.md
             gh release create "$tag" out/release/* -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
               --title "Vector2API $VERSION" \
-              --notes "The modules of \`vector2api==$VERSION\`. \`vector2 install NAME\` takes them from here and checks their SHA-256. Install: \`uv pip install \"vector2api==$VERSION\"\`."
+              --notes-file release.md
             echo "resumed=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Upload to PyPI
