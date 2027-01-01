@@ -44,7 +44,8 @@ mod tests {
             (1_835_395_200_123_000, "2028-02-29T00:00:00.123000+00:00"),
             (253_402_207_199_999_999, "9999-12-30T21:59:59.999999+00:00"),
             (-62_135_596_800_000_000, "0001-01-01T00:00:00.000000+00:00"),
-            // Past what any calendar holds: 1970.
+            // Past what `jiff` holds (the last day and two hours of the year 9999): 1970.
+            // A time here is the moment an event was made, never one an app chooses.
             (i64::MAX, "1970-01-01T00:00:00.000000+00:00"),
         ] {
             let made = envelope("e", "k", "s", Time(micros), "null");

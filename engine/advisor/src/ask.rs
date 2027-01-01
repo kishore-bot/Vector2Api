@@ -54,8 +54,7 @@ pub(crate) fn build(
     let text = |(role, text)| Item::Text { role, text, cache: false };
     let plan = Plan {
         items: messages.into_iter().map(text).collect(),
-        // The third takes no schema here; the form is in the words and is checked here.
-        schema: form.filter(|_| kind != Kind::Anthropic),
+        schema: form,
         temperature: None,
         ..Plan::default()
     };
