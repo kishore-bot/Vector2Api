@@ -67,10 +67,19 @@ update. Update all processes of an app together, and run `vector2 migrate` first
   reached logs and the AI advisor; hidden fields left the app in some answers; a page could
   talk to Studio in VS Code; erasing a person left rows with row security; an open
   `@stream` went on for up to an hour after "log out everywhere" or a lost permission; an
-  answer to somebody signed in by a cookie did not tell caches that it is private.
+  answer to somebody signed in by a cookie did not tell caches that it is private; code of
+  the sandbox stood in the list of processes; one tenant could take every seat for links.
 - Connections were cut after 15 minutes, a rename could delete a file, a takeover of many
   migrations that was stopped could not go on.
 - On Windows more than 500 connections of Python stopped the loop.
+- A handler that never returns kept the server from ever stopping. It is ended after the time
+  of a clean stop, and the log names the handler while it hangs.
+- One tenant could use only a quarter of `max_inflight` at a time, also on a server with no
+  other tenant. The shares count now when the server is busy, over HTTP/3 too.
+- In the container each process translated the library of Python again at its start: 0.5 s,
+  now 0.1 s. Take the new `Containerfile` of `vector2 new`.
+- A link to reset a password was lost when the server was too busy to use it. Payments above
+  2^64 units with a mandate were refused. A finished upload kept some of its parts.
 
 ### Inside
 
