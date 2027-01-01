@@ -174,6 +174,19 @@ pub(in crate::event_loop) fn sock_read(fd: i32, buf: &mut [u8]) -> Result<usize,
     if n < 0 { Err(io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)) } else { Ok(n as usize) }
 }
 
+pub(in crate::event_loop) fn sock_read_buf(fd: i32, buf: &mut Vec<u8>) -> Result<usize, i32> {
+    buf.clear();
+    let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.capacity()) };
+    if n < 0 {
+        Err(io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO))
+    } else {
+        let len = n as usize;
+        // SAFETY: `read` initialized `len` bytes into `buf`'s capacity.
+        unsafe { buf.set_len(len) };
+        Ok(len)
+    }
+}
+
 pub(in crate::event_loop) fn sock_write(fd: i32, buf: &[u8]) -> Result<usize, i32> {
     let n = unsafe { libc::write(fd, buf.as_ptr().cast(), buf.len()) };
     if n < 0 { Err(io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)) } else { Ok(n as usize) }

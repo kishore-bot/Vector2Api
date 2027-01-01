@@ -32,27 +32,23 @@ fn debugging(core: &LoopCore) -> bool {
     core.debug.load(Ordering::Relaxed)
 }
 
-#[inline]
-pub(super) fn push_local(core: &LoopCore, py: Python<'_>, call: Call, context: Py<PyAny>) -> PyResult<Py<PyAny>> {
-    let mut slot = Some((call, context));
-    let pooled = core.local.with(py, |state| {
-        let handle = state.handle_pool.pop()?;
-        if let Some((call, context)) = slot.take() {
-            handle.get().reuse(py, call, context);
-        }
-        let obj = handle.into_any();
-        state.ready.push_back(Ready::Callback(obj.clone_ref(py)));
-        Some(obj)
-    });
-    if let Some(handle) = pooled {
-        return Ok(handle);
-    }
-    let Some((call, context)) = slot else {
-        unreachable!();
-    };
+#[inline(never)]
+fn push_local_new(core: &LoopCore, py: Python<'_>, call: Call, context: Py<PyAny>) -> PyResult<Py<PyAny>> {
     let handle: Py<PyAny> = Py::new(py, Handle::new(call, context, None))?.into_any();
     core.local.with(py, |state| state.ready.push_back(Ready::Callback(handle.clone_ref(py))));
     Ok(handle)
+}
+
+#[inline]
+pub(super) fn push_local(core: &LoopCore, py: Python<'_>, call: Call, context: Py<PyAny>) -> PyResult<Py<PyAny>> {
+    let pooled = core.local.with(py, |state| state.handle_pool.pop());
+    let Some(handle) = pooled else {
+        return push_local_new(core, py, call, context);
+    };
+    handle.get().reuse(py, call, context);
+    let obj = handle.into_any();
+    core.local.with(py, |state| state.ready.push_back(Ready::Callback(obj.clone_ref(py))));
+    Ok(obj)
 }
 
 #[inline]

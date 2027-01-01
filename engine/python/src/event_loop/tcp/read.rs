@@ -13,6 +13,8 @@ use super::{Takes, TcpTransport, stream};
 /// As `_SelectorTransport.max_size`.
 const MOST: usize = 256 * 1024;
 
+#[cold]
+#[inline(never)]
 fn call_failed(slf: &Bound<'_, TcpTransport>, error: PyErr, what: &str) -> PyResult<()> {
     let py = slf.py();
     if error.is_instance_of::<PyKeyboardInterrupt>(py) || error.is_instance_of::<PySystemExit>(py) {
@@ -22,6 +24,8 @@ fn call_failed(slf: &Bound<'_, TcpTransport>, error: PyErr, what: &str) -> PyRes
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn read_failed(slf: &Bound<'_, TcpTransport>, errno: i32) -> PyResult<()> {
     if retry(errno) {
         return Ok(());
@@ -36,6 +40,8 @@ fn receive(fd: i32, into: &mut [u8]) -> Result<usize, i32> {
     os::sock_read(fd, into)
 }
 
+#[cold]
+#[inline(never)]
 fn end(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
     let py = slf.py();
     let kept = slf.get().protocol(py)?.call_method0(py, intern!(py, "eof_received"));
@@ -46,6 +52,7 @@ fn end(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
     }
 }
 
+#[inline(never)]
 fn into_theirs(slf: &Bound<'_, TcpTransport>, fd: i32) -> PyResult<()> {
     let py = slf.py();
     let protocol = slf.get().protocol(py)?.into_bound(py);
@@ -89,6 +96,21 @@ fn with_context<R>(py: Python<'_>, context: Option<*mut ffi::PyObject>, body: im
     result
 }
 
+#[inline(never)]
+fn deliver_bytes(protocol: &Bound<'_, PyAny>, context: Option<*mut ffi::PyObject>, data: &[u8]) -> PyResult<()> {
+    let py = protocol.py();
+    with_context(py, context, || {
+        protocol.call_method1(intern!(py, "data_received"), (PyBytes::new(py, data),))?;
+        Ok(())
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn on_deliver_error(slf: &Bound<'_, TcpTransport>, context: Option<*mut ffi::PyObject>, error: PyErr) -> PyResult<()> {
+    with_context(slf.py(), context, || call_failed(slf, error, "Fatal error: protocol.data_received() call failed."))
+}
+
 #[inline]
 fn deliver(
     slf: &Bound<'_, TcpTransport>,
@@ -97,19 +119,16 @@ fn deliver(
     context: Option<*mut ffi::PyObject>,
     data: &[u8],
 ) -> PyResult<()> {
-    let py = slf.py();
+    let core = slf.get().core.bind(slf.py()).get();
     if let Some(cache) = cache
-        && stream::feed(protocol, cache, data)?
+        && stream::feed(core, protocol, cache, data)?
     {
         return Ok(());
     }
-    with_context(py, context, || {
-        protocol.call_method1(intern!(py, "data_received"), (PyBytes::new(py, data),))?;
-        Ok(())
-    })
+    deliver_bytes(protocol, context, data)
 }
 
-#[inline]
+#[inline(never)]
 pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
     let py = slf.py();
     let this = slf.get();
@@ -119,7 +138,7 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
         }
         let buffered = matches!(inner.takes, Takes::Buffered);
         let cache = match &inner.takes {
-            Takes::Stream(cache) if !buffered => Some(std::sync::Arc::clone(cache)),
+            Takes::Stream(cache) if !buffered => Some(cache.clone_ref(py)),
             _ => None,
         };
         let protocol = if !buffered { inner.protocol.as_ref().map(|p| p.clone_ref(py)) } else { None };
@@ -129,6 +148,9 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
         if let Some(protocol) = protocol {
             super::super::gil::drop_py(py, protocol);
         }
+        if let Some(cache) = cache {
+            super::super::gil::drop_py(py, cache);
+        }
         return Ok(());
     }
     let context = this.context.as_ref().map(|ctx| ctx.as_ptr());
@@ -136,20 +158,28 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
         return with_context(py, context, || into_theirs(slf, fd));
     }
     let Some(protocol) = protocol else {
+        if let Some(cache) = cache {
+            super::super::gil::drop_py(py, cache);
+        }
         return Err(PyRuntimeError::new_err("the connection is lost"));
     };
     let core = this.core.bind(py).get();
     let mut buffer = core.local.with(py, |state| std::mem::take(&mut state.buffer));
-    if buffer.len() < MOST {
-        buffer.resize(MOST, 0);
+    if buffer.capacity() < MOST {
+        buffer.reserve(MOST - buffer.len());
     }
-    let result = match receive(fd, &mut buffer) {
+    let result = match os::sock_read_buf(fd, &mut buffer) {
         Err(errno) => with_context(py, context, || read_failed(slf, errno)),
         Ok(0) => with_context(py, context, || end(slf)),
-        Ok(count) => deliver(slf, protocol.bind(py), cache.as_deref(), context, &buffer[..count])
-            .or_else(|error| with_context(py, context, || call_failed(slf, error, "Fatal error: protocol.data_received() call failed."))),
+        Ok(count) => match deliver(slf, protocol.bind(py), cache.as_ref().map(|c| c.bind(py).get()), context, &buffer[..count]) {
+            Ok(()) => Ok(()),
+            Err(error) => on_deliver_error(slf, context, error),
+        },
     };
     super::super::gil::drop_py(py, protocol);
+    if let Some(cache) = cache {
+        super::super::gil::drop_py(py, cache);
+    }
     core.local.with(py, |state| state.buffer = buffer);
     result
 }

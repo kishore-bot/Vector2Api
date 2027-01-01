@@ -91,6 +91,23 @@ struct Body {
     context: Option<Py<PyAny>>,
 }
 
+#[cold]
+#[inline(never)]
+fn failed(error: PyErr, call: Call) -> Box<Failed> {
+    Box::new(Failed { error, call })
+}
+
+#[cold]
+#[inline(never)]
+fn dispose_body(py: Python<'_>, old_call: Option<Call>, old_context: Option<Py<PyAny>>) {
+    if let Some(call) = old_call {
+        call.dispose(py);
+    }
+    if let Some(context) = old_context {
+        super::gil::drop_py(py, context);
+    }
+}
+
 /// A call that failed, for the exception handler of the loop.
 pub(super) struct Failed {
     pub(super) error: PyErr,
@@ -130,11 +147,13 @@ impl Handle {
     pub(super) fn reuse(&self, py: Python<'_>, call: Call, context: Py<PyAny>) {
         self.cancelled.store(false, Ordering::Relaxed);
         self.scheduled.store(false, Ordering::Relaxed);
-        self.body.with(py, |body| {
+        let (old_call, old_ctx) = self.body.with(py, |body| {
             debug_assert!(body.call.is_none() && body.context.is_none());
-            body.call = Some(call);
-            body.context = Some(context);
+            (body.call.replace(call), body.context.replace(context))
         });
+        if old_call.is_some() || old_ctx.is_some() {
+            dispose_body(py, old_call, old_ctx);
+        }
     }
 
     /// Clears references if this is a one-shot non-timer handle eligible for pooling.
@@ -194,7 +213,7 @@ impl Handle {
     /// Runs a uniquely-owned one-shot handle, moving its call & context out
     /// directly so it can be re-pooled without cloning context or resetting.
     #[inline]
-    pub(super) fn run_owned(&self, py: Python<'_>) -> Result<(), Failed> {
+    pub(super) fn run_owned(&self, py: Python<'_>) -> Result<(), Box<Failed>> {
         if self.is_cancelled() {
             self.cancelled.store(false, Ordering::Relaxed);
             let (call, context) = self.body.with(py, |body| (body.call.take(), body.context.take()));
@@ -217,13 +236,13 @@ impl Handle {
                 call.dispose(py);
                 Ok(())
             }
-            Err(error) => Err(Failed { error, call }),
+            Err(error) => Err(failed(error, call)),
         }
     }
 
     /// Calls in the context of the handle, unless it is cancelled.
     #[inline]
-    pub(super) fn run(&self, py: Python<'_>) -> Result<(), Failed> {
+    pub(super) fn run(&self, py: Python<'_>) -> Result<(), Box<Failed>> {
         if self.is_cancelled() {
             return Ok(());
         }
@@ -241,9 +260,18 @@ impl Handle {
         if !self.again && result.is_err() {
             // Keep `call` for the exception handler.
             let old = self.body.with(py, |body| body.call.replace(call.clone_ref(py)));
-            drop(old);
+            if let Some(old) = old {
+                old.dispose(py);
+            }
         }
-        result.map_err(|error| Failed { error, call })
+        super::gil::drop_py(py, context);
+        match result {
+            Ok(()) => {
+                call.dispose(py);
+                Ok(())
+            }
+            Err(error) => Err(failed(error, call)),
+        }
     }
 }
 
@@ -325,7 +353,7 @@ impl Handle {
     }
 
     fn __clear__(&self, py: Python<'_>) {
-        let old = self.body.with(py, |body| (body.call.take(), body.context.take()));
-        drop(old);
+        let (call, context) = self.body.with(py, |body| (body.call.take(), body.context.take()));
+        dispose_body(py, call, context);
     }
 }

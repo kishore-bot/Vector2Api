@@ -35,6 +35,9 @@ const EVENTS: usize = 1024;
 /// Maximum recycled `LoopHandle` instances kept in the local pool.
 const HANDLE_POOL_CAP: usize = 512;
 
+/// Currently running `LoopCore` pointer while executing `run_once_inner` under the GIL.
+pub(super) static ACTIVE_CORE_PTR: AtomicUsize = AtomicUsize::new(0);
+
 /// Heap-allocated cross-thread state so 64-byte cache-line alignment is honored
 /// independently of CPython's 16-byte `PyObject_Malloc` alignment.
 #[repr(align(64))]
@@ -83,6 +86,7 @@ struct LocalState {
     thread_id: Option<Py<PyAny>>,
     attrs: attrs::Attrs,
     poller: Option<Arc<os::Poller>>,
+    readers: tcp::stream_cache::ReaderTable,
 }
 
 #[pyclass(subclass, frozen, module = "vector2._engine")]
@@ -297,10 +301,12 @@ impl LoopCore {
         self.closed.store(true, Ordering::Release);
         *handle::lock(&self.cross.poller) = None;
         let cross = std::mem::take(&mut *handle::lock(&self.cross.ready.0));
-        let held = self.local.with(py, |state| {
+        let mut held = self.local.with(py, |state| {
             let attrs = std::mem::take(&mut state.attrs);
             std::mem::replace(state, LocalState { attrs, ..LocalState::default() })
         });
+        let readers = std::mem::take(&mut held.readers);
+        readers.dispose(py);
         drop(cross);
         drop(held);
     }
@@ -332,6 +338,7 @@ impl LoopCore {
                 for slot in state.fds.iter() {
                     slot.visit(&visit)?;
                 }
+                state.readers.traverse(&visit)?;
                 visit.call(&state.thread_id)?;
                 attrs::visit(&state.attrs, &visit)?;
                 Ok(())
@@ -421,6 +428,15 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Handle>()?;
     module.add_class::<TcpTransport>()?;
     module.add_class::<tcp::stream_fast::StreamReadOp>()?;
+    let stream_op: Bound<'_, PyType> = module.py().get_type::<tcp::stream_fast::StreamReadOp>();
+    let op_ty = stream_op.as_type_ptr();
+    // SAFETY: `StreamReadOp` defines `__await__`, so CPython allocated `tp_as_async`.
+    unsafe {
+        if !(*op_ty).tp_as_async.is_null() {
+            (*(*op_ty).tp_as_async).am_send = Some(tcp::stream_fast::am_send);
+            ffi::PyType_Modified(op_ty);
+        }
+    }
     module.add_function(wrap_pyfunction!(tcp::stream_fast::fast_readline, module)?)?;
     module.add_function(wrap_pyfunction!(tcp::stream_fast::fast_readuntil, module)?)?;
     module.add_function(wrap_pyfunction!(tcp::stream_fast::fast_read, module)?)?;

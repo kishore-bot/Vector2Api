@@ -1,8 +1,5 @@
 //! Non-TLS TCP transport backed by `GilCell` and direct `LoopCore` dispatch.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicUsize};
-
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::intern;
@@ -10,28 +7,61 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
 use super::LoopCore;
-use super::gil::GilCell;
+use super::gil::{GilCell, drop_py};
 use super::os::{READ, WRITE};
 use super::schedule::{unwatch, watch_transport};
 
 pub(super) mod read;
 mod stream;
+pub(in crate::event_loop) mod stream_cache;
 pub(in crate::event_loop) mod stream_fast;
+mod stream_view;
 pub(super) mod write;
 
+#[derive(Default)]
+pub(super) struct FeedMeta {
+    pub(super) pdict: Option<Py<PyDict>>,
+    pub(super) pdict_gen: u64,
+    pub(super) proto_ver: u32,
+    pub(super) weak: Option<Py<PyAny>>,
+}
+
+#[pyclass(frozen, module = "vector2._engine")]
 pub(super) struct StreamCache {
     pub(super) originals: Py<PyTuple>,
-    pub(super) proto_ver: AtomicU32,
-    pub(super) reader_tp: AtomicUsize,
-    pub(super) reader_ver: AtomicU32,
+    pub(super) meta: GilCell<FeedMeta>,
+}
+
+#[pymethods]
+impl StreamCache {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.originals)?;
+        self.meta
+            .traverse(|meta| {
+                visit.call(&meta.pdict)?;
+                visit.call(&meta.weak)?;
+                Ok(())
+            })
+            .unwrap_or(Ok(()))
+    }
+
+    fn __clear__(&self, py: Python<'_>) {
+        let old = self.meta.with(py, std::mem::take);
+        if let Some(d) = old.pdict {
+            drop_py(py, d);
+        }
+        if let Some(w) = old.weak {
+            drop_py(py, w);
+        }
+    }
 }
 
 /// Where incoming bytes go, decided when the protocol is set.
 enum Takes {
     Data,
     Buffered,
-    /// An unmodified `StreamReaderProtocol`, with cached asyncio originals and type versions.
-    Stream(Arc<StreamCache>),
+    /// An unmodified `StreamReaderProtocol`, with cached asyncio originals and dict watcher metadata.
+    Stream(Py<StreamCache>),
 }
 
 struct Inner {
@@ -186,19 +216,25 @@ impl TcpTransport {
         Ok(Self { core, context, inner: GilCell::new(inner) })
     }
 
-    fn _set_protocol(&self, py: Python<'_>, protocol: Py<PyAny>, buffered: bool, stream: Option<Py<PyTuple>>) {
+    fn _set_protocol(&self, py: Python<'_>, protocol: Py<PyAny>, buffered: bool, stream: Option<Py<PyTuple>>) -> PyResult<()> {
         let takes = match stream {
             _ if buffered => Takes::Buffered,
-            Some(originals) => Takes::Stream(Arc::new(StreamCache {
-                originals,
-                proto_ver: AtomicU32::new(0),
-                reader_tp: AtomicUsize::new(0),
-                reader_ver: AtomicU32::new(0),
-            })),
+            Some(originals) => Takes::Stream(Py::new(
+                py,
+                StreamCache { originals, meta: GilCell::new(FeedMeta::default()) },
+            )?),
             None => Takes::Data,
         };
-        let old = self.inner.with(py, |inner| (std::mem::replace(&mut inner.takes, takes), inner.protocol.replace(protocol)));
-        drop(old);
+        let (old_takes, old_proto) = self
+            .inner
+            .with(py, |inner| (std::mem::replace(&mut inner.takes, takes), inner.protocol.replace(protocol)));
+        if let Takes::Stream(old_cache) = old_takes {
+            drop_py(py, old_cache);
+        }
+        if let Some(old_proto) = old_proto {
+            drop_py(py, old_proto);
+        }
+        Ok(())
     }
 
     fn get_protocol(&self, py: Python<'_>) -> Option<Py<PyAny>> {
@@ -315,7 +351,9 @@ impl TcpTransport {
 
     fn _set_empty_waiter(&self, py: Python<'_>, waiter: Option<Py<PyAny>>) {
         let old = self.inner.with(py, |inner| std::mem::replace(&mut inner.drained, waiter));
-        drop(old);
+        if let Some(old) = old {
+            drop_py(py, old);
+        }
     }
 
     #[getter(_empty_waiter)]
@@ -353,14 +391,25 @@ impl TcpTransport {
     }
 
     fn _release(&self, py: Python<'_>) {
-        let held = self.inner.with(py, |inner| {
+        let (sock, protocol, drained, takes) = self.inner.with(py, |inner| {
             inner.fd = -1;
             inner.pending = false;
             inner.reading = false;
             inner.writing = false;
             (inner.sock.take(), inner.protocol.take(), inner.drained.take(), std::mem::replace(&mut inner.takes, Takes::Data))
         });
-        drop(held);
+        if let Some(s) = sock {
+            drop_py(py, s);
+        }
+        if let Some(p) = protocol {
+            drop_py(py, p);
+        }
+        if let Some(d) = drained {
+            drop_py(py, d);
+        }
+        if let Takes::Stream(c) = takes {
+            drop_py(py, c);
+        }
     }
 
     #[getter(_sock)]
@@ -392,7 +441,7 @@ impl TcpTransport {
                 visit.call(&inner.drained)?;
                 visit.call(&inner.protocol)?;
                 if let Takes::Stream(cache) = &inner.takes {
-                    visit.call(&cache.originals)?;
+                    visit.call(cache)?;
                 }
                 Ok(())
             })

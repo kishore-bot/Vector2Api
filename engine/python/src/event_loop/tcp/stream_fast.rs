@@ -1,16 +1,19 @@
 //! SIMD `memchr`/`memmem`-backed `StreamReader` awaitables (`readline`,
-//! `readuntil`, `read`, `readexactly`) in Rust.
+//! `readuntil`, `read`, `readexactly`) in Rust with direct `am_send` & watched dict cache.
 
-use pyo3::exceptions::{PyRuntimeError, PyStopIteration, PyValueError};
+use std::sync::atomic::Ordering;
+
+use pyo3::exceptions::{PyStopIteration, PyValueError};
 use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyInt, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyDict};
 
-use super::super::LoopCore;
 use super::super::gil::drop_py;
+use super::super::{ACTIVE_CORE_PTR, LoopCore};
 use super::stream::{dict_get, dict_of, dict_peek, dict_set};
+use super::stream_cache::{ReaderTable, set_watched_item};
+use super::stream_view::{ReaderView, StepOut, asyncio_exc, discard_front, extract_seps, find_earliest, stop_with, take_front};
 
 enum ReadKind {
     Line,
@@ -23,106 +26,28 @@ enum ReadKind {
 
 #[pyclass(module = "vector2._engine")]
 pub(in crate::event_loop) struct StreamReadOp {
-    reader: Py<PyAny>,
+    reader: Option<Py<PyAny>>,
     rdict: Option<Py<PyDict>>,
     kind: ReadKind,
     waiting: bool,
     done: bool,
 }
 
-#[inline]
-fn stop_with(py: Python<'_>, value: Py<PyAny>) -> PyErr {
-    // SAFETY: `value` is a `PyBytes` (not a tuple or None), so `PyErr_SetObject`
-    // avoids allocating a 1-tuple wrapper around the return value.
-    unsafe { ffi::PyErr_SetObject(ffi::PyExc_StopIteration, value.as_ptr()) };
-    PyErr::fetch(py)
-}
-
-fn asyncio_exc(py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
-    static EXCS: PyOnceLock<(Py<PyAny>, Py<PyAny>)> = PyOnceLock::new();
-    let (incomplete, overrun) = EXCS.get_or_try_init(py, || -> PyResult<_> {
-        let mod_ = py.import("asyncio.exceptions")?;
-        Ok((mod_.getattr("IncompleteReadError")?.unbind(), mod_.getattr("LimitOverrunError")?.unbind()))
-    })?;
-    Ok(if name == "IncompleteReadError" { incomplete.clone_ref(py) } else { overrun.clone_ref(py) })
-}
-
-fn take_front(buffer: &Bound<'_, PyByteArray>, count: usize) -> PyResult<Py<PyAny>> {
-    let py = buffer.py();
-    // SAFETY: GIL is held and no Python code runs while reading `buffer`.
-    let slice = unsafe { buffer.as_bytes() };
-    let out = PyBytes::new(py, &slice[..count]).unbind().into_any();
-    let rem = slice.len() - count;
-    if rem > 0 {
-        // SAFETY: `buffer` holds `slice.len()` bytes; shifting remainder to index 0.
-        unsafe { std::ptr::copy(buffer.data().add(count), buffer.data(), rem) };
-    }
-    buffer.resize(rem)?;
-    Ok(out)
-}
-
-fn discard_front(buffer: &Bound<'_, PyByteArray>, count: usize) -> PyResult<()> {
-    let len = buffer.len();
-    let rem = len - count;
-    if rem > 0 {
-        // SAFETY: `buffer` holds `len` bytes.
-        unsafe { std::ptr::copy(buffer.data().add(count), buffer.data(), rem) };
-    }
-    buffer.resize(rem)
-}
-
-fn find_earliest(haystack: &[u8], seps: &[Vec<u8>]) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize)> = None;
-    for sep in seps {
-        let pos = if sep.len() == 1 { memchr::memchr(sep[0], haystack) } else { memchr::memmem::find(haystack, sep) };
-        if let Some(at) = pos {
-            let end = at + sep.len();
-            if best.is_none_or(|(_, best_end)| end < best_end) {
-                best = Some((at, end));
-            }
-        }
-    }
-    best
-}
-
-fn extract_seps(separator: &Bound<'_, PyAny>) -> PyResult<(Vec<Vec<u8>>, usize, usize)> {
-    let mut seps = if let Ok(tuple) = separator.cast::<PyTuple>() {
-        let mut list = Vec::with_capacity(tuple.len());
-        for item in tuple.iter() {
-            list.push(item.extract::<Vec<u8>>()?);
-        }
-        list.sort_by_key(Vec::len);
-        list
-    } else {
-        vec![separator.extract::<Vec<u8>>()?]
-    };
-    if seps.is_empty() {
-        return Err(PyValueError::new_err("Separator should contain at least one element"));
-    }
-    let min_len = seps[0].len();
-    let max_len = seps[seps.len() - 1].len();
-    if min_len == 0 {
-        return Err(PyValueError::new_err("Separator should be at least one-byte string"));
-    }
-    seps.dedup();
-    Ok((seps, min_len, max_len))
-}
-
-#[inline]
-fn limit_of(py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>) -> PyResult<usize> {
-    let limit_obj = dict_get(rdict, reader, intern!(py, "_limit"))?;
-    if let Ok(int) = limit_obj.cast_exact::<PyInt>() {
-        return Ok(int.extract().unwrap_or(usize::MAX));
-    }
-    let f: f64 = limit_obj.extract()?;
-    Ok(if f.is_nan() || f < 0.0 { 0 } else { f.floor().min(usize::MAX as f64) as usize })
-}
-
 impl StreamReadOp {
-    fn clear_waiter(&mut self, py: Python<'_>, rdict: Option<&Bound<'_, PyDict>>) {
+    #[inline]
+    fn finish(&mut self, py: Python<'_>) {
+        self.done = true;
+        if let Some(d) = self.rdict.take() {
+            drop_py(py, d);
+        }
+        if let Some(r) = self.reader.take() {
+            drop_py(py, r);
+        }
+    }
+
+    fn clear_waiter_slow(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>) {
         if self.waiting {
             self.waiting = false;
-            let reader = self.reader.bind(py);
             let name = intern!(py, "_waiter");
             if let Ok(Some(cur)) = dict_peek(rdict, name)
                 && cur.is_none()
@@ -133,100 +58,63 @@ impl StreamReadOp {
         }
     }
 
-    #[inline]
-    fn maybe_resume(py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>, buf_len: usize, limit: usize) -> PyResult<()> {
-        let paused_key = intern!(py, "_paused");
-        if buf_len <= limit && dict_get(rdict, reader, paused_key)?.is_truthy()? {
-            dict_set(rdict, reader, paused_key, &PyBool::new(py, false).to_owned().into_any())?;
-            dict_get(rdict, reader, intern!(py, "_transport"))?.call_method0(intern!(py, "resume_reading"))?;
-        }
-        Ok(())
-    }
-
-    fn start_wait(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>, name: &str) -> PyResult<Py<PyAny>> {
-        let waiter_key = intern!(py, "_waiter");
-        if !dict_get(rdict, reader, waiter_key)?.is_none() {
-            self.done = true;
-            return Err(PyRuntimeError::new_err(format!(
-                "{name}() called while another coroutine is already waiting for incoming data"
-            )));
-        }
-        let paused_key = intern!(py, "_paused");
-        if dict_get(rdict, reader, paused_key)?.is_truthy()? {
-            dict_set(rdict, reader, paused_key, &PyBool::new(py, false).to_owned().into_any())?;
-            dict_get(rdict, reader, intern!(py, "_transport"))?.call_method0(intern!(py, "resume_reading"))?;
-        }
-        let loop_obj = dict_get(rdict, reader, intern!(py, "_loop"))?;
-        let waiter = if let Ok(core) = loop_obj.cast::<LoopCore>() {
-            LoopCore::create_future(core)?
-        } else {
-            loop_obj.call_method0(intern!(py, "create_future"))?.unbind()
-        };
-        let waiter_bound = waiter.bind(py);
-        waiter_bound.setattr(intern!(py, "_asyncio_future_blocking"), true)?;
-        dict_set(rdict, reader, waiter_key, waiter_bound)?;
-        self.waiting = true;
-        Ok(waiter)
-    }
-
-    fn step_line(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<Py<PyAny>> {
+    fn step_line(&mut self, py: Python<'_>, view: &ReaderView<'_, '_>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<StepOut> {
         let slice = unsafe { buffer.as_bytes() };
         if slice.is_empty() && !eof {
-            return self.start_wait(py, reader, rdict, "readuntil");
+            return view.start_wait(&mut self.waiting, &mut self.done, py, "readuntil");
         }
-        let limit = limit_of(py, reader, rdict)?;
+        let limit = view.limit(py)?;
         if let Some(pos) = memchr::memchr(b'\n', slice) {
             let end = pos + 1;
             if pos > limit {
                 discard_front(buffer, end)?;
-                Self::maybe_resume(py, reader, rdict, buffer.len(), limit)?;
-                self.done = true;
+                view.maybe_resume(py, buffer.len(), limit)?;
+                self.finish(py);
                 return Err(PyValueError::new_err("Separator is found, but chunk is longer than limit"));
             }
             let out = take_front(buffer, end)?;
-            Self::maybe_resume(py, reader, rdict, buffer.len(), limit)?;
-            self.done = true;
-            return Err(stop_with(py, out));
+            view.maybe_resume(py, buffer.len(), limit)?;
+            self.finish(py);
+            return Ok(StepOut::Return(out));
         }
         if slice.len() > limit {
             buffer.resize(0)?;
-            Self::maybe_resume(py, reader, rdict, 0, limit)?;
-            self.done = true;
+            view.maybe_resume(py, 0, limit)?;
+            self.finish(py);
             return Err(PyValueError::new_err("Separator is not found, and chunk exceed the limit"));
         }
         if eof {
             let out = PyBytes::new(py, slice).unbind().into_any();
             buffer.resize(0)?;
-            self.done = true;
-            return Err(stop_with(py, out));
+            self.finish(py);
+            return Ok(StepOut::Return(out));
         }
-        self.start_wait(py, reader, rdict, "readuntil")
+        view.start_wait(&mut self.waiting, &mut self.done, py, "readuntil")
     }
 
-    fn step_until(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<Py<PyAny>> {
-        let ReadKind::Until { seps, min_len, max_len, offset } = &mut self.kind else {
-            unreachable!();
-        };
+    #[inline(never)]
+    fn step_until(&mut self, py: Python<'_>, view: &ReaderView<'_, '_>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<StepOut> {
+        let ReadKind::Until { seps, min_len, max_len, offset } = &mut self.kind else { unreachable!() };
         let slice = unsafe { buffer.as_bytes() };
         let buflen = slice.len();
         if buflen.saturating_sub(*offset) >= *min_len {
-            let limit = limit_of(py, reader, rdict)?;
+            let limit = view.limit(py)?;
             if let Some((rel_start, rel_end)) = find_earliest(&slice[*offset..], seps) {
                 let match_start = *offset + rel_start;
                 let match_end = *offset + rel_end;
                 if match_start > limit {
-                    self.done = true;
+                    self.finish(py);
                     let cls = asyncio_exc(py, "LimitOverrunError")?;
                     return Err(PyErr::from_value(cls.bind(py).call1(("Separator is found, but chunk is longer than limit", match_start))?));
                 }
                 let out = take_front(buffer, match_end)?;
-                Self::maybe_resume(py, reader, rdict, buffer.len(), limit)?;
-                self.done = true;
-                return Err(stop_with(py, out));
+                view.maybe_resume(py, buffer.len(), limit)?;
+                self.finish(py);
+                return Ok(StepOut::Return(out));
             }
             let next_offset = buflen.saturating_add(1).saturating_sub(*max_len);
             if next_offset > limit {
-                self.done = true;
+                self.finish(py);
                 let cls = asyncio_exc(py, "LimitOverrunError")?;
                 return Err(PyErr::from_value(cls.bind(py).call1(("Separator is not found, and chunk exceed the limit", next_offset))?));
             }
@@ -235,130 +123,243 @@ impl StreamReadOp {
         if eof {
             let out = PyBytes::new(py, slice).unbind().into_any();
             buffer.resize(0)?;
-            self.done = true;
+            self.finish(py);
             let cls = asyncio_exc(py, "IncompleteReadError")?;
             return Err(PyErr::from_value(cls.bind(py).call1((out, py.None()))?));
         }
-        self.start_wait(py, reader, rdict, "readuntil")
+        view.start_wait(&mut self.waiting, &mut self.done, py, "readuntil")
     }
 
-    fn step_read(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<Py<PyAny>> {
+    fn step_read(&mut self, py: Python<'_>, view: &ReaderView<'_, '_>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<StepOut> {
         match &mut self.kind {
             ReadKind::Read(n) => {
                 let n = *n;
                 if n == 0 {
-                    self.done = true;
-                    return Err(stop_with(py, PyBytes::new(py, &[]).unbind().into_any()));
+                    self.finish(py);
+                    return Ok(StepOut::Return(PyBytes::new(py, &[]).unbind().into_any()));
                 }
                 if n < 0 {
                     self.kind = ReadKind::ReadAll(Vec::new());
-                    return self.step_read(py, reader, rdict, buffer, eof);
+                    return self.step_read(py, view, buffer, eof);
                 }
                 let want = n as usize;
                 if buffer.len() == 0 && !eof {
-                    return self.start_wait(py, reader, rdict, "read");
+                    return view.start_wait(&mut self.waiting, &mut self.done, py, "read");
                 }
-                let limit = limit_of(py, reader, rdict)?;
+                let limit = view.limit(py)?;
                 let count = buffer.len().min(want);
                 let out = take_front(buffer, count)?;
-                Self::maybe_resume(py, reader, rdict, buffer.len(), limit)?;
-                self.done = true;
-                Err(stop_with(py, out))
+                view.maybe_resume(py, buffer.len(), limit)?;
+                self.finish(py);
+                Ok(StepOut::Return(out))
             }
             ReadKind::ReadAll(acc) => {
                 if buffer.len() > 0 {
-                    let limit = limit_of(py, reader, rdict)?;
+                    let limit = view.limit(py)?;
                     while buffer.len() > 0 {
                         let take = buffer.len().min(limit.max(1));
                         let slice = unsafe { buffer.as_bytes() };
                         acc.extend_from_slice(&slice[..take]);
                         discard_front(buffer, take)?;
-                        Self::maybe_resume(py, reader, rdict, buffer.len(), limit)?;
+                        view.maybe_resume(py, buffer.len(), limit)?;
                     }
                 }
                 if eof {
                     let out = PyBytes::new(py, acc).unbind().into_any();
                     acc.clear();
-                    self.done = true;
-                    return Err(stop_with(py, out));
+                    self.finish(py);
+                    return Ok(StepOut::Return(out));
                 }
-                self.start_wait(py, reader, rdict, "read")
+                view.start_wait(&mut self.waiting, &mut self.done, py, "read")
             }
             _ => unreachable!(),
         }
     }
 
-    fn step_exactly(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<Py<PyAny>> {
+    fn step_exactly(&mut self, py: Python<'_>, view: &ReaderView<'_, '_>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<StepOut> {
         let ReadKind::Exactly(n) = self.kind else { unreachable!() };
         if n < 0 {
-            self.done = true;
+            self.finish(py);
             return Err(PyValueError::new_err("readexactly size can not be less than zero"));
         }
         let n = n as usize;
         if n == 0 {
-            self.done = true;
-            return Err(stop_with(py, PyBytes::new(py, &[]).unbind().into_any()));
+            self.finish(py);
+            return Ok(StepOut::Return(PyBytes::new(py, &[]).unbind().into_any()));
         }
         if buffer.len() < n {
             if eof {
                 let partial = PyBytes::new(py, unsafe { buffer.as_bytes() }).unbind().into_any();
                 buffer.resize(0)?;
-                self.done = true;
+                self.finish(py);
                 let cls = asyncio_exc(py, "IncompleteReadError")?;
                 return Err(PyErr::from_value(cls.bind(py).call1((partial, n))?));
             }
-            return self.start_wait(py, reader, rdict, "readexactly");
+            return view.start_wait(&mut self.waiting, &mut self.done, py, "readexactly");
         }
-        let limit = limit_of(py, reader, rdict)?;
+        let limit = view.limit(py)?;
         let out = take_front(buffer, n)?;
-        Self::maybe_resume(py, reader, rdict, buffer.len(), limit)?;
-        self.done = true;
-        Err(stop_with(py, out))
+        view.maybe_resume(py, buffer.len(), limit)?;
+        self.finish(py);
+        Ok(StepOut::Return(out))
     }
 
-    fn step(&mut self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    #[inline]
+    fn step_dispatch(&mut self, py: Python<'_>, view: &ReaderView<'_, '_>, buffer: &Bound<'_, PyByteArray>, eof: bool) -> PyResult<StepOut> {
+        match &self.kind {
+            ReadKind::Line => self.step_line(py, view, buffer, eof),
+            ReadKind::Until { .. } => self.step_until(py, view, buffer, eof),
+            ReadKind::Read(_) | ReadKind::ReadAll(_) => self.step_read(py, view, buffer, eof),
+            ReadKind::Exactly(_) => self.step_exactly(py, view, buffer, eof),
+            ReadKind::UntilRaw(_) => unreachable!(),
+        }
+    }
+
+    fn step_send(&mut self, py: Python<'_>) -> PyResult<StepOut> {
         if self.done {
             return Err(PyStopIteration::new_err(()));
         }
-        let reader = self.reader.clone_ref(py);
-        let reader_b = reader.bind(py);
-        if self.rdict.is_none() {
-            self.rdict = dict_of(reader_b).map(Bound::unbind);
-        }
-        let rdict_ref = self.rdict.as_ref().map(|d| d.clone_ref(py));
-        let rdict = rdict_ref.as_ref().map(|d| d.bind(py));
-        self.clear_waiter(py, rdict);
-        let res = self.step_inner(py, reader_b, rdict);
-        if let Some(d) = rdict_ref {
-            drop_py(py, d);
-        }
-        drop_py(py, reader);
-        res
-    }
-
-    fn step_inner(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>) -> PyResult<Py<PyAny>> {
         if matches!(self.kind, ReadKind::Exactly(n) if n < 0) {
-            self.done = true;
+            self.finish(py);
             return Err(PyValueError::new_err("readexactly size can not be less than zero"));
         }
         if let ReadKind::UntilRaw(sep) = &self.kind {
-            let (seps, min_len, max_len) = extract_seps(sep.bind(py)).inspect_err(|_| self.done = true)?;
+            let (seps, min_len, max_len) = extract_seps(sep.bind(py)).inspect_err(|_| self.finish(py))?;
             self.kind = ReadKind::Until { seps, min_len, max_len, offset: 0 };
         }
+        let Some(reader_ref) = self.reader.as_ref().map(|r| r.clone_ref(py)) else {
+            return Err(PyStopIteration::new_err(()));
+        };
+        let reader = reader_ref.bind(py);
+        if self.rdict.is_none() {
+            self.rdict = dict_of(reader).map(Bound::unbind);
+        }
+        let rdict_ref = self.rdict.as_ref().map(|d| d.clone_ref(py));
+        let rdict = rdict_ref.as_ref().map(|d| d.bind(py));
+
+        let res = self.step_with_cache(py, reader, rdict);
+        if let Some(d) = rdict_ref {
+            drop_py(py, d);
+        }
+        drop_py(py, reader_ref);
+        if res.is_err() {
+            self.finish(py);
+        }
+        res
+    }
+
+    fn clear_waiter_on_exit(&mut self, py: Python<'_>) {
+        if self.waiting
+            && let Some(reader_ref) = self.reader.as_ref().map(|r| r.clone_ref(py))
+        {
+            let reader_b = reader_ref.bind(py);
+            if self.rdict.is_none() {
+                self.rdict = dict_of(reader_b).map(Bound::unbind);
+            }
+            let rdict_ref = self.rdict.as_ref().map(|d| d.clone_ref(py));
+            self.clear_waiter_slow(py, reader_b, rdict_ref.as_ref().map(|d| d.bind(py)));
+            if let Some(d) = rdict_ref {
+                drop_py(py, d);
+            }
+            drop_py(py, reader_ref);
+        }
+    }
+
+    fn step_with_cache(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>) -> PyResult<StepOut> {
+        let core_ptr = ACTIVE_CORE_PTR.load(Ordering::Relaxed);
+        if core_ptr != 0
+            && let Some(rdict) = rdict
+        {
+            // SAFETY: `ACTIVE_CORE_PTR` points to the live `LoopCore` running on this thread.
+            let core_b = unsafe { Bound::from_borrowed_ptr(py, core_ptr as *mut ffi::PyObject).cast_into_unchecked::<LoopCore>() };
+            let core = core_b.get();
+            if let Some(cached) = ReaderTable::fetch(core, py, reader, rdict, core_ptr, None)? {
+                let buffer_ref = cached.buffer;
+                let waiter_ref = cached.waiter;
+                let waiter_is_none = waiter_ref.is_none();
+                let limit = cached.limit;
+                let paused = cached.paused;
+                let eof = cached.eof;
+                let has_exception = cached.has_exception;
+                let loop_is_core = cached.loop_is_core;
+                if self.waiting {
+                    self.waiting = false;
+                    if waiter_ref.is_some() {
+                        core.local.with(py, |state| state.readers.set_waiter(py, rdict, None));
+                        set_watched_item(rdict, intern!(py, "_waiter"), &py.None().into_bound(py))?;
+                    }
+                }
+                if let Some(w) = waiter_ref {
+                    drop_py(py, w);
+                }
+                if has_exception {
+                    drop_py(py, buffer_ref);
+                    let exc = dict_get(Some(rdict), reader, intern!(py, "_exception"))?;
+                    if !exc.is_none() {
+                        return Err(PyErr::from_value(exc));
+                    }
+                    return self.step_fallback(py, reader, Some(rdict));
+                }
+                let view = ReaderView {
+                    reader,
+                    rdict: Some(rdict),
+                    core: loop_is_core.then_some(core_b),
+                    limit: Some(limit),
+                    paused: Some(paused),
+                    waiter_is_none,
+                };
+                let res = self.step_dispatch(py, &view, buffer_ref.bind(py), eof);
+                drop_py(py, buffer_ref);
+                return res;
+            }
+        }
+        self.clear_waiter_slow(py, reader, rdict);
+        self.step_fallback(py, reader, rdict)
+    }
+
+    fn step_fallback(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>) -> PyResult<StepOut> {
         let exc = dict_get(rdict, reader, intern!(py, "_exception"))?;
         if !exc.is_none() {
-            self.done = true;
             return Err(PyErr::from_value(exc));
         }
         let held = dict_get(rdict, reader, intern!(py, "_buffer"))?;
         let buffer = held.cast_exact::<PyByteArray>()?;
         let eof = dict_get(rdict, reader, intern!(py, "_eof"))?.is_truthy()?;
-        match &self.kind {
-            ReadKind::Line => self.step_line(py, reader, rdict, buffer, eof),
-            ReadKind::Until { .. } => self.step_until(py, reader, rdict, buffer, eof),
-            ReadKind::Read(_) | ReadKind::ReadAll(_) => self.step_read(py, reader, rdict, buffer, eof),
-            ReadKind::Exactly(_) => self.step_exactly(py, reader, rdict, buffer, eof),
-            ReadKind::UntilRaw(_) => unreachable!(),
+        let view = ReaderView { reader, rdict, core: None, limit: None, paused: None, waiter_is_none: false };
+        self.step_dispatch(py, &view, buffer, eof)
+    }
+
+    #[inline]
+    fn step_py(&mut self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match self.step_send(py)? {
+            StepOut::Next(waiter) => Ok(waiter),
+            StepOut::Return(val) => Err(stop_with(py, val)),
+        }
+    }
+}
+
+pub(in crate::event_loop) unsafe extern "C" fn am_send(
+    slf: *mut ffi::PyObject,
+    _arg: *mut ffi::PyObject,
+    result: *mut *mut ffi::PyObject,
+) -> ffi::PySendResult {
+    // SAFETY: CPython holds GIL when calling `am_send` on `StreamReadOp`.
+    let py = unsafe { Python::assume_attached() };
+    let cell = unsafe { Bound::from_borrowed_ptr(py, slf).cast_into_unchecked::<StreamReadOp>() };
+    let outcome = cell.borrow_mut().step_send(py);
+    match outcome {
+        Ok(StepOut::Return(val)) => {
+            unsafe { *result = val.into_ptr() };
+            ffi::PySendResult::PYGEN_RETURN
+        }
+        Ok(StepOut::Next(waiter)) => {
+            unsafe { *result = waiter.into_ptr() };
+            ffi::PySendResult::PYGEN_NEXT
+        }
+        Err(err) => {
+            err.restore(py);
+            unsafe { *result = std::ptr::null_mut() };
+            ffi::PySendResult::PYGEN_ERROR
         }
     }
 }
@@ -374,19 +375,18 @@ impl StreamReadOp {
     }
 
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        self.step(py)
+        self.step_py(py)
     }
 
     #[pyo3(signature = (_value = None))]
     fn send(&mut self, py: Python<'_>, _value: Option<Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
-        self.step(py)
+        self.step_py(py)
     }
 
     #[pyo3(signature = (typ, val = None, tb = None))]
     fn throw(&mut self, py: Python<'_>, typ: Bound<'_, PyAny>, val: Option<Bound<'_, PyAny>>, tb: Option<Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
-        let rdict = dict_of(self.reader.bind(py));
-        self.clear_waiter(py, rdict.as_ref());
-        self.done = true;
+        self.clear_waiter_on_exit(py);
+        self.finish(py);
         let err = if let Some(val) = val.filter(|v| !v.is_none()) {
             if val.is_instance_of::<pyo3::exceptions::PyBaseException>() { PyErr::from_value(val) } else { PyErr::from_value(typ.call1((val,))?) }
         } else if typ.is_instance_of::<pyo3::exceptions::PyBaseException>() {
@@ -401,9 +401,8 @@ impl StreamReadOp {
     }
 
     fn close(&mut self, py: Python<'_>) {
-        let rdict = dict_of(self.reader.bind(py));
-        self.clear_waiter(py, rdict.as_ref());
-        self.done = true;
+        self.clear_waiter_on_exit(py);
+        self.finish(py);
     }
 
     fn __traverse__(&self, visit: pyo3::gc::PyVisit<'_>) -> Result<(), pyo3::gc::PyTraverseError> {
@@ -419,45 +418,38 @@ impl StreamReadOp {
         self.waiting = false;
         self.done = true;
         self.rdict = None;
+        self.reader = None;
     }
 }
 
 impl Drop for StreamReadOp {
     fn drop(&mut self) {
+        if self.reader.is_none() && self.rdict.is_none() {
+            return;
+        }
         // SAFETY: PyO3 drops `#[pyclass]` values with GIL held.
         let py = unsafe { Python::assume_attached() };
-        if self.waiting {
-            if self.rdict.is_none() {
-                self.rdict = dict_of(self.reader.bind(py)).map(Bound::unbind);
-            }
-            let rdict_ref = self.rdict.as_ref().map(|d| d.clone_ref(py));
-            self.clear_waiter(py, rdict_ref.as_ref().map(|d| d.bind(py)));
-            if let Some(d) = rdict_ref {
-                drop_py(py, d);
-            }
-        }
-        if let Some(d) = self.rdict.take() {
-            drop_py(py, d);
-        }
+        self.clear_waiter_on_exit(py);
+        self.finish(py);
     }
 }
 
 #[pyfunction]
 pub(in crate::event_loop) fn fast_readline(reader: Py<PyAny>) -> StreamReadOp {
-    StreamReadOp { reader, rdict: None, kind: ReadKind::Line, waiting: false, done: false }
+    StreamReadOp { reader: Some(reader), rdict: None, kind: ReadKind::Line, waiting: false, done: false }
 }
 
 #[pyfunction]
 pub(in crate::event_loop) fn fast_readuntil(reader: Py<PyAny>, separator: Py<PyAny>) -> StreamReadOp {
-    StreamReadOp { reader, rdict: None, kind: ReadKind::UntilRaw(separator), waiting: false, done: false }
+    StreamReadOp { reader: Some(reader), rdict: None, kind: ReadKind::UntilRaw(separator), waiting: false, done: false }
 }
 
 #[pyfunction]
 pub(in crate::event_loop) fn fast_read(reader: Py<PyAny>, n: isize) -> StreamReadOp {
-    StreamReadOp { reader, rdict: None, kind: ReadKind::Read(n), waiting: false, done: false }
+    StreamReadOp { reader: Some(reader), rdict: None, kind: ReadKind::Read(n), waiting: false, done: false }
 }
 
 #[pyfunction]
 pub(in crate::event_loop) fn fast_readexactly(reader: Py<PyAny>, n: isize) -> StreamReadOp {
-    StreamReadOp { reader, rdict: None, kind: ReadKind::Exactly(n), waiting: false, done: false }
+    StreamReadOp { reader: Some(reader), rdict: None, kind: ReadKind::Exactly(n), waiting: false, done: false }
 }

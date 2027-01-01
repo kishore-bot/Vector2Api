@@ -84,6 +84,8 @@ impl Timers {
     }
 
     /// Takes out every timer that `gone` names, and orders the rest again.
+    #[cold]
+    #[inline(never)]
     pub(super) fn compact(&mut self, gone: impl Fn(&Py<PyAny>) -> bool, trash: &mut Vec<Py<PyAny>>) {
         let mut kept = Vec::with_capacity(self.heap.len());
         for timer in self.heap.drain(..) {

@@ -8,10 +8,26 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use super::fds::Watcher;
+use super::gil::drop_py;
 use super::handle::{Failed, Handle};
 use super::os::{Event, Poller, READ, WRITE};
 use super::schedule::{cancel_watcher, closed, now};
-use super::{LocalState, LoopCore, Ready, current_tid, tcp};
+use super::{ACTIVE_CORE_PTR, LocalState, LoopCore, Ready, current_tid, tcp};
+
+struct ActiveCoreGuard(usize);
+
+impl Drop for ActiveCoreGuard {
+    #[inline]
+    fn drop(&mut self) {
+        ACTIVE_CORE_PTR.store(self.0, Ordering::Relaxed);
+    }
+}
+
+#[inline]
+fn enter_active_core(core: &Bound<'_, LoopCore>) -> ActiveCoreGuard {
+    let prev = ACTIVE_CORE_PTR.swap(core.as_ptr() as usize, Ordering::Relaxed);
+    ActiveCoreGuard(prev)
+}
 
 const LONGEST_WAIT: f64 = 24.0 * 3600.0;
 const CLOCK_RESOLUTION: f64 = 1e-9;
@@ -146,6 +162,8 @@ fn collect(py: Python<'_>, core: &LoopCore, poller: &Poller, events: &[Event]) -
     })
 }
 
+#[cold]
+#[inline(never)]
 fn report_error(core: &Bound<'_, LoopCore>, handle: &Py<PyAny>, error: PyErr) -> PyResult<()> {
     let py = core.py();
     if error.is_instance_of::<PyKeyboardInterrupt>(py) || error.is_instance_of::<PySystemExit>(py) {
@@ -159,13 +177,19 @@ fn report_error(core: &Bound<'_, LoopCore>, handle: &Py<PyAny>, error: PyErr) ->
     Ok(())
 }
 
-fn report(core: &Bound<'_, LoopCore>, handle: &Bound<'_, Handle>, failed: Failed) -> PyResult<()> {
+#[cold]
+#[inline(never)]
+#[allow(clippy::boxed_local)]
+fn report(core: &Bound<'_, LoopCore>, handle: &Bound<'_, Handle>, failed: Box<Failed>) -> PyResult<()> {
     let py = core.py();
-    let Failed { error, call } = failed;
+    let Failed { error, call } = *failed;
     if error.is_instance_of::<PyKeyboardInterrupt>(py) || error.is_instance_of::<PySystemExit>(py) {
+        call.dispose(py);
         return Err(error);
     }
-    let source = py.import("asyncio.format_helpers")?.call_method1("_format_callback_source", (&call.callback, call.args.tuple(py)?))?;
+    let args = call.args.tuple(py)?;
+    let source = py.import("asyncio.format_helpers")?.call_method1("_format_callback_source", (&call.callback, args))?;
+    call.dispose(py);
     let context = PyDict::new(py);
     context.set_item(intern!(py, "message"), format!("Exception in callback {source}"))?;
     context.set_item(intern!(py, "exception"), error.into_value(py))?;
@@ -174,11 +198,27 @@ fn report(core: &Bound<'_, LoopCore>, handle: &Bound<'_, Handle>, failed: Failed
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
+fn run_python_handle(py: Python<'_>, handle: Py<PyAny>) -> PyResult<()> {
+    let bound = handle.bind(py);
+    let res = if !bound.getattr(intern!(py, "_cancelled"))?.is_truthy()? {
+        bound.call_method0(intern!(py, "_run"))?;
+        Ok(())
+    } else {
+        Ok(())
+    };
+    drop_py(py, handle);
+    res
+}
+
 #[inline]
 fn run_callback(core: &Bound<'_, LoopCore>, handle: Py<PyAny>, debug: bool) -> PyResult<()> {
     let py = core.py();
     if debug {
-        return run_timed(core, handle.bind(py));
+        let res = run_timed(core, handle.bind(py));
+        drop_py(py, handle);
+        return res;
     }
     let inner = core.get();
     if let Ok(native) = handle.bind(py).cast_exact::<Handle>() {
@@ -192,23 +232,34 @@ fn run_callback(core: &Bound<'_, LoopCore>, handle: Py<PyAny>, debug: bool) -> P
                 if poolable {
                     let pooled = unsafe { handle.into_bound(py).cast_into_unchecked::<Handle>() }.unbind();
                     let overflow = inner.local.with(py, |state| {
-                        (state.handle_pool.len() < super::HANDLE_POOL_CAP).then(|| state.handle_pool.push(pooled))
+                        if state.handle_pool.len() < super::HANDLE_POOL_CAP {
+                            state.handle_pool.push(pooled);
+                            None
+                        } else {
+                            Some(pooled)
+                        }
                     });
-                    let _ = overflow;
+                    if let Some(leftover) = overflow {
+                        drop_py(py, leftover);
+                    }
+                } else {
+                    drop_py(py, handle);
                 }
                 Ok(())
             }
-            Err(failed) => report(core, native, failed),
+            Err(failed) => {
+                let res = report(core, native, failed);
+                drop_py(py, handle);
+                res
+            }
         }
     } else {
-        let bound = handle.bind(py);
-        if !bound.getattr(intern!(py, "_cancelled"))?.is_truthy()? {
-            bound.call_method0(intern!(py, "_run"))?;
-        }
-        Ok(())
+        run_python_handle(py, handle)
     }
 }
 
+#[cold]
+#[inline(never)]
 fn run_timed(core: &Bound<'_, LoopCore>, handle: &Bound<'_, PyAny>) -> PyResult<()> {
     let py = core.py();
     core.setattr(intern!(py, "_current_handle"), handle)?;
@@ -234,37 +285,90 @@ fn run_timed(core: &Bound<'_, LoopCore>, handle: &Bound<'_, PyAny>) -> PyResult<
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn drain_trash(py: Python<'_>, trash: Vec<Py<PyAny>>) {
     for obj in trash {
-        super::gil::drop_py(py, obj);
+        drop_py(py, obj);
     }
 }
 
-#[inline]
-fn run_once_inner(core: &Bound<'_, LoopCore>) -> PyResult<()> {
+#[cold]
+#[inline(never)]
+fn flush_stale(py: Python<'_>, stale: Vec<Watcher>) -> PyResult<()> {
+    for watcher in stale {
+        cancel_watcher(py, watcher)?;
+    }
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn drain_server(core: &Bound<'_, LoopCore>, server: Py<crate::host::Server>, handle: Py<PyAny>) -> PyResult<()> {
+    let py = core.py();
+    let cancelled = is_cancelled(py, &handle);
+    let res = if !cancelled { crate::host::Server::drain(server.bind(py)) } else { Ok(()) };
+    drop_py(py, server);
+    if let Err(error) = res {
+        let rep = report_error(core, &handle, error);
+        drop_py(py, handle);
+        rep
+    } else {
+        drop_py(py, handle);
+        Ok(())
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn drain_module(core: &Bound<'_, LoopCore>, handle: Py<PyAny>) -> PyResult<()> {
+    let py = core.py();
+    let cancelled = is_cancelled(py, &handle);
+    let res = if !cancelled { crate::host::module_drain(py) } else { Ok(()) };
+    if let Err(error) = res {
+        let rep = report_error(core, &handle, error);
+        drop_py(py, handle);
+        rep
+    } else {
+        drop_py(py, handle);
+        Ok(())
+    }
+}
+
+fn run_once_inner(core: &Bound<'_, LoopCore>, cached_poller: Option<&std::sync::Arc<Poller>>) -> PyResult<()> {
     let py = core.py();
     let inner = core.get();
+    let _active = enter_active_core(core);
     inner.drain_cross(py);
     if inner.has_pending_writes.load(Ordering::Relaxed) {
         tcp::write::flush_pending(py, inner)?;
     }
     let stopping = inner.stopping.load(Ordering::Relaxed);
-    let (poller, mut events, timeout, trash) = inner.local.with(py, |state| -> PyResult<_> {
-        let poller = state.poller.clone().ok_or_else(closed)?;
+    let (owned_poller, mut events, timeout, trash) = inner.local.with(py, |state| -> PyResult<_> {
+        let owned = if cached_poller.is_some() {
+            if state.poller.is_none() {
+                return Err(closed());
+            }
+            None
+        } else {
+            Some(state.poller.clone().ok_or_else(closed)?)
+        };
+        let poller = cached_poller.or(owned.as_ref()).expect("checked");
         let timeout = prepare(py, inner, state, stopping);
         let trash = (!state.trash.is_empty()).then(|| std::mem::take(&mut state.trash));
-        state.fds.flush(&poller);
-        Ok((poller, std::mem::take(&mut state.events.0), timeout, trash))
+        state.fds.flush(poller);
+        Ok((owned, std::mem::take(&mut state.events.0), timeout, trash))
     })?;
+    let poller = cached_poller.or(owned_poller.as_ref()).expect("checked");
     let had_trash = if let Some(trash) = trash {
         drain_trash(py, trash);
         true
     } else {
         false
     };
-    let waited = wait(py, inner, &poller, &mut events, timeout, had_trash);
+    let waited = wait(py, inner, poller, &mut events, timeout, had_trash);
     let todo = match waited {
-        Ok(()) => collect(py, inner, &poller, &events),
+        Ok(()) => collect(py, inner, poller, &events),
         Err(_) => 0,
     };
     let (stale, trash) = inner.local.with(py, |state| {
@@ -277,9 +381,7 @@ fn run_once_inner(core: &Bound<'_, LoopCore>) -> PyResult<()> {
         drain_trash(py, trash);
     }
     if let Some(stale) = stale {
-        for watcher in stale {
-            cancel_watcher(py, watcher)?;
-        }
+        flush_stale(py, stale)?;
     }
     waited?;
     let debug = inner.debug.load(Ordering::Relaxed);
@@ -290,37 +392,16 @@ fn run_once_inner(core: &Bound<'_, LoopCore>) -> PyResult<()> {
         match item {
             Ready::TransportRead(transport) => {
                 let res = tcp::read::ready(transport.bind(py));
-                super::gil::drop_py(py, transport);
+                drop_py(py, transport);
                 res?;
             }
             Ready::TransportWrite(transport) => {
                 let res = tcp::write::ready(transport.bind(py));
-                super::gil::drop_py(py, transport);
+                drop_py(py, transport);
                 res?;
             }
-            Ready::ServerDrain(server, handle) => {
-                let cancelled = is_cancelled(py, &handle);
-                let res = if !cancelled { crate::host::Server::drain(server.bind(py)) } else { Ok(()) };
-                super::gil::drop_py(py, server);
-                if let Err(error) = res {
-                    let rep = report_error(core, &handle, error);
-                    super::gil::drop_py(py, handle);
-                    rep?;
-                } else {
-                    super::gil::drop_py(py, handle);
-                }
-            }
-            Ready::ModuleDrain(handle) => {
-                let cancelled = is_cancelled(py, &handle);
-                let res = if !cancelled { crate::host::module_drain(py) } else { Ok(()) };
-                if let Err(error) = res {
-                    let rep = report_error(core, &handle, error);
-                    super::gil::drop_py(py, handle);
-                    rep?;
-                } else {
-                    super::gil::drop_py(py, handle);
-                }
-            }
+            Ready::ServerDrain(server, handle) => drain_server(core, server, handle)?,
+            Ready::ModuleDrain(handle) => drain_module(core, handle)?,
             Ready::Callback(handle) => run_callback(core, handle, debug)?,
         }
     }
@@ -332,7 +413,7 @@ fn run_once_inner(core: &Bound<'_, LoopCore>) -> PyResult<()> {
 
 pub(super) fn run_once(core: &Bound<'_, LoopCore>) -> PyResult<()> {
     core.get().owner.store(current_tid(), Ordering::Relaxed);
-    run_once_inner(core)
+    run_once_inner(core, None)
 }
 
 pub(super) fn run_forever(core: &Bound<'_, LoopCore>) -> PyResult<()> {
@@ -350,8 +431,9 @@ pub(super) fn run_forever(core: &Bound<'_, LoopCore>) -> PyResult<()> {
         }
     }
     let cleanup = Cleanup(core);
+    let poller = inner.local.with(py, |state| state.poller.clone()).ok_or_else(closed)?;
     loop {
-        run_once_inner(core)?;
+        run_once_inner(core, Some(&poller))?;
         if inner.stopping.load(Ordering::Relaxed) {
             break;
         }

@@ -143,6 +143,20 @@ pub(in crate::event_loop) fn sock_read(fd: i32, buf: &mut [u8]) -> Result<usize,
 }
 
 #[inline]
+pub(in crate::event_loop) fn sock_read_buf(fd: i32, buf: &mut Vec<u8>) -> Result<usize, i32> {
+    buf.clear();
+    let cap = buf.spare_capacity_mut();
+    // SAFETY: `fd` is open and `cap` points to initialized/uninitialized capacity of `buf`.
+    let n = rustix::io::read(unsafe { BorrowedFd::borrow_raw(fd) }, cap)
+        .map_err(Errno::raw_os_error)?
+        .0
+        .len();
+    // SAFETY: `rustix::io::read` initialized the first `n` bytes of `spare_capacity_mut()`.
+    unsafe { buf.set_len(n) };
+    Ok(n)
+}
+
+#[inline]
 pub(in crate::event_loop) fn sock_write(fd: i32, buf: &[u8]) -> Result<usize, i32> {
     rustix::io::write(unsafe { BorrowedFd::borrow_raw(fd) }, buf).map_err(Errno::raw_os_error)
 }

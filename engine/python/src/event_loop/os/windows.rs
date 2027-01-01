@@ -176,6 +176,20 @@ pub(in crate::event_loop) fn sock_read(fd: i32, buf: &mut [u8]) -> Result<usize,
     if n < 0 { Err(unsafe { WSAGetLastError() }) } else { Ok(n as usize) }
 }
 
+pub(in crate::event_loop) fn sock_read_buf(fd: i32, buf: &mut Vec<u8>) -> Result<usize, i32> {
+    buf.clear();
+    let cap = buf.capacity().min(i32::MAX as usize) as i32;
+    let n = unsafe { recv(fd as u32 as usize, buf.as_mut_ptr(), cap, 0) };
+    if n < 0 {
+        Err(unsafe { WSAGetLastError() })
+    } else {
+        let len = n as usize;
+        // SAFETY: `recv` initialized `len` bytes into `buf`'s capacity.
+        unsafe { buf.set_len(len) };
+        Ok(len)
+    }
+}
+
 pub(in crate::event_loop) fn sock_write(fd: i32, buf: &[u8]) -> Result<usize, i32> {
     let n = unsafe { send(fd as u32 as usize, buf.as_ptr(), buf.len().min(i32::MAX as usize) as i32, 0) };
     if n < 0 { Err(unsafe { WSAGetLastError() }) } else { Ok(n as usize) }
