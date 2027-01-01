@@ -129,8 +129,9 @@ slows all of them; a handler that is slow holds no other.
   within about 15 seconds, and every handler ends. This needs the socket to have
   been opened with a token that was valid.
 - A role that is taken away counts for the next `subscribe`. A subscription that
-  already runs is **not** checked again. It ends at
-  `max_subscription_time` at the latest, and the next one is refused.
+  already runs is asked again every 5 seconds whether its caller still may (the
+  permission and the age of the login, not the guards), and ends with an `error`
+  `E_FORBIDDEN` when not. Stored roles reach a worker within `refresh` seconds.
 - A permission that is written in the token itself holds as long as the token.
 
 | Setting | Default | What it limits |
