@@ -103,7 +103,7 @@ answers 400 or more is not settled. Its database writes are committed before the
 money is settled, so a refused settlement does not take them back.
 
 Rows in `v2_payments` with state `unknown` or `settling` (older than some
-minutes) need a look on the network. There are no automatic refunds. Do not
+minutes) need a look on the network; the log names them too. There are no automatic refunds. Do not
 delete rows: they are what stops a second use, and your record of charges.
 
 A crash can leave a row `claimed` (the method may have run), `ran` (it ran,

@@ -1,6 +1,7 @@
-//! Paid calls that a crash cut off. Nobody settles or frees them by itself: it is
-//! not known whether the method ran or the money moved. A warning names them, at
-//! the start and then once an hour, until a person has looked.
+//! Paid calls that a crash cut off, or whose settlement was not confirmed. Nobody
+//! settles or frees them by itself: it is not known whether the method ran or the
+//! money moved. A warning names them, at the start and then once an hour, until a
+//! person has looked.
 
 use std::future::Future;
 use std::time::Duration;
@@ -15,6 +16,8 @@ use crate::store::{ID, MADE, PAYMENTS, STATE};
 const STUCK: Fun = Fun("stuck_payments");
 const A_STATES: Arg = Arg::of("states", STATE).list();
 const A_BEFORE: Arg = Arg::of("before", MADE);
+/// The states that no call ends by itself.
+const STATES: [&str; 4] = ["claimed", "ran", "settling", "unknown"];
 /// The most ids of one warning.
 const MOST: usize = 20;
 const HOUR: Duration = Duration::from_secs(3600);
@@ -51,7 +54,7 @@ fn warning(rows: &[(String, String, i64)], now: i64) -> Option<String> {
         .collect();
     let more = if rows.len() > MOST { " and more" } else { "" };
     Some(format!(
-        "payments: paid calls were cut off and wait for a person (docs/payments.md): {}{more}",
+        "payments: paid calls wait for a person (docs/payments.md): {}{more}",
         named.join(", ")
     ))
 }
@@ -59,7 +62,7 @@ fn warning(rows: &[(String, String, i64)], now: i64) -> Option<String> {
 /// Looks once, and says what it found.
 async fn once(core: &Core, older: i64) -> Result<bool, Error> {
     let now = now_micros();
-    let states = vec!["claimed".to_owned(), "ran".to_owned(), "settling".to_owned()];
+    let states: Vec<String> = STATES.map(str::to_owned).into();
     let args: [Param; 2] = [states.into(), Time(now.saturating_sub(older)).into()];
     let mut rows = Vec::new();
     for row in core.store.run(STUCK, None, None, &args).await?.rows()? {
@@ -98,7 +101,15 @@ pub(crate) async fn serve(core: Shared, stop: impl Future<Output = ()>) {
 
 #[cfg(test)]
 mod tests {
-    use super::warning;
+    use super::{STATES, warning};
+    use crate::repo::State;
+
+    #[test]
+    fn every_state_that_only_a_person_ends_is_looked_for() {
+        for state in [State::Claimed, State::Ran, State::Settling, State::Unknown] {
+            assert!(STATES.contains(&state.word()), "{}", state.word());
+        }
+    }
 
     #[test]
     fn a_warning_names_at_most_20_with_state_and_age() {
