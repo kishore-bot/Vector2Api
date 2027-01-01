@@ -81,6 +81,20 @@ impl Store {
         self.0.join(format!("answer-{hash}.txt"))
     }
 
+    /// The address that the key of the vault of `flavor` goes to.
+    pub fn address(&self, flavor: &str) -> Result<Option<String>, String> {
+        match fs::read_to_string(self.0.join(format!("address-{flavor}.txt"))) {
+            Ok(address) => Ok(Some(address)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("cannot read .vector/advisor: {error}")),
+        }
+    }
+
+    pub fn keep_address(&self, flavor: &str, address: &str) -> Result<(), String> {
+        replace(&self.0.join(format!("address-{flavor}.txt")), address, 0o600)
+            .map_err(|error| format!("cannot write .vector/advisor: {error}"))
+    }
+
     /// The yes to Vector2 AI, as it was given.
     pub fn consent(&self) -> Option<Value> {
         serde_json::from_str(&fs::read_to_string(self.0.join("allowed.json")).ok()?).ok()

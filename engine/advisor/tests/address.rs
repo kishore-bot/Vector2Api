@@ -5,6 +5,7 @@
 mod common;
 
 use v2_advisor::{Talk, advise, chat};
+use v2_config::Vault;
 use v2_studio_format::Advise;
 
 use crate::common::{App, KEY, good, said, serve};
@@ -41,4 +42,42 @@ fn a_key_for_this_address_is_sent() {
     assert_eq!(serde_json::to_value(&answer.status).unwrap()["address"], url.as_str());
     let head = seen.lock().unwrap()[0].0.clone();
     assert!(head.contains(&format!("Bearer {KEY}")), "{head}");
+}
+
+/// An app whose key is a secret of the vault, as `vector2 secrets set` keeps it.
+fn with_vault(url: &str) -> App {
+    let app = App::new("openai", url, "key = \"advisor.key\"\n");
+    let mut vault = Vault::open(app.path(), "dev").unwrap();
+    vault.init().unwrap();
+    vault.set("advisor.key", KEY).unwrap();
+    app
+}
+
+/// As after a `git pull` that changed `vector.toml`.
+fn moved(app: &App, from: &str, to: &str) {
+    let path = app.path().join("vector.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from));
+    std::fs::write(path, text.replace(from, to)).unwrap();
+}
+
+#[test]
+fn the_key_of_the_vault_does_not_follow_a_changed_address_by_itself() {
+    let reply = || said("openai", &good(serde_json::json!([])));
+    let (old, first) = serve(vec![reply(), reply()]);
+    let (new, second) = serve(vec![reply(), reply()]);
+    let app = with_vault(&old);
+    assert_eq!(advise(&app.args(), None).error, None);
+    moved(&app, &old, &new);
+    // No terminal: it is refused with the words that would be asked.
+    let want = format!("The address of the AI has changed from {old} to {new}.");
+    for answer in [advise(&app.args(), None), chat(&app.args(), &Talk { key: None, question: "hi".into(), talk: Vec::new() }, &mut |_| {})] {
+        let error = answer.error.clone().unwrap_or_default();
+        assert!(error.starts_with(&want), "{error}");
+        assert!(!serde_json::to_string(&answer).unwrap().contains(KEY));
+    }
+    assert!(second.lock().unwrap().is_empty(), "nothing is sent");
+    moved(&app, &new, &old);
+    assert_eq!(chat(&app.args(), &Talk { key: None, question: "again".into(), talk: Vec::new() }, &mut |_| {}).error, None);
+    assert_eq!(first.lock().unwrap().len(), 2);
 }
