@@ -143,7 +143,7 @@ mod tests {
         let old = password::hash("the right one", Cost { memory_kib: 64, rounds: 1 }).expect("a hash");
         let hashing = Hashing::new(2);
         hashing.dummy(today).await.expect("made at the start");
-        let (unknown, _) = timed(&hashing, "a wrong one", None, today).await;
+        timed(&hashing, "a wrong one", None, today).await;
         // What an old hash is padded to: compared with it, a busy computer changes nothing.
         let usual = || Duration::from_micros(hashing.usual.load(Ordering::Relaxed));
         let least = usual();
@@ -152,6 +152,5 @@ mod tests {
         assert!(!matched && wrong >= least, "old {wrong:?}, usual {least:?}");
         let (right, matched) = timed(&hashing, "the right one", Some(&old), today).await;
         assert!(matched && right >= least, "old {right:?}, usual {least:?}");
-        println!("unknown {unknown:?}, an old hash wrong {wrong:?}, right {right:?}");
     }
 }
