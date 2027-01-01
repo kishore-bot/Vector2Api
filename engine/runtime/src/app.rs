@@ -23,7 +23,7 @@ use crate::media::accept_query;
 use crate::request::{Call, Head};
 use crate::route::Route;
 use crate::running::{after, after_made, run_route};
-use crate::service::{Reply, Service};
+use crate::service::{Reply, Service, Still};
 use crate::session::SessionRule;
 use crate::web::{Asked, Compression, Languages, PendingEncode, gone_version};
 
@@ -311,6 +311,10 @@ impl Service for App {
 
     fn still_allowed(&self, head: &Head<'_>, known: bool) -> Result<(), Response> {
         self.rechecked(head, known)
+    }
+
+    fn still_served(&self, head: &Head<'_>) -> Still {
+        self.sending(head)
     }
 
     fn admit_traced(

@@ -20,6 +20,7 @@ pub mod shared_rates;
 pub mod shared_replay;
 mod tcp;
 mod tls;
+mod watched;
 mod websocket;
 mod webtransport;
 

@@ -53,9 +53,14 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
             Val::Int(now),
         ])
     } else {
-        let claims = state.signer.verify(token, now).ok_or_else(refused)?;
+        let claims = state.signer.read(token, now).ok_or_else(refused)?;
         if state.ended.refuses(&claims.sub, claims.epoch) || state.ended.refuses_session(&claims.sid) {
             return Err(refused());
+        }
+        // After the ends: an answer that is still being sent is cut by a logout, and not
+        // by the time of its token.
+        if claims.exp <= now {
+            return Err(Error::refused("E_RAN_OUT", "the token has run out"));
         }
         // What the engine asks for with this token: see `engine/python` verify.
         let binding = match (claims.cnf, state.config.dpop) {

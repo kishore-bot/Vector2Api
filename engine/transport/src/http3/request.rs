@@ -100,7 +100,7 @@ pub(super) async fn request(
     let Some(mut place) = place else {
         let mut busy = shared.service.format_error(Error::Busy.into());
         let until = Instant::now() + limits.write_timeout;
-        finishing::finish(&*shared.service, asked, &mut busy, until).await;
+        finishing::finish(&shared.service, asked, &mut busy, until, None).await;
         push_missing(&mut busy.headers, shared.service.default_headers());
         let writing = record.as_mut().map(|record| {
             record.response_status(StatusCode::SERVICE_UNAVAILABLE.as_u16());
@@ -160,9 +160,9 @@ pub(super) async fn request(
             Ok(call)
         })
     });
-    let refusals = match &admitted {
-        Ok(Ok(call)) => shared.service.refusal_of(call),
-        _ => 0,
+    let (refusals, known) = match &admitted {
+        Ok(Ok(call)) => (shared.service.refusal_of(call), call.caller.is_some() || call.identity.is_some()),
+        _ => (0, false),
     };
     let mut response = match admitted {
         Err(_) => Error::Internal.into(),
@@ -274,7 +274,7 @@ pub(super) async fn request(
         }
         response = shared.service.format_error(response);
     }
-    finishing::finish(&*shared.service, asked, &mut response, deadline).await;
+    finishing::finish(&shared.service, asked, &mut response, deadline, known.then_some(view)).await;
     push_missing(&mut response.headers, shared.service.default_headers());
     let response_span = trace.map(|trace| trace.span(SpanKind::Response, None));
     let status = response.status;

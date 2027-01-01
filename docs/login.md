@@ -266,7 +266,7 @@ token).
 - API keys and the fixed `tokens=` of dev stand for no login: they never pass.
 - `@command` and `@query` take `fresh=`; for a stream or a `@session` use the
   list in `[security]`. A session asks when it opens, and again at each later
-  check of its caller.
+  check of its caller; a stream asks only when it opens.
 - Work in the background and calls between services of a split app, which do not
   carry the token, never pass.
 - With `oidc`, the provider's `auth_time` claim counts; its website sessions
@@ -279,6 +279,11 @@ Logout, "log out everywhere", a new password, switching an account off and
 deleting it also end its access tokens: every worker refuses them within about
 10 seconds. The same holds for a removed API key. A password reset removes the API
 keys too; passkeys stay.
+
+What is open ends too, within about 15 seconds: a `@stream` or a long download is broken
+off, a `@session` closes. So does it when the caller loses the permission of the route. A
+token that only ran out is no such end for a stream: the answer may go on for 15 minutes
+more, so a long answer of an AI is not cut in the middle.
 
 ## A stolen token is worthless (DPoP)
 

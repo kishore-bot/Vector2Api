@@ -83,7 +83,6 @@ A file of a form comes as `Upload` ([forms.md](forms.md)): read its bytes and gi
 `write_csv(rows, Order)` gives the bytes, with the fields of the class as columns. `bom=True`
 makes Excel read letters such as `ä` right.
 
-A cell that begins with `=`, `+`, `-` or `@` is a formula for a spreadsheet. `write_csv`
-writes your text as it is, so that it can be read back. When strangers fill in the
-text and people open the file in a spreadsheet, put a `'` in front of such cells
-yourself.
+A cell that begins with `=`, `+`, `-` or `@` is a formula for a spreadsheet, and strangers
+may have filled it in. So `write_csv` puts a `'` in front of such a text: `=1+1` becomes
+`'=1+1`. Numbers and dates stay as they are. `read_csv` does not take the `'` away again.

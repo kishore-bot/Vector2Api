@@ -20,6 +20,7 @@ use crate::session::SessionLink;
 use crate::way::Way;
 
 /// Request line and headers, before any body is read.
+#[derive(Clone, Copy)]
 pub struct Head<'a> {
     pub method: &'a Method,
     pub path: &'a str,

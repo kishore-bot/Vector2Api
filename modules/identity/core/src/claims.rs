@@ -5,6 +5,8 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
+use crate::error::Refusal;
+
 /// The most permission names of one caller (`engine/security/src/auth.rs`).
 pub const MAX_PERMISSIONS: usize = 64;
 /// Claims of a token that an app with `login` and `oauth` made for another program.
@@ -172,6 +174,15 @@ impl Policy {
             },
         };
         Some(Identity { tenant, user, permissions, cap, expires, authenticated, key })
+    }
+
+    /// Why these claims were refused: `RanOut` when they were good just before `exp`.
+    pub(crate) fn why(&self, claims: &Map<String, Value>, now: u64) -> Refusal {
+        let before = claims.get("exp").and_then(seconds).filter(|exp| *exp <= now).and_then(|exp| exp.checked_sub(1));
+        match before.and_then(|before| self.identity(claims, before)) {
+            Some(_) => Refusal::RanOut,
+            None => Refusal::Unauthenticated,
+        }
     }
 
     /// `aud` and `azp`.

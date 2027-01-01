@@ -55,7 +55,7 @@ impl Verifier {
             return Err(Refusal::Unauthenticated);
         }
         let claims = json::object(token.unverified_payload()).ok_or(Refusal::Unauthenticated)?;
-        let identity = self.policy.identity(&claims, now).ok_or(Refusal::Unauthenticated)?;
+        let identity = self.policy.identity(&claims, now).ok_or_else(|| self.policy.why(&claims, now))?;
         let until = identity
             .expires
             .min(now.saturating_add(self.keys.seconds_left(&loaded, instant).min(MAX_KEEP)));

@@ -5,12 +5,13 @@ use std::sync::Arc;
 use http::header::{AUTHORIZATION, ORIGIN, SEC_WEBSOCKET_VERSION, UPGRADE};
 use http::{HeaderValue, StatusCode};
 use v2_core::{Error, Response};
-use v2_security::has_cookie;
+use v2_security::{Refusal, has_cookie};
 
 use super::SessionRule;
 use crate::app::App;
 use crate::request::{Call, Head};
 use crate::route::Route;
+use crate::service::Still;
 
 /// The answer to a request that is no upgrade, on a session route.
 pub(crate) fn upgrade_needed() -> Response {
@@ -60,5 +61,26 @@ impl App {
             return Err(Error::UnknownCaller.into());
         }
         Ok(())
+    }
+
+    /// The caller of an answer that is still being sent: the same checks as for a
+    /// session, but time alone takes nothing away. A token that only ran out does not cut
+    /// the answer at once, and a login that grew too old for the route (`fresh`) not at all.
+    pub(crate) fn sending(&self, head: &Head<'_>) -> Still {
+        let status = match self.rechecked(head, true) {
+            Ok(()) => return Still::Allowed,
+            Err(refusal) => refusal.status,
+        };
+        let route = self.router.find(head.path).and_then(|(methods, _)| methods.find(head.method));
+        match (status, route) {
+            (StatusCode::SERVICE_UNAVAILABLE, _) => Still::Unjudged,
+            (StatusCode::UNAUTHORIZED, Some(index)) => match self.token_fault(&self.routes[index], head) {
+                None => Still::Allowed,
+                Some(Refusal::RanOut) => Still::RanOut,
+                Some(Refusal::Unavailable) => Still::Unjudged,
+                Some(Refusal::Unknown) => Still::Ended,
+            },
+            _ => Still::Ended,
+        }
     }
 }

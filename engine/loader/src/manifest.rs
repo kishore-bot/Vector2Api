@@ -75,21 +75,21 @@ pub struct Manifest {
 
 /// Reads `module.toml` in `folder`. The name must be the name of the folder.
 pub fn read(folder: &Path) -> Result<Manifest, LoadError> {
+    let name = folder.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    if !folder.is_dir() {
+        return Err(LoadError::NotInstalled { name: name.into() });
+    }
     let place = folder.join(FILE).display().to_string();
     let text = fs::read_to_string(folder.join(FILE)).map_err(|error| LoadError::Manifest {
         place: place.clone(),
         message: format!("cannot be read ({error}). The module is broken; install it again."),
     })?;
-    let folder_name = folder
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
     let manifest = parse(&text, &place)?;
-    if manifest.name != folder_name {
+    if manifest.name != name {
         return Err(LoadError::Manifest {
             place,
             message: format!(
-                "the name is {}, but the folder is {folder_name}. Rename one of them.",
+                "the name is {}, but the folder is {name}. Rename one of them.",
                 manifest.name
             ),
         });

@@ -31,7 +31,7 @@ pub use jar::Jar;
 pub use pieces::{BodyFault, BodyPieces, Demand};
 pub use request::{BodyRule, Call, Head, RawRequest};
 pub use route::{Route, Refused};
-pub use service::{Reply, Service};
+pub use service::{Reply, Service, Still};
 pub use session::{
     NoProtocol, choose_protocol,
     Frame, Incoming, Received, Sent, SessionEvent, SessionInput, SessionLimits, SessionLink,

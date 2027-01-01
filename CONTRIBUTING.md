@@ -46,6 +46,9 @@ on Python 3.13 and 3.15, and a look at new libraries for known holes. Before a f
 contribution the maintainer looks at it and starts them by hand. They have no secret and cannot
 write anything, so they are safe to run.
 
+What users should know of your change goes into [CHANGELOG.md](CHANGELOG.md), at the top.
+How a version is made: [RELEASING.md](RELEASING.md).
+
 **When does it come out?** A correction with the monthly update, on the second Tuesday. A new
 feature with the next feature release, in April or October. A correction of a security hole as soon
 as it is tested.
