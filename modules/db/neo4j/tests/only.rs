@@ -13,7 +13,7 @@ use v2_db::rules::{Rule, Rules};
 #[test]
 fn the_rule_is_in_the_text() {
     let cond = Cond::Compare { field: NAME, sign: Sign::Equal, value: Value::Caller(CallerPart::User) };
-    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: PROJECTS, cond, after: None }], sets: vec![1] };
+    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: PROJECTS, cond, after: None }], sets: vec![1], ..Rules::default() };
     let step = Step::Remove { model: PROJECTS, wheres: vec![] };
     let plan = Plan { name: "p".into(), steps: vec![step], answer: Answer::Nothing };
     let mut tables = catalog();

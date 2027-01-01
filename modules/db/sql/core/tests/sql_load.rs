@@ -41,6 +41,7 @@ fn every_table_of_a_view_has_tenant_deleted_and_only() {
     let rules = Rules {
         list: (0..4).map(|id| Rule { name: "Mine".into(), model: ModelId(id), cond: mine(), after: None }).collect(),
         sets: vec![0b1111],
+        ..Rules::default()
     };
     let parent = || vec![Cond::Compare { field: FieldId(2), sign: Sign::Equal, value: Value::Arg { arg: 0, path: Vec::new() } }];
     let linked = Cond::InRows { field: FieldId(0), model: ModelId(2), take: FieldId(0), wheres: parent() };

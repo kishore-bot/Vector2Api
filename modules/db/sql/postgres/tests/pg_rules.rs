@@ -296,7 +296,7 @@ async fn a_written_row_that_the_rule_does_not_hold_for_is_undone() {
         })
         .collect();
     let mine = Cond::Compare { field: FieldId(1), sign: Sign::Equal, value: Value::Caller(CallerPart::User) };
-    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: ROW, cond: mine, after: None }], sets: vec![1] };
+    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: ROW, cond: mine, after: None }], sets: vec![1], ..Rules::default() };
     let db = Db::new_ruled(driver, NoPause, cat, &plans, &rules, Limits::default()).expect("opens");
     let ann = Rights::Caller(Caller { sets: vec![0], user: Datum::Text("ann".into()), permissions: Datum::List(Vec::<Datum>::new().into()) });
     let text = |value: &str| Datum::Text(value.into());
