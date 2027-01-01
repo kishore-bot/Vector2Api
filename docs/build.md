@@ -61,6 +61,7 @@ uv pip compile requirements.in --generate-hashes --only-binary :all: \
     --python-version 3.15 --python-platform x86_64-manylinux_2_28 -o requirements.lock
 ```
 
+Nothing is fetched without a hash. What came from `wheels/` has none, and the output names it.
 Nothing is compiled: each library needs a ready file (a wheel) for the server. Without a
 network, or for an engine of your own, put the wheels into `wheels/`, as for the
 [container](container.md#before-the-build).
@@ -69,7 +70,8 @@ network, or for an engine of your own, put the wheels into `wheels/`, as for the
 
 `.env` files, `*.pem`, `*.key` and other keys, the folder `certs`, `.vector/`, databases, and
 every file with a private key inside, whatever its name. `secrets.toml` goes in with the
-sealed values of this one flavor; its key does not. Public certificates are `*.pem` too:
+sealed values of this one flavor; its key does not. `vector.toml` loses its comments and the
+sections of other flavors, when it has any. Public certificates are `*.pem` too:
 put a `ca.pem` on the server and write its whole path.
 
 A link that leaves the folder of the app stops the build. To leave out more:
@@ -111,8 +113,8 @@ After packing, the package is started on this computer with a certificate, a por
 SQLite files of its own, and asked. This is left out, and the output says `NOT STARTED`:
 
 - when the package is for another system;
-- when a module in use talks to other computers, such as `postgres` or `mail`: the trial
-  must not reach your real servers;
+- when a module in use, such as `postgres` or `mail`, or `[cache]` talks to other computers:
+  the trial must not reach your real servers;
 - when `release` or `uat` has sealed secrets.
 
 `vector2 check` runs inside the package also then, unless it is for another system. Start
@@ -120,6 +122,7 @@ hooks (`@on_start`) do run in the trial.
 
 ## Limits
 
+- An app in one piece, in `app.py`. For a [split app](services.md) use the container.
 - Linux and Windows, x86-64. There are no wheels for ARM and macOS yet.
 - Linux needs glibc 2.28 or newer. Wheels that you made yourself may need a newer one; the
   output says which.

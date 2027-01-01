@@ -76,6 +76,8 @@ enabled = true
 health = true
 [build]
 leave_out = ["drafts"]
+[flavors.dev.pulse]
+sample_every = 1
 [flavors.release.server]
 cert = "{top}/server/server.pem"
 key = "{top}/server/server.key"
@@ -88,8 +90,8 @@ name = "{top}/server/shop.db"
 FRESH = {**os.environ, "UV_NO_CACHE": "1"}
 
 
-def run(*words, cwd, code=0, env=FRESH, out=False):
-    done = subprocess.run([str(word) for word in words], cwd=cwd, capture_output=True, text=True, timeout=400, env=env)
+def run(*words, cwd, code=0, env=FRESH, out=False, given=None):
+    done = subprocess.run([str(word) for word in words], cwd=cwd, capture_output=True, text=True, timeout=400, env=env, input=given)
     assert done.returncode == code, f"{words}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}"
     return done.stdout if out or code == 0 else done.stderr
 
@@ -266,3 +268,50 @@ def test_dev_keeps_everything_and_starts(shop, vector2):
     assert any(name.endswith("python/bin/v2-build") for name in names)
     assert "shop-1.4.0/app/tests/test_shop.py" in names and "shop-1.4.0/app/.env" not in names
     assert "shop-1.4.0/shop.service" not in names and any("/_engine.pyi" in name for name in names)
+
+
+SECRET = '''
+from vector2 import App, Secret, query, settings, unit
+
+
+@settings("shop")
+class Settings:
+    name: str
+    token: Secret
+
+
+@unit(path="/shop")
+class Shop:
+    config: Settings
+
+    @query(path="/name", public=True)
+    async def name(self) -> str:
+        return self.config.name
+
+
+app = App(Shop)
+'''
+
+
+def test_only_the_flavor_of_the_package_goes_in(top, shop, vector2):
+    """The server has the key of release alone, and `check` judges every flavor that a file names."""
+    folder = top / "secret"
+    folder.mkdir()
+    shutil.copytree(shop / "wheels", folder / "wheels")
+    (folder / "app.py").write_text(SECRET)
+    (folder / "pyproject.toml").write_text((shop / "pyproject.toml").read_text().replace('"shop"', '"secret"'))
+    server = f'[flavors.release.server]\ncert = "{top}/server/server.pem"\nkey = "{top}/server/server.key"\n'
+    (folder / "vector.toml").write_text('[modules]\nuse = ["db", "sqlite", "pulse", "build"]\n[shop]\nname = "a"\n[flavors.dev.pulse]\nenabled = true\n' + server)
+    for flavor in ("dev", "release"):
+        run(vector2, "secrets", "init", "--flavor", flavor, cwd=folder)
+        run(vector2, "secrets", "set", "shop.token", "--flavor", flavor, cwd=folder, given=f"a long secret 0123456789 of {flavor}")
+    made = json.loads(run(vector2, "build", "--json", cwd=folder))
+    assert not made["trial"]["started"] and "secrets of release" in made["trial"]["why"]
+    with tarfile.open(folder / made["file"]) as package:
+        package.extractall(top / "opt", filter="data")
+    at = top / "opt/secret-1.4.0"
+    for name in ("vector.toml", "secrets.toml"):
+        text = (at / "app" / name).read_text()
+        assert "release" in text and "dev" not in text, text
+    env = {"PATH": "", "VECTOR_KEY_FILE": str(folder / ".vector/keys/release.key")}
+    run(at / "bin/secret", "check", cwd="/", env=env)

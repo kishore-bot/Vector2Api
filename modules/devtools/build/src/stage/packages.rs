@@ -35,6 +35,8 @@ pub struct Installed {
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub packages: Vec<Installed>,
+    /// Libraries of `wheels/`. Nobody said their hash.
+    pub unproven: Vec<String>,
     /// Packages of the dev group that are not locked: they stay out.
     pub skipped: Vec<String>,
     /// The newest glibc that a file asks for, above 2.28, or that is not known.
@@ -64,7 +66,7 @@ pub fn add(stage: &Stage, temp: &Path, asked: &Asked) -> Result<Outcome, String>
     let installer = Installer { asked, temp, site: temp.join("site") };
     let mut outcome = Outcome::default();
     installer.libraries(&mut outcome)?;
-    installer.own()?;
+    installer.own(&mut outcome)?;
     installer.move_to(stage)?;
     let site = stage.at(&format!("{}/site-packages", asked.platform.library(asked.environment.short())));
     outcome.packages = installed(&site)?;
@@ -107,6 +109,7 @@ impl Installer<'_> {
                 by_address.extend(lines.iter().cloned());
             } else if self.has_wheel(name) {
                 from_folder.extend(lines.iter().cloned());
+                outcome.unproven.push(name.clone());
             } else if project.dev.contains(name) {
                 outcome.skipped.push(name.clone());
             } else {
@@ -123,7 +126,7 @@ impl Installer<'_> {
     }
 
     /// The engine and the modules in use.
-    fn own(&self) -> Result<(), String> {
+    fn own(&self, outcome: &mut Outcome) -> Result<(), String> {
         let asked = self.asked;
         let engine = asked.project.engine(&asked.environment.engine);
         let (mut by_address, mut from_folder, mut from_index) = (Vec::new(), Vec::new(), Vec::new());
@@ -155,7 +158,10 @@ impl Installer<'_> {
         if asked.uvloop && asked.platform == Platform::Linux && !asked.project.locked.contains("uvloop") {
             let line = self.uvloop()?;
             match self.has_wheel("uvloop") {
-                true => self.install_lines(From::Folder, "uvloop", &[line])?,
+                true => {
+                    outcome.unproven.push("uvloop".into());
+                    self.install_lines(From::Folder, "uvloop", &[line])?;
+                }
                 false => self.index(&[line])?,
             }
         }

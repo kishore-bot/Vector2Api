@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use toml::{Table, Value};
-use v2_config::{BuildSettings, Config, EventLoop, LimitSettings, Vault};
+use v2_config::{BuildSettings, Config, EventLoop, LimitSettings, Shape, Vault};
 
 use crate::platform::Platform;
 
@@ -23,7 +23,6 @@ pub struct Settings {
     /// `[modules] use` of the flavor.
     pub modules: Vec<String>,
     pub port: u16,
-    pub http_tcp: bool,
     pub cert: Option<String>,
     pub key: Option<String>,
     pub uvloop: bool,
@@ -31,6 +30,8 @@ pub struct Settings {
     pub drain: u64,
     /// `secrets.toml` has values of the flavor, so their key is needed.
     pub sealed: bool,
+    /// `[cache]` names a server that several computers share.
+    shared: bool,
     /// The entries with a SQLite file, such as `db`.
     pub sqlite: Vec<String>,
     /// The folder of local storage, in the folder of the app.
@@ -66,6 +67,11 @@ impl Settings {
         let source = std::fs::read_to_string(folder.join(FILE)).unwrap_or_default();
         let all: Table = source.parse().map_err(|_| format!("{FILE} is not valid TOML"))?;
         let server = config.server().map_err(text)?;
+        if config.shape().map_err(text)? == Some(Shape::Services) {
+            return Err("vector2 build makes no package of a split app ([shape] kind = \"services\") yet: each service is a process of its own. \
+                        Use the container: vector2 new container"
+                .into());
+        }
         let named = written(&all, "server", flavor);
         let word = |key: &str| named.get(key).and_then(Value::as_str).map(str::to_owned);
         let kinds = config.entry_kinds();
@@ -76,9 +82,9 @@ impl Settings {
             build: config.build_settings().map_err(text)?,
             sqlite: own("sqlite").filter(|entry| !in_memory(&entry.table)).map(v2_config::EntryKind::path).collect(),
             files,
+            shared: config.shared_server().map_err(text)?.is_some(),
             modules: config.module_names().map_err(text)?,
             port: server.port,
-            http_tcp: server.http_tcp,
             cert: word("cert"),
             key: word("key"),
             uvloop: server.event_loop == EventLoop::Uvloop,
@@ -120,8 +126,11 @@ impl Settings {
         Ok(())
     }
 
-    /// The first module that talks to another computer.
+    /// The first module, or `[cache]`, that talks to another computer.
     pub fn talks(&self) -> Option<&str> {
+        if self.shared {
+            return Some("[cache]");
+        }
         self.modules.iter().map(String::as_str).find(|name| !QUIET.contains(name))
     }
 }
@@ -143,10 +152,30 @@ pub fn for_trial(source: &str, flavor: &str, sqlite: &[String], folder: &Path) -
     set("server", "cert", at("trial.pem"))?;
     set("server", "key", at("trial.key"))?;
     set("server", "workers", Value::Integer(1))?;
+    // Python, which asks it, knows no HTTP/3.
+    set("server", "http_tcp", Value::Boolean(true))?;
     for (number, entry) in sqlite.iter().enumerate() {
         set(entry, "name", at(&format!("trial-{number}.db")))?;
     }
     toml::to_string(&all).map_err(text)
+}
+
+/// `vector.toml` with the changes of one flavor only. None: it has no other one. `check`
+/// judges every flavor that a file names, and the others miss their secrets there.
+///
+/// # Errors
+/// The file is not TOML.
+pub fn config_of(source: &str, flavor: &str) -> Result<Option<String>, String> {
+    let mut all: Table = source.parse().map_err(|_| format!("{FILE} is not valid TOML"))?;
+    let Some(flavors) = all.get_mut("flavors").and_then(Value::as_table_mut) else { return Ok(None) };
+    if flavors.keys().all(|name| name == flavor) {
+        return Ok(None);
+    }
+    let own = flavors.remove(flavor);
+    flavors.clear();
+    flavors.extend(own.map(|own| (flavor.to_owned(), own)));
+    let text = toml::to_string(&all).map_err(text)?;
+    Ok(Some(format!("# Written by vector2 build, with the values of {flavor} only.\n{text}")))
 }
 
 /// `secrets.toml` with the sealed values of one flavor. None: it has none of it. The
@@ -198,6 +227,21 @@ mod tests {
         let of = |names: &str| read(&format!("[modules]\nuse = [{names}]\n"), "release").1.unwrap();
         assert_eq!(of("\"db\", \"sqlite\", \"build\"").talks(), None);
         assert_eq!(of("\"db\", \"postgres\"").talks(), Some("postgres"));
+    }
+
+    #[test]
+    fn the_changes_of_other_flavors_stay_out() {
+        let source = "[a]\nx = 1 # said\n[flavors.dev.a]\nx = 2\n[flavors.release.a]\nx = 3\n";
+        let all: Table = config_of(source, "release").unwrap().unwrap().parse().unwrap();
+        assert_eq!((all["a"]["x"].as_integer(), all["flavors"]["release"]["a"]["x"].as_integer(), all["flavors"].get("dev")), (Some(1), Some(3), None));
+        assert_eq!(config_of("[a]\nx = 1 # said\n[flavors.uat.a]\nx = 2\n", "uat").unwrap(), None, "the file stays as it is");
+    }
+
+    #[test]
+    fn the_shared_server_and_a_split_app_are_seen() {
+        let shared = read("[cache]\nkind = \"redis\"\nhost = \"redis.internal\"\n", "release").1.unwrap();
+        assert_eq!(shared.talks(), Some("[cache]"));
+        assert!(read("[shape]\nkind = \"services\"\n", "release").1.unwrap_err().contains("split app"));
     }
 
     #[test]

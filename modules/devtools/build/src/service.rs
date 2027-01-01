@@ -1,6 +1,9 @@
 //! `NAME.service`: the app as a service of systemd, which gives it its files and
 //! takes every other right away.
 
+use sha2::{Digest, Sha256};
+
+use crate::archive::hex;
 use crate::settings::Settings;
 
 const LOCKED: &str = "\
@@ -31,6 +34,14 @@ pub fn credentials(settings: &Settings, name: &str) -> Vec<String> {
         found.push("vector.key".into());
     }
     found
+}
+
+/// The name of the user. systemd takes at most 31 characters, and a letter first.
+pub fn user(name: &str) -> String {
+    match name.len() <= 31 && name.starts_with(|c: char| c.is_ascii_lowercase()) {
+        true => name.to_owned(),
+        false => format!("v2-{}", &hex(&Sha256::digest(name.as_bytes()))[..12]),
+    }
 }
 
 /// The folders of the app that it writes to, with their names in `/var/lib/NAME`. The
@@ -87,7 +98,7 @@ KillMode=mixed
 TimeoutStopSec={}
 # A user that exists only while the service runs. Its data is in /var/lib/{name}.
 DynamicUser=yes
-User={name}
+User={}
 {data}{given}{rights}NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -108,6 +119,7 @@ WantedBy=multi-user.target
 ",
         words(flavor),
         settings.drain + 20,
+        user(name),
     )
 }
 
@@ -143,6 +155,14 @@ mod tests {
         };
         assert_eq!((of(""), of("path = \"./data/up/\"\n")), (vec![".vector".to_owned()], vec![".vector".to_owned(), "data/up".to_owned()]));
         assert!(text(&settings(""), "shop", "1", "uat").contains("\nStateDirectory=shop shop/vector\nBindPaths=/var/lib/shop/vector:/opt/shop/current/app/.vector\n"));
+    }
+
+    #[test]
+    fn the_user_has_a_name_that_systemd_takes() {
+        assert_eq!(user("shop"), "shop");
+        for name in ["3d-shop", &"long-".repeat(12)] {
+            assert!(user(name).len() == 15 && user(name).starts_with("v2-"), "{}", user(name));
+        }
     }
 
     #[test]

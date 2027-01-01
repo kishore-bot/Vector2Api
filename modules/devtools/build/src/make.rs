@@ -127,6 +127,12 @@ fn put_together(plan: &Plan, temp: &Path) -> Result<(Stage, Outcome), String> {
         trim::packages(&stage, &format!("{library}/site-packages"))?;
     }
     stage.app(&plan.app)?;
+    let config = stage.at("app").join(v2_config::FILE);
+    if let Ok(source) = fs::read_to_string(&config)
+        && let Some(own) = settings::config_of(&source, flavor)?
+    {
+        fs::write(&config, own).map_err(|error| format!("cannot write vector.toml: {error}"))?;
+    }
     let secrets = stage.at("app").join(v2_config::SECRETS_FILE);
     if let Ok(sealed) = fs::read_to_string(&secrets) {
         match settings::secrets_of(&sealed, flavor)? {
@@ -212,7 +218,11 @@ fn finish(plan: &Plan, stage: &Stage, outcome: Outcome, temp: &Path) -> Result<R
         platform: platform.name(),
         python: environment.version.clone(),
         unused,
-        libraries: outcome.packages.iter().filter(|one| !one.name.starts_with("vector2api")).map(|one| format!("{} {}", one.name, one.version)).collect(),
+        libraries: outcome
+            .packages
+            .iter()
+            .filter(|one| !one.name.starts_with("vector2api") && !outcome.unproven.contains(&one.name))
+            .map(|one| format!("{} {}", one.name, one.version)).collect(),
         left: plan.app.left.clone(),
         left_words: left_words(plan, &modules),
         notes: notes(plan, &outcome),
@@ -241,8 +251,8 @@ fn try_out(plan: &Plan, stage: &Stage, temp: &Path) -> Trial {
     }
     let flavor = plan.args.flavor.as_str();
     // The build must not reach what belongs to the real app.
-    if let Some(module) = plan.settings.talks() {
-        return Trial::Skipped(format!("the module {module} would reach the servers of {flavor}. The package was checked, not started"));
+    if let Some(part) = plan.settings.talks() {
+        return Trial::Skipped(format!("{part} would reach the servers of {flavor}. The package was checked, not started"));
     }
     if plan.settings.sealed && !plan.dev() {
         return Trial::Skipped(format!("the secrets of {flavor} are not opened for a trial. The package was checked, not started"));
@@ -268,6 +278,9 @@ fn left_words(plan: &Plan, modules: &[String]) -> Vec<String> {
 
 fn notes(plan: &Plan, outcome: &Outcome) -> Vec<String> {
     let mut notes = Vec::new();
+    if !outcome.unproven.is_empty() {
+        notes.push(format!("taken from wheels/, where nobody says a hash: {}", outcome.unproven.join(", ")));
+    }
     if let Some(needs) = &outcome.glibc {
         notes.push(format!("the server needs {needs}"));
     }

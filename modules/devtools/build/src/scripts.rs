@@ -85,7 +85,7 @@ pub fn start(settings: &Settings, name: &str, version: &str, flavor: &str, platf
     let key = if settings.sealed { format!("VECTOR_KEY_FILE=/etc/{name}/vector.key ") } else { String::new() };
     // The service has a user that exists only while it runs, and its data belongs to it.
     let unit = format!("{name}-tables");
-    let mut rights = format!("--unit={unit} -p DynamicUser=yes -p User={name} -p StateDirectory={name}");
+    let mut rights = format!("--unit={unit} -p DynamicUser=yes -p User={} -p StateDirectory={name}", service::user(name));
     if settings.sealed {
         rights.push_str(&format!(" -p LoadCredential=vector.key:/etc/{name}/vector.key -p Environment=VECTOR_KEY_FILE=/run/credentials/{unit}.service/vector.key"));
     }
@@ -94,15 +94,14 @@ pub fn start(settings: &Settings, name: &str, version: &str, flavor: &str, platf
 FIRST TIME
 {first}  sudo mkdir -p /opt/{name} && sudo tar -xzf {file} -C /opt/{name}
   sudo {key}/opt/{name}/{name}-{version}/bin/{name} check
+  The tables of the database, if the app has one. This is a step of its own for each version that changes them:
+  sudo systemd-run --pipe --wait {rights} /opt/{name}/{name}-{version}/bin/{name} migrate --flavor {flavor}
   sudo ln -sfn {name}-{version} /opt/{name}/current
   sudo cp /opt/{name}/current/{name}.service /etc/systemd/system/
   sudo systemctl daemon-reload && sudo systemctl enable --now {name}
 
 EACH NEXT VERSION
   The same without the folder in /etc, and at the end: sudo systemctl daemon-reload && sudo systemctl restart {name}
-
-TABLES OF THE DATABASE: a step of its own, before the start of each version that changes them
-  sudo systemd-run --pipe --wait {rights} /opt/{name}/{name}-{version}/bin/{name} migrate --flavor {flavor}
 
 GOING BACK
   sudo ln -sfn {name}-OLD /opt/{name}/current && sudo systemctl restart {name}

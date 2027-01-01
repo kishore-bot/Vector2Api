@@ -90,10 +90,8 @@ pub fn start(stage: &Stage, settings: &Settings, flavor: &str, python: &Path, te
         }
     }
     let ready_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-    if settings.http_tcp {
-        tools::output(tools::python(python).args(["-I", "-c", ASK, &port.to_string()]))
-            .map_err(|why| format!("it was started here and does not answer /healthz:\n{why}"))?;
-    }
+    tools::output(tools::python(python).args(["-I", "-c", ASK, &port.to_string()]))
+        .map_err(|why| format!("it was started here and does not answer /healthz:\n{why}"))?;
     let memory_mb = memory(running.0.id());
     stop(&mut running.0, Duration::from_secs(settings.drain + 15))?;
     Ok(Trial::Started { ready_ms, memory_mb })
