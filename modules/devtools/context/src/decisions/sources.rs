@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
-use v2_devtools_core::python;
+use v2_devtools_core::{change::hex, python};
 
 #[derive(Default)]
 pub(super) struct Sources {
@@ -29,7 +29,7 @@ impl Sources {
         let path = path.strip_suffix("/__init__").unwrap_or(path).replace('/', ".");
         for decl in module.decls {
             let Some(source) = text.get(decl.source) else { continue };
-            let hash = format!("{:x}", Sha256::digest(source.replace("\r\n", "\n").as_bytes()));
+            let hash = hex(&Sha256::digest(source.replace("\r\n", "\n").as_bytes()));
             let qualified = format!("{path}.{}", decl.name);
             record(&mut self.qualified, qualified, hash.clone());
             record(&mut self.short, decl.name, hash);
