@@ -28,7 +28,43 @@ class Note(Model, tenant=True):
 - `key()`, `now()` and `version()` are filled by the database.
 - With `tenant=True` the engine adds the tenant of the request to every
   statement. A request without a tenant is refused.
-- `Ref`, `Unique`, `Index`, `Searchable`, `Deleted` stand in `Annotated`.
+- `Ref`, `Unique`, `Index`, `Searchable`, `Deleted`, [`Sorted`](#text-in-the-order-of-people-sorted) stand in `Annotated`.
+
+## Text in the order of people: `Sorted()`
+
+```python
+class Task(Model, tenant=True):
+    id: UUID = key()
+    tenant_id: str
+    title: Annotated[str, Sorted()]
+```
+
+`order=Task.title`, in `find`, `page`, `take` and children of a row, then gives
+apple, Äpfel, banana, Zebra: the same on all five databases. `where=`, `==`, `<`
+and search stay on the text itself, and a `group` cannot be ordered by it.
+
+The engine stores the order in a hidden column `title_sorted1` with an index,
+which no answer, log or export shows. On a table that exists, `vector2 migrate`
+asks for a yes and fills the column for the rows that are there:
+
+```
+[review] tasks.title: sorted as people do. Adds a hidden column and its index, and fills it for the old rows.
+```
+
+- One more column and index: writes are a little slower.
+- One order for all languages (the Unicode root order). Numbers in a text are
+  compared digit by digit, so `"10"` comes before `"9"`.
+- Only the beginning of a long text counts, about the first 100 Latin letters.
+  Texts that agree there stand in the order of their key.
+- Another program that writes the title writes no order: run `vector2 migrate`
+  after it. The same makes the column again when a new version of the engine
+  orders otherwise.
+- `Sorted()` suits a plain `str` or `str | None`: no key, tenant, `Ref` or
+  `Encrypted()`.
+- With `row_security` on PostgreSQL, `migrate` cannot see the rows of the
+  tenants. It refuses to fill a model with `tenant=True`.
+
+Fields without `Sorted()` keep the order of their database.
 
 ## Keys and relations
 

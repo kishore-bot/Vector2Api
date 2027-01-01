@@ -8,7 +8,6 @@ test_security_injection.py: their tables of this test are dropped first."""
 import json
 import os
 import re
-import sqlite3
 import subprocess
 import sys
 import uuid
@@ -352,3 +351,72 @@ async def test_migrate_fills_the_old_rows_and_only_what_differs(site, serving):
     async with serving(site.app(Tasks)) as (client, _):
         served = Served(client)
         assert (await served.walk("up")) == expected(rows)
+
+
+async def test_row_security_refuses_the_fill_and_says_so(site):
+    if site.kind != "postgres":
+        pytest.skip("row security is PostgreSQL's")
+    site.config += "row_security = true\n"
+    await site.migrate(Before)
+    with pytest.raises(Exception, match="row security"):
+        await site.migrate(Tasks)
+
+
+async def test_a_database_in_memory_has_nothing_to_fill(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = f'{TCP}[modules]\nuse = ["db", "sqlite"]\n[db]\nkind = "sqlite"\nname = ":memory:"\n'
+    job = Command("migrate")
+    await _loop._command(file_app(tmp_path, config, Tasks, tokens=TOKENS), job, str(tmp_path), "dev")
+    assert job.code == 0, job.text
+
+
+class Seen(Model, tenant=True, table="so_seen", audit=True):
+    id: uuid.UUID = key()
+    tenant_id: str
+    title: Annotated[str | None, Sorted()] = None
+
+
+class Unseen(Model, tenant=True, table="so_seen", audit=True):
+    id: uuid.UUID = key()
+    tenant_id: str
+    title: str | None = None
+
+
+@unit(path="/t")
+class AuditedBefore:
+    @db
+    def put(self, title: str | None) -> uuid.UUID:
+        return add(Unseen(title=title)).id
+
+    @command(path="/add", allow="open")
+    async def make(self, new: New) -> uuid.UUID:
+        return await self.put(new.title)
+
+
+@unit(path="/t")
+class Audited:
+    @db
+    def put(self, title: str | None) -> uuid.UUID:
+        return add(Seen(title=title)).id
+
+    @command(path="/add", allow="open")
+    async def make(self, new: New) -> uuid.UUID:
+        return await self.put(new.title)
+
+
+async def test_the_audit_log_has_no_sort_key_and_a_fill_writes_no_entry(site, serving):
+    if site.kind != "postgres":
+        pytest.skip("the audit log is PostgreSQL's")
+    site.sql("drop table if exists so_seen, v2_audit cascade")
+    await site.migrate(AuditedBefore)
+    async with serving(site.app(AuditedBefore)) as (client, _):
+        await Served(client).add(["Zebra"])
+    entries = "select count(*) from v2_audit"
+    assert site.sql(entries) == [["1"]]
+    await site.migrate(Audited)
+    assert site.sql("select title_sorted1 is not null from so_seen") == [["t"]]
+    assert site.sql(entries) == [["1"]], "a fill is no change of the row"
+    async with serving(site.app(Audited)) as (client, _):
+        await Served(client).add(["apple"])
+    assert site.sql(entries) == [["2"]]
+    assert site.sql("select count(*) from v2_audit where changes like '%sorted1%'") == [["0"]]
