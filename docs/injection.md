@@ -77,6 +77,9 @@ provider may ask for app-scope ones, as `Visit` asks for `Store`.
 
 ## Cleanup with yield
 
+For what must be closed again: a pool of connections, a file, a client of another
+service. Open it before the `yield`, and close it after.
+
 A provider function that yields closes when the app stops (app scope) or when the
 request ends (request scope). The code after `yield` runs then. The `store` above
 gets `"closed"` in its log when the app stops, after the units have stopped.

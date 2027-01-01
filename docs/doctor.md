@@ -4,6 +4,9 @@ Both run only when you run them. Nothing of them is in a served app.
 
 ## Audit: known faults in your packages
 
+Libraries that your app uses can have security holes that became known after you
+installed them. `audit` finds those that are published:
+
 ```
 vector2 audit                      # asks api.osv.dev
 vector2 audit --save answer.json   # and keeps the answer

@@ -3,6 +3,9 @@
 `@query(share=True)`: equal requests that arrive while one is computed get its
 answer. The handler runs once.
 
+It is for a slow read that many clients want at the same time, such as a report on a
+start page: a hundred requests then cost as much as one.
+
 ```python
 from vector2 import App, query, unit
 
