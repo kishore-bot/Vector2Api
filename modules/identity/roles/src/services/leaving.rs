@@ -24,6 +24,22 @@ pub(super) async fn kept(state: &State) -> Result<Option<&DbStore>, Fault> {
     }
 }
 
+/// Removes the memberships and, when that is committed, lets this worker see it.
+pub(super) async fn forget_now(
+    state: &State,
+    tenant: &str,
+    user: &str,
+    transaction: Option<i64>,
+) -> Result<(), Fault> {
+    let ready = state.ready()?;
+    let (code, table) = (ready.code, ready.engine);
+    let unread = leave::forget_here(ready.store, &state.renewal, code, table, tenant, user, transaction).await?;
+    if let Some(fault) = unread {
+        (state.log)(&format!("roles: a change is stored, but the table could not be read: {fault:?}"));
+    }
+    Ok(())
+}
+
 /// `roles.forget/1` `[tenant, user, database entry, transaction or NULL]`, for the
 /// module that owns the accounts. The transaction is used when it is on the entry
 /// of the roles; else the roles change in one of their own, first, so a failure
@@ -34,10 +50,10 @@ pub(crate) fn forget(call: Call<Arc<State>>) -> Work {
         let (tenant, user, entry) = (args.text(0)?, args.text(1)?, args.text(2)?);
         let transaction = if args.is_null(3) || entry != state.database { None } else { Some(args.int(3)?) };
         let done = async {
-            let Some(store) = kept(state).await? else {
+            if kept(state).await?.is_none() {
                 return Ok(());
-            };
-            leave::forget(store, tenant, user, transaction).await
+            }
+            forget_now(state, tenant, user, transaction).await
         };
         done.await.map_err(|fault: Fault| state.said(&fault))?;
         Ok(Reply::Nothing)

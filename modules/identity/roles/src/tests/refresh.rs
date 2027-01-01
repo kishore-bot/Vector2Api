@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::memory::*;
 use crate::code::MANAGE;
+use crate::leave::forget_here;
 use crate::refresh::{Renewal, Snapshot, Table};
 use crate::store::{Step, now};
 
@@ -44,6 +45,19 @@ async fn it_reads_only_after_a_change_and_never_renews_when_it_cannot_read() {
     // A change of this worker that cannot be read back ends the old table.
     assert!(renewal.changed(&code, &store, &engine).await.is_err());
     assert_eq!(engine.calls.borrow().last(), Some(&("keep", Duration::ZERO)));
+}
+
+#[tokio::test]
+async fn a_user_who_is_forgotten_has_no_role_in_this_worker_at_once() {
+    let (store, engine, renewal, code) = (two_admins().await, Engine::default(), Renewal::default(), code());
+    renewal.renew(&code, &store, &engine).await.expect("read");
+    let holds = |user: &str| engine.last.borrow().members.iter().any(|one| one.user == user);
+    forget_here(&store, &renewal, &code, &engine, "acme", "ann", None).await.expect("gone");
+    assert!(!holds("ann"), "ann keeps the role until the next refresh");
+    // In a transaction of the caller nothing is committed yet: it is not read.
+    let calls = engine.calls.borrow().len();
+    forget_here(&store, &renewal, &code, &engine, "acme", "bob", Some(1)).await.expect("gone");
+    assert_eq!(engine.calls.borrow().len(), calls);
 }
 
 #[tokio::test]

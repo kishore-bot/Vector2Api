@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use crate::code::Code;
 use crate::fault::Fault;
+use crate::refresh::{Renewal, Table};
 use crate::rights::{Actor, has_admin, rights, stored_gives};
 use crate::store::{Entry, Member, Mode, Session, Store};
 
@@ -34,17 +35,38 @@ async fn drop_all(session: &dyn Session, members: &[Member], actor: &str) -> Res
 /// those of the last admin, because that account cannot act any more (then
 /// `first_admin` works again). With `transaction` this happens in the transaction
 /// of the caller, on the same database entry, and counts when the caller commits.
-pub(crate) async fn forget(store: &dyn Store, tenant: &str, user: &str, transaction: Option<i64>) -> Result<(), Fault> {
+/// `true`: there was a membership.
+pub(crate) async fn forget(store: &dyn Store, tenant: &str, user: &str, transaction: Option<i64>) -> Result<bool, Fault> {
     let session = match transaction {
         Some(transaction) => store.join(transaction).await?,
         None => store.session(Mode::Change).await?,
     };
     let members = session.members_of(tenant, user).await?;
     if members.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     drop_all(&*session, &members, ACCOUNTS).await?;
-    session.commit().await
+    session.commit().await?;
+    Ok(true)
+}
+
+/// `forget` for a call of this worker, which also has to stop counting here.
+/// `Some`: the rows are gone, but the table could not be read again.
+pub(crate) async fn forget_here(
+    store: &dyn Store,
+    renewal: &Renewal,
+    code: &Code,
+    table: &dyn Table,
+    tenant: &str,
+    user: &str,
+    transaction: Option<i64>,
+) -> Result<Option<Fault>, Fault> {
+    // In a transaction of the caller nothing is committed yet. The number moved
+    // with it, so every worker reads it at its next refresh.
+    if !forget(store, tenant, user, transaction).await? || transaction.is_some() {
+        return Ok(None);
+    }
+    Ok(renewal.changed(code, store, table).await.err())
 }
 
 /// What `member` hands out now; nothing for a role that is gone.
