@@ -19,7 +19,7 @@ fn protections_that_are_taken_away() {
     assert_eq!(changed("rate=Rate(10)", "public=True, rate=Rate(10)"), ["auth.public"]);
     assert_eq!(changed("Rate(10)", "Rate(1000)"), ["limit.raised"]);
     assert_eq!(changed("(guards=(Owner,))", ""), ["auth.guard_removed"]);
-    assert_eq!(changed("of(tenant)", "of()"), Vec::<&str>::new(), "the parameter is still named");
+    assert_eq!(changed("of(tenant)", "of()"), ["tenant.unused"], "the parameter stays, its use is gone");
     let lost = ROUTE.replace(", tenant: str", "").replace("of(tenant)", "of()");
     assert_eq!(py(ROUTE, &lost), ["tenant.dropped"]);
 }
