@@ -82,7 +82,7 @@ class Pair:
     def sign_up(self) -> str:
         url = f"https://localhost:{self.login_port}/auth/sign-up"
         status, body = call("POST", url, body={"username": "ann", "password": PASSWORD})
-        assert status == 200, body
+        assert status == 200, (status, body, (self.login / "server.log").read_text()[-2000:])
         return body["access_token"]
 
     def mine(self, token: str | None) -> tuple[int, object]:

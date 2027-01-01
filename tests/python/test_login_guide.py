@@ -30,11 +30,13 @@ def free_port() -> int:
 
 
 def wait_for(port: int, server: subprocess.Popen, log: Path) -> None:
+    """Until the server itself says so: on a port that was free, another program may answer."""
     for _ in range(300):
         assert server.poll() is None, log.read_text()
-        with socket.socket() as probe:
-            if probe.connect_ex(("127.0.0.1", port)) == 0:
-                return
+        # `dev` says "ready", `run` says "listening on".
+        said = (line for line in log.read_text().splitlines() if line.startswith(("ready ", "listening on ")))
+        if any(f":{port} " in f"{line} " for line in said):
+            return
         time.sleep(0.1)
     raise AssertionError("the server did not start: " + log.read_text())
 
