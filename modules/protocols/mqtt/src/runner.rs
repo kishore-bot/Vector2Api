@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::task::JoinSet;
-use v2_sdk::{Error, Reply, Val};
+use v2_sdk::{Error, Growing, Reply, Val};
 
 use crate::app::{App, HANDLE, odd};
 use crate::run::{self, End};
@@ -14,6 +14,7 @@ use crate::run::{self, End};
 const LEASE: i64 = 120;
 const IDLE: Duration = Duration::from_millis(200);
 const IDLE_MOST: Duration = Duration::from_secs(1);
+/// The longest wait after a fault of the database.
 const AFTER_FAULT: Duration = Duration::from_secs(30);
 
 struct Taken {
@@ -76,6 +77,7 @@ pub(crate) async fn serve(app: Arc<App>, stop: impl Future<Output = ()>) {
     tokio::pin!(stop);
     let mut running = JoinSet::new();
     let mut idle = IDLE;
+    let mut faults = Growing::up_to(AFTER_FAULT);
     loop {
         // Looked at between the takes, never during one.
         tokio::select! {
@@ -91,7 +93,11 @@ pub(crate) async fn serve(app: Arc<App>, stop: impl Future<Output = ()>) {
                 _ = running.join_next() => continue,
             }
         }
-        match take(&app, free).await {
+        let found = take(&app, free).await;
+        if found.is_ok() {
+            faults.reset();
+        }
+        match found {
             Ok(found) if found.is_empty() => {
                 tokio::select! {
                     () = &mut stop => break,
@@ -109,7 +115,7 @@ pub(crate) async fn serve(app: Arc<App>, stop: impl Future<Output = ()>) {
                 app.core.warn_rarely("jobs", &format!("jobs cannot be taken ({})", error.code()));
                 tokio::select! {
                     () = &mut stop => break,
-                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                    () = tokio::time::sleep(faults.after_fault()) => {}
                 }
             }
         }

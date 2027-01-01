@@ -47,6 +47,8 @@ mod flow;
 #[cfg(feature = "async")]
 mod local;
 #[cfg(feature = "async")]
+mod pause;
+#[cfg(feature = "async")]
 mod stop;
 #[cfg(feature = "async")]
 mod uses;
@@ -73,6 +75,11 @@ pub use uses::{Ask, Uses};
 pub use stop::hold;
 #[cfg(feature = "async")]
 pub use worker::Hold;
+
+/// For the modules of this repository that run jobs.
+#[cfg(feature = "async")]
+#[doc(hidden)]
+pub use pause::Growing;
 
 /// The contract types, for the rare module that must break the rules on purpose.
 #[doc(hidden)]

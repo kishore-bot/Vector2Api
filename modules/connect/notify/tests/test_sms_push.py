@@ -34,6 +34,8 @@ TEXT = "secret-text-of-the-message"
 
 class Provider(BaseHTTPRequestHandler):
     calls: list = []
+    # What has come in, also while `open` is cleared.
+    came: list = []
     # Cleared: the provider does not answer until the test sets it.
     open = threading.Event()
     busy_once = [True]
@@ -43,6 +45,7 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["content-length"])).decode()
+        self.came.append(self.path)
         self.open.wait(30)
         if self.path == "/token":
             return self.answer(200, {"access_token": "at", "expires_in": 3600})
@@ -153,7 +156,7 @@ async def _until(found, seconds=30):
             await asyncio.sleep(0.05)
 
 
-async def _whole_way(app: App) -> None:
+async def _whole_way(app: App, folder: pathlib.Path, said) -> None:
     calls = Provider.calls
     async with app.serve(port=0) as server:
         async def call(method, path, value=None):
@@ -203,6 +206,28 @@ async def _whole_way(app: App) -> None:
         await asyncio.sleep(2)
         assert calls == [("sms", GOOD)]
 
+        # Another program holds the database for a moment while a message waits: it goes
+        # out soon after, not half a minute later. The first one is held at the provider,
+        # so the second one is still to be taken when the lock comes.
+        del calls[:], Provider.came[:]
+        Provider.open.clear()
+        assert (await call("POST", "/tell", {"phone": GOOD, "tenant": "first"}))[0] == 200
+        await _until(lambda: Provider.came)
+        assert (await call("POST", "/tell", {"phone": GOOD, "tenant": "second"}))[0] == 200
+        [file] = [one for one in folder.rglob("*.db") if one.stat().st_size]
+        # A process of its own: the file locks of Linux do not count inside one process.
+        hold = ("import sqlite3, sys; db = sqlite3.connect(sys.argv[1], isolation_level=None); "
+                "db.execute('BEGIN IMMEDIATE'); print('held', flush=True); sys.stdin.read()")
+        other = subprocess.Popen([sys.executable, "-c", hold, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            assert await asyncio.to_thread(other.stdout.readline) == b"held\n"
+            Provider.open.set()
+            await _until(lambda: "notify/sms: jobs cannot be taken" in said(), seconds=60)
+        finally:
+            other.communicate()
+        assert calls == [("sms", GOOD)]
+        await _until(lambda: len(calls) == 2, seconds=15)
+
 
 def test_sms_and_push(tmp_path, monkeypatch, capfd, caplog):
     caplog.set_level(logging.DEBUG)
@@ -218,7 +243,7 @@ def test_sms_and_push(tmp_path, monkeypatch, capfd, caplog):
     app = _app(tmp_path, f"http://127.0.0.1:{provider.server_port}")
     _migrate(tmp_path)
     try:
-        asyncio.run(_whole_way(app))
+        asyncio.run(_whole_way(app, tmp_path, lambda: caplog.text))
     finally:
         provider.shutdown()
     said = "".join(capfd.readouterr()) + caplog.text

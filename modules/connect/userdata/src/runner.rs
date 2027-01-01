@@ -5,7 +5,7 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use v2_db_use::Row;
-use v2_sdk::{Error, Reply, Val};
+use v2_sdk::{Error, Growing, Reply, Val};
 
 use crate::core::{Core, Shared};
 use crate::errors::odd;
@@ -26,6 +26,7 @@ const LATER: i64 = 60;
 const STALE: i64 = 900;
 const LOOK_EVERY: Duration = Duration::from_secs(STALE as u64);
 const IDLE: Duration = Duration::from_secs(2);
+/// The longest wait after a fault of the database.
 const AFTER_FAULT: Duration = Duration::from_secs(30);
 
 /// Puts the job of a request, to run in `after` seconds. A job that waits under
@@ -200,6 +201,7 @@ async fn take(core: &Core) -> Result<Vec<Taken>, Error> {
 pub(crate) async fn serve(core: Shared, stop: impl Future<Output = ()>) {
     tokio::pin!(stop);
     let mut looked: Option<Instant> = None;
+    let mut faults = Growing::up_to(AFTER_FAULT);
     loop {
         // At the start all open erases, then those that stand still.
         if looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
@@ -215,7 +217,11 @@ pub(crate) async fn serve(core: Shared, stop: impl Future<Output = ()>) {
             () = &mut stop => return,
             () = std::future::ready(()) => {}
         }
-        let pause = match take(&core).await {
+        let found = take(&core).await;
+        if found.is_ok() {
+            faults.reset();
+        }
+        let pause = match found {
             Ok(found) if found.is_empty() => IDLE,
             Ok(found) => {
                 for job in found {
@@ -225,7 +231,7 @@ pub(crate) async fn serve(core: Shared, stop: impl Future<Output = ()>) {
             }
             Err(error) => {
                 core.warn(&format!("userdata: jobs cannot be taken ({})", error.code()));
-                AFTER_FAULT
+                faults.after_fault()
             }
         };
         tokio::select! {

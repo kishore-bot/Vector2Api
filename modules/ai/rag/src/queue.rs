@@ -6,7 +6,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use v2_db_use::Param;
-use v2_sdk::{Error, Reply, Val};
+use v2_sdk::{Error, Growing, Reply, Val};
 
 use crate::core::{Asker, Core, Jobs, Shared};
 use crate::errors::{SUPERSEDED, invalid, odd, superseded};
@@ -20,6 +20,7 @@ const RETRIES: i64 = 5;
 const LEASE: i64 = 300;
 const RENEW_EVERY: Duration = Duration::from_secs(100);
 const IDLE: Duration = Duration::from_secs(2);
+/// The longest wait after a fault of the database.
 const AFTER_FAULT: Duration = Duration::from_secs(30);
 
 /// Whether this put may wait in the place of `waiting`, the source and text that
@@ -207,6 +208,7 @@ async fn take(jobs: Jobs) -> Result<Vec<Taken>, Error> {
 /// The runner of this process, until the app stops.
 pub(crate) async fn serve(core: Shared, jobs: Jobs, stop: impl Future<Output = ()>) {
     tokio::pin!(stop);
+    let mut faults = Growing::up_to(AFTER_FAULT);
     loop {
         // Looked at between the takes, never during one.
         tokio::select! {
@@ -214,7 +216,11 @@ pub(crate) async fn serve(core: Shared, jobs: Jobs, stop: impl Future<Output = (
             () = &mut stop => return,
             () = std::future::ready(()) => {}
         }
-        match take(jobs).await {
+        let found = take(jobs).await;
+        if found.is_ok() {
+            faults.reset();
+        }
+        match found {
             Ok(found) if found.is_empty() => tokio::select! {
                 () = &mut stop => return,
                 () = tokio::time::sleep(IDLE) => {}
@@ -228,7 +234,7 @@ pub(crate) async fn serve(core: Shared, jobs: Jobs, stop: impl Future<Output = (
                 core.warn(&format!("rag: queued documents cannot be taken ({})", error.code()));
                 tokio::select! {
                     () = &mut stop => return,
-                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                    () = tokio::time::sleep(faults.after_fault()) => {}
                 }
             }
         }
