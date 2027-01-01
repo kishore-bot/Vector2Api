@@ -65,6 +65,14 @@ impl Pairs {
         }
     }
 
+    pub(crate) fn flag(&mut self, key: &str, default: bool) -> Result<bool, Error> {
+        match self.take(key) {
+            None => Ok(default),
+            Some(Val::Bool(on)) => Ok(on),
+            Some(_) => Err(self.wrong(key, "true or false")),
+        }
+    }
+
     pub(crate) fn number(&mut self, key: &str, range: RangeInclusive<u64>, default: u64) -> Result<u64, Error> {
         let what = format!("a number from {} to {}", range.start(), range.end());
         match self.take(key) {

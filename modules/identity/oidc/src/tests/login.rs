@@ -48,6 +48,7 @@ fn login(name: &str, pair: &Ed25519KeyPair, iss_in_answer: bool) -> Login {
         user: ClaimName::flat("sub"),
         permissions: ClaimName::flat("permissions"),
         user_prefix: format!("{name}:"),
+        require_email_verified: true,
     };
     Login {
         name: name.into(),
