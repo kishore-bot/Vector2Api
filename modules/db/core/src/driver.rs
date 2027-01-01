@@ -148,6 +148,11 @@ pub trait Driver: Send + Sync + 'static {
         Ok(())
     }
 
+    /// The catalog of the app and behind its models those that no `@db` function
+    /// uses but that point to one that does. For a database without links of its
+    /// own, whose remove must look there too. No table is made for them.
+    fn referring(&self, _all: &Catalog) {}
+
     /// One trip on a connection of the request pool, that reads no schema and
     /// changes nothing: whether the database answers now (`db.alive/1`).
     fn alive(&self) -> impl Future<Output = Result<(), Fault>> + Send;

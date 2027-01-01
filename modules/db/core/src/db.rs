@@ -332,6 +332,9 @@ fn compiled<D: Driver>(
 ) -> Res<Vec<Ready<D>>> {
     check_catalog::check(catalog)?;
     driver.joined(catalog).map_err(|why| Error::new("database", why))?;
+    if let Some(all) = &rules.referring {
+        driver.referring(all);
+    }
     rules.check(catalog)?;
     let mut room = ready::MAX_PROGRAMS;
     let built = plans.iter().map(|plan| ready::build(driver, catalog, plan, rules, audit, &mut room));

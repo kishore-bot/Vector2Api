@@ -33,6 +33,8 @@ pub struct MongoDriver {
     settings: Settings,
     database: OnceLock<Database>,
     permits: Arc<Semaphore>,
+    /// [`Driver::referring`].
+    referring: OnceLock<Catalog>,
     queue: Arc<Queue>,
     /// Only "yes" is kept: a standalone server may be made a replica set.
     replica: AtomicBool,
@@ -44,7 +46,7 @@ impl MongoDriver {
     pub(crate) fn new(settings: Settings) -> Self {
         let permits = Arc::new(Semaphore::new(settings.pool as usize));
         let queue = Arc::default();
-        Self { settings, database: OnceLock::new(), permits, queue, replica: AtomicBool::new(false), log: None }
+        Self { settings, database: OnceLock::new(), permits, queue, replica: AtomicBool::new(false), log: None, referring: OnceLock::new() }
     }
 
     pub(crate) fn logged(mut self, host: Host, entry: &str) -> Self {
@@ -123,6 +125,12 @@ impl MongoDriver {
     }
 }
 
+/// Whether the first models of `all` are those of `catalog`.
+fn begins_with(all: &Catalog, catalog: &Catalog) -> bool {
+    let same = catalog.models.iter().zip(&all.models).all(|(one, of)| one.table == of.table);
+    same && all.models.len() >= catalog.models.len()
+}
+
 impl Driver for MongoDriver {
     type Prepared = Statement;
     type Rows = MongoRows;
@@ -140,7 +148,14 @@ impl Driver for MongoDriver {
     }
 
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Statement, String> {
-        prepare::prepare(catalog, op)
+        // A remove looks also at the models that only point here, when these are
+        // the models of the app: a module has its own, under the same numbers.
+        let all = self.referring.get().filter(|all| matches!(op, Op::Delete { .. }) && begins_with(all, catalog));
+        prepare::prepare(all.unwrap_or(catalog), op)
+    }
+
+    fn referring(&self, all: &Catalog) {
+        let _ = self.referring.set(all.clone());
     }
 
     fn runs_alone(&self, op: &Statement) -> bool {

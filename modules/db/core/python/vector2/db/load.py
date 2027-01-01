@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from vector2 import _engine, _rights
-from vector2.db import build, decorator, encode, promised, rules, steps, trace
+from vector2.db import build, decorator, encode, promised, referring, rules, steps, trace
 from vector2.db.decorator import DIRECT_ATTR, Declared, hint_of
 from vector2.errors import StartupError
 
@@ -79,6 +79,12 @@ def _load_entry(entry: str, group: list[Declared], routes: tuple[tuple[str, tupl
         )
         rules_of = ruled[0] if ruled else None
         arguments = (entry, catalog, tuple(plans), "", rules_of, kept, ids.marks(), audited, replicas, routes)
+        # Models that no function uses and that point to one that does: a database
+        # without links of its own looks there before a remove. No table is made.
+        if unused := referring.models(ids.classes()):
+            for cls in unused:
+                ids.of(cls)
+            arguments = (*arguments, ids.catalog())
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)

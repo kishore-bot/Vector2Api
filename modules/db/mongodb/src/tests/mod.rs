@@ -1,6 +1,7 @@
 //! Tests of the module. `filters` is pure; `server` needs `VECTOR_TEST_MONGO`.
 
 mod filters;
+mod referring;
 mod rules;
 mod server;
 

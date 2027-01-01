@@ -176,7 +176,15 @@ fn copy_risk(name: &str, was: &Table, target: &Table) -> (Risk, String, Option<B
             let (table, column) = at();
             breaks.get_or_insert(Breaks::NewType { table, column });
         }
-        if required(text) && old.is_none_or(|old| !head(old).ends_with(" NOT NULL")) {
+        // A value that is empty is copied as it is: the default does not count for it.
+        let fails = match old {
+            Some(old) => {
+                let empty = !head(old).ends_with(" NOT NULL") && !old.contains("PRIMARY KEY");
+                empty && head(text).ends_with(" NOT NULL")
+            }
+            None => required(text),
+        };
+        if fails {
             reason.push_str(&format!(", fails when {column} has no value in a row"));
             let (table, column) = at();
             breaks.get_or_insert(Breaks::Required { table, column });
@@ -201,7 +209,7 @@ fn rebuild(name: &str, was: &Table, target: &Table) -> Vec<Step> {
         let kept = kept.join(", ");
         let sql = format!("INSERT INTO {new_quoted} ({kept}) SELECT {kept} FROM {quoted}");
         let mut step = Step::new(sql, risk, &reason);
-        step.breaks = breaks;
+        step.breaks = breaks.clone();
         out.push(step);
     }
     let counted = |table: &Table| table.columns.values().any(|text| text.ends_with("AUTOINCREMENT"));
@@ -225,6 +233,12 @@ fn rebuild(name: &str, was: &Table, target: &Table) -> Vec<Step> {
         ));
     }
     let mut drop = review(format!("DROP TABLE {quoted}"), "remove the old table, its rows are copied");
+    if kept.is_empty() {
+        drop.risk = Risk::Destructive;
+        drop.reason = "deletes all rows: no column of the old table keeps its name, confirm or rename".into();
+        drop.breaks = breaks;
+        drop = drop.lossy(Loss::Table(name.to_owned()));
+    }
     drop.rebuild = Some(name.to_owned());
     out.push(drop);
     out.push(review(format!("ALTER TABLE {new_quoted} RENAME TO {quoted}"), "give the new table its name"));
