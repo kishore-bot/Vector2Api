@@ -49,6 +49,8 @@ v2-transport = { path = "../transport" }
 pyo3-build-config = "0.30.1"
 
 [target.'cfg(windows)'.dependencies]
+# The loop hears of ready sockets without asking for each one.
+polling = "3.12"
 v2-beneath = { path = "../beneath" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

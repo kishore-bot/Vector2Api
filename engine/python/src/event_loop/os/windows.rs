@@ -1,19 +1,15 @@
-//! Windows backend: `WSAPoll`, loopback `Wake`, `QueryPerformanceCounter`,
+//! Windows backend: readiness from AFD through a completion port (`polling`), `QueryPerformanceCounter`,
 //! `GetCurrentThreadId`, `recv`/`send`, and scatter-gather `WSASend`.
 
 use std::io;
+use std::os::windows::io::{BorrowedSocket, RawSocket};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
+use polling::PollMode;
 use pyo3::prelude::*;
 
 use super::{Change, READ, WRITE};
-use crate::bridge::wake::Wake;
-
-const POLLRDNORM: i16 = 0x0100;
-const POLLWRNORM: i16 = 0x0010;
-const POLLERR: i16 = 0x0001;
-const POLLHUP: i16 = 0x0002;
-const POLLNVAL: i16 = 0x0004;
 
 const SOL_SOCKET: i32 = 0xffff;
 const SO_TYPE: i32 = 0x1008;
@@ -22,17 +18,8 @@ const WSAEBADF: i32 = 10009;
 const WSAEWOULDBLOCK: i32 = 10035;
 const WSAENOTSOCK: i32 = 10038;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct WsaPollFd {
-    fd: usize,
-    events: i16,
-    revents: i16,
-}
-
 #[link(name = "ws2_32")]
 unsafe extern "system" {
-    fn WSAPoll(fds: *mut WsaPollFd, nfds: u32, timeout: i32) -> i32;
     fn recv(s: usize, buf: *mut u8, len: i32, flags: i32) -> i32;
     fn send(s: usize, buf: *const u8, len: i32, flags: i32) -> i32;
     fn getsockopt(s: usize, level: i32, optname: i32, optval: *mut u8, optlen: *mut i32) -> i32;
@@ -52,167 +39,74 @@ pub(in crate::event_loop) struct Event {
     ready: u32,
 }
 
-#[derive(Clone, Copy)]
-struct WatchEntry {
-    fd: i32,
-    generation: u32,
-    interest: u32,
+const _: () = assert!(usize::BITS == 64, "the key of a socket holds its number and its generation");
+
+fn key(fd: i32, generation: u32) -> usize {
+    (u64::from(fd as u32) | (u64::from(generation) << 32)) as usize
 }
 
-struct PollState {
-    entries: Vec<WatchEntry>,
-    snapshot: Vec<WatchEntry>,
-    pollfds: Vec<WsaPollFd>,
+fn wanted(fd: i32, generation: u32, interest: u32) -> polling::Event {
+    polling::Event::new(key(fd, generation), interest & READ != 0, interest & WRITE != 0)
 }
 
+/// Windows is told once of each socket and then names those that are ready (AFD and
+/// a completion port). `WSAPoll` and `select` look at all of them on every turn.
 pub(in crate::event_loop) struct Poller {
-    wake: Wake,
-    state: Mutex<PollState>,
+    poller: polling::Poller,
+    /// Only the thread of the loop waits; the lock is never contended.
+    found: Mutex<polling::Events>,
 }
 
 impl Poller {
     pub(in crate::event_loop) fn new() -> io::Result<Self> {
-        Ok(Self {
-            wake: Wake::new()?,
-            state: Mutex::new(PollState {
-                entries: Vec::with_capacity(64),
-                snapshot: Vec::with_capacity(64),
-                pollfds: Vec::with_capacity(65),
-            }),
-        })
+        Ok(Self { poller: polling::Poller::new()?, found: Mutex::new(polling::Events::new()) })
     }
 
     pub(in crate::event_loop) fn change(&self, change: Change, fd: i32, generation: u32, interest: u32) -> io::Result<()> {
         let sock = usize::try_from(fd).map_err(|_| io::Error::from_raw_os_error(WSAEBADF))?;
-        if matches!(change, Change::Add) {
-            let mut ty: i32 = 0;
-            let mut len: i32 = std::mem::size_of::<i32>() as i32;
-            if unsafe { getsockopt(sock, SOL_SOCKET, SO_TYPE, (&raw mut ty).cast(), &raw mut len) } != 0 {
-                let err = unsafe { WSAGetLastError() };
-                return Err(io::Error::from_raw_os_error(if err == 0 { WSAENOTSOCK } else { err }));
-            }
-        }
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: only the number is used, and Windows checks it. It is not closed here.
+        let source = unsafe { BorrowedSocket::borrow_raw(sock as RawSocket) };
+        let event = wanted(fd, generation, interest);
         match change {
-            Change::Add => state.entries.push(WatchEntry { fd, generation, interest }),
-            Change::Modify => {
-                if let Some(entry) = state.entries.iter_mut().find(|e| e.fd == fd) {
-                    entry.generation = generation;
-                    entry.interest = interest;
-                } else {
-                    state.entries.push(WatchEntry { fd, generation, interest });
+            Change::Add => {
+                let mut ty: i32 = 0;
+                let mut len: i32 = std::mem::size_of::<i32>() as i32;
+                if unsafe { getsockopt(sock, SOL_SOCKET, SO_TYPE, (&raw mut ty).cast(), &raw mut len) } != 0 {
+                    let err = unsafe { WSAGetLastError() };
+                    return Err(io::Error::from_raw_os_error(if err == 0 { WSAENOTSOCK } else { err }));
+                }
+                // SAFETY: a socket that is closed without `Delete` is forgotten by the
+                // poller itself (AFD reports the close).
+                match unsafe { self.poller.add_with_mode(&source, event, PollMode::Level) } {
+                    // Closed without `Delete`, and a new socket has its number.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        let _ = self.poller.delete(source);
+                        unsafe { self.poller.add_with_mode(&source, event, PollMode::Level) }
+                    }
+                    other => other,
                 }
             }
-            Change::Delete => {
-                if let Some(pos) = state.entries.iter().position(|e| e.fd == fd) {
-                    state.entries.swap_remove(pos);
-                }
-            }
+            Change::Modify => self.poller.modify_with_mode(source, event, PollMode::Level),
+            Change::Delete => self.poller.delete(source),
         }
-        Ok(())
     }
 
     pub(in crate::event_loop) fn wait(&self, events: &mut Vec<Event>, timeout: Option<f64>) -> io::Result<()> {
         debug_assert!(events.is_empty());
-        let (mut snapshot, mut pollfds) = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.entries.is_empty() && timeout == Some(0.0) {
-                return Ok(());
-            }
-            let mut snapshot = std::mem::take(&mut state.snapshot);
-            let mut pollfds = std::mem::take(&mut state.pollfds);
-            snapshot.clear();
-            snapshot.extend_from_slice(&state.entries);
-            drop(state);
-            pollfds.clear();
-            pollfds.reserve(snapshot.len() + 1);
-            pollfds.push(WsaPollFd { fd: self.wake.fd() as u32 as usize, events: POLLRDNORM, revents: 0 });
-            for entry in &snapshot {
-                let mut ev = 0i16;
-                if entry.interest & READ != 0 {
-                    ev |= POLLRDNORM;
-                }
-                if entry.interest & WRITE != 0 {
-                    ev |= POLLWRNORM;
-                }
-                pollfds.push(WsaPollFd { fd: entry.fd as usize, events: ev, revents: 0 });
-            }
-            (snapshot, pollfds)
-        };
-        let ms: i32 = match timeout {
-            None => -1,
-            Some(0.0) => 0,
-            Some(secs) => (secs * 1000.0).ceil().min(i32::MAX as f64) as i32,
-        };
-        let res = match u32::try_from(pollfds.len()) {
-            Err(_) => Err(io::Error::from_raw_os_error(WSAEBADF)),
-            Ok(nfds) => {
-                let n = unsafe { WSAPoll(pollfds.as_mut_ptr(), nfds, ms) };
-                if n < 0 {
-                    Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }))
-                } else if n == 0 {
-                    Ok(())
-                } else {
-                    self.collect_events(n, &pollfds, &snapshot, events)
-                }
-            }
-        };
-        snapshot.clear();
-        pollfds.clear();
-        if snapshot.capacity() > 1024 {
-            snapshot.shrink_to(256);
-        }
-        if pollfds.capacity() > 1024 {
-            pollfds.shrink_to(256);
-        }
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.snapshot.capacity() < snapshot.capacity() {
-            state.snapshot = snapshot;
-        }
-        if state.pollfds.capacity() < pollfds.capacity() {
-            state.pollfds = pollfds;
-        }
-        res
-    }
-
-    fn collect_events(&self, n: i32, pollfds: &[WsaPollFd], snapshot: &[WatchEntry], events: &mut Vec<Event>) -> io::Result<()> {
-        let mut seen = 0i32;
-        let wake_rev = pollfds[0].revents;
-        if wake_rev != 0 {
-            seen += 1;
-            if (wake_rev & (POLLERR | POLLHUP | POLLNVAL)) != 0 {
-                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "wake socket closed"));
-            }
-            self.wake.clear();
-        }
-        if seen == n {
-            return Ok(());
-        }
-        for (pfd, entry) in pollfds[1..].iter().zip(snapshot) {
-            let rev = pfd.revents;
-            if rev == 0 {
-                continue;
-            }
-            seen += 1;
-            let mut ready = 0;
-            if (rev & (POLLRDNORM | POLLERR | POLLHUP | POLLNVAL)) != 0 {
-                ready |= READ;
-            }
-            if (rev & (POLLWRNORM | POLLERR | POLLHUP | POLLNVAL)) != 0 {
-                ready |= WRITE;
-            }
-            if ready != 0 {
-                events.push(Event { fd: entry.fd, generation: entry.generation, ready });
-            }
-            if seen == n {
-                break;
-            }
-        }
+        let mut found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        found.clear();
+        self.poller.wait(&mut found, timeout.map(|secs| Duration::from_secs_f64(secs.max(0.0))))?;
+        events.extend(found.iter().map(|event| Event {
+            fd: event.key as u32 as i32,
+            generation: (event.key as u64 >> 32) as u32,
+            ready: if event.readable { READ } else { 0 } | if event.writable { WRITE } else { 0 },
+        }));
         Ok(())
     }
 
     pub(in crate::event_loop) fn wake(&self) {
-        self.wake.signal();
+        // It fails only when the port is gone, and then nobody waits.
+        let _ = self.poller.notify();
     }
 
     pub(in crate::event_loop) fn read(&self, event: &Event) -> Option<(i32, u32, u32)> {
