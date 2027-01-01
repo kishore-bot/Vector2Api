@@ -245,17 +245,44 @@ impl<D: Driver, P: Pause> Db<D, P> {
         if self.keys.is_some() {
             return Ok(());
         }
-        let found = self.plans.iter().find_map(|ready| {
-            let hidden = ready.variants.made().find_map(|variant| variant.program.reply.hidden())?;
-            Some((&ready.name, &hidden.field))
-        });
-        let Some((name, field)) = found else { return Ok(()) };
-        let dot = if self.entry.is_empty() { "" } else { "." };
+        let found = self.hidden_pages().find(|(_, hidden)| hidden.route.is_none());
+        let Some((name, hidden)) = found else { return Ok(()) };
+        let field = &hidden.field;
         Err(format!(
             "{name} sorts by \"{field}\", but the answer leaves it out, so the cursor would show it.\n\
-             Add {field} to the answer, sort by another field, or set db.{}{dot}encryption_key.",
-            self.entry
+             Add {field} to the answer, sort by another field, or set {}.",
+            self.key_setting()
         ))
+    }
+
+    /// Without a key: what to warn about at the start, where a route may leave a
+    /// sorted field out of its page.
+    pub(crate) fn unsealed_guesses(&self) -> Vec<String> {
+        if self.keys.is_some() {
+            return Vec::new();
+        }
+        let guesses = self.hidden_pages().filter_map(|(name, hidden)| {
+            let (class, field) = (hidden.route.as_ref()?, &hidden.field);
+            Some(format!(
+                "vector2: {name} sorts by \"{field}\", and a route promises {class}, which leaves it out, so the \
+                 cursor may show it. Read the page with into={class}, or set {}.",
+                self.key_setting()
+            ))
+        });
+        guesses.collect()
+    }
+
+    fn hidden_pages(&self) -> impl Iterator<Item = (&str, &crate::program::Hidden)> {
+        self.plans.iter().flat_map(|ready| {
+            let first = ready.variants.made().next();
+            let pages = first.map(|variant| variant.program.reply.hidden()).unwrap_or_default();
+            pages.into_iter().map(|hidden| (&*ready.name, hidden))
+        })
+    }
+
+    fn key_setting(&self) -> String {
+        let dot = if self.entry.is_empty() { "" } else { "." };
+        format!("db.{}{dot}encryption_key", self.entry)
     }
 
     /// `[db] cache_bytes`: the room for the answers of `@cached`. Call it before

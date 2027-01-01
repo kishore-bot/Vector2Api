@@ -16,9 +16,10 @@ from vector2.db.model import Model
 from vector2.db.results import Page
 
 
-def pages(units: Iterable[type]) -> tuple[tuple[str, ...], ...]:
-    """The field names of each item class, once."""
-    found: dict[tuple[str, ...], None] = {}
+def pages(units: Iterable[type], answered: Iterable[Any]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """`(name, field names)` of each item class of a route. A class that is not here:
+    `answered`, the types of the `@db` functions, whose own routes take those."""
+    found: dict[type, None] = {}
     for unit in units:
         for cls in unit.__mro__:
             for value in vars(cls).values():
@@ -26,9 +27,13 @@ def pages(units: Iterable[type]) -> tuple[tuple[str, ...], ...]:
                 # A route that is its own `@db` function answers its own plan.
                 if mark is None or hasattr(value, decorator.DECLARED_ATTR):
                     continue
-                promised = mark.answer or _hints(value).get("return")
-                _walk(promised, found, set())
-    return tuple(found)
+                _walk(mark.answer or _hints(value).get("return"), found, set())
+    own: dict[type, None] = {}
+    for hint in answered:
+        _walk(hint, own, set())
+    return tuple(
+        (view.__qualname__, tuple(field.name for field in dataclasses.fields(view))) for view in found if view not in own
+    )
 
 
 def _hints(of: Any) -> dict[str, Any]:
@@ -42,7 +47,7 @@ def _hints(of: Any) -> dict[str, Any]:
         return found
 
 
-def _walk(hint: Any, found: dict[tuple[str, ...], None], seen: set[Any]) -> None:
+def _walk(hint: Any, found: dict[type, None], seen: set[Any]) -> None:
     """Every page class inside `hint`: `Page[View]`, or a class with `items` and `next`."""
     hint, _ = unwrap_hint(hint)
     if hint in seen:
@@ -65,8 +70,8 @@ def _walk(hint: Any, found: dict[tuple[str, ...], None], seen: set[Any]) -> None
         _walk(inner, found, seen)
 
 
-def _item(view: Any, found: dict[tuple[str, ...], None]) -> None:
+def _item(view: Any, found: dict[type, None]) -> None:
     view, _ = unwrap_hint(view)
     # A model is a whole row of its table.
     if isinstance(view, type) and dataclasses.is_dataclass(view) and not issubclass(view, Model):
-        found[tuple(field.name for field in dataclasses.fields(view))] = None
+        found[view] = None

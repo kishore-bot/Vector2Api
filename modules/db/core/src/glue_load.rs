@@ -51,7 +51,7 @@ impl<B: Backend> Glue<B> {
             None => Rules::default(),
         };
         if let Some(raw) = f.get(9).filter(|_| owner.is_empty()) {
-            rules.views = list(raw, AT)?.iter().map(|view| names(view, AT)).collect::<Result<Vec<_>, _>>()?.into();
+            rules.views = list(raw, AT)?.iter().map(|one| view(one, AT)).collect::<Result<Vec<_>, _>>()?.into();
         }
         let ruled: Vec<Arc<str>> = rules
             .picked(rules.all())
@@ -114,6 +114,9 @@ impl<B: Backend> Glue<B> {
             steps.extend(B::own_steps(&self.inner.settings, name, &catalog)?);
         }
         let mut db = self.open_or_join(name, shared, catalog, &plans, &rules, audit.as_ref())?;
+        for text in db.unsealed_guesses() {
+            self.inner.host.log(Level::Warn, &text);
+        }
         if let Some(raw) = f.get(8).filter(|_| db.driver.tenant_scoped()) {
             let names = list(raw, AT)?.iter().map(|name| text(name, AT)).collect::<Result<Vec<_>, _>>()?;
             self.say_unused_replica(&names);
@@ -302,9 +305,11 @@ pub(crate) fn unbound_names_no_tenant_table(
     Ok(())
 }
 
-/// The field names of one class.
-fn names(raw: &Val, at: &str) -> crate::error::Res<Box<[Box<str>]>> {
-    list(raw, at)?.iter().map(|name| text(name, at).map(Box::from)).collect()
+/// `[name, fields]` of one class.
+fn view(raw: &Val, at: &str) -> crate::error::Res<crate::compile::View> {
+    let pair = fields(raw, 2, at)?;
+    let names = list(&pair[1], at)?.iter().map(|name| text(name, at).map(Box::from));
+    Ok(crate::compile::View { name: text(&pair[0], at)?.into(), fields: names.collect::<crate::error::Res<_>>()? })
 }
 
 #[cfg(test)]
