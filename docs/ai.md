@@ -74,6 +74,11 @@ A question is 1 to 16384 bytes of text; a longer one gets 422.
 `answer=SomeDataclass` that class; also `stream` and `embed`. `profile` is `""`
 for `[ai]`, else the name of `[ai.NAME]`. A proposed tool call runs nothing.
 
+`temperature=` is 0 to 2 for `openai` and `gemini`. A call to `anthropic` with a
+`temperature` gets 422 and nothing is sent: its API no longer takes one.
+`answer=` works with all three providers. `cache=True` on a system message asks
+`anthropic` to keep it; one request holds at most four such marks.
+
 ## Settings of `[ai]` and `[ai.NAME]`
 | Key | Default | Limit and meaning |
 | --- | --- | --- |
