@@ -78,6 +78,9 @@ goes on to its end.
   stored, so users of one tenant do not pass it together: the later `PATCH` gets
   507.
 - One user may send 4 uploads at the same moment; another is refused with 429.
+- Two requests for the same upload at the same moment, as after a lost connection: the
+  newer one goes on, and the older one stores nothing more and gets 409. This counts in
+  one worker. Clients of tus ask with `HEAD` and go on by themselves.
 - `finished` makes one file of the parts. It happens inside the request of your
   handler, so a very large file must be joined within `request_deadline`
   (30 seconds): raise it for big files.

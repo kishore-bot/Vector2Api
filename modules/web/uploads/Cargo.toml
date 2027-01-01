@@ -15,7 +15,7 @@ v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 # `Upload-Metadata` is base64.
 base64 = "0.22"
 # The hourly removal of old uploads.
-tokio = { version = "1", default-features = false, features = ["macros", "time"] }
+tokio = { version = "1", default-features = false, features = ["macros", "sync", "time"] }
 # The folder of a user is the hash of its name.
 sha2 = "0.11"
 # The number of an upload: never guessable.

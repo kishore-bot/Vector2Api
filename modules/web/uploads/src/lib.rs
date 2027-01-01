@@ -20,6 +20,7 @@ mod slots;
 mod store;
 mod sweep;
 mod tus;
+mod writers;
 
 #[cfg(test)]
 mod tests;
