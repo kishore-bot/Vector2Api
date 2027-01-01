@@ -13,6 +13,7 @@ use crate::errors::{invalid, odd};
 use crate::flow;
 use crate::request::Request;
 use crate::retention;
+use crate::stuck;
 use crate::tickets::{First, Gate};
 use crate::work::{self, Method};
 
@@ -138,6 +139,8 @@ pub(crate) fn ready(call: Call<Shared>) -> Work {
             return Err(invalid("set [payments] network, asset, pay_to and facilitator: the app has @paid routes"));
         }
         core.store.load().await?;
+        let (watched, host) = (core.clone(), call.host().clone());
+        call.background(async move { stuck::serve(watched, host.stopping()).await })?;
         Ok(Reply::Nothing)
     })
 }
