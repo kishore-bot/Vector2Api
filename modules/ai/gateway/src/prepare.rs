@@ -60,7 +60,7 @@ pub(crate) fn chat(
     let tokens = route.max_input + max_output;
     let cost = route.input_price.saturating_mul(route.max_input).saturating_add(route.output_price.saturating_mul(max_output));
     let probe = upstreams.enter(route.kind, &route.base)?;
-    let seat = ledger.admit(Key::of(asker), profile.limits, tokens, cost)?;
+    let seat = ledger.admit(Key::of(asker), profile_name, profile.limits, tokens, cost)?;
     let unreported = Usage { input, output: max_output, ..Usage::default() };
     Ok(Prepared { profile: Arc::clone(&profile), plan: sent, max_output, redaction, probe, seat, texts: Vec::new(), unreported })
 }
@@ -92,7 +92,7 @@ pub(crate) fn embed(
     let tokens = route.max_input;
     let cost = route.input_price.saturating_mul(route.max_input);
     let probe = upstreams.enter(route.kind, &route.base)?;
-    let seat = ledger.admit(Key::of(asker), profile.limits, tokens, cost)?;
+    let seat = ledger.admit(Key::of(asker), profile_name, profile.limits, tokens, cost)?;
     let empty = Plan::default();
     let unreported = Usage::default();
     Ok(Prepared { profile: Arc::clone(&profile), plan: empty, max_output: 0, redaction, probe, seat, texts: sent, unreported })
