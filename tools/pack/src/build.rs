@@ -25,8 +25,6 @@ pub fn library_file_name(os: &str, lib_name: &str) -> Result<String, String> {
 const C_CODE: &str = "v2-kafka";
 const C_STANDARD: &str = "-std=gnu23";
 
-/// Runs `cargo build --profile dist` for one package, from the repo root.
-/// Cargo's output goes to stderr, so stdout stays the wheel path only.
 /// `cargo build --profile dist` for one package.
 fn dist_build(repo_root: &Path, package: &str, what: &[&str]) -> Command {
     let mut cargo = Command::new("cargo");
@@ -37,6 +35,8 @@ fn dist_build(repo_root: &Path, package: &str, what: &[&str]) -> Command {
     cargo
 }
 
+/// Builds the library of one package, from the repo root. Cargo's output goes to
+/// stderr, so stdout stays the wheel path only.
 pub fn build_library(repo_root: &Path, package: &str) -> Result<(), String> {
     let mut cargo = dist_build(repo_root, package, &["--lib"]);
     if package == C_CODE && !Target::read()?.is_msvc() {
