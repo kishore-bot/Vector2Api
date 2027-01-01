@@ -6965,6 +6965,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "http",
+ "libc",
  "memchr",
  "percent-encoding",
  "pyo3",

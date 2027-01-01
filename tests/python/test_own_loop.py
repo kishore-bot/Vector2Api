@@ -1342,6 +1342,30 @@ def test_the_variable_chooses_the_loop(monkeypatch):
         loop_factory(App())
 
 
+@check
+async def multiple_writes_in_one_turn_coalesce():
+    received = []
+
+    async def handle(reader, writer):
+        received.append(await reader.readexactly(15))
+        writer.write(b"ok-")
+        writer.write(b"done")
+        writer.write_eof()
+        writer.close()
+        await writer.wait_closed()
+
+    server, port = await _serve(handle)
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"head:")
+    writer.writelines([b"body-", b"12345"])
+    got = await reader.read()
+    writer.close()
+    await writer.wait_closed()
+    server.close()
+    await server.wait_closed()
+    return received, got
+
+
 STREAMS = sorted(name for name, function in CHECKS.items() if "_serve(" in inspect.getsource(function))
 
 
@@ -1351,3 +1375,23 @@ def test_as_asyncio_without_the_short_way_for_streams(monkeypatch, name):
 
     monkeypatch.setattr(_event_loop, "FAST_STREAMS", False)
     assert _run("vector2loop", CHECKS[name]) == _run("asyncio", CHECKS[name])
+
+
+def test_pooled_handles_do_not_leak_and_keep_contexts():
+    ctx = contextvars.ContextVar("pool_ctx", default=0)
+
+    async def work():
+        loop = asyncio.get_running_loop()
+        seen = 0
+
+        def bump(val):
+            nonlocal seen
+            seen += val + ctx.get()
+
+        for i in range(2000):
+            ctx.set(i % 5)
+            loop.call_soon(bump, 1)
+        await asyncio.sleep(0)
+        return seen
+
+    assert _run("vector2loop", work) == _run("asyncio", work)

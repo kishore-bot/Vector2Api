@@ -1,5 +1,5 @@
-//! What `call_soon` and the others give back: the callback, its arguments and
-//! its context. It is `asyncio.Handle` and `asyncio.TimerHandle` in one.
+//! `LoopHandle`: unified `asyncio.Handle` / `asyncio.TimerHandle` with
+//! lock-free GIL-guarded body, inline 0/1-arg vectorcall, and pool recycling.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,6 +9,8 @@ use pyo3::ffi;
 use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
+
+use super::gil::GilCell;
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -37,6 +39,15 @@ impl Args {
             Self::Many(many) => Ok(many.bind(py).clone()),
         }
     }
+
+    #[inline]
+    pub(super) fn dispose(self, py: Python<'_>) {
+        match self {
+            Self::None => {}
+            Self::One(one) => super::gil::drop_py(py, one),
+            Self::Many(many) => super::gil::drop_py(py, many),
+        }
+    }
 }
 
 pub(super) struct Call {
@@ -49,9 +60,16 @@ impl Call {
         Self { callback: self.callback.clone_ref(py), args: self.args.clone_ref(py) }
     }
 
+    #[inline]
+    pub(super) fn dispose(self, py: Python<'_>) {
+        super::gil::drop_py(py, self.callback);
+        self.args.dispose(py);
+    }
+
+    #[inline]
     pub(super) fn run(&self, py: Python<'_>) -> PyResult<()> {
         let callback = self.callback.as_ptr();
-        // SAFETY: the pointers are of objects that `self` holds, and the GIL is held.
+        // SAFETY: the pointers are held by `self`, and the GIL is held.
         unsafe {
             let result = match &self.args {
                 Args::None => ffi::PyObject_Vectorcall(callback, std::ptr::null_mut(), 0, std::ptr::null_mut()),
@@ -66,8 +84,9 @@ impl Call {
     }
 }
 
+#[derive(Default)]
 struct Body {
-    /// None once cancelled.
+    /// None once cancelled or consumed (or pooled).
     call: Option<Call>,
     context: Option<Py<PyAny>>,
 }
@@ -78,18 +97,13 @@ pub(super) struct Failed {
     pub(super) call: Call,
 }
 
-// No `freelist` of PyO3: an object taken from it is not tracked by the garbage
-// collector again, and a loop held by its own handles is then never freed.
-// CPython's allocator keeps free blocks of this size anyway.
 #[pyclass(frozen, weakref, module = "vector2._engine", name = "LoopHandle")]
 pub(super) struct Handle {
-    body: Mutex<Body>,
+    body: GilCell<Body>,
     cancelled: AtomicBool,
-    /// Of a timer: its time, and whether it is in the heap.
     when: Option<f64>,
     scheduled: AtomicBool,
     cancelled_timers: Option<Arc<AtomicUsize>>,
-    /// A reader or a writer: it runs again, so a run keeps the call.
     again: bool,
 }
 
@@ -97,7 +111,7 @@ impl Handle {
     pub(super) fn new(call: Call, context: Py<PyAny>, timer: Option<(f64, Arc<AtomicUsize>)>) -> Self {
         let (when, cancelled_timers) = timer.map_or((None, None), |(when, count)| (Some(when), Some(count)));
         Self {
-            body: Mutex::new(Body { call: Some(call), context: Some(context) }),
+            body: GilCell::new(Body { call: Some(call), context: Some(context) }),
             cancelled: AtomicBool::new(false),
             when,
             scheduled: AtomicBool::new(when.is_some()),
@@ -111,15 +125,51 @@ impl Handle {
         Self { again: true, ..Self::new(call, context, None) }
     }
 
+    /// Re-initializes a pooled non-timer handle with a new call and context.
+    #[inline]
+    pub(super) fn reuse(&self, py: Python<'_>, call: Call, context: Py<PyAny>) {
+        self.cancelled.store(false, Ordering::Relaxed);
+        self.scheduled.store(false, Ordering::Relaxed);
+        self.body.with(py, |body| {
+            debug_assert!(body.call.is_none() && body.context.is_none());
+            body.call = Some(call);
+            body.context = Some(context);
+        });
+    }
+
+    /// Clears references if this is a one-shot non-timer handle eligible for pooling.
+    #[inline]
+    pub(super) fn try_reset_for_pool(&self, py: Python<'_>) -> bool {
+        if self.again || self.when.is_some() {
+            return false;
+        }
+        self.cancelled.store(false, Ordering::Relaxed);
+        let (call, context) = self.body.with(py, |body| (body.call.take(), body.context.take()));
+        if let Some(call) = call {
+            call.dispose(py);
+        }
+        if let Some(context) = context {
+            super::gil::drop_py(py, context);
+        }
+        true
+    }
+
+    #[inline]
+    pub(super) fn is_one_shot(&self) -> bool {
+        !self.again && self.when.is_none()
+    }
+
+    #[inline]
     pub(super) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
 
+    #[inline]
     pub(super) fn unscheduled(&self) {
         self.scheduled.store(false, Ordering::Release);
     }
 
-    pub(super) fn cancel_now(&self) {
+    pub(super) fn cancel_now(&self, py: Python<'_>) {
         if self.cancelled.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -128,40 +178,78 @@ impl Handle {
         {
             count.fetch_add(1, Ordering::Relaxed);
         }
-        // Dropped after the lock: a destructor may come back here.
-        let call = lock(&self.body).call.take();
-        drop(call);
+        // Dropped outside the GilCell borrow: a destructor may come back here.
+        if let Some(call) = self.body.with(py, |body| body.call.take()) {
+            call.dispose(py);
+        }
     }
 
     fn held(&self, py: Python<'_>) -> (Option<Call>, Option<Py<PyAny>>) {
-        let body = lock(&self.body);
-        let call = body.call.as_ref().map(|call| call.clone_ref(py));
-        (call, body.context.as_ref().map(|context| context.clone_ref(py)))
+        self.body.with(py, |body| {
+            let call = body.call.as_ref().map(|call| call.clone_ref(py));
+            (call, body.context.as_ref().map(|context| context.clone_ref(py)))
+        })
+    }
+
+    /// Runs a uniquely-owned one-shot handle, moving its call & context out
+    /// directly so it can be re-pooled without cloning context or resetting.
+    #[inline]
+    pub(super) fn run_owned(&self, py: Python<'_>) -> Result<(), Failed> {
+        if self.is_cancelled() {
+            self.cancelled.store(false, Ordering::Relaxed);
+            let (call, context) = self.body.with(py, |body| (body.call.take(), body.context.take()));
+            if let Some(call) = call {
+                call.dispose(py);
+            }
+            if let Some(context) = context {
+                super::gil::drop_py(py, context);
+            }
+            return Ok(());
+        }
+        let (Some(call), Some(context)) = self.body.with(py, |body| (body.call.take(), body.context.take())) else {
+            self.cancelled.store(false, Ordering::Relaxed);
+            return Ok(());
+        };
+        let result = enter(py, &context, &call);
+        super::gil::drop_py(py, context);
+        match result {
+            Ok(()) => {
+                call.dispose(py);
+                Ok(())
+            }
+            Err(error) => Err(Failed { error, call }),
+        }
     }
 
     /// Calls in the context of the handle, unless it is cancelled.
+    #[inline]
     pub(super) fn run(&self, py: Python<'_>) -> Result<(), Failed> {
+        if self.is_cancelled() {
+            return Ok(());
+        }
         let (call, context) = if self.again {
             self.held(py)
         } else {
-            // The context stays for `get_context`: one lock for a run.
-            let mut body = lock(&self.body);
-            (body.call.take(), body.context.as_ref().map(|context| context.clone_ref(py)))
+            self.body.with(py, |body| {
+                (body.call.take(), body.context.as_ref().map(|context| context.clone_ref(py)))
+            })
         };
         let (Some(call), Some(context)) = (call, context) else {
             return Ok(());
         };
         let result = enter(py, &context, &call);
         if !self.again && result.is_err() {
-            // The exception handler still asks what was called.
-            lock(&self.body).call = Some(call.clone_ref(py));
+            // Keep `call` for the exception handler.
+            let old = self.body.with(py, |body| body.call.replace(call.clone_ref(py)));
+            drop(old);
         }
         result.map_err(|error| Failed { error, call })
     }
 }
 
+#[inline]
 fn enter(py: Python<'_>, context: &Py<PyAny>, call: &Call) -> PyResult<()> {
-    // SAFETY: the GIL is held; the context is left only when it was entered.
+    // SAFETY: GIL is held; context is exited only when entered.
     if unsafe { ffi::PyContext_Enter(context.as_ptr()) } != 0 {
         return Err(PyErr::fetch(py));
     }
@@ -172,8 +260,8 @@ fn enter(py: Python<'_>, context: &Py<PyAny>, call: &Call) -> PyResult<()> {
 
 #[pymethods]
 impl Handle {
-    fn cancel(&self) {
-        self.cancel_now();
+    fn cancel(&self, py: Python<'_>) {
+        self.cancel_now(py);
     }
 
     fn cancelled(&self) -> bool {
@@ -221,25 +309,23 @@ impl Handle {
     }
 
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        let Ok(body) = self.body.try_lock() else {
-            return Ok(());
-        };
-        if let Some(call) = &body.call {
-            visit.call(&call.callback)?;
-            match &call.args {
-                Args::None => {}
-                Args::One(one) => visit.call(one)?,
-                Args::Many(many) => visit.call(many)?,
-            }
-        }
-        visit.call(&body.context)
+        self.body
+            .traverse(|body| {
+                if let Some(call) = &body.call {
+                    visit.call(&call.callback)?;
+                    match &call.args {
+                        Args::None => {}
+                        Args::One(one) => visit.call(one)?,
+                        Args::Many(many) => visit.call(many)?,
+                    }
+                }
+                visit.call(&body.context)
+            })
+            .unwrap_or(Ok(()))
     }
 
-    fn __clear__(&self) {
-        let (call, context) = {
-            let mut body = lock(&self.body);
-            (body.call.take(), body.context.take())
-        };
-        drop((call, context));
+    fn __clear__(&self, py: Python<'_>) {
+        let old = self.body.with(py, |body| (body.call.take(), body.context.take()));
+        drop(old);
     }
 }

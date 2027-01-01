@@ -11,6 +11,7 @@ import selectors
 import socket
 import sys
 import warnings
+import weakref
 
 from vector2.errors import StartupError
 
@@ -25,26 +26,32 @@ class _Ready:
     __slots__ = ("_core",)
 
     def __init__(self, core):
-        self._core = core
+        self._core = weakref.ref(core)
 
     def append(self, handle):
-        self._core._push(handle)
+        core = self._core()
+        if core is not None:
+            core._push(handle)
 
     def clear(self):
         """Closing drops the whole core."""
 
     def __len__(self):
-        return self._core._ready_count()
+        core = self._core()
+        return 0 if core is None else core._ready_count()
 
 
 class _Selector:
     """What asyncio's own code asks a selector: the transports, in their repr."""
 
+    __slots__ = ("_core",)
+
     def __init__(self, core):
-        self._core = core
+        self._core = weakref.ref(core)
 
     def get_key(self, fd):
-        events = self._core._interest(fd)
+        core = self._core()
+        events = 0 if core is None else core._interest(fd)
         if not events:
             raise KeyError(fd)
         return selectors.SelectorKey(fd, fd, events, None)
@@ -53,7 +60,9 @@ class _Selector:
         return None
 
     def close(self):
-        self._core._close_core()
+        core = self._core()
+        if core is not None:
+            core._close_core()
 
 
 def _stream_originals():
@@ -61,13 +70,31 @@ def _stream_originals():
     already: then the short way is not taken at all."""
     from asyncio import streams
 
+    from vector2._engine import fast_read, fast_readexactly, fast_readline, fast_readuntil
+
     protocol, reader = streams.StreamReaderProtocol, streams.StreamReader
     functions = (protocol.data_received, reader.feed_data, reader._wakeup_waiter)
     for function, name in zip(functions, ("data_received", "feed_data", "_wakeup_waiter")):
         code = getattr(function, "__code__", None)
         if code is None or code.co_name != name or code.co_filename != streams.__file__:
             return None
-    return (protocol, functions[0], reader, functions[1], functions[2])
+
+    class _FastStreamReader(reader):
+        __slots__ = ()
+
+        def readline(self):
+            return fast_readline(self)
+
+        def readuntil(self, separator=b"\n"):
+            return fast_readuntil(self, separator)
+
+        def read(self, n=-1):
+            return fast_read(self, n)
+
+        def readexactly(self, n):
+            return fast_readexactly(self, n)
+
+    return (protocol, functions[0], reader, functions[1], functions[2], _FastStreamReader)
 
 
 def _transport_class():
@@ -113,6 +140,12 @@ def _transport_class():
         def set_protocol(self, protocol):
             buffered = isinstance(protocol, protocols.BufferedProtocol)
             stream = originals if FAST_STREAMS and originals and type(protocol) is originals[0] else None
+            if stream is not None:
+                weak = getattr(protocol, "_stream_reader_wr", None)
+                if weak is not None:
+                    stream_reader = weak()
+                    if stream_reader is not None and type(stream_reader) is originals[2]:
+                        stream_reader.__class__ = originals[5]
             self._set_protocol(protocol, buffered, stream)
 
         def _make_empty_waiter(self):
@@ -266,8 +299,8 @@ def _build():
 
 
 def __getattr__(name):
-    # Made when first asked for: the engine has no loop outside Linux.
-    if name == "Vector2Loop" and sys.platform == "linux":
+    # Made when first asked for: available on Linux, macOS, and Windows.
+    if name == "Vector2Loop" and sys.platform in ("linux", "darwin", "win32"):
         return _build()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -278,8 +311,8 @@ def chosen(wants_uvloop, uvloop):
     wanted = os.environ.get("VECTOR_LOOP") or ("uvloop" if wants_uvloop else "asyncio")
     # Its name is written vector2Loop: any case chooses it.
     if wanted.lower() == "vector2loop":
-        if sys.platform != "linux":
-            raise StartupError("VECTOR_LOOP=vector2loop is for Linux only. Set it to asyncio, or take it away.")
+        if sys.platform not in ("linux", "darwin", "win32"):
+            raise StartupError("VECTOR_LOOP=vector2loop is not supported on this platform. Set it to asyncio.")
         return _build()
     if wanted not in ("uvloop", "asyncio"):
         raise StartupError(f"Set VECTOR_LOOP to uvloop, asyncio or vector2loop, not {wanted!r}.")

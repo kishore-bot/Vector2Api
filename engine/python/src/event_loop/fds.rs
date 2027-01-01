@@ -1,21 +1,45 @@
-//! What is watched, in a table with the fd as index. Adding a new fd and taking
-//! the last interest away reach the kernel at once: the first can fail, and after
-//! the second the fd may be closed. Other changes are joined for one turn.
+//! What is watched, in a table indexed by fd. Adding a new fd and taking the
+//! last interest away hit `epoll_ctl` immediately; interest flips batch for one turn.
 
 use std::io;
 
+use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 
-use super::poll::{Change, Poller, READ, WRITE};
+use super::os::{Change, Poller, READ, WRITE};
+use super::tcp::TcpTransport;
+
+pub(super) enum Watcher {
+    Callback(Py<PyAny>),
+    Transport(Py<TcpTransport>),
+    ServerDrain {
+        server: Py<crate::host::Server>,
+        handle: Py<PyAny>,
+    },
+    ModuleDrain(Py<PyAny>),
+}
+
+impl Watcher {
+    fn visit(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        match self {
+            Self::Callback(handle) | Self::ModuleDrain(handle) => visit.call(handle),
+            Self::Transport(transport) => visit.call(transport),
+            Self::ServerDrain { server, handle } => {
+                visit.call(server)?;
+                visit.call(handle)
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Slot {
-    /// Counts up when the fd is given up, so late events of it are dropped.
+    /// Incremented when an fd loses all watches so stale epoll events drop.
     generation: u32,
     kernel: u32,
     dirty: bool,
-    pub(super) reader: Option<Py<PyAny>>,
-    pub(super) writer: Option<Py<PyAny>>,
+    pub(super) reader: Option<Watcher>,
+    pub(super) writer: Option<Watcher>,
     /// The object the fd was taken from, to find it again after it was closed.
     pub(super) source: Option<Py<PyAny>>,
 }
@@ -25,8 +49,18 @@ impl Slot {
         (if self.reader.is_some() { READ } else { 0 }) | (if self.writer.is_some() { WRITE } else { 0 })
     }
 
-    fn side(&mut self, side: u32) -> &mut Option<Py<PyAny>> {
+    fn side(&mut self, side: u32) -> &mut Option<Watcher> {
         if side == READ { &mut self.reader } else { &mut self.writer }
+    }
+
+    pub(super) fn visit(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(reader) = &self.reader {
+            reader.visit(visit)?;
+        }
+        if let Some(writer) = &self.writer {
+            writer.visit(visit)?;
+        }
+        visit.call(&self.source)
     }
 }
 
@@ -55,19 +89,18 @@ impl Fds {
         found.and_then(|at| i32::try_from(at).ok())
     }
 
-    /// Returns the source that was there before, to be dropped outside the lock.
+    /// Returns the source that was there before, to be dropped outside borrows.
     pub(super) fn set_source(&mut self, fd: i32, source: Option<Py<PyAny>>) -> Option<Py<PyAny>> {
         let slot = self.slots.get_mut(usize::try_from(fd).ok()?)?;
         std::mem::replace(&mut slot.source, source)
     }
 
-    /// Returns the handle that was there before.
-    pub(super) fn watch(&mut self, poller: &Poller, fd: i32, side: u32, handle: Py<PyAny>) -> io::Result<Option<Py<PyAny>>> {
-        let at = usize::try_from(fd).map_err(|_| io::Error::from(rustix::io::Errno::BADF))?;
+    /// Registers a watcher for one side of `fd` and returns any replaced watcher.
+    pub(super) fn watch(&mut self, poller: &Poller, fd: i32, side: u32, watcher: Watcher) -> io::Result<Option<Watcher>> {
+        let at = usize::try_from(fd).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
         if at >= self.slots.len() {
-            // A number no process has: without this a wrong fd would grow the table.
             if at >= 1 << 24 {
-                return Err(rustix::io::Errno::BADF.into());
+                return Err(io::Error::from(io::ErrorKind::InvalidInput));
             }
             self.slots.resize_with(at + 1, Slot::default);
         }
@@ -80,11 +113,11 @@ impl Fds {
             slot.dirty = true;
             self.dirty.push(fd);
         }
-        Ok(slot.side(side).replace(handle))
+        Ok(slot.side(side).replace(watcher))
     }
 
-    /// Returns the handle that was there, and the source once nothing is watched.
-    pub(super) fn unwatch(&mut self, poller: &Poller, fd: i32, side: u32) -> (Option<Py<PyAny>>, Option<Py<PyAny>>) {
+    /// Removes one side of `fd`; returns `(replaced_watcher, dropped_source)`.
+    pub(super) fn unwatch(&mut self, poller: &Poller, fd: i32, side: u32) -> (Option<Watcher>, Option<Py<PyAny>>) {
         let Some(slot) = usize::try_from(fd).ok().and_then(|at| self.slots.get_mut(at)) else {
             return (None, None);
         };
@@ -93,7 +126,6 @@ impl Fds {
             return (None, None);
         }
         if slot.wanted() == 0 {
-            // Closed already: the kernel has dropped it, and there is nothing to say.
             let _ = poller.change(Change::Delete, fd, slot.generation, 0);
             slot.kernel = 0;
             slot.generation = slot.generation.wrapping_add(1);
@@ -106,7 +138,7 @@ impl Fds {
         (old, None)
     }
 
-    /// Before a wait.
+    /// Flushes batched `epoll_ctl` modifications before waiting.
     pub(super) fn flush(&mut self, poller: &Poller) {
         for fd in self.dirty.drain(..) {
             let Some(slot) = usize::try_from(fd).ok().and_then(|at| self.slots.get_mut(at)) else {
@@ -117,7 +149,6 @@ impl Fds {
             if wanted == 0 || wanted == slot.kernel {
                 continue;
             }
-            // Closed and opened again under this number without a remove: add it.
             let changed = poller.change(Change::Modify, fd, slot.generation, wanted);
             if changed.is_ok() || poller.change(Change::Add, fd, slot.generation, wanted).is_ok() {
                 slot.kernel = wanted;
@@ -125,7 +156,6 @@ impl Fds {
         }
     }
 
-    /// The slot of an event, unless it is of an earlier use of the number.
     pub(super) fn current(&self, fd: i32, generation: u32) -> Option<&Slot> {
         self.slot(fd).filter(|slot| slot.generation == generation)
     }

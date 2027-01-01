@@ -50,6 +50,7 @@ impl<'py> Given<'_, 'py> {
     }
 
     /// The callback at `at` with the arguments behind the fixed ones.
+    #[inline]
     pub(super) fn call(&self, at: usize) -> PyResult<Call> {
         let args = match self.rest {
             [] => Args::None,
@@ -127,21 +128,94 @@ pub(super) unsafe fn enter(
     names: &[&str],
     body: Body,
 ) -> *mut ffi::PyObject {
-    Python::attach(|py| {
-        let result = (|| {
-            // SAFETY: a method descriptor of `LoopCore` refuses any other self.
-            let core = unsafe { Bound::from_borrowed_ptr(py, slf).cast_into_unchecked::<LoopCore>() };
-            let given = unsafe { read(py, method, names, args, positional as usize, keywords) }?;
-            body(&core, &given)
-        })();
-        match result {
+    // SAFETY: CPython holds the GIL when invoking `METH_FASTCALL` descriptors.
+    let py = unsafe { Python::assume_attached() };
+    let result = (|| {
+        // SAFETY: a method descriptor of `LoopCore` refuses any other self.
+        let core = unsafe { Bound::from_borrowed_ptr(py, slf).cast_into_unchecked::<LoopCore>() };
+        let given = unsafe { read(py, method, names, args, positional as usize, keywords) }?;
+        body(&core, &given)
+    })();
+    match result {
+        Ok(value) => value.into_ptr(),
+        Err(error) => {
+            error.restore(py);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// `call_soon` fast path when `positional >= 1`, at most one `"context"` keyword,
+/// loop is open and not debugging. Returns `None` to fall back to general `enter`.
+#[inline]
+unsafe fn try_fast_call_soon(
+    py: Python<'_>,
+    slf: *mut ffi::PyObject,
+    args: *const *mut ffi::PyObject,
+    positional: usize,
+    keywords: *mut ffi::PyObject,
+) -> Option<PyResult<Py<PyAny>>> {
+    if positional == 0 {
+        return None;
+    }
+    let core = unsafe { Bound::from_borrowed_ptr(py, slf).cast_into_unchecked::<LoopCore>() };
+    let inner = core.get();
+    if inner.closed.load(std::sync::atomic::Ordering::Acquire) || inner.debug.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let context_ptr = if keywords.is_null() {
+        std::ptr::null_mut()
+    } else {
+        if unsafe { ffi::PyTuple_GET_SIZE(keywords) } != 1 {
+            return None;
+        }
+        let kw_name = unsafe { ffi::PyTuple_GET_ITEM(keywords, 0) };
+        if unsafe { ffi::PyUnicode_CompareWithASCIIString(kw_name, c"context".as_ptr()) } != 0 {
+            return None;
+        }
+        unsafe { *args.add(positional) }
+    };
+    let slice = unsafe { std::slice::from_raw_parts(args, positional) };
+    let callback = unsafe { Bound::from_borrowed_ptr(py, slice[0]) }.unbind();
+    let call_args = match &slice[1..] {
+        [] => Args::None,
+        [one] => Args::One(unsafe { Bound::from_borrowed_ptr(py, *one) }.unbind()),
+        rest => match PyTuple::new(py, rest.iter().map(|&p| unsafe { Bound::from_borrowed_ptr(py, p) })) {
+            Ok(tuple) => Args::Many(tuple.unbind()),
+            Err(err) => return Some(Err(err)),
+        },
+    };
+    let context = if context_ptr.is_null() || unsafe { ffi::Py_IsNone(context_ptr) } != 0 {
+        match unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyContext_CopyCurrent()) } {
+            Ok(ctx) => ctx.unbind(),
+            Err(err) => return Some(Err(err)),
+        }
+    } else {
+        unsafe { Bound::from_borrowed_ptr(py, context_ptr) }.unbind()
+    };
+    Some(super::schedule::push_local(inner, py, Call { callback, args: call_args }, context))
+}
+
+pub(super) unsafe extern "C" fn enter_call_soon(
+    slf: *mut ffi::PyObject,
+    args: *const *mut ffi::PyObject,
+    positional: ffi::Py_ssize_t,
+    keywords: *mut ffi::PyObject,
+) -> *mut ffi::PyObject {
+    // SAFETY: CPython holds the GIL when invoking `METH_FASTCALL` descriptors.
+    let py = unsafe { Python::assume_attached() };
+    if positional >= 1
+        && let Some(result) = unsafe { try_fast_call_soon(py, slf, args, positional as usize, keywords) }
+    {
+        return match result {
             Ok(value) => value.into_ptr(),
             Err(error) => {
                 error.restore(py);
                 std::ptr::null_mut()
             }
-        }
-    })
+        };
+    }
+    unsafe { enter(slf, args, positional, keywords, "call_soon", &["callback"], super::schedule::call_soon) }
 }
 
 /// Puts a method on the type of `LoopCore`.

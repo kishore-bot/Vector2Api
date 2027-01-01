@@ -1,23 +1,18 @@
-//! Reading: one `recv` for each time the socket is ready, as asyncio.
-
-use std::os::fd::BorrowedFd;
+//! Direct socket reads, bypassing Python handles and PyO3 method lookup.
 
 use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PySystemExit};
 use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use rustix::io::Errno;
 
-use super::super::handle::lock;
-use super::super::poll::READ;
+use super::super::os::{self, READ};
 use super::write::{os_error, retry, with_buffer};
 use super::{Takes, TcpTransport, stream};
 
 /// As `_SelectorTransport.max_size`.
 const MOST: usize = 256 * 1024;
 
-/// A failure of the protocol ends the connection, not the loop.
 fn call_failed(slf: &Bound<'_, TcpTransport>, error: PyErr, what: &str) -> PyResult<()> {
     let py = slf.py();
     if error.is_instance_of::<PyKeyboardInterrupt>(py) || error.is_instance_of::<PySystemExit>(py) {
@@ -27,7 +22,7 @@ fn call_failed(slf: &Bound<'_, TcpTransport>, error: PyErr, what: &str) -> PyRes
     Ok(())
 }
 
-fn read_failed(slf: &Bound<'_, TcpTransport>, errno: Errno) -> PyResult<()> {
+fn read_failed(slf: &Bound<'_, TcpTransport>, errno: i32) -> PyResult<()> {
     if retry(errno) {
         return Ok(());
     }
@@ -36,12 +31,11 @@ fn read_failed(slf: &Bound<'_, TcpTransport>, errno: Errno) -> PyResult<()> {
     Ok(())
 }
 
-fn receive(fd: i32, into: &mut [u8]) -> Result<usize, Errno> {
-    // SAFETY: the socket is open until `connection_lost` is over.
-    rustix::io::read(unsafe { BorrowedFd::borrow_raw(fd) }, into)
+#[inline]
+fn receive(fd: i32, into: &mut [u8]) -> Result<usize, i32> {
+    os::sock_read(fd, into)
 }
 
-/// The other side writes no more.
 fn end(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
     let py = slf.py();
     let kept = slf.get().protocol(py)?.call_method0(py, intern!(py, "eof_received"));
@@ -52,7 +46,6 @@ fn end(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
     }
 }
 
-/// Reads into the buffer of a `BufferedProtocol`.
 fn into_theirs(slf: &Bound<'_, TcpTransport>, fd: i32) -> PyResult<()> {
     let py = slf.py();
     let protocol = slf.get().protocol(py)?.into_bound(py);
@@ -67,7 +60,6 @@ fn into_theirs(slf: &Bound<'_, TcpTransport>, fd: i32) -> PyResult<()> {
         Err(error) => return call_failed(slf, error, "Fatal error: protocol.get_buffer() call failed."),
     };
     let received = with_buffer(&buffer, ffi::PyBUF_WRITABLE, |start, length| {
-        // SAFETY: a writable view of `length` bytes, held while we fill it.
         receive(fd, unsafe { std::slice::from_raw_parts_mut(start, length) })
     });
     match received {
@@ -81,48 +73,83 @@ fn into_theirs(slf: &Bound<'_, TcpTransport>, fd: i32) -> PyResult<()> {
     }
 }
 
-/// Gives the data on, by the short way to a `StreamReader` where it may.
-fn deliver(slf: &Bound<'_, TcpTransport>, data: &[u8]) -> PyResult<()> {
+#[inline]
+fn with_context<R>(py: Python<'_>, context: Option<*mut ffi::PyObject>, body: impl FnOnce() -> PyResult<R>) -> PyResult<R> {
+    if let Some(ctx) = context
+        && unsafe { ffi::PyContext_Enter(ctx) } != 0
+    {
+        return Err(PyErr::fetch(py));
+    }
+    let result = body();
+    if let Some(ctx) = context
+        && unsafe { ffi::PyContext_Exit(ctx) } != 0
+    {
+        return Err(PyErr::fetch(py));
+    }
+    result
+}
+
+#[inline]
+fn deliver(
+    slf: &Bound<'_, TcpTransport>,
+    protocol: &Bound<'_, PyAny>,
+    cache: Option<&super::StreamCache>,
+    context: Option<*mut ffi::PyObject>,
+    data: &[u8],
+) -> PyResult<()> {
     let py = slf.py();
-    let this = slf.get();
-    let protocol = this.protocol(py)?.into_bound(py);
-    let originals = match &lock(&this.inner).takes {
-        Takes::Stream(originals) => Some(originals.clone_ref(py)),
-        _ => None,
-    };
-    if let Some(originals) = originals
-        && stream::feed(&protocol, originals.bind(py), data)?
+    if let Some(cache) = cache
+        && stream::feed(protocol, cache, data)?
     {
         return Ok(());
     }
-    protocol.call_method1(intern!(py, "data_received"), (PyBytes::new(py, data),))?;
-    Ok(())
+    with_context(py, context, || {
+        protocol.call_method1(intern!(py, "data_received"), (PyBytes::new(py, data),))?;
+        Ok(())
+    })
 }
 
-pub(super) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
+#[inline]
+pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
     let py = slf.py();
     let this = slf.get();
-    let (fd, buffered) = {
-        let inner = lock(&this.inner);
-        if inner.lost > 0 || inner.fd < 0 {
-            return Ok(());
+    let (fd, buffered, protocol, cache) = this.inner.with(py, |inner| {
+        if inner.lost > 0 || inner.fd < 0 || inner.closing || inner.paused {
+            return (-1, false, None, None);
         }
-        (inner.fd, matches!(inner.takes, Takes::Buffered))
-    };
-    if buffered {
-        return into_theirs(slf, fd);
+        let buffered = matches!(inner.takes, Takes::Buffered);
+        let cache = match &inner.takes {
+            Takes::Stream(cache) if !buffered => Some(std::sync::Arc::clone(cache)),
+            _ => None,
+        };
+        let protocol = if !buffered { inner.protocol.as_ref().map(|p| p.clone_ref(py)) } else { None };
+        (inner.fd, buffered, protocol, cache)
+    });
+    if fd < 0 {
+        if let Some(protocol) = protocol {
+            super::super::gil::drop_py(py, protocol);
+        }
+        return Ok(());
     }
-    // One buffer for all connections of the loop; a fresh one only when nested.
-    let core = this.core.bind(py).get();
-    let mut buffer = std::mem::take(&mut *lock(&core.buffer));
-    buffer.resize(MOST, 0);
-    let result = match receive(fd, &mut buffer) {
-        Err(errno) => read_failed(slf, errno),
-        Ok(0) => end(slf),
-        Ok(count) => {
-            deliver(slf, &buffer[..count]).or_else(|error| call_failed(slf, error, "Fatal error: protocol.data_received() call failed."))
-        }
+    let context = this.context.as_ref().map(|ctx| ctx.as_ptr());
+    if buffered {
+        return with_context(py, context, || into_theirs(slf, fd));
+    }
+    let Some(protocol) = protocol else {
+        return Err(PyRuntimeError::new_err("the connection is lost"));
     };
-    *lock(&core.buffer) = buffer;
+    let core = this.core.bind(py).get();
+    let mut buffer = core.local.with(py, |state| std::mem::take(&mut state.buffer));
+    if buffer.len() < MOST {
+        buffer.resize(MOST, 0);
+    }
+    let result = match receive(fd, &mut buffer) {
+        Err(errno) => with_context(py, context, || read_failed(slf, errno)),
+        Ok(0) => with_context(py, context, || end(slf)),
+        Ok(count) => deliver(slf, protocol.bind(py), cache.as_deref(), context, &buffer[..count])
+            .or_else(|error| with_context(py, context, || call_failed(slf, error, "Fatal error: protocol.data_received() call failed."))),
+    };
+    super::super::gil::drop_py(py, protocol);
+    core.local.with(py, |state| state.buffer = buffer);
     result
 }

@@ -1,0 +1,189 @@
+//! macOS backend: `kqueue` with single-syscall changelist batching, zero-fd
+//! `EVFILT_USER` wakeups, `CLOCK_MONOTONIC`, and `read`/`write`/`writev`.
+
+use std::io;
+use std::sync::Mutex;
+
+use pyo3::exceptions::PyOSError;
+use pyo3::prelude::*;
+
+use super::{Change, READ, WRITE};
+
+const WAKE_IDENT: usize = usize::MAX;
+
+#[repr(transparent)]
+pub(in crate::event_loop) struct Event(libc::kevent);
+
+// SAFETY: `udata` holds our own encoded fd+generation.
+unsafe impl Send for Event {}
+
+pub(in crate::event_loop) struct Poller {
+    kq: i32,
+    changes: Mutex<Vec<libc::kevent>>,
+}
+
+impl Poller {
+    pub(in crate::event_loop) fn new() -> io::Result<Self> {
+        let kq = unsafe { libc::kqueue() };
+        if kq < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        unsafe { libc::fcntl(kq, libc::F_SETFD, libc::FD_CLOEXEC) };
+        let wake_ev = libc::kevent {
+            ident: WAKE_IDENT,
+            filter: libc::EVFILT_USER,
+            flags: libc::EV_ADD | libc::EV_CLEAR,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        if unsafe { libc::kevent(kq, &wake_ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+            let err = io::Error::last_os_error();
+            unsafe { libc::close(kq) };
+            return Err(err);
+        }
+        Ok(Self { kq, changes: Mutex::new(Vec::with_capacity(32)) })
+    }
+
+    fn make_ev(fd: i32, filter: i16, flags: u16, generation: u32) -> libc::kevent {
+        let udata = ((fd as u32 as usize) | ((generation as usize) << 32)) as *mut libc::c_void;
+        libc::kevent { ident: fd as usize, filter, flags, fflags: 0, data: 0, udata }
+    }
+
+    pub(in crate::event_loop) fn change(&self, change: Change, fd: i32, generation: u32, interest: u32) -> io::Result<()> {
+        if fd < 0 {
+            return Err(io::Error::from_raw_os_error(libc::EBADF));
+        }
+        let mut batch = [Self::make_ev(fd, libc::EVFILT_READ, 0, generation); 2];
+        let mut len = 0;
+        match change {
+            Change::Add => {
+                if interest & READ != 0 {
+                    batch[len] = Self::make_ev(fd, libc::EVFILT_READ, libc::EV_ADD, generation);
+                    len += 1;
+                }
+                if interest & WRITE != 0 {
+                    batch[len] = Self::make_ev(fd, libc::EVFILT_WRITE, libc::EV_ADD, generation);
+                    len += 1;
+                }
+                // Apply immediately so invalid fds fail synchronously in `add_reader`.
+                if unsafe { libc::kevent(self.kq, batch.as_ptr(), len as i32, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                return Ok(());
+            }
+            Change::Modify => {
+                batch[0] = Self::make_ev(
+                    fd,
+                    libc::EVFILT_READ,
+                    if interest & READ != 0 { libc::EV_ADD } else { libc::EV_DELETE },
+                    generation,
+                );
+                batch[1] = Self::make_ev(
+                    fd,
+                    libc::EVFILT_WRITE,
+                    if interest & WRITE != 0 { libc::EV_ADD } else { libc::EV_DELETE },
+                    generation,
+                );
+                len = 2;
+            }
+            Change::Delete => {
+                batch[0] = Self::make_ev(fd, libc::EVFILT_READ, libc::EV_DELETE, generation);
+                batch[1] = Self::make_ev(fd, libc::EVFILT_WRITE, libc::EV_DELETE, generation);
+                len = 2;
+            }
+        }
+        if let Ok(mut pending) = self.changes.lock() {
+            pending.extend_from_slice(&batch[..len]);
+        }
+        Ok(())
+    }
+
+    pub(in crate::event_loop) fn wait(&self, events: &mut Vec<Event>, timeout: Option<f64>) -> io::Result<()> {
+        events.clear();
+        let pending = self.changes.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
+        let ts = timeout.map(|secs| libc::timespec {
+            tv_sec: secs as libc::time_t,
+            tv_nsec: (secs.fract() * 1e9).ceil().min(999_999_999.0) as _,
+        });
+        let ts_ptr = ts.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+        let cap = events.capacity().min(i32::MAX as usize) as i32;
+        let ptr = events.as_mut_ptr().cast::<libc::kevent>();
+        let n = unsafe { libc::kevent(self.kq, pending.as_ptr(), pending.len() as i32, ptr, cap, ts_ptr) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        unsafe { events.set_len(n as usize) };
+        Ok(())
+    }
+
+    pub(in crate::event_loop) fn wake(&self) {
+        let ev = libc::kevent {
+            ident: WAKE_IDENT,
+            filter: libc::EVFILT_USER,
+            flags: 0,
+            fflags: libc::NOTE_TRIGGER,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        unsafe { libc::kevent(self.kq, &ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    }
+
+    pub(in crate::event_loop) fn read(&self, event: &Event) -> Option<(i32, u32, u32)> {
+        if event.0.filter == libc::EVFILT_USER {
+            return None;
+        }
+        // EV_DELETE on a closed fd surfaces as EV_ERROR inside kevent output; ignore it.
+        if (event.0.flags & libc::EV_ERROR) != 0 && event.0.data == libc::ENOENT as isize {
+            return None;
+        }
+        let udata = event.0.udata as usize;
+        let fd = udata as u32 as i32;
+        let generation = (udata >> 32) as u32;
+        let mut ready = 0;
+        if event.0.filter == libc::EVFILT_READ {
+            ready |= READ;
+        } else if event.0.filter == libc::EVFILT_WRITE {
+            ready |= WRITE;
+        }
+        if (event.0.flags & (libc::EV_EOF | libc::EV_ERROR)) != 0 {
+            ready |= READ | WRITE;
+        }
+        Some((fd, generation, ready))
+    }
+}
+
+impl Drop for Poller {
+    fn drop(&mut self) {
+        unsafe { libc::close(self.kq) };
+    }
+}
+
+pub(in crate::event_loop) fn monotonic_now() -> f64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+pub(in crate::event_loop) fn thread_id() -> usize {
+    unsafe { libc::pthread_self() as usize }
+}
+
+pub(in crate::event_loop) fn sock_read(fd: i32, buf: &mut [u8]) -> Result<usize, i32> {
+    let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+    if n < 0 { Err(io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)) } else { Ok(n as usize) }
+}
+
+pub(in crate::event_loop) fn sock_write(fd: i32, buf: &[u8]) -> Result<usize, i32> {
+    let n = unsafe { libc::write(fd, buf.as_ptr().cast(), buf.len()) };
+    if n < 0 { Err(io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)) } else { Ok(n as usize) }
+}
+
+pub(in crate::event_loop) fn retry_errno(code: i32) -> bool {
+    code == libc::EAGAIN || code == libc::EINTR
+}
+
+pub(in crate::event_loop) fn strerror(py: Python<'_>, code: i32) -> Py<PyAny> {
+    let said = py.import("os").and_then(|os| os.call_method1("strerror", (code,))?.extract::<String>());
+    PyOSError::new_err((code, said.unwrap_or_default())).into_value(py).into_any()
+}

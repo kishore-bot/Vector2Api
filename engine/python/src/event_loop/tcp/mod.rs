@@ -1,8 +1,7 @@
-//! A TCP connection without TLS, as `_SelectorSocketTransport` of asyncio.
-//! What runs for each piece of data is here; the start, the end and the errors
-//! are in the Python subclass in `vector2._event_loop`.
+//! Non-TLS TCP transport backed by `GilCell` and direct `LoopCore` dispatch.
 
-use std::sync::Mutex;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::gc::{PyTraverseError, PyVisit};
@@ -11,30 +10,36 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
 use super::LoopCore;
-use super::handle::{Args, Call, Handle, lock};
-use super::poll::{READ, WRITE};
-use super::schedule::{unwatch, watch};
+use super::gil::GilCell;
+use super::os::{READ, WRITE};
+use super::schedule::{unwatch, watch_transport};
 
-mod read;
+pub(super) mod read;
 mod stream;
-mod write;
+pub(in crate::event_loop) mod stream_fast;
+pub(super) mod write;
 
-/// Where the data goes, decided when the protocol is set.
+pub(super) struct StreamCache {
+    pub(super) originals: Py<PyTuple>,
+    pub(super) proto_ver: AtomicU32,
+    pub(super) reader_tp: AtomicUsize,
+    pub(super) reader_ver: AtomicU32,
+}
+
+/// Where incoming bytes go, decided when the protocol is set.
 enum Takes {
     Data,
     Buffered,
-    /// A `StreamReaderProtocol`, with what of asyncio's own must not be replaced.
-    Stream(Py<PyTuple>),
+    /// An unmodified `StreamReaderProtocol`, with cached asyncio originals and type versions.
+    Stream(Arc<StreamCache>),
 }
 
 struct Inner {
-    /// None once `connection_lost` is over.
     sock: Option<Py<PyAny>>,
     protocol: Option<Py<PyAny>>,
     fd: i32,
     takes: Takes,
     out: write::Outgoing,
-    /// A future of `loop.sendfile`, done once nothing waits.
     drained: Option<Py<PyAny>>,
     high: usize,
     low: usize,
@@ -42,47 +47,55 @@ struct Inner {
     paused: bool,
     closing: bool,
     eof: bool,
-    /// Above zero once `connection_lost` is on its way.
+    reading: bool,
+    writing: bool,
+    pending: bool,
     lost: u32,
 }
 
 #[pyclass(subclass, frozen, module = "vector2._engine")]
 pub(super) struct TcpTransport {
     core: Py<LoopCore>,
-    /// None: as asyncio then, a copy of the context at each registration.
     context: Option<Py<PyAny>>,
-    inner: Mutex<Inner>,
+    inner: GilCell<Inner>,
 }
 
 impl TcpTransport {
-    /// The loop calls `_read_ready` or `_write_ready` when the socket is ready.
     fn watch(slf: &Bound<'_, Self>, side: u32) -> PyResult<()> {
         let py = slf.py();
         let this = slf.get();
-        let fd = lock(&this.inner).fd;
+        let fd = this.inner.with(py, |inner| {
+            if inner.fd < 0 {
+                return -1;
+            }
+            if side == READ {
+                inner.reading = true;
+            } else {
+                inner.writing = true;
+            }
+            inner.fd
+        });
         if fd < 0 {
             return Ok(());
         }
-        let name = if side == READ { intern!(py, "_read_ready") } else { intern!(py, "_write_ready") };
-        let call = Call { callback: slf.getattr(name)?.unbind(), args: Args::None };
-        let context = match &this.context {
-            Some(context) => context.clone_ref(py),
-            // SAFETY: a new reference, or null with an error set.
-            None => unsafe { Bound::from_owned_ptr_or_err(py, pyo3::ffi::PyContext_CopyCurrent()) }?.unbind(),
-        };
-        let handle = Py::new(py, Handle::watching(call, context))?.into_any();
-        watch(this.core.bind(py), py, fd, side, handle, None)
+        watch_transport(this.core.get(), py, fd, side, slf.clone().unbind())
     }
 
     fn unwatch(&self, py: Python<'_>, side: u32) -> PyResult<()> {
-        let fd = lock(&self.inner).fd;
+        let fd = self.inner.with(py, |inner| {
+            if side == READ {
+                inner.reading = false;
+            } else {
+                inner.writing = false;
+            }
+            inner.fd
+        });
         if fd >= 0 {
             unwatch(self.core.get(), py, fd, side)?;
         }
         Ok(())
     }
 
-    /// `loop.call_soon(_call_connection_lost, error)` in the context of the connection.
     fn lose(slf: &Bound<'_, Self>, error: Py<PyAny>) -> PyResult<()> {
         let py = slf.py();
         let this = slf.get();
@@ -96,18 +109,20 @@ impl TcpTransport {
     fn close_now(slf: &Bound<'_, Self>, error: Py<PyAny>) -> PyResult<()> {
         let py = slf.py();
         let this = slf.get();
-        let (writing, reading) = {
-            let mut inner = lock(&this.inner);
+        let (writing, reading) = this.inner.with(py, |inner| {
             if inner.lost > 0 {
-                return Ok(());
+                return (false, false);
             }
-            let writing = !inner.out.is_empty();
+            let writing = inner.writing || !inner.out.is_empty();
             inner.out.clear();
-            let reading = !inner.closing;
+            inner.pending = false;
+            inner.writing = false;
+            let reading = inner.reading || !inner.closing;
+            inner.reading = false;
             inner.closing = true;
             inner.lost += 1;
             (writing, reading)
-        };
+        });
         if writing {
             this.unwatch(py, WRITE)?;
         }
@@ -118,15 +133,14 @@ impl TcpTransport {
     }
 
     fn protocol(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let protocol = lock(&self.inner).protocol.as_ref().map(|protocol| protocol.clone_ref(py));
+        let protocol = self.inner.with(py, |inner| inner.protocol.as_ref().map(|p| p.clone_ref(py)));
         protocol.ok_or_else(|| PyRuntimeError::new_err("the connection is lost"))
     }
 
     fn socket(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        lock(&self.inner).sock.as_ref().map(|sock| sock.clone_ref(py))
+        self.inner.with(py, |inner| inner.sock.as_ref().map(|s| s.clone_ref(py)))
     }
 
-    /// The end of what we write, once nothing waits.
     fn shut(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(sock) = self.socket(py) {
             let how = py.import(intern!(py, "socket"))?.getattr(intern!(py, "SHUT_WR"))?;
@@ -138,11 +152,16 @@ impl TcpTransport {
 
 #[pymethods]
 impl TcpTransport {
-    /// The arguments behind `context` are for `__init__` of the subclass.
     #[new]
     #[pyo3(signature = (core, sock, context, *_rest))]
     fn new(core: Py<LoopCore>, sock: Bound<'_, PyAny>, context: Option<Py<PyAny>>, _rest: &Bound<'_, PyTuple>) -> PyResult<Self> {
-        let fd: i32 = sock.call_method0(intern!(sock.py(), "fileno"))?.extract()?;
+        let py = sock.py();
+        let fd: i32 = sock.call_method0(intern!(py, "fileno"))?.extract()?;
+        let context = match context {
+            Some(ctx) => Some(ctx),
+            // SAFETY: GIL is held; captures connection context on Python < 3.15 where `context=None`.
+            None => Some(unsafe { Bound::from_owned_ptr_or_err(py, pyo3::ffi::PyContext_CopyCurrent()) }?.unbind()),
+        };
         let inner = Inner {
             sock: Some(sock.unbind()),
             protocol: None,
@@ -156,83 +175,102 @@ impl TcpTransport {
             paused: false,
             closing: false,
             eof: false,
+            reading: false,
+            writing: false,
+            pending: false,
             lost: 0,
         };
-        Ok(Self { core, context, inner: Mutex::new(inner) })
+        Ok(Self { core, context, inner: GilCell::new(inner) })
     }
 
-    /// `stream` is None unless the data may go to a `StreamReader` from here.
-    fn _set_protocol(&self, protocol: Py<PyAny>, buffered: bool, stream: Option<Py<PyTuple>>) {
+    fn _set_protocol(&self, py: Python<'_>, protocol: Py<PyAny>, buffered: bool, stream: Option<Py<PyTuple>>) {
         let takes = match stream {
             _ if buffered => Takes::Buffered,
-            Some(originals) => Takes::Stream(originals),
+            Some(originals) => Takes::Stream(Arc::new(StreamCache {
+                originals,
+                proto_ver: AtomicU32::new(0),
+                reader_tp: AtomicUsize::new(0),
+                reader_ver: AtomicU32::new(0),
+            })),
             None => Takes::Data,
         };
-        let old = {
-            let mut inner = lock(&self.inner);
-            (std::mem::replace(&mut inner.takes, takes), inner.protocol.replace(protocol))
-        };
+        let old = self.inner.with(py, |inner| (std::mem::replace(&mut inner.takes, takes), inner.protocol.replace(protocol)));
         drop(old);
     }
 
     fn get_protocol(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        lock(&self.inner).protocol.as_ref().map(|protocol| protocol.clone_ref(py))
+        self.inner.with(py, |inner| inner.protocol.as_ref().map(|p| p.clone_ref(py)))
     }
 
-    fn is_closing(&self) -> bool {
-        lock(&self.inner).closing
+    fn is_closing(&self, py: Python<'_>) -> bool {
+        self.inner.with(py, |inner| inner.closing)
     }
 
-    fn is_reading(&self) -> bool {
-        let inner = lock(&self.inner);
-        !inner.closing && !inner.paused
+    fn is_reading(&self, py: Python<'_>) -> bool {
+        self.inner.with(py, |inner| !inner.closing && !inner.paused)
     }
 
     fn _start_reading(slf: &Bound<'_, Self>) -> PyResult<()> {
-        if slf.get().is_reading() {
+        if slf.get().is_reading(slf.py()) {
             Self::watch(slf, READ)?;
         }
         Ok(())
     }
 
     fn pause_reading(&self, py: Python<'_>) -> PyResult<()> {
-        {
-            let mut inner = lock(&self.inner);
+        let changed = self.inner.with(py, |inner| {
             if inner.closing || inner.paused {
-                return Ok(());
+                return false;
             }
             inner.paused = true;
+            true
+        });
+        if changed {
+            self.unwatch(py, READ)?;
         }
-        self.unwatch(py, READ)
+        Ok(())
     }
 
     fn resume_reading(slf: &Bound<'_, Self>) -> PyResult<()> {
-        {
-            let mut inner = lock(&slf.get().inner);
+        let changed = slf.get().inner.with(slf.py(), |inner| {
             if inner.closing || !inner.paused {
-                return Ok(());
+                return false;
             }
             inner.paused = false;
+            true
+        });
+        if changed {
+            Self::watch(slf, READ)?;
         }
-        Self::watch(slf, READ)
+        Ok(())
     }
 
     fn close(slf: &Bound<'_, Self>) -> PyResult<()> {
         let py = slf.py();
         let this = slf.get();
-        let drained = {
-            let mut inner = lock(&this.inner);
+        let already = this.inner.with(py, |inner| {
             if inner.closing {
-                return Ok(());
+                return true;
             }
             inner.closing = true;
-            let drained = inner.out.is_empty();
-            if drained {
-                inner.lost += 1;
-            }
-            drained
-        };
+            false
+        });
+        if already {
+            return Ok(());
+        }
         this.unwatch(py, READ)?;
+        if this.inner.with(py, |inner| inner.pending) {
+            write::flush_one(slf)?;
+        }
+        let drained = this.inner.with(py, |inner| {
+            let drained = inner.out.is_empty();
+            if drained && inner.lost == 0 {
+                inner.lost += 1;
+                true
+            } else {
+                false
+            }
+        });
         if drained {
             this.unwatch(py, WRITE)?;
             Self::lose(slf, py.None())?;
@@ -248,46 +286,50 @@ impl TcpTransport {
         Self::close_now(slf, exc)
     }
 
-    fn write_eof(&self, py: Python<'_>) -> PyResult<()> {
-        let now = {
-            let mut inner = lock(&self.inner);
+    fn write_eof(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let py = slf.py();
+        let this = slf.get();
+        let (skip, has_pending) = this.inner.with(py, |inner| {
             if inner.closing || inner.eof {
-                return Ok(());
+                return (true, false);
             }
             inner.eof = true;
-            inner.out.is_empty()
-        };
-        if now { self.shut(py) } else { Ok(()) }
+            (false, inner.pending)
+        });
+        if skip {
+            return Ok(());
+        }
+        if has_pending {
+            write::flush_one(slf)?;
+        }
+        let now = this.inner.with(py, |inner| inner.out.is_empty() && inner.lost == 0);
+        if now { this.shut(py) } else { Ok(()) }
     }
 
     fn can_write_eof(&self) -> bool {
         true
     }
 
-    fn _set_empty_waiter(&self, waiter: Option<Py<PyAny>>) {
-        let old = std::mem::replace(&mut lock(&self.inner).drained, waiter);
+    fn _set_empty_waiter(&self, py: Python<'_>, waiter: Option<Py<PyAny>>) {
+        let old = self.inner.with(py, |inner| std::mem::replace(&mut inner.drained, waiter));
         drop(old);
     }
 
     #[getter(_empty_waiter)]
     fn private_empty_waiter(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        lock(&self.inner).drained.as_ref().map(|waiter| waiter.clone_ref(py))
+        self.inner.with(py, |inner| inner.drained.as_ref().map(|w| w.clone_ref(py)))
     }
 
-    fn get_write_buffer_size(&self) -> usize {
-        lock(&self.inner).out.len()
+    fn get_write_buffer_size(&self, py: Python<'_>) -> usize {
+        self.inner.with(py, |inner| inner.out.len())
     }
 
-    fn get_write_buffer_limits(&self) -> (usize, usize) {
-        let inner = lock(&self.inner);
-        (inner.low, inner.high)
+    fn get_write_buffer_limits(&self, py: Python<'_>) -> (usize, usize) {
+        self.inner.with(py, |inner| (inner.low, inner.high))
     }
 
     fn _set_limits(slf: &Bound<'_, Self>, high: usize, low: usize) -> PyResult<()> {
-        {
-            let mut inner = lock(&slf.get().inner);
-            (inner.high, inner.low) = (high, low);
-        }
+        slf.get().inner.with(slf.py(), |inner| (inner.high, inner.low) = (high, low));
         write::maybe_pause(slf)
     }
 
@@ -307,13 +349,14 @@ impl TcpTransport {
         read::ready(slf)
     }
 
-    /// `connection_lost` is over: nothing is held any more.
-    fn _release(&self) {
-        let held = {
-            let mut inner = lock(&self.inner);
+    fn _release(&self, py: Python<'_>) {
+        let held = self.inner.with(py, |inner| {
             inner.fd = -1;
+            inner.pending = false;
+            inner.reading = false;
+            inner.writing = false;
             (inner.sock.take(), inner.protocol.take(), inner.drained.take(), std::mem::replace(&mut inner.takes, Takes::Data))
-        };
+        });
         drop(held);
     }
 
@@ -323,13 +366,13 @@ impl TcpTransport {
     }
 
     #[getter(_sock_fd)]
-    fn private_fd(&self) -> i32 {
-        lock(&self.inner).fd
+    fn private_fd(&self, py: Python<'_>) -> i32 {
+        self.inner.with(py, |inner| inner.fd)
     }
 
     #[getter(_protocol_paused)]
-    fn private_protocol_paused(&self) -> bool {
-        lock(&self.inner).protocol_paused
+    fn private_protocol_paused(&self, py: Python<'_>) -> bool {
+        self.inner.with(py, |inner| inner.protocol_paused)
     }
 
     #[getter(_loop)]
@@ -340,15 +383,20 @@ impl TcpTransport {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.core)?;
         visit.call(&self.context)?;
-        let Ok(inner) = self.inner.try_lock() else {
-            return Ok(());
-        };
-        visit.call(&inner.sock)?;
-        visit.call(&inner.drained)?;
-        visit.call(&inner.protocol)
+        self.inner
+            .traverse(|inner| {
+                visit.call(&inner.sock)?;
+                visit.call(&inner.drained)?;
+                visit.call(&inner.protocol)?;
+                if let Takes::Stream(cache) = &inner.takes {
+                    visit.call(&cache.originals)?;
+                }
+                Ok(())
+            })
+            .unwrap_or(Ok(()))
     }
 
-    fn __clear__(&self) {
-        self._release();
+    fn __clear__(&self, py: Python<'_>) {
+        self._release(py);
     }
 }

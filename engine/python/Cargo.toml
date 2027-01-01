@@ -50,3 +50,6 @@ v2-beneath = { path = "../beneath" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "process", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
