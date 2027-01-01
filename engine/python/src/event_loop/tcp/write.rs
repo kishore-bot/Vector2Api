@@ -287,6 +287,7 @@ pub(super) fn writelines(slf: &Bound<'_, TcpTransport>, list: &Bound<'_, PyAny>)
 /// Flushes all writes accumulated during the turn in one contiguous write per socket.
 #[inline]
 pub(crate) fn flush_pending(py: Python<'_>, core: &LoopCore) -> PyResult<()> {
+    let mut first: Option<PyErr> = None;
     loop {
         let batch = core.local.with(py, |state| {
             if state.pending_writes.is_empty() {
@@ -297,12 +298,18 @@ pub(crate) fn flush_pending(py: Python<'_>, core: &LoopCore) -> PyResult<()> {
             }
         });
         let Some(batch) = batch else {
-            return Ok(());
+            return first.map_or(Ok(()), Err);
         };
         for transport in batch {
             let res = flush_one(transport.bind(py));
             drop_py(py, transport);
-            res?;
+            if let Err(err) = res {
+                if first.is_none() {
+                    first = Some(err);
+                } else {
+                    err.write_unraisable(py, None);
+                }
+            }
         }
     }
 }

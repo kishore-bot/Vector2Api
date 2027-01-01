@@ -1395,3 +1395,78 @@ def test_pooled_handles_do_not_leak_and_keep_contexts():
         return seen
 
     assert _run("vector2loop", work) == _run("asyncio", work)
+
+
+def test_interrupt_in_one_connection_does_not_stop_the_others():
+    def run_case(name):
+        loop = _factory(name)()
+        loop.set_exception_handler(lambda _l, _c: None)
+
+        class InterruptProto(asyncio.Protocol):
+            def resume_writing(self):
+                raise KeyboardInterrupt("stop")
+
+        async def setup():
+            peers = []
+            for cls in (InterruptProto, asyncio.Protocol, asyncio.Protocol, asyncio.Protocol):
+                srv = socket.create_server(("127.0.0.1", 0))
+                a = socket.create_connection(srv.getsockname())
+                b, _ = srv.accept()
+                srv.close()
+                for s in (a, b):
+                    s.setblocking(False)
+                t, _ = await loop.create_connection(cls, sock=a)
+                peers.append((t, b))
+            return peers
+
+        conns = loop.run_until_complete(setup())
+        try:
+            def go():
+                conns[0][0].write(b"z" * 200_000)
+                for t, _ in conns[1:]:
+                    t.write(b"hello")
+
+            loop.call_soon(go)
+
+            async def rest():
+                await asyncio.sleep(0.05)
+
+            for second in (False, True):
+                if second:
+                    for t, _ in conns[1:]:
+                        t.write(b" again")
+                try:
+                    try:
+                        conns[0][1].recv(1 << 20)
+                    except BlockingIOError:
+                        pass
+                    loop.run_until_complete(rest())
+                except KeyboardInterrupt:
+                    pass
+                try:
+                    loop.run_until_complete(rest())
+                except KeyboardInterrupt:
+                    pass
+
+            got = []
+            for _, b in conns[1:]:
+                chunks = []
+                while True:
+                    try:
+                        d = b.recv(1024)
+                    except BlockingIOError:
+                        break
+                    if not d:
+                        break
+                    chunks.append(d)
+                got.append(b"".join(chunks))
+            return got
+        finally:
+            for t, b in conns:
+                t.close()
+                b.close()
+            loop.run_until_complete(asyncio.sleep(0.01))
+            loop.close()
+
+    assert run_case("asyncio") == [b"hello again"] * 3
+    assert run_case("vector2loop") == [b"hello again"] * 3
