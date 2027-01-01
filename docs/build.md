@@ -91,9 +91,9 @@ systemd: put the keys into `/etc/shop`, unpack to `/opt/shop`, set the link `cur
 link to the old folder and restart. A restart refuses new connections for a moment, and
 going back does not undo a change of the tables.
 
-The service runs as a user that exists only meanwhile (`v2-shop`). It can write to `/var/lib/shop` and
-a `/tmp` of its own, and gets its keys from systemd. With the module `sandbox` the file is looser
-and says why.
+The service runs as a user for this app only (`v2-shop`), which `START.txt` makes once. It can
+write to `/var/lib/shop` and a `/tmp` of its own, and gets its keys from systemd. With the module
+`sandbox` the file is looser and says why.
 
 By hand, or on Windows: `bin/shop run` or `bin\shop.cmd run`. `run` and `check` know their
 flavor. To every other word, add it: `bin/shop migrate --flavor release`.

@@ -98,9 +98,11 @@ RestartSec=2
 # The engine ends running requests first ([limits] drain).
 KillMode=mixed
 TimeoutStopSec={}
-# A user that exists only while the service runs. Its data is in /var/lib/{name}.
-DynamicUser=yes
+# A user for this app only, made once (START.txt). Its data is in /var/lib/{name}. Not
+# DynamicUser: systemd then opens the data only in /var/lib, not in the folder of the app.
 User={}
+RemoveIPC=yes
+StateDirectoryMode=0700
 {data}{given}{rights}NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -144,6 +146,7 @@ mod tests {
         for line in [
             "LoadCredential=server.key:/etc/shop/server.key", "LoadCredential=vector.key:/etc/shop/vector.key", "Environment=VECTOR_KEY_FILE=%d/vector.key",
             "CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "RestrictNamespaces=yes", "TimeoutStopSec=30", "ProtectSystem=strict",
+            "StateDirectoryMode=0700", "UMask=0077",
         ] {
             assert!(text.lines().any(|one| one == line), "{line}\n{text}");
         }

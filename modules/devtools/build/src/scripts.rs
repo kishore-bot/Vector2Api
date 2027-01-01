@@ -82,16 +82,17 @@ pub fn start(settings: &Settings, name: &str, version: &str, flavor: &str, platf
     if !keys.is_empty() {
         first.push_str(&format!("  sudo install -d -m 700 /etc/{name}     # put here, for root only: {}\n", keys.join(", ")));
     }
-    // The service has a user that exists only while it runs, and its data belongs to it.
-    // `check` loads the code of the app, so it has that user too and never root.
+    // The data belongs to the user of the service. `check` loads the code of the app, so
+    // it has that user too and never root.
     let unit = format!("{name}-once");
-    let mut rights = format!("--collect --unit={unit} -p DynamicUser=yes -p User={} -p StateDirectory={name}", service::user(name));
+    let mut rights = format!("--collect --unit={unit} -p User={} -p NoNewPrivileges=yes -p UMask=0077 -p StateDirectory={name} -p StateDirectoryMode=0700", service::user(name));
     if settings.sealed {
         rights.push_str(&format!(" -p LoadCredential=vector.key:/etc/{name}/vector.key -p Environment=VECTOR_KEY_FILE=/run/credentials/{unit}.service/vector.key"));
     }
     text.push_str(&format!(
         "
 FIRST TIME
+  sudo useradd --system --user-group --no-create-home --home-dir / --shell /usr/sbin/nologin {}
 {first}  sudo mkdir -p /opt/{name} && sudo tar -xzf {file} -C /opt/{name}
   sudo systemd-run --pipe --wait {rights} /opt/{name}/{name}-{version}/bin/{name} check
   The tables of the database, if the app has one. This is a step of its own for each version that changes them:
@@ -101,14 +102,15 @@ FIRST TIME
   sudo systemctl daemon-reload && sudo systemctl enable --now {name}
 
 EACH NEXT VERSION
-  The same without the folder in /etc, and at the end: sudo systemctl daemon-reload && sudo systemctl restart {name}
+  The same without the user and the folder in /etc, and at the end: sudo systemctl daemon-reload && sudo systemctl restart {name}
 
 GOING BACK
   sudo ln -sfn {name}-OLD /opt/{name}/current && sudo systemctl restart {name}
   This does not take back a change of the database.
 
 LOGS: journalctl -u {name}      DATA: /var/lib/{name}      BY HAND: bin/{name} run
-"
+",
+        service::user(name)
     ));
     text
 }
@@ -143,7 +145,7 @@ mod tests {
         settings.sealed = true;
         let text = super::start(&settings, "shop", "1", "release", crate::platform::Platform::Linux, "f", None);
         let started: Vec<_> = text.lines().filter(|line| line.contains("bin/shop ") && line.contains("sudo")).collect();
-        assert!(started.len() == 2 && started.iter().all(|line| line.contains(" -p DynamicUser=yes -p User=v2-shop ")), "{text}");
+        assert!(started.len() == 2 && started.iter().all(|line| line.contains(" -p User=v2-shop -p NoNewPrivileges=yes ")), "{text}");
     }
 
     #[test]
