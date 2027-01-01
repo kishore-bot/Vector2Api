@@ -82,10 +82,10 @@ pub fn start(settings: &Settings, name: &str, version: &str, flavor: &str, platf
     if !keys.is_empty() {
         first.push_str(&format!("  sudo install -d -m 700 /etc/{name}     # put here, for root only: {}\n", keys.join(", ")));
     }
-    let key = if settings.sealed { format!("VECTOR_KEY_FILE=/etc/{name}/vector.key ") } else { String::new() };
     // The service has a user that exists only while it runs, and its data belongs to it.
-    let unit = format!("{name}-tables");
-    let mut rights = format!("--unit={unit} -p DynamicUser=yes -p User={} -p StateDirectory={name}", service::user(name));
+    // `check` loads the code of the app, so it has that user too and never root.
+    let unit = format!("{name}-once");
+    let mut rights = format!("--collect --unit={unit} -p DynamicUser=yes -p User={} -p StateDirectory={name}", service::user(name));
     if settings.sealed {
         rights.push_str(&format!(" -p LoadCredential=vector.key:/etc/{name}/vector.key -p Environment=VECTOR_KEY_FILE=/run/credentials/{unit}.service/vector.key"));
     }
@@ -93,7 +93,7 @@ pub fn start(settings: &Settings, name: &str, version: &str, flavor: &str, platf
         "
 FIRST TIME
 {first}  sudo mkdir -p /opt/{name} && sudo tar -xzf {file} -C /opt/{name}
-  sudo {key}/opt/{name}/{name}-{version}/bin/{name} check
+  sudo systemd-run --pipe --wait {rights} /opt/{name}/{name}-{version}/bin/{name} check
   The tables of the database, if the app has one. This is a step of its own for each version that changes them:
   sudo systemd-run --pipe --wait {rights} /opt/{name}/{name}-{version}/bin/{name} migrate --flavor {flavor}
   sudo ln -sfn {name}-{version} /opt/{name}/current
@@ -134,6 +134,16 @@ mod tests {
         }
         symlink("a shop/bin/shop", folder.path().join("link")).unwrap();
         folder
+    }
+
+    #[test]
+    fn no_code_of_the_app_runs_as_root() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut settings = crate::settings::Settings::read(folder.path(), "release").unwrap();
+        settings.sealed = true;
+        let text = super::start(&settings, "shop", "1", "release", crate::platform::Platform::Linux, "f", None);
+        let started: Vec<_> = text.lines().filter(|line| line.contains("bin/shop ") && line.contains("sudo")).collect();
+        assert!(started.len() == 2 && started.iter().all(|line| line.contains(" -p DynamicUser=yes -p User=v2-shop ")), "{text}");
     }
 
     #[test]

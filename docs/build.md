@@ -61,7 +61,8 @@ uv pip compile requirements.in --generate-hashes --only-binary :all: \
     --python-version 3.15 --python-platform x86_64-manylinux_2_28 -o requirements.lock
 ```
 
-Nothing is fetched without a hash. What came from `wheels/` has none, and the output names it.
+Nothing is fetched without a hash. For the engine the index itself says the hash at the time of
+the build. What came from `wheels/` has none, and the output names it.
 Nothing is compiled: each library needs a ready file (a wheel) for the server. Without a
 network, or for an engine of your own, put the wheels into `wheels/`, as for the
 [container](container.md#before-the-build).
@@ -90,7 +91,7 @@ systemd: put the keys into `/etc/shop`, unpack to `/opt/shop`, set the link `cur
 link to the old folder and restart. A restart refuses new connections for a moment, and
 going back does not undo a change of the tables.
 
-The service runs as a user that exists only meanwhile. It can write to `/var/lib/shop` and
+The service runs as a user that exists only meanwhile (`v2-shop`). It can write to `/var/lib/shop` and
 a `/tmp` of its own, and gets its keys from systemd. With the module `sandbox` the file is looser
 and says why.
 

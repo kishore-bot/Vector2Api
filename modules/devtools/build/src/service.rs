@@ -36,10 +36,12 @@ pub fn credentials(settings: &Settings, name: &str) -> Vec<String> {
     found
 }
 
-/// The name of the user. systemd takes at most 31 characters, and a letter first.
+/// The name of the user: never the plain name of the app, because systemd takes a user
+/// that is there already, and an app may be called `postgres` or `root`. At most 31
+/// characters.
 pub fn user(name: &str) -> String {
-    match name.len() <= 31 && name.starts_with(|c: char| c.is_ascii_lowercase()) {
-        true => name.to_owned(),
+    match name.len() <= 28 {
+        true => format!("v2-{name}"),
         false => format!("v2-{}", &hex(&Sha256::digest(name.as_bytes()))[..12]),
     }
 }
@@ -159,9 +161,15 @@ mod tests {
 
     #[test]
     fn the_user_has_a_name_that_systemd_takes() {
-        assert_eq!(user("shop"), "shop");
-        for name in ["3d-shop", &"long-".repeat(12)] {
-            assert!(user(name).len() == 15 && user(name).starts_with("v2-"), "{}", user(name));
+        assert_eq!((user("shop"), user("3d-shop")), ("v2-shop".to_owned(), "v2-3d-shop".to_owned()));
+        assert_eq!((user(&"a".repeat(28)).len(), user(&"a".repeat(29)).len()), (31, 15));
+    }
+
+    #[test]
+    fn an_app_never_runs_as_a_user_that_is_there_already() {
+        for name in ["root", "postgres", "www-data"] {
+            let text = text(&settings(""), name, "1", "release");
+            assert!(text.contains(&format!("\nUser=v2-{name}\n")), "{text}");
         }
     }
 
