@@ -67,9 +67,9 @@ impl<B: Backend> Glue<B> {
         .await;
         let outcome = job.map_err(|_| Error::failed("E_INTERNAL", "the database command stopped unexpectedly"))?;
         match outcome {
-            Ok((exit, out)) => {
-                if applies && exit == 0 {
-                    self.fill_sorted(&filled).await?;
+            Ok((mut exit, mut out)) => {
+                if applies && exit == 0 && !self.fill_sorted(&filled, &mut out).await {
+                    exit = 1;
                 }
                 Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(out)])))
             }
@@ -116,14 +116,37 @@ impl<B: Backend> Glue<B> {
         Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
     }
 
-    /// The sort keys of `Sorted()` texts, after the steps of a migration.
-    async fn fill_sorted(&self, entry: &str) -> Result<(), Error> {
+    /// The sort keys of `Sorted()` texts, after the steps of a migration. Those are
+    /// done, so a failure here is a line under them and never takes their place.
+    async fn fill_sorted(&self, entry: &str, out: &mut String) -> bool {
         let databases: Vec<_> =
             self.lock().loads.iter().filter(|load| load.entry == entry && !load.fixed).map(|load| Arc::clone(&load.db)).collect();
+        let note = |out: &mut String, text: &str| {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(text);
+        };
         for db in databases {
-            db.fill_sorted().await?;
+            match db.fill_sorted().await {
+                Ok(left) => {
+                    for table in left {
+                        note(out, &format!(
+                            "{table}: row security hides the rows of the tenants, so the order of old rows is not filled\n"
+                        ));
+                    }
+                }
+                Err(failure) => {
+                    let why = Error::from(failure);
+                    note(out, &format!(
+                        "the order of Sorted() texts is not filled: {}. The log says more. Run vector2 migrate again\n",
+                        why.message()
+                    ));
+                    return false;
+                }
+            }
         }
-        Ok(())
+        true
     }
 
     /// `vector2 db turn-key`: every owner of the entry seals its values again.

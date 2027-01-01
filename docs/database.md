@@ -61,8 +61,13 @@ asks for a yes and fills the column for the rows that are there:
   orders otherwise.
 - `Sorted()` suits a plain `str` or `str | None`: no key, tenant, `Ref` or
   `Encrypted()`.
+- Each `vector2 migrate` reads the tables with such a field once, to find what
+  differs. During a rolling update old workers still write no order: run
+  `vector2 migrate` again when the last one is gone.
 - With `row_security` on PostgreSQL, `migrate` cannot see the rows of the
-  tenants. It refuses to fill a model with `tenant=True`.
+  tenants. It says which tables it did not fill: their old rows stand
+  where rows without a title do, until their title is saved again. New rows are
+  right.
 
 Fields without `Sorted()` keep the order of their database.
 

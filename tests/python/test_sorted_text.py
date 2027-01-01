@@ -3,7 +3,8 @@
 The declarations and SQLite run when VECTOR2_TEST_ONLY_DB says the modules are
 built; PostgreSQL also needs VECTOR2_TEST_DB and VECTOR2_TEST_DB_CONFIG. MySQL,
 MariaDB, MongoDB and Neo4j run with their lines in VECTOR2_TEST_SERVERS, as in
-test_security_injection.py: their tables of this test are dropped first."""
+test_security_injection.py. Each test needs an empty database: the command in
+VECTOR2_TEST_EMPTY_SERVER is run first, with the port of the server behind it."""
 
 import json
 import os
@@ -25,7 +26,7 @@ from vector2.fields import MaxLen
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
 
-from vector2.db import Encrypted, Model, Page, Ref, Sorted, add, change, db, key, page  # noqa: E402
+from vector2.db import Children, Encrypted, Model, Page, Ref, Sorted, add, change, db, key, load, page  # noqa: E402
 from vector2.db import encode, schema  # noqa: E402
 from vector2.db.schema import spec_of  # noqa: E402
 
@@ -217,6 +218,14 @@ class Site:
         else:
             self.kind = re.search(r'kind = "(\w+)"', backend)[1]
             lines = backend
+            port = re.search(r"(?m)^port = (\d+)", backend)[1]
+            subprocess.run([*os.environ["VECTOR2_TEST_EMPTY_SERVER"].split(), port], check=True, capture_output=True)
+            if self.kind == "neo4j":
+                secrets = [sys.executable, "-m", "vector2", "secrets"]
+                password = os.environ["VECTOR2_TEST_NEO4J_PASSWORD"]
+                for words, given in ((["init"], None), (["set", "db.password"], password)):
+                    subprocess.run([*secrets, *words, "--flavor", "dev"], check=True, text=True, input=given,
+                                   capture_output=True, cwd=folder)
         driver = "mysql" if self.kind == "mariadb" else self.kind
         self.config = f'{TCP}[modules]\nuse = ["db", "{driver}"]\n[db]\n{lines}\n'
 
@@ -318,6 +327,50 @@ async def test_the_pages_go_in_the_order_of_people(site, serving):
         await check_pages(served, rows)
 
 
+class Crate(Model, tenant=True, table="so_crate"):
+    id: uuid.UUID = key()
+    tenant_id: str
+
+
+class Book(Model, tenant=True, table="so_book"):
+    id: uuid.UUID = key()
+    tenant_id: str
+    crate_id: Annotated[uuid.UUID, Ref(Crate)]
+    title: Annotated[str, Sorted()]
+
+
+@dataclass
+class CrateView:
+    id: uuid.UUID
+    titles: Annotated[list[str], Children(Book.crate_id, only=Book.title, by=Book.title.desc())]
+
+
+@unit(path="/t")
+class Crates:
+    @db
+    def put(self, titles: list[str]) -> uuid.UUID:
+        crate = add(Crate())
+        add([Book(crate_id=crate.id, title=title) for title in titles])
+        return crate.id
+
+    @db
+    def read(self, id: uuid.UUID) -> CrateView:
+        return load(CrateView, id)
+
+    @command(path="/fill", allow="open")
+    async def fill(self) -> list[str]:
+        return (await self.read(await self.put(["Zebra", "apple", "\u00c4pfel", "banana"]))).titles
+
+
+async def test_children_of_a_row_go_in_the_order_of_people(site, serving):
+    if site.kind in ("sqlite", "postgres"):
+        site.sql("drop table if exists so_book")
+        site.sql("drop table if exists so_crate")
+    await site.migrate(Crates)
+    async with serving(site.app(Crates)) as (client, _):
+        assert await Served(client).post("fill") == ["Zebra", "banana", "apple", "\u00c4pfel"]
+
+
 async def test_migrate_fills_the_old_rows_and_only_what_differs(site, serving):
     assert await site.migrate(Before) == ""
     async with serving(site.app(Before)) as (client, _):
@@ -353,13 +406,34 @@ async def test_migrate_fills_the_old_rows_and_only_what_differs(site, serving):
         assert (await served.walk("up")) == expected(rows)
 
 
-async def test_row_security_refuses_the_fill_and_says_so(site):
+HIDDEN_ROWS = "so_task: row security hides the rows of the tenants, so the order of old rows is not filled"
+
+
+async def test_with_row_security_migrate_says_that_old_rows_are_not_filled(site):
+    """It does not fail: a new table, or one that only the app wrote, needs no fill."""
     if site.kind != "postgres":
         pytest.skip("row security is PostgreSQL's")
     site.config += "row_security = true\n"
     await site.migrate(Before)
-    with pytest.raises(Exception, match="row security"):
-        await site.migrate(Tasks)
+    assert HIDDEN_ROWS not in (await site.command(Before, "migrate")).text
+    asked = await site.command(Tasks, "migrate")
+    assert asked.code == 3 and HIDDEN_ROWS not in asked.text, asked.text
+    done = await site.command(Tasks, "migrate", "--approve", re.search(r"--approve (\w+)", asked.text)[1])
+    assert done.code == 0 and "Applied" in done.text and HIDDEN_ROWS in done.text, done.text
+
+
+async def test_a_fill_that_fails_keeps_the_text_of_the_steps(site):
+    if site.kind != "postgres":
+        pytest.skip("one database is enough, and this one stops a write easily")
+    await site.migrate(Tasks)
+    site.sql(f"insert into {TABLE} (id, tenant_id, title) values ('{uuid.uuid4()}', 'one', 'pear')")
+    site.sql("create or replace function so_stop() returns trigger language plpgsql as "
+             "$$ begin raise exception 'secret detail'; end $$")
+    site.sql(f"create trigger so_stop before update on {TABLE} for each row execute function so_stop()")
+    job = await site.command(Tasks, "migrate")
+    assert job.code == 1, job.text
+    assert "No pending changes" in job.text and "the order of Sorted() texts is not filled" in job.text, job.text
+    assert "Run vector2 migrate again" in job.text and "secret detail" not in job.text, job.text
 
 
 async def test_a_database_in_memory_has_nothing_to_fill(tmp_path, monkeypatch):

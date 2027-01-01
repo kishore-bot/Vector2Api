@@ -28,31 +28,27 @@ struct Field<D: Driver> {
 }
 
 impl<D: Driver, P: Pause> Db<D, P> {
-    /// Writes the sort key of every row where it is not the key of its text.
+    /// Writes the sort key of every row where it is not the key of its text. Gives
+    /// the tables that it cannot fill: row security gives a command without a
+    /// tenant no row of a tenant, so a fill would do nothing and look done.
     ///
     /// # Errors
     /// The database failed. The blocks before it stay written, so the command can
     /// be run again.
-    pub async fn fill_sorted(&self) -> Result<(), Failure> {
-        let sorted = |model: &Model| (0..model.fields.len()).any(|at| model.sorted_of(field_id(at)).is_some());
-        // Row security gives a command without a tenant no row of a tenant: a
-        // fill would do nothing and look done.
-        if self.own
-            && self.driver.tenant_scoped()
-            && self.catalog.models.iter().any(|model| model.tenant.is_some() && sorted(model))
-        {
-            return Err(Failure::refused(
-                "E_FORBIDDEN",
-                "filling the sort keys across tenants needs privileged maintenance with row security",
-            ));
-        }
+    pub async fn fill_sorted(&self) -> Result<Vec<Box<str>>, Failure> {
+        let scoped = self.own && self.driver.tenant_scoped();
+        let mut left = Vec::new();
         for (number, model) in self.catalog.models.iter().enumerate() {
-            if sorted(model) {
-                let id = ModelId(u16::try_from(number).unwrap_or(u16::MAX));
-                self.fill_model(id, model).await?;
+            if !(0..model.fields.len()).any(|at| model.sorted_of(field_id(at)).is_some()) {
+                continue;
             }
+            if scoped && model.tenant.is_some() {
+                left.push(model.table.clone());
+                continue;
+            }
+            self.fill_model(ModelId(u16::try_from(number).unwrap_or(u16::MAX)), model).await?;
         }
-        Ok(())
+        Ok(left)
     }
 
     async fn fill_model(&self, id: ModelId, model: &Model) -> Result<(), Failure> {
