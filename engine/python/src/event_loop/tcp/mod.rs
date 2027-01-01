@@ -69,6 +69,8 @@ struct Inner {
     paused: bool,
     closing: bool,
     eof: bool,
+    /// The writing side was ended: a second time is an error on macOS.
+    shut: bool,
     reading: bool,
     writing: bool,
     pending: bool,
@@ -192,6 +194,9 @@ impl TcpTransport {
     }
 
     fn shut(&self, py: Python<'_>) -> PyResult<()> {
+        if self.inner.with(py, |inner| std::mem::replace(&mut inner.shut, true)) {
+            return Ok(());
+        }
         if let Some(sock) = self.socket(py) {
             let how = py.import(intern!(py, "socket"))?.getattr(intern!(py, "SHUT_WR"))?;
             sock.call_method1(py, intern!(py, "shutdown"), (how,))?;
@@ -226,6 +231,7 @@ impl TcpTransport {
             paused: false,
             closing: false,
             eof: false,
+            shut: false,
             reading: false,
             writing: false,
             pending: false,

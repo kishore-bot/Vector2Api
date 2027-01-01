@@ -44,6 +44,7 @@ pub async fn serve_both(
         _ => None,
     };
     let mut listen = Some(listen);
+    let mut last = None;
     for _ in 0..TRIES {
         let Some(next) = listen.take().or_else(|| any_port.map(Listen::On)) else {
             break;
@@ -64,7 +65,8 @@ pub async fn serve_both(
         }
         match TcpListener::bind(running.addr()).await {
             Ok(listener) => return Ok((running, Some(listener))),
-            Err(e) if e.kind() == io::ErrorKind::AddrInUse && any_port.is_some() => {
+            Err(e) if any_port.is_some() && another_port_helps(e.kind()) => {
+                last = Some(e);
                 // Nothing has connected yet, so stop at once.
                 running.stop();
                 running.stop();
@@ -73,8 +75,28 @@ pub async fn serve_both(
             Err(e) => return Err(e),
         }
     }
+    let why = last.map_or_else(String::new, |error| format!(": {error}"));
     Err(io::Error::new(
         io::ErrorKind::AddrInUse,
-        "no free port for both HTTP/3 and TCP",
+        format!("no free port for both HTTP/3 and TCP{why}"),
     ))
+}
+
+/// The system chose a port that is free for UDP. For TCP it may be taken, or Windows
+/// keeps it back (error 10013: Hyper-V and others hold whole ranges of ports).
+fn another_port_helps(kind: io::ErrorKind) -> bool {
+    kind == io::ErrorKind::AddrInUse || (cfg!(windows) && kind == io::ErrorKind::PermissionDenied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_that_is_taken_or_kept_back_by_windows_is_tried_again_elsewhere() {
+        assert!(another_port_helps(io::ErrorKind::AddrInUse));
+        assert_eq!(another_port_helps(io::ErrorKind::PermissionDenied), cfg!(windows));
+        assert!(!another_port_helps(io::ErrorKind::AddrNotAvailable));
+        assert_eq!(io::Error::from_raw_os_error(if cfg!(windows) { 10013 } else { 13 }).kind(), io::ErrorKind::PermissionDenied);
+    }
 }
