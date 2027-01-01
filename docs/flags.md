@@ -36,4 +36,6 @@ Call `POST /flags` with a token that has `flags:manage` and a JSON body such as 
 
 A namespace holds 16,384 overrides. A tenant can add one only while it holds fewer than are still free, so one tenant gets at most half (8,192) and cannot keep the others from setting theirs. Changing or clearing an override always works.
 
-Each worker refreshes independently. Read `vector2.flags.age()` for the seconds since its snapshot was checked. A failed refresh keeps the last verified values. An app must be able to read its first snapshot before serving.
+Each worker refreshes independently. Read `vector2.flags.age()` for the seconds since its snapshot was checked. A failed refresh keeps the last verified values, however long the database is away,
+so that a switch does not turn by itself. The log warns when they are older than one
+minute, then every ten minutes, and once when the database answers again. An app must be able to read its first snapshot before serving.
