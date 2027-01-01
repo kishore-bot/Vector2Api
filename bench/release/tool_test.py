@@ -240,5 +240,14 @@ class PublishTest(unittest.TestCase):
             self.publish()
 
 
+
+class Guides(unittest.TestCase):
+    def test_no_guide_names_a_folder_that_the_scan_of_the_wheels_refuses(self):
+        """A module carries the guides as text, so a sample path would stop a release, hours later."""
+        docs = Path(__file__).resolve().parents[2] / "docs"
+        found = [f"{one.name}: {match.group().decode()}" for one in docs.glob("*.md") if (match := tool.FORBIDDEN.search(one.read_bytes()))]
+        self.assertEqual(found, [])
+
+
 if __name__ == "__main__":
     unittest.main()

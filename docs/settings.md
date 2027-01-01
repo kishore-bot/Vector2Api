@@ -268,7 +268,7 @@ vector2 secrets init --flavor dev
 ```
 
 ```text
-made the key for dev: /home/you/shop/.vector/keys/dev.key
+made the key for dev: /srv/shop/.vector/keys/dev.key
 Keep a copy in a safe place: without it the secrets of dev are lost. Never commit it
 ```
 
