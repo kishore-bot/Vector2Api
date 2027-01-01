@@ -105,3 +105,23 @@ fn a_dropped_table_is_destructive_and_a_bad_file_is_refused() {
     let bad = table(&[("id", "VARCHAR(9)")], &[], &[]);
     assert!(Sqlite.plan(&Snapshot::new(), &one(bad), &BTreeMap::new()).is_err());
 }
+
+#[test]
+fn a_column_that_may_no_longer_be_empty_says_that_the_copy_fails_on_an_empty_row() {
+    let mut old = base();
+    old.columns.insert("note".into(), "TEXT".into());
+    let mut new = base();
+    new.columns.insert("note".into(), "TEXT NOT NULL DEFAULT 'x'".into());
+    let steps = plan(&one(old), &one(new), &[]);
+    let copy = steps.iter().find(|step| step.sql.starts_with("INSERT INTO")).expect("the copy");
+    assert!(copy.reason.contains("fails when note has no value in a row"), "{}", copy.reason);
+}
+
+#[test]
+fn a_new_table_that_keeps_no_column_deletes_the_rows_and_needs_the_approval() {
+    let new = table(&[("key", "INTEGER PRIMARY KEY AUTOINCREMENT"), ("name", "TEXT")], &[], &[]);
+    let steps = plan(&one(base()), &one(new), &[]);
+    let lost: Vec<&Step> = steps.iter().filter(|step| step.risk == Risk::Destructive).collect();
+    assert_eq!(lost.len(), 1, "{:?}", texts(&steps));
+    assert!(lost[0].sql.starts_with("DROP TABLE") && lost[0].reason.contains("deletes all rows"), "{}", lost[0].reason);
+}
