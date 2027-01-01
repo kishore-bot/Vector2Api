@@ -151,3 +151,53 @@ impl S3Backend {
         size.map(|size| Some(Stat { size, etag })).ok_or_else(|| failed("the provider gave no size"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use v2_storage::fake::{Reply, Server};
+    use v2_storage::Budget;
+    use v2_storage::path::tenant_folder;
+
+    use super::*;
+
+    fn backend(server: &Server) -> S3Backend {
+        let text = |value: &str| value.to_owned();
+        let remote = Remote::new(server.url.clone(), text("b"), text("us-east-1"), text("a"), text("s")).expect("remote");
+        S3Backend { remote: Arc::new(remote), prefix: String::new(), budget: Budget::new(64 * 1024 * 1024) }
+    }
+
+    async fn listed(server: &Server) -> Result<Vec<(String, u64)>, String> {
+        let folder = Key::within("ann", "").expect("a folder");
+        let found = backend(server).list(folder, 10).await.map_err(|error| error.code().to_owned())?;
+        Ok(found.into_iter().map(|(key, size)| (key.path(), size)).collect())
+    }
+
+    // A store that lies is not believed: another tenant's files, names that lead out,
+    // entities of its own, a redirect and a page without an end.
+    #[tokio::test]
+    async fn a_listing_gives_only_names_of_the_folder_that_was_asked() {
+        let (server, elsewhere) = (Server::start().await, Server::start().await);
+        let (ours, theirs) = (tenant_folder("ann"), tenant_folder("eve"));
+        let item = |name: String| format!("<Contents><Key>{name}</Key><Size>1</Size></Contents>");
+        let names = [
+            format!("{theirs}/secret"),
+            format!("{ours}/../{theirs}/secret"),
+            format!("{ours}/.hidden"),
+            format!("{ours}/a&lt;b"),
+            format!("{ours}/&outside;"),
+            format!("{ours}x/near"),
+            format!("{ours}/good.txt"),
+        ];
+        let page: String = names.map(item).concat();
+        let doctype = "<!DOCTYPE a [<!ENTITY outside SYSTEM \"file:///etc/passwd\">]>";
+        server.answer([Reply::new(200).body(&format!("{doctype}{page}"))]);
+        assert_eq!(listed(&server).await, Ok(vec![("good.txt".to_owned(), 1)]));
+
+        server.answer([Reply::new(302).header("Location", &elsewhere.url)]);
+        assert_eq!(listed(&server).await, Err("E_STORAGE".to_owned()));
+        assert!(elsewhere.seen().is_empty(), "a redirect was followed");
+
+        server.answer([Reply::new(200).body(&"x".repeat(9 << 20))]);
+        assert_eq!(listed(&server).await, Err("E_STORAGE".to_owned()));
+    }
+}
