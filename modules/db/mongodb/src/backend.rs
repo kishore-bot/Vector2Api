@@ -68,6 +68,7 @@ impl v2_db::Backend for MongoBackend {
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
     // A second claim of a key does not wait here, and this was not proven.
     const ONCE: bool = false;
+    const REFERS: bool = true;
 
     fn check(settings: &MongoSettings) -> Result<(), Error> {
         Entry::from_entries(&settings.entries, settings.folder())
