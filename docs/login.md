@@ -3,7 +3,8 @@
 Accounts, passwords (argon2id), access tokens (JWT, ES256), refresh tokens, API
 keys, two-step login, passkeys and password reset. It is all done in Rust; your
 code only says who may call what. For accounts of another provider (Google,
-Keycloak, Entra) use `oidc`: [oidc.md](oidc.md).
+Keycloak, Entra) use `oidc`: [oidc.md](oidc.md). To let other programs use these
+accounts, add `oauth`: [oauth.md](oauth.md).
 
 ## A whole app
 

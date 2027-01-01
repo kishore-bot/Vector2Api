@@ -7,9 +7,11 @@ import asyncio
 import base64
 import hashlib
 import html
+import importlib.util
 import json
 import os
 import re
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import pytest
@@ -523,3 +525,26 @@ async def test_a_setting_that_opens_a_door_stops_the_start(serving, tmp_path, ol
             assert word is None, "it started"
     except StartupError as error:
         assert word is not None and word in str(error), str(error)
+
+
+async def test_the_guide_starts_as_it_is_written(serving, tmp_path):
+    page = (Path(__file__).resolve().parents[2] / "docs" / "oauth.md").read_text(encoding="utf-8")
+    config = re.search(r"```toml\n(\[server\].*?)```", page, re.DOTALL)[1]
+    (tmp_path / "vector.toml").write_text(config, encoding="utf-8")
+    cli(tmp_path, "secrets", "init")
+    for name in re.findall(r"vector2 secrets set (\S+) --flavor dev", page):
+        cli(tmp_path, "secrets", "set", name, stdin=SECRET)
+    code = re.search(r"```python\n(.*?)```", page, re.DOTALL)[1]
+    (tmp_path / "app.py").write_text(code, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("oauth_guide_app", tmp_path / "app.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    await make_tables(module.app, tmp_path)
+    async with serving(module.app) as (client, _):
+        ann = await sign_up(client, "ann")
+        got = await redeem(client, await ann.code())
+        assert got.status == 200, got.text
+        mine = await client.call("GET", "/orders/mine", None, client.bearer(got.json["access_token"]))
+        assert mine.status == 200 and mine.json[0] == "acme"
+        said = await form(client, "/oauth/token", grant_type="client_credentials", basic=("nightly", SECRET))
+        assert said.status == 200, said.text
