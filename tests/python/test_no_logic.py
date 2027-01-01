@@ -15,6 +15,8 @@ GLUE = {"_loop.py", "_logs.py", "_scopes.py", "_flows.py", "_remote.py", "_right
         "_late.py"}
 # Read once at the start, before any request: it looks at the app's own functions.
 GLUE |= {"_at_start.py", "_forward.py"}
+# Our own event loop: the start, the end and the errors of a connection of asyncio.
+GLUE |= {"_event_loop.py"}
 # Run by `vector2 check` only: it reads the source of the app, as `_at_start.py` does.
 GLUE |= {"_costs.py"}
 # `annotationlib` is there since Python 3.14; `_hints.py` asks for the version first.
