@@ -5,6 +5,7 @@ use crate::database::{Database, Work};
 use crate::error::Error;
 use crate::history;
 use crate::sql::Sql;
+use crate::state::names_of;
 use crate::step::{Risk, Step, describe};
 use crate::takeover;
 use crate::{DONE, WAITS};
@@ -19,6 +20,10 @@ pub(super) async fn run<S: Sql, D: Database>(sql: &mut S, job: &Job<'_, D>) -> R
     }
     if !dev && !words.renames.is_empty() {
         return Err(Error::Usage("--rename writes a migration, which is done in dev".into()));
+    }
+    if action != Action::Generate {
+        // Before the read, which would take a side name for drift.
+        d.repair(sql, &names_of(&job.revisions()?, &job.target)).await?;
     }
     let mut seen = job.read(sql).await?;
     if let Some(text) = seen.drift() {

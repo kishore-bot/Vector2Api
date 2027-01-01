@@ -565,8 +565,18 @@ What happens to a table when you add or change a field of its class:
 A change that can lose data needs `--approve DIGEST`, which `inspect` shows.
 `--rename table.old=new` says that a column got a new name.
 
-`rollback` drops only tables and fields that are empty. On MySQL, MariaDB and
-MongoDB nothing holds the app between that look and the drop: stop the app first.
+`rollback` drops only tables and fields that are empty. Stop the app first on
+MySQL, MariaDB and MongoDB, which run a rollback in no transaction:
+
+- A table that goes is first renamed to `vector2_side_NAME_...` and looked at
+  there. When a row is in it, it gets its name back and the rollback is refused.
+- In that moment the app finds no such table: MySQL and MariaDB answer its calls
+  with an error. MongoDB reads nothing, and a write makes the collection again;
+  those documents stay, and the next `vector2 migrate` says what to do with them
+  when both hold some.
+- A run that stopped in between is repaired by the next `migrate` or `rollback`.
+- A single field that goes cannot be guarded so: a value that the app writes
+  after the look is lost.
 
 A database that already has tables but no history is taken over. Nothing is
 deleted or converted then, also not with `--approve`. On PostgreSQL, MongoDB and

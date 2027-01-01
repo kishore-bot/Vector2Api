@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::aside::SIDE;
 use crate::database::Database;
 use crate::error::Error;
 use crate::indexed::{Indexed, LEASE_MILLIS, Store, token};
@@ -223,6 +224,20 @@ impl Store for Mongo {
 
     fn is_double(&self, error: &str) -> bool {
         error.contains("E11000") || error.contains("DuplicateKey")
+    }
+
+    fn present(&self, table: &str) -> Option<String> {
+        Some(format!("{{\"listCollections\":1,\"filter\":{{\"name\":{}}},\"nameOnly\":true}}", quoted(table)))
+    }
+
+    fn sides(&self) -> Option<String> {
+        let filter = format!("{{\"name\":{{\"$regex\":\"^{SIDE}\"}}}}");
+        Some(format!("{{\"listCollections\":1,\"filter\":{filter},\"nameOnly\":true}}"))
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Option<String> {
+        // A word of the driver: the command of MongoDB needs the name of the database.
+        Some(format!("{{\"vector2Rename\":{},\"to\":{}}}", quoted(from), quoted(to)))
     }
 
     async fn occupied<S: Sql>(&self, sql: &mut S, table: &str) -> Result<bool, Error> {

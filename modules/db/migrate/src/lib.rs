@@ -9,6 +9,7 @@
 
 mod advice;
 mod apply;
+mod aside;
 mod database;
 mod postgres_db;
 mod sqlite;

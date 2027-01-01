@@ -107,7 +107,7 @@ pub(crate) async fn run(
         } else {
             format!("warning: {STANDALONE}\n")
         };
-        let mut sql = sql::CommandSql::new(db.clone());
+        let mut sql = sql::CommandSql::new(db.clone(), client.database("admin"));
         let database = v2_migrate::mongo(snapshot(&wanted)?);
         if creates {
             if !database.history(&mut sql).await.map_err(shown)?.is_empty() {
