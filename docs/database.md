@@ -583,6 +583,18 @@ MySQL, MariaDB and MongoDB, which run a rollback in no transaction:
 - A single field that goes cannot be guarded so: a value that the app writes
   after the look is lost.
 
+On Neo4j a `Ref` is also a relationship. `vector2 migrate` and `apply` keep them
+with the models, and can be run again without harm:
+
+- A field that became a `Ref` gets the relationships of its old rows. Rows whose
+  value names nothing are listed and stay as they are. `migrate --plan` says how
+  many would be made.
+- A field that is no `Ref` any more, was renamed, or points to another model
+  keeps its old relationships, and a remove of their target fails. Removing them
+  needs `--approve DIGEST`, which the command shows.
+- It looks at every row of such a model. `vector2 run` does not do this, also not
+  with `--migrate`.
+
 A database that already has tables but no history is taken over. Nothing is
 deleted or converted then, also not with `--approve`. On PostgreSQL, MongoDB and
 Neo4j, indexes and rules made by hand stay; on SQLite and MySQL an approved plan

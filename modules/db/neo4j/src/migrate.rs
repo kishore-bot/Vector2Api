@@ -2,6 +2,7 @@
 //! migrations of `v2-migrate`. Migrations change unique rules and indexes; the
 //! properties of nodes and links need no change.
 
+mod links;
 mod sql;
 
 use std::path::PathBuf;
@@ -94,13 +95,14 @@ pub(crate) async fn run(
         }
         return crate::command::create(sql.graph(), &rules).await;
     }
-    let call = CommandCall {
-        folder: PathBuf::from(folder),
-        entry: entry.to_owned(),
-        words,
-        flavor: flavor.to_owned(),
+    let at = format!("--flavor {flavor}{}{entry}", if entry.is_empty() { "" } else { " --database " });
+    let Some(parsed) = &parsed else { return Err(CommandError::shown("no command")) };
+    let migrations = |mut sql: sql::CommandSql, words| {
+        let call = CommandCall { folder: PathBuf::from(folder), entry: entry.to_owned(), words, flavor: flavor.to_owned() };
+        let (database, options) = (&database, &options);
+        async move { v2_migrate::run_command(&mut sql, database, catalog, call, options).await }
     };
-    v2_migrate::run_command(&mut sql, &database, catalog, call, &options).await.map_err(shown)
+    links::command(&mut sql, catalog, parsed, words, &at, migrations).await.map_err(shown)
 }
 
 /// The database text is for the log only; it can hold values of nodes.
