@@ -22,12 +22,13 @@ fn select_casts_the_tenant_to_bytes_and_puts_empty_values_last() {
     assert_eq!(
         s.steps[0].sql,
         "SELECT \"s1\".\"id\" FROM \"tasks\" AS \"s1\" \
-         WHERE (\"s1\".\"k\" = ?) AND ((\"s1\".\"tenant\" = ? AND CAST(\"s1\".\"tenant\" AS BINARY) = CAST(? AS BINARY))) \
+         WHERE ((\"s1\".\"k\" = ? AND CAST(\"s1\".\"k\" AS BINARY) = CAST(? AS BINARY))) AND ((\"s1\".\"tenant\" = ? AND CAST(\"s1\".\"tenant\" AS BINARY) = CAST(? AS BINARY))) \
          ORDER BY (\"s1\".\"val\" IS NULL) ASC, \"s1\".\"val\" ASC LIMIT ?"
     );
-    // The tenant is bound twice: once for each of its two comparisons.
-    assert_eq!(s.steps[0].args.len(), 4);
-    assert_eq!(s.steps[0].args[1], s.steps[0].args[2]);
+    // The text and the tenant are bound twice: once for each of their two comparisons.
+    assert_eq!(s.steps[0].args.len(), 5);
+    assert_eq!(s.steps[0].args[0], s.steps[0].args[1]);
+    assert_eq!(s.steps[0].args[2], s.steps[0].args[3]);
 }
 
 #[test]

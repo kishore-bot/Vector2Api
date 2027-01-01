@@ -26,7 +26,11 @@ impl Cx<'_> {
                 }
                 let column = self.d.comparable(&self.compared(alias, f), f.kind);
                 let value = self.d.comparable(&value, f.kind);
-                format!("{column} {} {value}", sign_text(*sign))
+                match sign {
+                    Sign::Equal => self.d.equal(&column, &value, f.kind),
+                    Sign::NotEqual => self.d.differs(&column, &value, f.kind),
+                    _ => format!("{column} {} {value}", sign_text(*sign)),
+                }
             }
             Filter::Same { field, sign, slot } => {
                 let f = field_of(model, *field)?;
@@ -39,13 +43,15 @@ impl Cx<'_> {
                     // come back, so it would be lost in silence. These are never
                     // unknown for an empty value. They cannot use the index.
                     Sign::Equal if self.negated => format!(
-                        "CASE WHEN {value} IS NULL THEN {column} IS NULL ELSE {column} = {value} END"
+                        "CASE WHEN {value} IS NULL THEN {column} IS NULL ELSE {} END",
+                        self.d.equal(&column, &value, f.kind)
                     ),
                     Sign::NotEqual if self.negated => format!(
-                        "CASE WHEN {value} IS NULL THEN {column} IS NOT NULL ELSE {column} <> {value} END"
+                        "CASE WHEN {value} IS NULL THEN {column} IS NOT NULL ELSE {} END",
+                        self.d.differs(&column, &value, f.kind)
                     ),
-                    Sign::Equal => self.d.equal_or_empty(&column, &value),
-                    Sign::NotEqual => self.d.differs_or_filled(&column, &value),
+                    Sign::Equal => self.d.equal_or_empty(&column, &value, f.kind),
+                    Sign::NotEqual => self.d.differs_or_filled(&column, &value, f.kind),
                     _ => return Err("a same-filter is only Equal or NotEqual".into()),
                 }
             }
@@ -87,11 +93,11 @@ impl Cx<'_> {
                 if negated && t.nullable {
                     inner = format!("({inner}) AND {} IS NOT NULL", self.column(&sub, &t.name));
                 }
-                format!(
-                    "{} IN (SELECT {} FROM {} WHERE {inner})",
-                    self.d.comparable(&self.compared(alias, f), f.kind),
-                    self.d.comparable(&self.compared(&sub, t), t.kind),
-                    self.table(target, &sub)
+                self.d.in_rows(
+                    &self.d.comparable(&self.compared(alias, f), f.kind),
+                    &self.d.comparable(&self.compared(&sub, t), t.kind),
+                    &format!("FROM {} WHERE {inner}", self.table(target, &sub)),
+                    f.kind,
                 )
             }
             Filter::Contains { field, slot, fold } => {

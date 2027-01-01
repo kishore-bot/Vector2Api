@@ -122,14 +122,6 @@ impl Dialect for MySql {
         null_safe(left, right, "<=>")
     }
 
-    fn equal_or_empty(&self, column: &str, value: &str) -> String {
-        format!("({column} = {value} OR ({value} IS NULL AND {column} IS NULL))")
-    }
-
-    fn differs_or_filled(&self, column: &str, value: &str) -> String {
-        format!("({column} <> {value} OR ({value} IS NULL AND {column} IS NOT NULL))")
-    }
-
     fn count_when(&self, cond: &str) -> String {
         format!("count(CASE WHEN {cond} THEN 1 END)")
     }
@@ -179,9 +171,41 @@ impl Dialect for MySql {
         format!("({column} = {value} AND CAST({column} AS BINARY) = CAST({value} AS BINARY))")
     }
 
+    // Text, with its last spaces: `"ann"` is not `"ann "`. The plain comparison stays
+    // beside that of the bytes, because only it can use the index. Order and pages
+    // keep the plain one on both sides, so no row is lost between two pages.
+    fn equal(&self, column: &str, value: &str, kind: Kind) -> String {
+        match kind {
+            Kind::Text => self.exact(column, value),
+            _ => format!("{column} = {value}"),
+        }
+    }
+
+    fn differs(&self, column: &str, value: &str, kind: Kind) -> String {
+        match kind {
+            Kind::Text => format!("CAST({column} AS BINARY) <> CAST({value} AS BINARY)"),
+            _ => format!("{column} <> {value}"),
+        }
+    }
+
+    fn in_rows(&self, column: &str, taken: &str, rest: &str, kind: Kind) -> String {
+        match kind {
+            Kind::Text => {
+                format!("({column}, CAST({column} AS BINARY)) IN (SELECT {taken}, CAST({taken} AS BINARY) {rest})")
+            }
+            _ => format!("{column} IN (SELECT {taken} {rest})"),
+        }
+    }
+
     fn in_list(&self, column: &str, list: &str, kind: Kind) -> String {
         let table = self.json_list(list, "v", kind, "j");
-        format!("{column} IN (SELECT \"j\".\"v\" FROM {table})")
+        let plain = format!("{column} IN (SELECT \"j\".\"v\" FROM {table})");
+        match kind {
+            Kind::Text => format!(
+                "({plain} AND CAST({column} AS BINARY) IN (SELECT CAST(\"j\".\"v\" AS BINARY) FROM {table}))"
+            ),
+            _ => plain,
+        }
     }
 
     fn sum(&self, column: &str, kind: Kind) -> String {

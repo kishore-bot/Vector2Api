@@ -32,7 +32,7 @@ fn op_of(step: Step) -> Op {
     let rules = Rules { list: vec![Rule { name: "Mine".into(), model: ModelId(0), cond, after: None }], sets: vec![1] };
     let plan = Plan { name: "p".into(), steps: vec![step], answer: Answer::Nothing };
     let ruled = restrict(&three(), &plan, &rules, 1, false).expect("restricted");
-    let (program, _) = compile_linked(&three(), &ruled.plan, &fields(&ruled.plan), 0, &ruled.extras, None, false).expect("compiled");
+    let (program, _) = compile_linked(&three(), &ruled.plan, &fields(&ruled.plan), 0, &ruled.extras, None, v2_db::driver::Habits::default()).expect("compiled");
     program.ops.last().expect("a statement").clone()
 }
 

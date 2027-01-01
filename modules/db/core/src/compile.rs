@@ -6,6 +6,7 @@
 use crate::model::Kind;
 use crate::program::Check;
 use crate::datum::Datum;
+use crate::driver::Habits;
 use crate::op::{Filter, Op, Put, Slot};
 use crate::error::{Error, Res};
 use crate::failure::Failure;
@@ -98,8 +99,8 @@ pub struct Build<'a> {
     pub model_now: Option<ModelId>,
     /// The cursor arguments of the pages, one for each page.
     pub cursors: Vec<crate::program::CursorSpec>,
-    /// The database can lock and read a row in one statement ([`crate::compile_lock`]).
-    pub one_lock: bool,
+    /// `one_lock` is for [`crate::compile_lock`].
+    pub habits: Habits,
 }
 
 impl<'a> Build<'a> {
@@ -129,7 +130,7 @@ impl<'a> Build<'a> {
             odd_not: false,
             model_now: None,
             cursors: Vec::new(),
-            one_lock: false,
+            habits: Habits::default(),
         }
     }
 
@@ -401,7 +402,7 @@ pub fn slots_of(puts: &[(FieldId, Put)]) -> Vec<(FieldId, Slot)> {
 
 /// Compiles one variant of the plan: the `mask` says which `optional(...)` are left out.
 pub fn compile(cat: &Catalog, plan: &Plan, needed: &[Vec<FieldId>], mask: u64) -> Res<Compiled> {
-    compile_linked(cat, plan, needed, mask, &Extras::default(), None, false)
+    compile_linked(cat, plan, needed, mask, &Extras::default(), None, Habits::default())
 }
 
 /// What the rules of `only` add to a plan beside the conditions of its steps.
@@ -415,7 +416,6 @@ pub struct Extras {
 }
 
 /// [`compile`] with the parts of the rules of `only`.
-/// `one_lock` is [`crate::driver::Driver::locks_while_reading`].
 pub fn compile_linked(
     cat: &Catalog,
     plan: &Plan,
@@ -423,7 +423,7 @@ pub fn compile_linked(
     mask: u64,
     extras: &Extras,
     opens: Option<&str>,
-    one_lock: bool,
+    habits: Habits,
 ) -> Res<Compiled> {
     let mut needed = needed.to_vec();
     crate::needed::with_keys(cat, plan, &mut needed);
@@ -431,7 +431,7 @@ pub fn compile_linked(
     let mut build = Build::new(cat, plan, needed, mask);
     build.links = &extras.links;
     build.after = &extras.after;
-    build.one_lock = one_lock;
+    build.habits = habits;
     if let Some(sql) = opens {
         // In the first trip, so it costs a statement and no trip.
         let actor = build.slot(Source::Actor);

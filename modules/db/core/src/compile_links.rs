@@ -46,7 +46,9 @@ impl<'a> Build<'a> {
             let links = self.links;
             let ruled = links.iter().any(|(model, _)| *model == reference.model);
             // A removed row (soft delete) is one that nobody may link to.
-            if target.tenant.is_none() && target.deleted.is_none() && !ruled {
+            // A database that takes a link to "eur " for the key "eur" needs the look too.
+            let loose = self.habits.loose_links && self.field(reference.model, target.key)?.kind == Kind::Text;
+            if target.tenant.is_none() && target.deleted.is_none() && !ruled && !loose {
                 continue;
             }
             let key = target.key;

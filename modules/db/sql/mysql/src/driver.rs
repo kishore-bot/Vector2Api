@@ -66,6 +66,10 @@ impl Driver for MyDriver {
         true
     }
 
+    fn loose_links(&self) -> bool {
+        true
+    }
+
     fn prepare(&self, catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         prepare(catalog, op)
     }

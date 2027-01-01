@@ -209,9 +209,10 @@ pub(crate) fn update_many(
             format!("({cond})")
         };
         let sql = format!(
-            "UPDATE {table} AS {} SET {} WHERE ({key_col} = {key_item}) AND {rows}",
+            "UPDATE {table} AS {} SET {} WHERE ({}) AND {rows}",
             d.quote(&alias),
-            assigns.join(", ")
+            assigns.join(", "),
+            d.equal(&key_col, &key_item, key.kind)
         );
         raws.push(Raw {
             sql,
@@ -250,7 +251,8 @@ pub(crate) fn update_many(
     let join = d.json_rows(&rows, &names, "jt");
     let keys = by_keys(d, &mut extras, &key_col, key.kind);
     let sql = format!(
-        "UPDATE {table} JOIN {join} ON {key_col} = \"jt\".\"n0\" SET {} WHERE {keys}{tenant}",
+        "UPDATE {table} JOIN {join} ON {} SET {} WHERE {keys}{tenant}",
+        d.equal(&key_col, "\"jt\".\"n0\"", key.kind),
         assigns.join(", ")
     );
     raws.push(Raw::once(sql, extras, Role::Write, Vec::new()));

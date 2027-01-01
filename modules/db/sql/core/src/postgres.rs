@@ -126,14 +126,6 @@ impl Dialect for Postgres {
         format!("({left} IS NOT DISTINCT FROM {right})")
     }
 
-    fn equal_or_empty(&self, column: &str, value: &str) -> String {
-        format!("({column} = {value} OR ({value} IS NULL AND {column} IS NULL))")
-    }
-
-    fn differs_or_filled(&self, column: &str, value: &str) -> String {
-        format!("({column} <> {value} OR ({value} IS NULL AND {column} IS NOT NULL))")
-    }
-
     fn count_when(&self, cond: &str) -> String {
         format!("count(*) FILTER (WHERE {cond})")
     }

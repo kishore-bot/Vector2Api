@@ -44,6 +44,24 @@ pub trait Dialect: Send + Sync {
     /// Equal for a tenant field of kind text or uuid: bytes must be equal, not only letters.
     fn exact(&self, column: &str, value: &str) -> String;
 
+    /// Equal, and not equal, for a value of `kind`. Under a `NOT` both are NULL for an
+    /// empty value, like the plain signs.
+    fn equal(&self, column: &str, value: &str, kind: Kind) -> String {
+        let _ = kind;
+        format!("{column} = {value}")
+    }
+
+    fn differs(&self, column: &str, value: &str, kind: Kind) -> String {
+        let _ = kind;
+        format!("{column} <> {value}")
+    }
+
+    /// `column` is among `taken`, the column of `rest` (`FROM ... WHERE ...`).
+    fn in_rows(&self, column: &str, taken: &str, rest: &str, kind: Kind) -> String {
+        let _ = kind;
+        format!("{column} IN (SELECT {taken} {rest})")
+    }
+
     /// `column` is one of the values of the list `list` (one list argument).
     fn in_list(&self, column: &str, list: &str, kind: Kind) -> String;
 
@@ -75,11 +93,15 @@ pub trait Dialect: Send + Sync {
 
     /// Equal to a value of a nullable field: an empty value matches an empty column.
     /// The value is named twice, so it must be a parameter (`$n`), not an expression.
-    fn equal_or_empty(&self, column: &str, value: &str) -> String;
+    fn equal_or_empty(&self, column: &str, value: &str, kind: Kind) -> String {
+        format!("({} OR ({value} IS NULL AND {column} IS NULL))", self.equal(column, value, kind))
+    }
 
     /// Not equal to a value of a nullable field: an empty value matches every filled
     /// column. Not `NOT equal_or_empty`: that is NULL, so no row, for an empty value.
-    fn differs_or_filled(&self, column: &str, value: &str) -> String;
+    fn differs_or_filled(&self, column: &str, value: &str, kind: Kind) -> String {
+        format!("({} OR ({value} IS NULL AND {column} IS NOT NULL))", self.differs(column, value, kind))
+    }
 
     /// The number of rows where `cond` is true, in an aggregate.
     fn count_when(&self, cond: &str) -> String;
