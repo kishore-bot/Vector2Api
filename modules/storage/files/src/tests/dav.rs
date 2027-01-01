@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use v2_sdk::Val;
 
 use super::fake::{Memory, Sent};
@@ -253,4 +255,83 @@ async fn uploads_at_once_do_not_each_take_the_rest_of_the_quota() {
     assert_eq!((first.min(second), first.max(second)), (201, 507));
     // Free again: a small file still fits.
     assert_eq!(app.put("c", b"123").await, 201);
+}
+
+/// A body that stops half way until `go` is set, so that other requests run in between.
+struct Held<'a>(Option<Vec<u8>>, &'a Cell<bool>);
+
+impl crate::body::Body for Held<'_> {
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, v2_sdk::Error> {
+        let piece = self.0.take();
+        if piece.is_none() {
+            while !self.1.get() {
+                tokio::task::yield_now().await;
+            }
+        }
+        Ok(piece)
+    }
+}
+
+/// A PUT of `data` that has begun, then `between`, then the rest of the PUT. Gives its status.
+async fn put_around(app: &App, path: &str, data: Vec<u8>, between: impl Future<Output = ()>) -> i64 {
+    let go = Cell::new(false);
+    let request = Request { method: "PUT".into(), rest: path.into(), ..Request::default() };
+    let mut body = Held(Some(data), &go);
+    let put = async { serve(&app.files, &app.config, &app.dav, &app.who, request, &mut body, 100).await };
+    let other = async {
+        tokio::task::yield_now().await;
+        between.await;
+        go.set(true);
+    };
+    tokio::join!(put, other).0.expect("answer").status
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_lock_taken_while_a_file_is_sent_keeps_it_out() {
+    let app = App::new(100);
+    app.put("a", b"old").await;
+    let lock = async {
+        assert_eq!(app.send("LOCK", "a", |_| {}).await.status, 200);
+    };
+    assert_eq!(put_around(&app, "a", b"new".to_vec(), lock).await, 423);
+    assert_eq!(disk(&app), ["a=old"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_file_removed_while_it_is_sent_again_counts_in_full() {
+    let size = 256 << 10;
+    let app = App::new(size as u64 + 10);
+    assert_eq!(app.put("f", &vec![1; size]).await, 201);
+    let other = async {
+        assert_eq!(app.send("DELETE", "f", |_| {}).await.status, 204);
+        assert_eq!(app.put("g", &vec![2; size]).await, 201);
+    };
+    assert_eq!(put_around(&app, "f", vec![3; size], other).await, 507);
+    assert!(!app.files.0.borrow().contains_key("f"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_copy_that_runs_counts_for_an_upload() {
+    let size = 256 << 10;
+    let app = App::new(3 * size as u64 + 10);
+    app.put("a", &vec![1; size]).await;
+    app.put("b", &vec![1; size]).await;
+    // Room for one more file: the copy or the upload, not both.
+    app.files.3.set(true);
+    let copy = to(&app, "COPY", "a", "c", None);
+    let send = async {
+        tokio::task::yield_now().await;
+        app.put("d", &vec![2; size]).await
+    };
+    let (copied, sent) = tokio::join!(copy, send);
+    assert_eq!((copied, sent), (201, 507));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_name_longer_than_storage_takes_holds_no_lock() {
+    let app = App::new(100);
+    let long = format!("{}/x", "a".repeat(600));
+    let request = Request { method: "LOCK".into(), rest: long, ..Request::default() };
+    let refused = serve(&app.files, &app.config, &app.dav, &app.who, request, &mut Sent(None), 100).await;
+    assert_eq!(refused.expect_err("too long").code(), "E_VALIDATION");
 }
