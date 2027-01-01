@@ -83,7 +83,8 @@ pub(crate) fn repeat(required: &Value, binding: &str, proven: bool, stored: Stor
         _ => Reply::error(
             503,
             "E_PAYMENT_UNKNOWN",
-            "it is not known if this payment was settled. Do not pay again: check it on the network",
+            "this payment is being settled, or it is not known if it was. Do not pay again: send the same again in a \
+             moment, or check it on the network",
         ),
     }
 }
