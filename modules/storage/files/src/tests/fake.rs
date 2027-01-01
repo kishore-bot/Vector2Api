@@ -16,6 +16,8 @@ pub(super) struct Memory(
     pub Cell<bool>,
     /// A copy waits before it writes, so that other requests run meanwhile.
     pub Cell<bool>,
+    /// The uploads that were abandoned.
+    pub RefCell<Vec<i64>>,
 );
 
 impl Memory {
@@ -93,6 +95,10 @@ impl Files for Memory {
             self.0.borrow_mut().insert(real, data);
         }
         Ok(())
+    }
+
+    fn abandon(&self, _: &Val, upload: i64) {
+        self.4.borrow_mut().push(upload);
     }
 
     async fn copy(&self, who: &Val, from: &str, to: &str) -> Result<(), Error> {

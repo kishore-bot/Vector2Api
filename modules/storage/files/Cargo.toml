@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
 # One writer of a tenant at a time while its quota is checked.
-tokio = { version = "1", default-features = false, features = ["sync"] }
+tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 percent-encoding = "2"
 # Lock tokens: never guessable.
 getrandom = "0.4"
