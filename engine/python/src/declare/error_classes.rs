@@ -18,10 +18,10 @@ const OWNED: [&str; 15] = [
 ];
 
 /// The statuses that belong to the codes of the engine.
-const CODES: [(&str, i64); 21] = [
+const CODES: [(&str, i64); 22] = [
     ("E_BAD_REQUEST", 400), ("E_UNAUTHORIZED", 401), ("E_FORBIDDEN", 403), ("E_NOT_FOUND", 404),
     ("E_METHOD", 405), ("E_TIMEOUT", 408), ("E_CONFLICT", 409), ("E_TOO_LARGE", 413), ("E_MEDIA_TYPE", 415),
-    ("E_VALIDATION", 422), ("E_IDEMPOTENCY_KEY", 422), ("E_RATE_LIMIT", 429), ("E_SESSION_CLOSED", 499),
+    ("E_VALIDATION", 422), ("E_IDEMPOTENCY_KEY", 422), ("E_SESSION_FULL", 422), ("E_RATE_LIMIT", 429), ("E_SESSION_CLOSED", 499),
     ("E_INTERNAL", 500), ("E_UNCERTAIN", 502), ("E_OVERLOAD", 503), ("E_UNAVAILABLE", 503),
     ("E_POOL_TIMEOUT", 503), ("E_DATABASE_DOWN", 503), ("E_ROLES_UNKNOWN", 503), ("E_DEADLINE", 504),
 ];

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use v2_client::{Client, Options};
-use v2_identity::{Gate, KeyStore, Refresher, Signer, Source, Verifier};
+use v2_identity::{ClaimName, Gate, KeyStore, Refresher, Signer, Source, Verifier};
 use v2_sdk::{Error, Host, Level};
 
 use crate::login::{Login, LoginState, Secret};
@@ -33,12 +33,24 @@ fn options(provider: &Provider, folder: &str) -> Options {
     }
 }
 
+/// Said at each start, so that nobody forgets that the switch is off.
+fn unproven_warning(name: &str) -> String {
+    let place = if name.is_empty() { "oidc".to_owned() } else { format!("oidc.{name}") };
+    format!(
+        "oidc: [{place}] takes a token that does not say the e-mail address was proven \
+         (require_email_verified = false). Use it only if the provider lets nobody choose an address"
+    )
+}
+
 impl State {
     pub(crate) fn open(config: Config, host: Host) -> Result<Self, Error> {
         let mut api = Vec::new();
         let mut logins = Vec::new();
         let mut jobs = Vec::new();
         for provider in &config.providers {
+            if !provider.require_email_verified && provider.user == ClaimName::flat("email") {
+                host.log(Level::Warn, &unproven_warning(&provider.name));
+            }
             let keys = Arc::new(KeyStore::new(Duration::from_secs(provider.max_age)));
             let source = Source {
                 issuer: provider.issuer.clone(),

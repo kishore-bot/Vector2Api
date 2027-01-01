@@ -155,11 +155,15 @@ same again after a restart, so the broker keeps what was not acknowledged for
   broker disconnects one for the other, again and again.
 - Two apps on one broker that must both get a topic need two values of `group`. So
   outside `dev` an app that receives must set it.
-- A container often gets a new machine name each time, and has a temp folder of
-  its own. Give each replica a fixed `client_id` of its own.
+- A process finds its number by a lock file in `.vector/mqtt/` of the app folder,
+  which only its user may read. Two apps that you give the same `client_id` on one
+  machine do not see each other's files: give each its own.
+- A container often gets a new machine name each time. Give each replica a fixed
+  `client_id` of its own. Where the app folder cannot be written (a read-only
+  container) the files are in its temp folder.
 - A process removes the subscriptions of an earlier version when it connects
-  again. It knows them from a file in the temp folder; if that folder was
-  emptied, they stay until the session ends, and can deliver a second copy or
+  again. It knows them from a file in `.vector/mqtt/`; if that folder was
+  removed, they stay until the session ends, and can deliver a second copy or
   take messages that no method has (those are dropped).
 - When you run fewer processes than before, what the broker holds for the ones
   that are gone is the broker's to move or to drop.

@@ -145,6 +145,9 @@ impl<'py> PyWorld<'_, 'py> {
                 .and_then(|code| code.getattr("co_firstlineno"))
                 .ok(),
         };
+        // As a number of Rust: `to_string()` would call `str()` in Python, which takes a
+        // pending Ctrl+C and prints it as "Exception ignored in".
+        let line = line.and_then(|line| line.extract::<u32>().ok());
         let line = line.map_or_else(|| "?".into(), |line| line.to_string());
         let feature = match class || function {
             true => self.features.of(source, &module),

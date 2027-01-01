@@ -65,6 +65,9 @@ pub struct Policy {
     pub permissions: ClaimName,
     /// Put before the user, so that two providers never share a user.
     pub user_prefix: String,
+    /// With `user` from `email`: a token that does not say `email_verified` is refused.
+    /// One that says it is not proven is refused whatever stands here.
+    pub require_email_verified: bool,
 }
 
 /// Who the token says is calling.
@@ -122,7 +125,9 @@ impl Policy {
         // Anybody may type an address at the provider. One that it says is not proven
         // names nobody. Some providers send this claim as a text.
         let unproven = |claim: &Value| *claim != Value::Bool(true) && claim.as_str() != Some("true");
-        if self.user == ClaimName::flat("email") && claims.get("email_verified").is_some_and(unproven) {
+        if self.user == ClaimName::flat("email")
+            && claims.get("email_verified").map_or(self.require_email_verified, unproven)
+        {
             return None;
         }
         if !valid_identifier(subject) || !valid_identifier(user) {

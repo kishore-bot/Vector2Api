@@ -10,11 +10,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 base64 = "0.23"
-# Cron times in named time zones. `chrono-tz` carries the zone rules, so every
-# machine computes the same times.
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-chrono-tz = "0.10"
 getrandom = "0.4"
+# Cron times in named time zones. The zone rules are built in, so every machine
+# computes the same times.
+jiff = { version = "1.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

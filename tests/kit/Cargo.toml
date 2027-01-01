@@ -10,7 +10,7 @@ bytes = "1"
 http = "1"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1", "http2"] }
-hyper-util = { version = "=0.1.22", features = ["tokio"] }
+hyper-util = { version = "=0.1.23", features = ["tokio"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }

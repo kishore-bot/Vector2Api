@@ -78,6 +78,19 @@ async def test_another_tenants_document_is_never_found():
         assert all(word not in message["content"] for chat in seen.chats for message in chat[:-1])
 
 
+async def test_the_same_document_id_of_another_tenant_is_another_document():
+    async with served() as (call, _):
+        document, word, theirs = name(), uuid.uuid4().hex, uuid.uuid4().hex
+        assert (await call("upload", upload(document, word, 1)))[1] == "stored"
+        assert (await call("remove", upload(document, "x"), "globex"))[1] is False
+        assert document in await documents(call, word)
+        # The same id and a higher version: their own document, not a new version of ours.
+        assert (await call("upload", upload(document, theirs, 2), "globex"))[1] == "stored"
+        assert document in await documents(call, word)
+        assert (await call("remove", upload(document, "x"), "globex"))[1] is True
+        assert document in await documents(call, word)
+
+
 async def test_no_tenant_is_refused():
     async with served() as (call, _):
         status, _body = await call("anonymous", {"question": "x"}, None)

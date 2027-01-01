@@ -6,14 +6,15 @@
 //! slot of a lock file and holds it as long as it lives.
 
 use std::fs::{File, TryLockError};
-use std::io::{Read, Seek, Write};
+use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use v2_brokers::{fingerprint, unique_name};
+use v2_config::private::private_folder;
 
-/// More than the list of any app. The temp folder is open to others, so what is
-/// read from it has an end.
+/// More than the list of any app. The file may stand in the temp folder, which is
+/// open to others, so what is read from it has an end.
 const MOST_LIST: u64 = 1024 * 1024;
 /// Processes of one app on one machine that get a stable id.
 const SLOTS: usize = 64;
@@ -33,17 +34,42 @@ pub(crate) fn default_base(folder: &str) -> String {
     format!("v2-{id}")
 }
 
-fn lock_path(base: &str, slot: usize) -> PathBuf {
+fn lock_path(folder: &Path, base: &str, slot: usize) -> PathBuf {
     let mut name = fingerprint(&[base]);
     name.truncate(16);
-    std::env::temp_dir().join(format!("vector2-mqtt-{name}-{slot}.lock"))
+    folder.join(format!("vector2-mqtt-{name}-{slot}.lock"))
 }
 
-fn lock(base: &str, slot: usize) -> Option<File> {
-    let path = lock_path(base, slot);
-    // A new file, else the one that is there: neither makes a file behind a link.
-    let file = File::options().create_new(true).read(true).write(true).open(&path);
-    let file = file.or_else(|_| File::options().read(true).write(true).open(&path)).ok()?;
+/// A new file, else the one that is there: neither makes a file behind a link.
+fn open(path: &Path) -> io::Result<File> {
+    let made = File::options().create_new(true).read(true).write(true).open(path);
+    made.or_else(|first| match File::options().read(true).write(true).open(path) {
+        Err(second) if second.kind() == ErrorKind::NotFound => Err(first),
+        there => there,
+    })
+}
+
+/// The system says that this user cannot write there. A refusal of ours, such as
+/// for a `.vector` that is a link, is not that.
+fn cannot_write(why: &io::Error) -> bool {
+    why.raw_os_error().is_some() && matches!(why.kind(), ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem)
+}
+
+/// Where the lock files are: `.vector/mqtt` of the app, made only for its user.
+/// In an app folder that cannot be written (a read-only container) the temp
+/// folder. `None`: a `.vector` that somebody else could steer.
+fn lock_folder(app: &Path, base: &str) -> Option<PathBuf> {
+    let own = private_folder(app, "mqtt").and_then(|folder| open(&lock_path(&folder, base, 0)).map(|_| folder));
+    match own {
+        Ok(folder) => Some(folder),
+        Err(why) if cannot_write(&why) => Some(std::env::temp_dir()),
+        Err(_) => None,
+    }
+}
+
+fn lock(folder: &Path, base: &str, slot: usize) -> Option<File> {
+    let path = lock_path(folder, base, slot);
+    let file = open(&path).ok()?;
     if !plain(&path, &file) {
         return None;
     }
@@ -54,8 +80,9 @@ fn lock(base: &str, slot: usize) -> Option<File> {
 }
 
 /// Whether the name is the file itself, and ours. The temp folder is open to every
-/// user of the computer: a link under the name would have this process write
-/// elsewhere, and a file of another user would say what to unsubscribe.
+/// user of the computer, and `.vector` may be older than this run: a link under the
+/// name would have this process write elsewhere, and a file of another user would
+/// say what to unsubscribe.
 #[cfg(unix)]
 fn plain(path: &Path, file: &File) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -69,16 +96,19 @@ fn plain(path: &Path, file: &File) -> bool {
         && (opened.mode() & 0o077 == 0 || file.set_permissions(std::fs::Permissions::from_mode(0o600)).is_ok())
 }
 
-/// The temp folder of Windows is the user's own.
+/// Windows: both folders have the rights that their owner gave them.
 #[cfg(not(unix))]
 fn plain(_path: &Path, _file: &File) -> bool {
     true
 }
 
-/// `BASE-SLOT`, taken once for the process.
-pub(crate) fn client_id(base: &str) -> &'static str {
+/// `BASE-SLOT`, taken once for the process. `app` is the folder of the app.
+pub(crate) fn client_id(app: &Path, base: &str) -> &'static str {
     let claimed = CLAIMED.get_or_init(|| {
-        let found = (0..SLOTS).find_map(|slot| lock(base, slot).map(|file| (format!("{base}-{slot}"), Some(file))));
+        let found = lock_folder(app, base).and_then(|folder| {
+            let take = |slot| lock(&folder, base, slot).map(|file| (format!("{base}-{slot}"), Some(file)));
+            (0..SLOTS).find_map(take)
+        });
         // Without a slot the id is new at each start: nothing is kept for it.
         found.unwrap_or_else(|| (unique_name(base), None))
     });
@@ -109,57 +139,117 @@ pub(crate) fn remember(filters: &[String]) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{MOST_LIST, client_id, lock, lock_path, remember, subscribed};
+    use std::path::PathBuf;
+
+    use super::{MOST_LIST, client_id, default_base, lock, lock_folder, lock_path, remember, subscribed};
+
+    /// A new folder of an app.
+    fn app(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("v2-mqtt-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).expect("made");
+        path
+    }
+
+    #[test]
+    fn the_lock_files_are_in_the_app_for_its_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = app("home");
+        let folder = lock_folder(&app, "v2-a").expect("a folder");
+        assert_eq!(folder, app.join(".vector/mqtt"));
+        let mode = |path: &PathBuf| std::fs::metadata(path).expect("there").permissions().mode() & 0o777;
+        assert_eq!(mode(&folder), 0o700);
+        let held = lock(&folder, "v2-a", 0).expect("taken");
+        assert_eq!(mode(&lock_path(&folder, "v2-a", 0)), 0o600);
+        // The same app twice: the second process gets the next slot.
+        assert!(lock(&folder, "v2-a", 0).is_none());
+        assert!(lock(&folder, "v2-a", 1).is_some());
+        drop(held);
+        std::fs::remove_dir_all(&app).expect("removed");
+    }
+
+    #[test]
+    fn two_apps_of_one_machine_get_two_ids() {
+        let (a, b) = (app("one"), app("two"));
+        let base = |path: &PathBuf| default_base(path.to_str().expect("text"));
+        assert_ne!(base(&a), base(&b));
+        std::fs::remove_dir_all(&a).expect("removed");
+        std::fs::remove_dir_all(&b).expect("removed");
+    }
+
+    #[test]
+    fn a_vector_folder_that_is_a_link_gets_no_lock_anywhere() {
+        let (app, other) = (app("link"), app("target"));
+        std::os::unix::fs::symlink(&other, app.join(".vector")).expect("linked");
+        assert_eq!(lock_folder(&app, "v2-a"), None);
+        assert!(std::fs::read_dir(&other).expect("read").next().is_none(), "nothing was written behind it");
+        std::fs::remove_dir_all(&app).expect("removed");
+        std::fs::remove_dir_all(&other).expect("removed");
+    }
+
+    /// A container with read-only files has a temp folder of its own.
+    #[test]
+    fn only_an_app_folder_that_cannot_be_written_falls_back_to_the_temp_folder() {
+        use std::io::{Error, ErrorKind};
+        use super::cannot_write;
+        assert!(cannot_write(&Error::from(rustix::io::Errno::ROFS)));
+        assert!(cannot_write(&Error::from(rustix::io::Errno::ACCESS)));
+        // The refusal of a `.vector` that somebody else could steer.
+        assert!(!cannot_write(&Error::new(ErrorKind::PermissionDenied, "is a link")));
+        assert!(!cannot_write(&Error::from(rustix::io::Errno::NOSPC)));
+    }
 
     /// Run as root, the one who can give a file away; else it says nothing.
     #[test]
     fn a_file_of_another_user_under_the_name_is_not_taken() {
         use std::os::unix::fs::PermissionsExt;
-        let base = format!("v2-test-owner-{}", std::process::id());
-        let path = lock_path(&base, 0);
+        let folder = app("owner");
+        let path = lock_path(&folder, "v2-a", 0);
         std::fs::write(&path, "a/b").expect("written");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).expect("open to all");
         if std::os::unix::fs::chown(&path, Some(65_534), None).is_ok() {
-            let taken = lock(&base, 0).is_some();
+            let taken = lock(&folder, "v2-a", 0).is_some();
             std::fs::remove_file(&path).expect("removed");
             assert!(!taken, "a file of another user");
             std::fs::write(&path, "a/b").expect("written");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).expect("set");
         }
         // Our own file of an earlier version is taken and closed to others.
-        assert!(lock(&base, 0).is_some());
+        assert!(lock(&folder, "v2-a", 0).is_some());
         let mode = std::fs::metadata(&path).expect("there").permissions().mode();
-        std::fs::remove_file(&path).expect("removed");
+        std::fs::remove_dir_all(&folder).expect("removed");
         assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
     fn a_huge_list_in_the_file_of_a_slot_is_read_only_to_its_bound() {
-        client_id("v2-test-huge");
+        let folder = app("huge");
+        client_id(&folder, "v2-test-huge");
         assert!(remember(&vec!["a/b".to_owned(); 600_000]));
         let read: usize = subscribed().iter().map(|line| line.len() + 1).sum();
         assert!(read > 0 && read as u64 <= MOST_LIST + 1, "{read}");
         assert!(remember(&[]));
+        std::fs::remove_dir_all(&folder).expect("removed");
     }
 
     #[test]
     fn a_link_under_the_name_of_a_lock_file_is_not_followed() {
-        let base = format!("v2-test-{}", std::process::id());
-        let path = lock_path(&base, 0);
-        let other = std::env::temp_dir().join(format!("{base}-other"));
+        let folder = app("followed");
+        let path = lock_path(&folder, "v2-a", 0);
+        let other = folder.join("other");
         std::fs::write(&other, "keep").expect("written");
         std::os::unix::fs::symlink(&other, &path).expect("linked");
-        let taken = lock(&base, 0).is_some();
+        let taken = lock(&folder, "v2-a", 0).is_some();
         std::fs::remove_file(&path).expect("removed");
         std::fs::remove_file(&other).expect("removed");
         assert!(!taken);
         // A link to a name that is not there must not make that file.
         std::os::unix::fs::symlink(&other, &path).expect("linked");
-        let taken = lock(&base, 0).is_some();
+        let taken = lock(&folder, "v2-a", 0).is_some();
         std::fs::remove_file(&path).expect("removed");
         let made = std::fs::remove_file(&other).is_ok();
         assert!(!taken && !made);
-        assert!(lock(&base, 0).is_some(), "a plain file is taken");
-        std::fs::remove_file(&path).expect("removed");
+        assert!(lock(&folder, "v2-a", 0).is_some(), "a plain file is taken");
+        std::fs::remove_dir_all(&folder).expect("removed");
     }
 }
