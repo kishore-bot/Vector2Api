@@ -24,8 +24,18 @@ pub(crate) struct Place {
 
 /// `recorded` is what the history says, `live` what the database has.
 pub(crate) fn place(takes_over: bool, revisions: &[Revision], recorded: usize, live: &Snapshot) -> Place {
-    if recorded > 0 || !takes_over || live.is_empty() {
-        return Place { count: recorded, base: schema_after(revisions, recorded) };
+    let base = schema_after(revisions, recorded);
+    if !takes_over || live.is_empty() {
+        return Place { count: recorded, base };
+    }
+    if recorded > 0 {
+        // A takeover that was stopped while it recorded: the database equals a later
+        // revision exactly, so those between are only recorded, as it was about to do.
+        let later = (recorded + 1..=revisions.len()).find(|count| same(live, &schema_after(revisions, *count)));
+        return match later.filter(|_| !same(live, &base)) {
+            Some(count) => Place { count, base: schema_after(revisions, count) },
+            None => Place { count: recorded, base },
+        };
     }
     match (1..=revisions.len()).rev().find(|count| same(live, &schema_after(revisions, *count))) {
         Some(count) => Place { count, base: schema_after(revisions, count) },

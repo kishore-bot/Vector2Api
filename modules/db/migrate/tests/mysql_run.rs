@@ -169,6 +169,28 @@ fn a_table_without_history_is_recorded_and_not_made() {
 }
 
 #[test]
+fn a_takeover_of_many_revisions_goes_on_after_a_stop() {
+    // Three revision files, as another database of the app made them.
+    let (app, mut first) = made();
+    let wanted = catalog(&["one", "two"]);
+    run(&app, &mut first, &catalog(&["one"]), "migrate").expect("second");
+    run(&app, &mut first, &wanted, "migrate").expect("third");
+    for at in 0.. {
+        let mut server = Server { columns: first.columns.clone(), stop_after: Some(at), ..Server::default() };
+        let answer = run(&app, &mut server, &wanted, "migrate");
+        let stopped = server.stop_after.is_none();
+        if answer.is_err() {
+            run(&app, &mut server, &wanted, "migrate").unwrap_or_else(|error| panic!("at {at}: {error}"));
+        }
+        assert_eq!(server.history, first.history, "at {at}");
+        assert!(!server.seen.iter().any(|sql| sql.starts_with("ALTER TABLE")), "at {at}");
+        if !stopped {
+            break;
+        }
+    }
+}
+
+#[test]
 fn a_stop_at_every_statement_goes_on_and_nothing_runs_twice() {
     let wanted = catalog(&["one", "two"]);
     for at in 0.. {
