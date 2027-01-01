@@ -14,6 +14,7 @@ use crate::{Built, Event, Reply, Usage, auth, body, parse_answer};
 use crate::error::{refused, unavailable};
 use crate::plan::{Call, Item, Plan, Role};
 use crate::Endpoint;
+use crate::anthropic_schema::fitted;
 
 /// Why an anthropic call with a `temperature` does not leave.
 pub const NO_TEMPERATURE: &str = "anthropic models take no temperature; leave temperature out, or use an openai or gemini profile";
@@ -44,7 +45,7 @@ pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) ->
         request["system"] = json!(texts.join("\n"));
     }
     if let Some(text) = &plan.schema {
-        request["output_config"] = json!({"format": {"type": "json_schema", "schema": schema(text)?}});
+        request["output_config"] = json!({"format": {"type": "json_schema", "schema": fitted(schema(text)?)}});
     }
     if !plan.tools.is_empty() {
         request["tools"] = plan
