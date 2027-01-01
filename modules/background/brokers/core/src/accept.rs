@@ -69,7 +69,7 @@ fn trusted<T>(config: &Config, message: &Received<T>, mapped: Mapped) -> Result<
 /// in one transaction.
 pub(crate) async fn store<D: Driver>(core: &Core<D>, event: Event) -> Result<(), Error> {
     let sent = sign::fingerprint(&["sent", &event.source, &event.id]);
-    if !core.store.run(SEEN, None, None, &[sent.into()]).await?.rows()?.is_empty() {
+    if !core.store.run(SEEN, None, None, &[core.mark(&sent).into_owned().into()]).await?.rows()?.is_empty() {
         return Ok(());
     }
     let mark = sign::fingerprint(&["in", &event.tenant, &event.source, &event.id]);

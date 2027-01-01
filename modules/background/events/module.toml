@@ -11,6 +11,8 @@ gives = [
 private = ["events.load/1", "events.ready/1", "events.publish/1", "events.take/1", "events.finish/1"]
 # The verified caller: its tenant is stored with an event.
 caller = true
+# A split app may share the tables: each service sees its own events only.
+service = true
 prepare = "events.load/1"
 # Called once before the port is open. It starts the runner of the process.
 ready = "events.ready/1"

@@ -89,7 +89,7 @@ impl MqttLink {
             again: Mutex::default(),
             down: watched,
             events: tokio::spawn(drive(events, found, down)),
-            group: config.extra("group", "vector2").to_owned(),
+            group: config.reader("group"),
             receive: config.receive.clone(),
             largest,
         }

@@ -90,6 +90,15 @@ split app does not start when a service sends such events and no broker in
 `receive`. A service that does both needs `receive` for the events of others;
 that one is not checked.
 
+The services may share one database or have one each. Each service keeps, delivers
+and reads only its own events; `Flow[T]` of a stored type too. At the broker each
+service is a reader of its own: its name is the `group` (NATS: `consumer`) with
+`-SERVICE` behind it, such as `shop-billing`. RabbitMQ has no such name: there
+give each service a queue of its own, with `receive` in the settings of that
+service, because services that read one queue share its messages.
+An event from a program that runs without `--service` goes to the first service
+that sees it.
+
 ## Flows
 
 A `@query` of a contract may answer `Flow[T]`, where `T` is an `@event`

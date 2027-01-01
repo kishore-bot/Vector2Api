@@ -51,7 +51,7 @@ pub(crate) async fn connect(config: &Config) -> Result<NatsLink, Fault> {
 }
 
 async fn consumer(jetstream: &Context, config: &Config) -> Result<PullConsumer, Fault> {
-    let durable = config.extra("consumer", "vector2").to_owned();
+    let durable = config.reader("consumer");
     let wanted = pull::Config {
         durable_name: Some(durable),
         filter_subjects: config.receive.clone(),

@@ -86,7 +86,7 @@ async fn one<D: Driver>(core: &Core<D>, link: &D::Link, host: &AsyncHost, item: 
     if !core.config.receive.is_empty() {
         // Marked before it goes, so that it is not taken in when it comes back.
         let mark = sign::fingerprint(&["sent", &source, &id]);
-        core.store.run(REMEMBER, None, None, &[mark.into()]).await?;
+        core.store.run(REMEMBER, None, None, &[core.mark(&mark).into_owned().into()]).await?;
     }
     let secret = core.config.secret.as_ref();
     let signature = secret.map(|s| sign::sign(s.expose(), &item.tenant, &item.key, item.body.as_bytes()));

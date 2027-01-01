@@ -20,6 +20,9 @@ pub(crate) const DEPTH: Col = Col::int("depth");
 pub(crate) const MADE: Col = Col::time("made");
 /// The order in which events became visible; 0 until the commit was seen.
 pub(crate) const PLACE: Col = Col::int("place");
+/// The service of a split app that the event belongs to: services may share one
+/// database, and each one places and reads its own. Empty in an app that is not split.
+pub(crate) const SERVICE: Col = Col::text("service").nullable();
 
 pub(crate) const EVENT: Col = Col::uuid("event_id");
 pub(crate) const LISTENER: Col = Col::text("listener");
@@ -53,6 +56,7 @@ pub(crate) fn tables() -> [Table; 3] {
         .column(DEPTH)
         .made_now(MADE)
         .column(PLACE)
+        .column(SERVICE)
         // The new ones, in the order they were stored; the tail; clean-up.
         .index(&[PLACE, MADE])
         // The backlog of one reader.

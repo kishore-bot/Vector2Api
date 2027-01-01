@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use v2_config::{Config, EntryKind};
+use v2_config::{Config, EntryKind, SERVICE_VARIABLE};
 use v2_loader::{DoorSpec, KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
 
 use super::{database_named::databases_named, delivery, shared_cache::SharedCache};
@@ -87,6 +87,8 @@ impl Plan {
             .unwrap_or_else(|_| config.folder.clone())
             .display()
             .to_string();
+        // A name in an app that is not split stops the start, in `remote::part`.
+        let service = std::env::var(SERVICE_VARIABLE).ok().filter(|name| !name.is_empty());
         let mut sections = Vec::with_capacity(names.len());
         let mut web = Vec::new();
         for (module, name) in loaded.iter().zip(&names) {
@@ -112,6 +114,14 @@ impl Plan {
                 stop!("[{name}] has the key folder, which the engine fills in by itself. The module has another key, such as dir.");
             } else if section.has("flavor") {
                 stop!("[{name}] has the key flavor, which the engine fills in by itself. Choose it with --flavor.");
+            }
+            if module.manifest.service {
+                if section.has("service") {
+                    stop!("[{name}] has the key service, which the engine fills in by itself. Choose it with --service.");
+                }
+                if let Some(service) = &service {
+                    section.prepend("service", Value::Text(service.clone()));
+                }
             }
             section.prepend("flavor", Value::Text(config.flavor.clone()));
             section.prepend("folder", Value::Text(app_folder.clone()));

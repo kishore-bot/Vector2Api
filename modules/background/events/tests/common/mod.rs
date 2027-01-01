@@ -125,14 +125,9 @@ pub fn open(data: &Path) -> App {
 pub fn open_on(data: &Path, kind: &str, entry: Section, made: bool) -> App {
     let app = unmade(data, kind, entry);
     // Once: two processes must not make the same tables at one time.
-    if !made {
-        // PostgreSQL makes tables without a migration only in a database of its own.
-        let words = [text(if kind == "sqlite" { "create" } else { "migrate" })];
-        let folder = data.display().to_string();
-        let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
-        app.call("db.command/1", &args).expect("makes the tables");
-    }
-    app.call("events.ready/1", &[]).expect("ready");
+    // PostgreSQL makes tables without a migration only in a database of its own.
+    let word = if kind == "sqlite" { "create" } else { "migrate" };
+    ready(data, &app, if made { "" } else { word });
     app
 }
 
@@ -152,6 +147,31 @@ pub fn reopen(data: &Path, events: Section) -> App {
     let app = unmade_with(data, "sqlite", entry, events);
     app.call("events.ready/1", &[]).expect("ready");
     app
+}
+
+/// The app of one service of a split app, on the SQLite file that they share.
+pub fn service(data: &Path, name: &str) -> App {
+    let mut entry = Section::empty();
+    entry.set("kind", Setting::Text("sqlite".into()));
+    entry.set("name", Setting::Text("events.db".into()));
+    let mut events = Section::empty();
+    events.set("poll", Setting::Text("50ms".into()));
+    events.set("forward", Setting::List(vec![Setting::Text(BROKER.into())]));
+    events.set("service", Setting::Text(name.into()));
+    let made = data.join("events.db").exists();
+    let app = unmade_with(data, "sqlite", entry, events);
+    ready(data, &app, if made { "" } else { "create" });
+    app
+}
+
+/// Makes the tables with this word of `vector2 db`, if there is one, and starts.
+fn ready(data: &Path, app: &App, word: &str) {
+    if !word.is_empty() {
+        let (folder, words) = (data.display().to_string(), [text(word)]);
+        let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
+        app.call("db.command/1", &args).expect("makes the tables");
+    }
+    app.call("events.ready/1", &[]).expect("ready");
 }
 
 fn unmade_with(data: &Path, kind: &str, entry: Section, events: Section) -> App {

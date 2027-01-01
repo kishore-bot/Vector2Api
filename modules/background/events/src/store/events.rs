@@ -1,7 +1,7 @@
 //! The functions on the events and the counter: storing, giving places, reading
 //! and cleaning.
 
-use v2_db_use::{Arg, Fun, Function, add, change, clock, count, find, put, remove, take};
+use v2_db_use::{Arg, Cond, Fun, Function, add, any, change, clock, count, find, given, put, remove, take};
 
 use crate::store::tables::*;
 
@@ -28,10 +28,17 @@ const A_COUNTER: Arg = Arg::of("counter", COUNTER_ID);
 const A_LAST: Arg = Arg::of("last_place", LAST);
 const A_BEFORE: Arg = Arg::of("before", MADE);
 const A_MANY: Arg = Arg::int("many");
+const A_SERVICE: Arg = Arg::of("service", SERVICE).optional();
+
+/// The events of this service, and those of nobody, which are from before the app
+/// was split. Without a service: all.
+fn ours() -> Cond {
+    given(A_SERVICE, any([SERVICE.eq(A_SERVICE), SERVICE.is_none()]))
+}
 
 pub(crate) fn functions() -> Vec<Function> {
     vec![
-        Function::new(ADD_EVENT, &[A_ID, A_NAME, A_TENANT, A_KEY, A_DATA, A_DEPTH])
+        Function::new(ADD_EVENT, &[A_ID, A_NAME, A_TENANT, A_KEY, A_DATA, A_DEPTH, A_SERVICE])
             .then(
                 add(EVENTS)
                     .set(ID.set(A_ID))
@@ -40,11 +47,12 @@ pub(crate) fn functions() -> Vec<Function> {
                     .set(KEY.set(A_KEY))
                     .set(DATA.set(A_DATA))
                     .set(DEPTH.set(A_DEPTH))
-                    .set(PLACE.set(0)),
+                    .set(PLACE.set(0))
+                    .set(SERVICE.set(A_SERVICE)),
             )
             .gives(&[ID]),
-        Function::new(UNPLACED_OF, &[A_TENANT])
-            .then(count(EVENTS).when(TENANT.eq(A_TENANT)).when(PLACE.eq(0)))
+        Function::new(UNPLACED_OF, &[A_TENANT, A_SERVICE])
+            .then(count(EVENTS).when(TENANT.eq(A_TENANT)).when(PLACE.eq(0)).when(ours()))
             .gives_count(),
         // Writes the counter row, so it is locked until the transaction ends.
         Function::new(LOCK, &[A_COUNTER])
@@ -56,11 +64,12 @@ pub(crate) fn functions() -> Vec<Function> {
                     .update(SEEN.set(clock())),
             )
             .gives(&[LAST]),
-        Function::new(NEW, &[A_MANY])
-            .then(find(EVENTS).when(PLACE.eq(0)).by(MADE.asc()).by(ID.asc()).limit(A_MANY))
-            .gives(&[ID, NAME, TENANT, KEY, DATA, DEPTH]),
-        Function::new(SET_PLACE, &[A_ID, A_PLACE])
-            .then(change(EVENTS).when(ID.eq(A_ID)).set(PLACE.set(A_PLACE)))
+        Function::new(NEW, &[A_MANY, A_SERVICE])
+            .then(find(EVENTS).when(PLACE.eq(0)).when(ours()).by(MADE.asc()).by(ID.asc()).limit(A_MANY))
+            .gives(&[ID, NAME, TENANT, KEY, DATA, DEPTH, SERVICE]),
+        // An event of nobody becomes one of the service that places it.
+        Function::new(SET_PLACE, &[A_ID, A_PLACE, A_SERVICE])
+            .then(change(EVENTS).when(ID.eq(A_ID)).set(PLACE.set(A_PLACE)).set(SERVICE.set(A_SERVICE)))
             .gives_count(),
         Function::new(SET_LAST, &[A_COUNTER, A_LAST])
             .then(change(COUNTER).when(COUNTER_ID.eq(A_COUNTER)).set(LAST.set(A_LAST)))
@@ -69,26 +78,28 @@ pub(crate) fn functions() -> Vec<Function> {
             .then(find(COUNTER).when(COUNTER_ID.eq(A_COUNTER)).limit(1))
             .gives(&[LAST]),
         // The tail: all types, all tenants.
-        Function::new(AFTER, &[A_PLACE, A_MANY])
-            .then(find(EVENTS).when(PLACE.gt(A_PLACE)).by(PLACE.asc()).limit(A_MANY))
+        Function::new(AFTER, &[A_PLACE, A_MANY, A_SERVICE])
+            .then(find(EVENTS).when(PLACE.gt(A_PLACE)).when(ours()).by(PLACE.asc()).limit(A_MANY))
             .gives(&[ID, NAME, TENANT, PLACE, DATA]),
         // Type and tenant in the condition: an id of another one is not found.
-        Function::new(PLACE_OF, &[A_ID, A_NAME, A_TENANT])
+        Function::new(PLACE_OF, &[A_ID, A_NAME, A_TENANT, A_SERVICE])
             .then(
                 find(EVENTS)
                     .when(ID.eq(A_ID))
                     .when(NAME.eq(A_NAME))
                     .when(TENANT.eq(A_TENANT))
                     .when(PLACE.gt(0))
+                    .when(ours())
                     .limit(1),
             )
             .gives(&[PLACE]),
-        Function::new(BACKLOG, &[A_NAME, A_TENANT, A_PLACE, A_MANY])
+        Function::new(BACKLOG, &[A_NAME, A_TENANT, A_PLACE, A_MANY, A_SERVICE])
             .then(
                 find(EVENTS)
                     .when(NAME.eq(A_NAME))
                     .when(TENANT.eq(A_TENANT))
                     .when(PLACE.gt(A_PLACE))
+                    .when(ours())
                     .by(PLACE.asc())
                     .limit(A_MANY),
             )

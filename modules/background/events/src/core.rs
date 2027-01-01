@@ -77,6 +77,11 @@ impl Core {
         self.store.begin().await
     }
 
+    /// The service of a split app, for the functions on events.
+    pub(crate) fn service(&self) -> Param {
+        self.settings.service.clone().into()
+    }
+
     pub(crate) fn warn(&self, message: &str) {
         self.host.log(Level::Warn, message);
     }
