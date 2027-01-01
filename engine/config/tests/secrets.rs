@@ -137,7 +137,7 @@ fn a_section_gets_its_secret_and_never_from_the_open_file() {
         refused.starts_with("vector.toml has shop.api_key in the open."),
         "{refused}"
     );
-    assert!(!refused.contains("in-the-open'"), "{refused}");
+    assert!(!refused.contains("in-the-open"), "{refused}");
 }
 
 #[test]

@@ -10,18 +10,20 @@ use crate::ways::Ways;
 
 #[derive(Default)]
 struct Fake {
-    kept: RefCell<Vec<String>>,
+    /// `(user, key)` of each kept notice: limits and "only once" are for each user.
+    kept: RefCell<Vec<(String, String)>>,
     out: RefCell<Vec<String>>,
     choice: Option<Ways>,
     before: Cell<i64>,
 }
 
 impl Ledger for Fake {
-    async fn found(&self, _user: &str, key: &str) -> Result<Option<String>, Error> {
-        Ok(self.kept.borrow().iter().find(|have| *have == key).cloned())
+    async fn found(&self, user: &str, key: &str) -> Result<Option<String>, Error> {
+        let found = self.kept.borrow().iter().find(|(who, have)| who == user && have == key).cloned();
+        Ok(found.map(|(_, key)| key))
     }
-    async fn in_last_hour(&self, _user: &str) -> Result<i64, Error> {
-        Ok(self.kept.borrow().len() as i64)
+    async fn in_last_hour(&self, user: &str) -> Result<i64, Error> {
+        Ok(self.kept.borrow().iter().filter(|(who, _)| who == user).count() as i64)
     }
     async fn choice(&self, _user: &str, _kind: &str) -> Result<Option<Ways>, Error> {
         Ok(self.choice)
@@ -30,7 +32,7 @@ impl Ledger for Fake {
         Ok(self.before.get())
     }
     async fn keep(&self, notice: &Notice<'_>, _shown: bool) -> Result<bool, Error> {
-        self.kept.borrow_mut().push(notice.key.to_owned());
+        self.kept.borrow_mut().push((notice.user.to_owned(), notice.key.to_owned()));
         Ok(true)
     }
     async fn mail(&self, _notice: &Notice<'_>, _address: &str) -> Result<(), Error> {
@@ -67,6 +69,19 @@ async fn no_doubles_a_limit_and_the_choice_of_the_user() {
     assert_eq!(send(&fake, &notice("b", None), Ways::SITE, limits(1)).await.unwrap(), Sent::Limited);
     assert_eq!(*fake.out.borrow(), ["mail", "webhook"]);
     assert!(Ways::read(&["fax"]).is_err());
+}
+
+#[tokio::test]
+async fn the_limit_and_only_once_are_for_each_user() {
+    let choice = Some(Ways::read(&["site"]).unwrap());
+    let fake = Fake { choice, ..Fake::default() };
+    let ann = notice("a", None);
+    let bob = Notice { user: "v", ..ann };
+    assert_eq!(send(&fake, &ann, Ways::SITE, limits(1)).await.unwrap(), Sent::New("n".into()));
+    // The same key of another user is another notice, and her full hour is not his.
+    assert_eq!(send(&fake, &bob, Ways::SITE, limits(1)).await.unwrap(), Sent::New("n".into()));
+    assert_eq!(send(&fake, &ann, Ways::SITE, limits(1)).await.unwrap(), Sent::Again("a".into()));
+    assert_eq!(send(&fake, &Notice { key: "b", ..bob }, Ways::SITE, limits(1)).await.unwrap(), Sent::Limited);
 }
 
 #[tokio::test]

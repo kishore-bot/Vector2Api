@@ -634,7 +634,7 @@ fn neo4j_keeps_the_index_of_a_label_without_drift() {
     graph(&app, &mut server).expect("quiet");
     // No model has the label any more: only the kept index is left of it.
     let gone = neo4j(Snapshot::new());
-    let (code, text) = with(&app, &mut server, gone, &["generate"], "dev", &Options::default()).unwrap_or_default();
+    let (code, text) = with(&app, &mut server, gone, &["generate"], "dev", &Options::default()).expect("generates");
     assert!(!text.contains("drift"), "{code} {text}");
     assert!(server.indexes.contains_key("by_hand"));
 }

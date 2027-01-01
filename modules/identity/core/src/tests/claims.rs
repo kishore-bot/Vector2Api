@@ -146,11 +146,18 @@ fn an_address_that_is_not_proven_names_nobody() {
         }
         claims
     };
-    for good in [None, Some(json!(true)), Some(json!("true"))] {
+    for good in [Some(json!(true)), Some(json!("true"))] {
         assert!(check(&rules, &with_address(good.clone())).is_some(), "{good:?}");
     }
+    // A token that says nothing about the address is refused, unless the app says otherwise.
+    assert!(check(&rules, &with_address(None)).is_none());
+    assert!(check(&policy(), &with_address(None)).is_some(), "`sub` needs no address");
+    let mut loose = rules.clone();
+    loose.require_email_verified = false;
+    assert!(check(&loose, &with_address(None)).is_some());
     for bad in [json!(false), json!("false"), json!(null), json!(1)] {
         assert!(check(&rules, &with_address(Some(bad.clone()))).is_none(), "{bad}");
+        assert!(check(&loose, &with_address(Some(bad.clone()))).is_none(), "{bad}: never taken");
         // Who is named by `sub` needs no address.
         assert!(check(&policy(), &with_address(Some(bad))).is_some());
     }

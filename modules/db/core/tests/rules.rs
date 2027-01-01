@@ -141,11 +141,13 @@ fn an_item_outside_each_is_refused() {
         "Tasks.add",
         vec![Step::Add {
             model: ModelId(2),
-            values: vec![(FieldId(1), Value::Item { path: Vec::new() })],
+            // Both fields, so nothing is missing: only the item is wrong.
+            values: vec![(FieldId(1), Value::Item { path: Vec::new() }), (FieldId(2), Value::Const(Datum::Text("1".into())))],
             each: None,
         }],
     );
-    assert!(open(Fake::default(), &[plan]).is_err());
+    let refused = open(Fake::default(), &[plan]).err().expect("refused");
+    assert!(refused.message.contains("Item is only for each="), "{}", refused.message);
 }
 
 #[test]
