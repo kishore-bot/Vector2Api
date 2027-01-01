@@ -20,5 +20,5 @@ rustix = { version = "1", default-features = false, features = ["fs", "alloc"] }
 
 [target.'cfg(windows)'.dependencies]
 # The same steps on Windows: each folder is opened inside the one before it.
-cap-fs-ext = "3.4"
-cap-std = "3.4"
+cap-fs-ext = "4.0"
+cap-std = "4.0"
