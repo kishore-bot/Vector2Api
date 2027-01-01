@@ -10,7 +10,7 @@ use crate::driver::{Fault, Rows};
 use crate::failure::Failure;
 use crate::fill::Ctx;
 use crate::json;
-use crate::program::{Col, Reply};
+use crate::program::{Col, Hidden, Reply};
 
 /// The answer of a run.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,7 +103,7 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
             }
             out.push(b']');
         }
-        Reply::Page { op, cols, size, cursor, names } => {
+        Reply::Page { op, cols, size, cursor, sealed, names } => {
             let found = rows(done, *op)?;
             let shown = page_size(done, *size)?.min(found.len());
             match names {
@@ -137,7 +137,7 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
                 }
                 values.push(b']');
                 out.push(b'"');
-                cursor::encode_into(&values, out);
+                cursor_into(sealed.as_deref(), ctx, &values, out)?;
                 out.push(b'"');
             } else {
                 out.extend_from_slice(b"null");
@@ -177,6 +177,19 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
                 write_json(inner, done, ctx, out)?;
             }
             out.push(b']');
+        }
+    }
+    Ok(())
+}
+
+/// The text of a cursor, from the JSON list of its values. A page that hides one
+/// of them seals the list, and is never written without a key.
+fn cursor_into(sealed: Option<&Hidden>, ctx: &Ctx<'_>, values: &[u8], out: &mut Vec<u8>) -> Result<(), Failure> {
+    match sealed {
+        None => cursor::encode_into(values, out),
+        Some(hidden) => {
+            let keys = ctx.keys.ok_or_else(|| fault(Fault::Broken("a sealed cursor needs encryption_key".into())))?;
+            cursor::encode_into(&keys.seal_cursor(hidden, ctx.tenant, values).map_err(fault)?, out);
         }
     }
     Ok(())
@@ -239,7 +252,7 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>) -> Result<Datum,
             }
             Datum::List(out.into())
         }
-        Reply::Page { op, cols, size, cursor, .. } => {
+        Reply::Page { op, cols, size, cursor, sealed, .. } => {
             let found = rows(done, *op)?;
             let shown = page_size(done, *size)?.min(found.len());
             let mut items = Vec::with_capacity(shown);
@@ -254,7 +267,7 @@ fn cells<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>) -> Result<Datum,
                 let mut json_bytes = Vec::with_capacity(FIRST_BYTES);
                 json::datum(&Datum::List(values.into()), &mut json_bytes).map_err(fault)?;
                 let mut text = Vec::with_capacity(json_bytes.len() * 4 / 3 + 4);
-                cursor::encode_into(&json_bytes, &mut text);
+                cursor_into(sealed.as_deref(), ctx, &json_bytes, &mut text)?;
                 Datum::Text(Arc::from(String::from_utf8_lossy(&text).as_ref()))
             } else {
                 Datum::Null

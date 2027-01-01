@@ -165,6 +165,7 @@ impl<B: Backend> Glue<B> {
         let limits = Limits { statement: driver.statement(), ..Limits::default() };
         let mut db = Db::new_audited(driver, TokioPause, catalog, plans, rules, audit, limits)?;
         db.set_cache_bytes(bytes);
+        db.entry = name.into();
         let host = self.inner.host;
         db.set_log(Arc::new(move |level: Level, text: &str| host.log(level, text)));
         if let Some((current, old)) = B::encryption_keys(&self.inner.settings, name) {

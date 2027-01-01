@@ -177,6 +177,28 @@ function that writes and locks nothing sends them as ONE statement, without a
 transaction; `statement_timeout` then limits the whole load. MySQL, SQLite,
 MongoDB and Neo4j run the reads one after another.
 
+### The cursor of a page
+
+`next` holds the values of the `order=` fields and of the key, of the last row
+shown. It is plain text in base64: the client can read what it sorts by.
+
+When the answer leaves out one of these fields (also the key), the cursor is
+sealed with `db.encryption_key`, and without a key the app does not start:
+
+```
+Shop.list sorts by "score", but the answer leaves it out, so the cursor would show it.
+Add score to the answer, sort by another field, or set db.encryption_key.
+```
+
+A sealed cursor is another text each time, opens only on the same function and
+tenant, and old keys still open it. Any other text is refused with 422, as a
+made-up cursor is.
+
+This looks at the answer of the `@db` function. When a route takes a
+`Page[Task]` and answers a class with fewer fields, the engine does not know it:
+read the page with `into=` instead. A client that can write rows can still learn
+the order of a hidden field from where its own rows come.
+
 ## Functions that write
 
 A function that writes sends the reads behind its last write together with that

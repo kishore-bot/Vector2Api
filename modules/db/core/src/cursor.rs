@@ -9,6 +9,7 @@ use crate::datum::Datum;
 use crate::failure::Failure;
 use crate::model::Kind;
 use crate::program::CursorSpec;
+use crate::seal::Keys;
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -206,8 +207,12 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// # Errors
 /// The text is not a cursor of this list.
 pub fn values(text: &str, kinds: &[Kind]) -> Result<Datum, Failure> {
-    let bytes = decode(text).ok_or_else(refused)?;
-    let items = parse_list(&bytes).ok_or_else(refused)?;
+    listed(&decode(text).ok_or_else(refused)?, kinds)
+}
+
+/// The values of the JSON list of a cursor.
+fn listed(bytes: &[u8], kinds: &[Kind]) -> Result<Datum, Failure> {
+    let items = parse_list(bytes).ok_or_else(refused)?;
     if items.len() != kinds.len() {
         return Err(refused());
     }
@@ -228,7 +233,12 @@ pub fn values(text: &str, kinds: &[Kind]) -> Result<Datum, Failure> {
 ///
 /// # Errors
 /// A cursor is neither null nor a cursor of its list.
-pub fn apply(specs: &[CursorSpec], args: &[Datum]) -> Result<Option<Vec<Datum>>, Failure> {
+pub fn apply(
+    specs: &[CursorSpec],
+    args: &[Datum],
+    keys: Option<&Keys>,
+    tenant: &Datum,
+) -> Result<Option<Vec<Datum>>, Failure> {
     if specs.is_empty() {
         return Ok(None);
     }
@@ -238,17 +248,30 @@ pub fn apply(specs: &[CursorSpec], args: &[Datum]) -> Result<Option<Vec<Datum>>,
         if index >= out.len() {
             out.resize(index + 1, Datum::Null);
         }
-        read(&mut out[index], &spec.path, &spec.kinds)?;
+        let open = |text: &str| match &spec.sealed {
+            None => values(text, &spec.kinds),
+            // Only a sealed text opens: a plain one would let a client choose the values.
+            Some(hidden) => {
+                let all = decode(text).and_then(|all| keys?.open_cursor(hidden, tenant, all));
+                listed(&all.ok_or_else(refused)?, &spec.kinds)
+            }
+        };
+        read(&mut out[index], &spec.path, spec.kinds.len(), &open)?;
     }
     Ok(Some(out))
 }
 
 /// Reads the cursor at `path` inside `at`. A class that is None has none to read.
-fn read(at: &mut Datum, path: &[u16], kinds: &[Kind]) -> Result<(), Failure> {
+fn read(
+    at: &mut Datum,
+    path: &[u16],
+    count: usize,
+    open: &dyn Fn(&str) -> Result<Datum, Failure>,
+) -> Result<(), Failure> {
     let Some((first, rest)) = path.split_first() else {
         *at = match at {
-            Datum::Null => Datum::List(vec![Datum::Null; kinds.len()].into()),
-            Datum::Text(text) => values(text, kinds)?,
+            Datum::Null => Datum::List(vec![Datum::Null; count].into()),
+            Datum::Text(text) => open(text)?,
             _ => return Err(refused()),
         };
         return Ok(());
@@ -257,7 +280,7 @@ fn read(at: &mut Datum, path: &[u16], kinds: &[Kind]) -> Result<(), Failure> {
         Datum::Null => Ok(()),
         Datum::List(items) => {
             let mut own = items.to_vec();
-            read(own.get_mut(usize::from(*first)).ok_or_else(refused)?, rest, kinds)?;
+            read(own.get_mut(usize::from(*first)).ok_or_else(refused)?, rest, count, open)?;
             *at = Datum::List(own.into());
             Ok(())
         }

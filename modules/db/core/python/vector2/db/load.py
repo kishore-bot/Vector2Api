@@ -61,7 +61,8 @@ def _load_entry(entry: str, group: list[Declared]) -> bool:
     tenanted: list[bool] = []
     for item in group:
         ids.seen.clear()
-        plans.append(encode.plan(item.plan, ids))
+        # Named with its class, for the messages of the startup.
+        plans.append((item.function.__qualname__, *encode.plan(item.plan, ids)[1:]))
         tenanted.append(encode.uses_tenant(ids))
     try:
         # "" says that these are the models of the app; a module gives its own name.

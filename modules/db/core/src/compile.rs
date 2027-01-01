@@ -98,6 +98,8 @@ pub struct Build<'a> {
     pub model_now: Option<ModelId>,
     /// The cursor arguments of the pages, one for each page.
     pub cursors: Vec<crate::program::CursorSpec>,
+    /// The pages with a sealed cursor, by the number of their step.
+    pub(crate) sealed: Vec<(u16, std::sync::Arc<crate::program::Hidden>)>,
     /// The database can lock and read a row in one statement ([`crate::compile_lock`]).
     pub one_lock: bool,
 }
@@ -129,6 +131,7 @@ impl<'a> Build<'a> {
             odd_not: false,
             model_now: None,
             cursors: Vec::new(),
+            sealed: Vec::new(),
             one_lock: false,
         }
     }
