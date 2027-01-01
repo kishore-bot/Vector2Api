@@ -287,3 +287,26 @@ fn a_good_mandate_pays_one_call() {
         assert_eq!(world.method.runs.get(), 1);
     });
 }
+
+/// A payment that somebody else saw, sent again by a caller of another tenant with
+/// the same user name, body and key, gets nothing and moves nothing.
+#[test]
+fn the_same_payment_from_another_tenant_gets_nothing() {
+    run(async {
+        let world = World::new();
+        let settings = settings();
+        let rules = Rules { settings: &settings, mandates: None };
+        let method = method();
+        let mut replies = Vec::new();
+        for tenant in ["one", "two"] {
+            let caller = Some(Caller { tenant: tenant.into(), user: "ann".into(), ..Caller::default() });
+            let key = Some(KEY.to_owned());
+            let request = Request { call: "A.make".into(), signature: good(), key, body: "{}".into(), caller, ..Request::default() };
+            replies.push(pay(&rules, &world.ledger, &world.net, &world.method, &method, &request, &|_| {}).await);
+        }
+        assert_eq!((replies[0].status, replies[1].status), (200, 409));
+        assert!(!String::from_utf8_lossy(&replies[1].body).contains("made"));
+        assert!(replies[1].headers.is_empty(), "no receipt");
+        assert_eq!((world.method.runs.get(), world.net.settles.get()), (1, 1));
+    });
+}
