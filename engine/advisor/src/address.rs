@@ -32,22 +32,22 @@ fn shown(address: &str) -> String {
     address.chars().map(|one| if one.is_ascii_graphic() { one } else { '?' }).collect()
 }
 
-/// `Ok`: the key may go to `address`. The first address of a flavor is kept as it
-/// is; `ask` is asked once about another one.
+/// `Ok`: the key may go to `address`. An address that was not allowed on this
+/// computer, also the first one of a flavor, is asked about once.
 pub(crate) fn check(store: &Store, flavor: &str, address: &str) -> Result<(), String> {
     check_with(store, flavor, address, &mut asked)
 }
 
 fn check_with(store: &Store, flavor: &str, address: &str, ask: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
-    let known = store.address(flavor)?;
-    let Some(known) = known.filter(|known| known != address) else {
-        return store.keep_address(flavor, address);
+    let words = match store.address(flavor)? {
+        Some(known) if known == address => return Ok(()),
+        Some(known) => format!(
+            "The address of the AI has changed from {} to {}. The key of this app would be sent to the new one.",
+            shown(&known),
+            shown(address)
+        ),
+        None => format!("The key of this app would be sent to {}, for the first time on this computer.", shown(address)),
     };
-    let words = format!(
-        "The address of the AI has changed from {} to {}. The key of this app would be sent to the new one.",
-        shown(&known),
-        shown(address)
-    );
     if !ask(&words) {
         return Err(format!("{words} Nothing was sent. To allow it, run vector2 advise in a terminal"));
     }
@@ -69,12 +69,14 @@ mod tests {
                 yes
             })
         };
-        check("https://one.example/v1", false).unwrap();
+        assert!(check("https://one.example/v1", false).is_err(), "the first one too");
+        check("https://one.example/v1", true).unwrap();
         check("https://one.example/v1", false).unwrap();
         assert!(check("https://two.example/\u{1b}[2J", false).is_err());
         check("https://two.example/v1", true).unwrap();
         check("https://two.example/v1", false).unwrap();
-        assert_eq!(asks.len(), 2, "{asks:?}");
-        assert!(asks[0].contains("from https://one.example/v1 to https://two.example/?[2J"), "{asks:?}");
+        assert_eq!(asks.len(), 4, "{asks:?}");
+        assert!(asks[0].contains("sent to https://one.example/v1, for the first time"), "{asks:?}");
+        assert!(asks[2].contains("from https://one.example/v1 to https://two.example/?[2J"), "{asks:?}");
     }
 }

@@ -261,11 +261,21 @@ async fn the_records_of_finished_uploads_are_bounded_and_open_ones_stay() {
     // An open one that is older than all of them.
     put(format!("{}/{}/i4000.3", who.folder, id(9999)));
     assert_eq!(create(&files, &config, &who, 3, 0).await.status, 201);
-    let kept = files.files.borrow();
-    let done: Vec<&String> = kept.keys().filter(|path| path.ends_with("/done")).collect();
-    assert_eq!(done.len(), 1000);
-    let there = |n: u32| kept.keys().any(|path| path.starts_with(&format!("{}/{}/", who.folder, id(n))));
-    assert!(!there(0) && !there(4) && there(5) && there(1004) && there(9999), "the oldest finished ones went");
-    // The finished files belong to the app.
-    assert_eq!(kept.keys().filter(|path| path.starts_with("uploads/")).count(), 1005);
+    {
+        let kept = files.files.borrow();
+        let done: Vec<&String> = kept.keys().filter(|path| path.ends_with("/done")).collect();
+        assert_eq!(done.len(), 1000);
+        let there = |n: u32| kept.keys().any(|path| path.starts_with(&format!("{}/{}/", who.folder, id(n))));
+        assert!(!there(0) && !there(4) && there(5) && there(1004) && there(9999), "the oldest finished ones went");
+        // The finished files belong to the app.
+        assert_eq!(kept.keys().filter(|path| path.starts_with("uploads/")).count(), 1005);
+    }
+    // One request forgets a few only: 20 at each of its two looks.
+    for n in 2000..2100 {
+        files.files.borrow_mut().insert(format!("{}/{}/i{}.3", who.folder, id(n), 5000 + u64::from(n)), Vec::new());
+        files.files.borrow_mut().insert(format!("{}/{}/done", who.folder, id(n)), Vec::new());
+    }
+    assert_eq!(create(&files, &config, &who, 3, 0).await.status, 201);
+    let done = files.files.borrow().keys().filter(|path| path.ends_with("/done")).count();
+    assert_eq!(done, 1060);
 }

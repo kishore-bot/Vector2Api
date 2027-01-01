@@ -71,7 +71,12 @@ pub(super) fn sections(given: &[(String, Section)]) -> PyResult<Vec<(String, Sec
             None => {
                 let folder = std::env::temp_dir().join(format!("v2-test-files-{}", run.mark));
                 // Fails when it is there: only a folder that this run made is removed.
-                fs::create_dir(&folder)
+                #[cfg_attr(not(unix), allow(unused_mut))]
+                let mut private = fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700);
+                private
+                    .create(&folder)
                     .map_err(|error| StartupError::new_err(format!("no folder for the files of the test: {error}")))?;
                 run.folder.insert(folder).clone()
             }
