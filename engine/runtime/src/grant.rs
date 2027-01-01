@@ -74,8 +74,8 @@ impl App {
                             Some(identity)
                         }
                         Err(Refusal::Unavailable) => return Err(Error::CallerUnchecked.into()),
-                        Err(Refusal::Unknown) if route.optional => None,
-                        Err(Refusal::Unknown) => return Err(offered(Error::UnknownCaller.into())),
+                        Err(Refusal::Unknown | Refusal::RanOut) if route.optional => None,
+                        Err(Refusal::Unknown | Refusal::RanOut) => return Err(offered(Error::UnknownCaller.into())),
                     },
                     Err(_) if route.optional => None,
                     Err(error) => return Err(offered(error.into())),
@@ -101,6 +101,15 @@ impl App {
         // After the credentials, so a request without them still gets its 401.
         self.check_write(&self.routes[grant.route], head.method, head.headers)?;
         Ok(grant)
+    }
+}
+
+impl App {
+    /// Whether the head has a token that was good and has only run out.
+    pub(crate) fn ran_out(&self, route: &Route, head: &Head<'_>) -> bool {
+        let Some(Bearer::Identity(auth)) = &route.auth else { return false };
+        token_of(route, head, self.dpop.is_some())
+            .is_ok_and(|(token, _)| matches!(auth.verify(token), Err(Refusal::RanOut)))
     }
 }
 

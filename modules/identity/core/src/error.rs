@@ -2,11 +2,13 @@
 
 use std::fmt;
 
-/// A token that was not accepted. The caller learns only which of the two it is.
+/// A token that was not accepted. The caller learns only which of these it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The token is not good. The same for every reason.
     Unauthenticated,
+    /// It was good, and only its time is over. For a request the same as above.
+    RanOut,
     /// It cannot be judged now: the keys are not loaded or too old. Never a "yes".
     Unavailable,
 }

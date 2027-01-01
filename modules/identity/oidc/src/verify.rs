@@ -12,6 +12,7 @@ use crate::state::State;
 pub(crate) fn refused(refusal: Refusal) -> Error {
     match refusal {
         Refusal::Unauthenticated => Error::refused("E_UNAUTHENTICATED", "the token is not valid"),
+        Refusal::RanOut => Error::refused("E_RAN_OUT", "the token has run out"),
         Refusal::Unavailable => Error::refused("E_UNAVAILABLE", "the token cannot be checked now, try again later"),
     }
 }

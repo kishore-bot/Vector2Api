@@ -1036,3 +1036,48 @@ async fn connections_are_limited_per_address() {
         assert_eq!(client.get("/ping").await.unwrap().status, 200);
     }
 }
+
+/// The access of a caller ends while an answer is sent: it is broken off, and the source
+/// is dropped. A token that only ran out lets it go on.
+#[tokio::test]
+async fn an_answer_ends_with_the_access_of_its_caller() {
+    use v2_security::{Identity as Caller, IdentityAuthenticator, Refusal};
+
+    struct Says(Arc<Mutex<Option<Refusal>>>);
+    impl IdentityAuthenticator for Says {
+        fn verify(&self, _: &[u8]) -> Result<Arc<Caller>, Refusal> {
+            match *self.0.lock().unwrap() {
+                None => Ok(Arc::new(Caller::new("t".into(), "u".into(), Vec::new(), None))),
+                Some(refusal) => Err(refusal),
+            }
+        }
+    }
+
+    for (refusal, ends) in [(Refusal::Unknown, true), (Refusal::RanOut, false)] {
+        let says = Arc::new(Mutex::new(None));
+        let (route, sender) = feed(Method::GET);
+        let server = serve(vec![route.identity_bearer(Arc::new(Says(says.clone())))], Limits::default());
+        // The client would leave after 2 s without a word.
+        let ping = Some(Duration::from_secs(1));
+        let client = Client::connect_pinging(server.running.addr(), &server.cert, ping).await.unwrap();
+        let head = request("GET", "/feed").header("authorization", "Bearer t").body(()).unwrap();
+        let mut stream = client.open(head).await.unwrap();
+        stream.finish().await.unwrap();
+        assert_eq!(soon(stream.recv_response()).await.unwrap().status(), 200);
+        *says.lock().unwrap() = Some(refusal);
+        let started = Instant::now();
+        let cut = tokio::time::timeout(Duration::from_secs(7), sender.closed()).await.is_ok();
+        assert!(started.elapsed() > Duration::from_secs(4), "{refusal:?}: not by the check");
+        assert_eq!(cut, ends, "{refusal:?}");
+        if ends {
+            // Signs of life may come first, and never a normal end.
+            while let Ok(part) = soon(stream.recv_data()).await {
+                assert!(part.is_some(), "it looks complete");
+            }
+        } else {
+            sender.send(Ok(Bytes::from_static(b"more"))).unwrap();
+            let mut got = soon(stream.recv_data()).await.unwrap().unwrap();
+            assert_eq!(got.copy_to_bytes(got.remaining()), "more");
+        }
+    }
+}

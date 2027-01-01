@@ -256,6 +256,9 @@ impl Verified {
 pub enum Refusal {
     /// Not a caller. The client gets a 401.
     Unknown,
+    /// A good token whose time ran out, and nothing else. The client gets the same 401; an
+    /// answer that it began before may be sent to its end.
+    RanOut,
     /// Cannot be judged now. The client gets a 503, never a 401 and never a yes.
     Unavailable,
 }

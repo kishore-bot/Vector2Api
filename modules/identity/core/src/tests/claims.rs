@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::helpers::*;
 use crate::claims::Policy;
+use crate::error::Refusal;
 use crate::{ClaimName, Identity, TenantRule};
 
 fn check(policy: &Policy, claims: &Value) -> Option<Identity> {
@@ -178,4 +179,19 @@ fn an_address_that_is_not_proven_names_nobody() {
         // Who is named by `sub` needs no address.
         assert!(check(&policy(), &with_address(Some(bad))).is_some());
     }
+}
+
+/// Only what was good until its `exp` has run out. Every other fault stays one.
+#[test]
+fn ran_out_is_said_only_of_a_token_that_was_good() {
+    let why = |claims: &Value| policy().why(claims.as_object().expect("object"), NOW);
+    let mut old = with("exp", json!(NOW - 100));
+    old["iat"] = json!(NOW - 400);
+    old["nbf"] = json!(NOW - 400);
+    assert_eq!(why(&old), Refusal::RanOut);
+    let mut other = old.clone();
+    other["aud"] = json!("somebody else");
+    assert_eq!(why(&other), Refusal::Unauthenticated);
+    assert_eq!(why(&with("aud", json!("somebody else"))), Refusal::Unauthenticated);
+    assert_eq!(why(&with("exp", json!("text"))), Refusal::Unauthenticated);
 }

@@ -280,6 +280,11 @@ deleting it also end its access tokens: every worker refuses them within about
 10 seconds. The same holds for a removed API key. A password reset removes the API
 keys too; passkeys stay.
 
+What is open ends too, within about 15 seconds: a `@stream` or a long download is broken
+off, a `@session` closes. So does it when the caller loses the permission of the route. A
+token that only ran out is no such end for a stream: the answer may go on for 15 minutes
+more, so a long answer of an AI is not cut in the middle.
+
 ## A stolen token is worthless (DPoP)
 
 A bearer token works for whoever holds it. With DPoP (RFC 9449) a token is

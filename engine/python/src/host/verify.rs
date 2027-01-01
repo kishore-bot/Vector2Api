@@ -61,8 +61,10 @@ impl ModuleAuth {
                     }
                 },
                 Err(error) if error.kind == Kind::Refused => {
-                    if error.code == "E_UNAVAILABLE" {
-                        refusal = Refusal::Unavailable;
+                    match &*error.code {
+                        "E_UNAVAILABLE" => refusal = Refusal::Unavailable,
+                        "E_RAN_OUT" if refusal == Refusal::Unknown => refusal = Refusal::RanOut,
+                        _ => {}
                     }
                 }
                 Err(error) => {

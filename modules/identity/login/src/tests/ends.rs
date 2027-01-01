@@ -195,3 +195,20 @@ fn direct_rights_are_those_of_today() {
         assert_eq!(now("acme", ann.id.clone()).await, None);
     });
 }
+
+/// The engine lets an answer go on whose token only ran out, so a logout must be told
+/// apart from it, also later.
+#[test]
+fn a_logout_counts_also_after_the_end_of_the_token() {
+    run(async {
+        let rig = rig(&[]);
+        let ann = rig.account("ann", &[]).await;
+        let token = rig.log_in("ann").await.access;
+        let code = || judge(&rig.state, token.expose(), Instant::now()).err().map(|error| error.code().to_owned());
+        assert_eq!(code(), None);
+        rig.pass(3600);
+        assert_eq!(code().as_deref(), Some("E_RAN_OUT"));
+        session::log_out_all(&rig.state, &caller(&ann)).await.expect("out");
+        assert_eq!(code().as_deref(), Some("E_UNAUTHENTICATED"));
+    });
+}

@@ -4,7 +4,7 @@ FILES = {
     "engine/python/python/vector2/_loop.py": 673,
     "engine/python/src/host/modules.rs": 528,
     "modules/db/core/src/check_plan.rs": 525,
-    "engine/transport/src/tcp/requests.rs": 523,
+    "engine/transport/src/tcp/requests.rs": 512,
     "engine/python/src/declare/contract.rs": 508,
 }
 

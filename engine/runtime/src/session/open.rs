@@ -11,6 +11,7 @@ use super::SessionRule;
 use crate::app::App;
 use crate::request::{Call, Head};
 use crate::route::Route;
+use crate::service::Still;
 
 /// The answer to a request that is no upgrade, on a session route.
 pub(crate) fn upgrade_needed() -> Response {
@@ -60,5 +61,21 @@ impl App {
             return Err(Error::UnknownCaller.into());
         }
         Ok(())
+    }
+
+    /// The caller of an answer that is still being sent: the same checks as for a
+    /// session, but a token that only ran out does not cut the answer at once.
+    pub(crate) fn sending(&self, head: &Head<'_>) -> Still {
+        match self.rechecked(head, true) {
+            Ok(()) => Still::Allowed,
+            Err(refusal) if refusal.status == StatusCode::SERVICE_UNAVAILABLE => Still::Unjudged,
+            Err(_) => {
+                let route = self.router.find(head.path).and_then(|(methods, _)| methods.find(head.method));
+                match route {
+                    Some(index) if self.ran_out(&self.routes[index], head) => Still::RanOut,
+                    _ => Still::Ended,
+                }
+            }
+        }
     }
 }

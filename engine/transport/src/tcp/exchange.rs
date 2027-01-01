@@ -112,7 +112,7 @@ impl TcpRequests {
         let mut answer = self.service.format_error(refusal.into());
         let asked = self.service.asked(method, headers);
         let until = Instant::now() + self.limits.write_timeout;
-        finishing::finish(&*self.service, asked, &mut answer, until).await;
+        finishing::finish(&self.service, asked, &mut answer, until, None).await;
         self.response(answer, finish, method == Method::HEAD, false)
     }
 
@@ -159,7 +159,7 @@ impl TcpRequests {
         match answer.end {
             None => {
                 let mut response = answer.response;
-                finishing::finish(&*self.service, asked, &mut response, deadline).await;
+                finishing::finish(&self.service, asked, &mut response, deadline, None).await;
                 self.response(response, finish, false, close)
             }
             Some(end) => {

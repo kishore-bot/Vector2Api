@@ -27,6 +27,8 @@ update. Update all processes of an app together, and run `vector2 migrate` first
 - **`vector2 dev`** runs the start hooks of the new version while the old one still serves.
   For a hook that must be alone: [`@on_start(alone=True)`](docs/dev.md).
 - **Login.** Removing API keys and passkeys needs a login of the last 5 minutes.
+- **Streams.** A `@stream` or a long download is broken off when its caller logs out or
+  loses the permission, and 15 minutes after the token ran out.
 - **A full cookie session** gives 422 `E_SESSION_FULL` and not 500.
 - **PostgreSQL** ends a transaction after `transaction_timeout` (10 seconds) with 503.
 - **MQTT.** The lock files are in `.vector/mqtt` of the app. Stop the old processes first.
@@ -63,12 +65,14 @@ update. Update all processes of an app together, and run `vector2 migrate` first
   one entry worked for another; a lock of WebDAV worked for other users; uploads and
   WebDAV could pass their quota at the same moment; some keys and secrets in addresses
   reached logs and the AI advisor; hidden fields left the app in some answers; a page could
-  talk to Studio in VS Code; erasing a person left rows with row security.
+  talk to Studio in VS Code; erasing a person left rows with row security; an open
+  `@stream` went on for up to an hour after "log out everywhere" or a lost permission; an
+  answer to somebody signed in by a cookie did not tell caches that it is private.
 - Connections were cut after 15 minutes, a rename could delete a file, a takeover of many
   migrations that was stopped could not go on.
 - On Windows more than 500 connections of Python stopped the loop.
 
 ### Inside
 
-Newer libraries: tokio 1.55, hyper, serde_json 1.0.158, cap-std 4, and `jiff` in place of
-`chrono`, which nobody looks after any more.
+Newer libraries: tokio 1.55, hyper, serde_json 1.0.158, cap-std 4, and `jiff` in our own
+code in place of `chrono`, which nobody looks after any more.

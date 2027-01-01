@@ -18,7 +18,7 @@ use super::wire::{Got, Wire};
 use crate::Limits;
 
 /// Checks in a row that could not be judged, before the session ends.
-const UNJUDGED: u8 = 3;
+pub(crate) const UNJUDGED: u8 = 3;
 /// A stop ends the handler this much before the listener cuts everything off.
 const BEFORE_CUT: Duration = Duration::from_millis(200);
 pub(crate) struct Driven {
