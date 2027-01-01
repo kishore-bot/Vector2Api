@@ -189,8 +189,11 @@ async fn a_packet_over_the_limit_ends_the_connection_at_its_head() {
 #[tokio::test]
 async fn a_flood_holds_no_more_than_the_queue() {
     let (link, broker, open) = linked(publish(b"a/b", None).repeat(20_000)).await;
-    let (held, ended) = drained(&link).await;
-    assert!(!ended && !held.is_empty() && held.len() <= open * 2 + 16, "{ended} {}", held.len());
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // All at once: between two takes the rest of the flood would fill the queue again.
+    let held = v2_brokers::Link::receive(&link, usize::MAX).await.expect("still connected");
+    assert!(!held.is_empty() && held.len() <= open * 2 + 16, "{}", held.len());
+    assert!(v2_brokers::Link::receive(&link, 1).await.is_ok(), "the connection stays");
     broker.abort();
 
     let many = (1..=2_000).flat_map(|id| publish(b"a/b", Some(id))).collect();
