@@ -18,6 +18,8 @@ pub(super) struct Memory(
     pub Cell<bool>,
     /// The uploads that were abandoned.
     pub RefCell<Vec<i64>>,
+    /// The sum of the storage waits after it was made, so that other writes end meanwhile.
+    pub Cell<bool>,
 );
 
 impl Memory {
@@ -74,7 +76,12 @@ impl Files for Memory {
     }
 
     async fn used(&self, who: &Val) -> Result<u64, Error> {
-        Ok(self.sizes(who, "").await?.iter().map(|(_, size)| size).sum())
+        let listed = self.sizes(who, "").await?.iter().map(|(_, size)| size).sum();
+        // Storage answers what was there when it looked, and the answer takes its time.
+        while self.5.get() {
+            tokio::task::yield_now().await;
+        }
+        Ok(listed)
     }
 
     async fn begin(&self, _: &Val, path: &str) -> Result<i64, Error> {

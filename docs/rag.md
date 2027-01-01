@@ -77,7 +77,8 @@ Run `vector2 migrate` once, then `vector2 dev` (`tokens=` works in `dev` only).
 `"stored"`. `POST /manuals/ask` with `{"question":"How do I clean the kettle?"}`
 answers `text`, `sources` (`document`, `index`, `source`, `version`, `dated`),
 `found` and `usage`. With nothing close enough no model is asked: `found` is
-false.
+false. `sources` holds only what the model cites with `[1]` in its text: when it
+cites nothing, `sources` is empty and `found` is still true.
 
 ## `Rag`
 
