@@ -7,6 +7,7 @@ Needs the modules `sqlite`, `events` and `jobs`."""
 
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -76,6 +77,26 @@ def test_a_class_that_the_app_names_is_fine(tmp_path, work, app):
 def test_a_job_without_a_schedule_waits_for_somebody_who_asks_for_it(tmp_path):
     code, said = check(tmp_path, PLAIN, "app = App(Orders)")
     assert code == 0, said
+
+
+def test_dev_says_it_and_serves_nothing(tmp_path):
+    check(tmp_path, LISTEN, "app = App(Orders)")
+    dev = subprocess.Popen([sys.executable, "-m", "vector2", "dev", "--port", "0"], cwd=tmp_path, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    said = []
+    # `dev` waits for the next change of a file, so it does not end by itself.
+    stop = threading.Timer(40, dev.kill)
+    stop.start()
+    try:
+        for line in dev.stdout:
+            said.append(line)
+            if "never runs" in line or "ready" in line:
+                break
+    finally:
+        stop.cancel()
+        dev.terminate()
+        dev.wait(20)
+    assert "is marked @listen, but the app never makes Receipts" in "".join(said), said
 
 
 def test_a_real_start_is_refused_too(tmp_path):
