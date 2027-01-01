@@ -8,10 +8,12 @@ gives = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "
          "login.user/1", "login.set_permissions/1", "login.set_enabled/1", "login.delete/1",
          "login.remove_keys/1", "login.passkeys/1", "login.command/1",
          "login.stop_two_step/1", "login.remove_passkeys/1",
-         "login.person_export/1", "login.person_erase/1"]
-# The person services are for the module `userdata`.
+         "login.person_export/1", "login.person_erase/1",
+         "login.oauth/1", "login.oauth_account/1", "login.oauth_token/1", "login.oauth_program/1", "login.oauth_end/1"]
+# The ones with `oauth` are for the module `oauth`. The person services are for the module `userdata`.
 private = ["identity.verify/1", "auth.rights/1", "login.http/1", "login.load/1", "login.ready/1",
-           "login.person_export/1", "login.person_erase/1"]
+           "login.person_export/1", "login.person_erase/1",
+           "login.oauth/1", "login.oauth_account/1", "login.oauth_token/1", "login.oauth_program/1", "login.oauth_end/1"]
 # `mail.send/1?` first, then the four database services in the order of `Store::open`,
 # then `roles.forget/1?`: without the module `roles` nothing changes.
 uses = [
@@ -62,6 +64,14 @@ public = true
 [[routes]]
 method = "GET"
 path = "/.well-known/oauth-authorization-server"
+service = "login.http/1"
+public = true
+
+# The same as the one before, under the name that OpenID Connect uses. 404 without
+# the module `oauth`.
+[[routes]]
+method = "GET"
+path = "/.well-known/openid-configuration"
 service = "login.http/1"
 public = true
 

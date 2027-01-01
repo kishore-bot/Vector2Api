@@ -19,7 +19,7 @@ fn password() -> Secret {
 }
 
 fn refused<T>(result: Result<T, Fault>) {
-    assert!(matches!(result, Err(Fault::Forbidden("An API key cannot do this. Log in."))));
+    assert!(matches!(result, Err(Fault::Forbidden("An API key or another program cannot do this. Log in."))));
 }
 
 macro_rules! refuses {

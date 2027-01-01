@@ -1,0 +1,98 @@
+# The app as an OAuth 2.0 server: other programs get tokens for the accounts of `login`,
+# after the person allowed it. The accounts and the signing key stay in `login`.
+[module]
+name = "oauth"
+about = "Your app as the login server of other apps (OAuth 2.0, OpenID Connect)"
+state = "trial"
+needs = ["login", "db.run/1"]
+gives = ["oauth.http/1", "oauth.load/1", "oauth.ready/1", "oauth.person_export/1", "oauth.person_erase/1"]
+private = ["oauth.http/1", "oauth.load/1", "oauth.ready/1", "oauth.person_export/1", "oauth.person_erase/1"]
+caller = true
+# `vector2 secrets set oauth.NAME.secret` for a client with `secret = true`.
+secrets_in = ["clients"]
+prepare = "oauth.load/1"
+ready = "oauth.ready/1"
+# The order is fixed: `src/ask.rs` and `src/lib.rs` read them by their place.
+uses = [
+    "login.oauth/1",
+    "login.oauth_account/1",
+    "login.oauth_token/1",
+    "login.oauth_program/1",
+    "login.oauth_end/1",
+    { service = "db.load/1", entry = "database" },
+    { service = "db.run/1", entry = "database" },
+    { service = "db.begin/1", entry = "database" },
+    { service = "db.end/1", entry = "database" },
+]
+
+# Every route is public: the module sends a person who is not signed in to the login page,
+# and answers a program in the words of the RFC. The caller is the person in the browser.
+[[routes]]
+method = "GET"
+path = "/oauth/authorize"
+service = "oauth.http/1"
+headers = ["vector-login-time"]
+public = true
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/oauth/consent"
+service = "oauth.http/1"
+headers = ["content-type"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "POST"
+path = "/oauth/token"
+service = "oauth.http/1"
+headers = ["content-type", "vector-basic"]
+public = true
+dpop = true
+max_body = 16384
+client = true
+rate = "600/minute"
+
+[[routes]]
+method = "POST"
+path = "/oauth/revoke"
+service = "oauth.http/1"
+headers = ["content-type", "vector-basic"]
+public = true
+max_body = 16384
+client = true
+rate = "600/minute"
+
+# 404 without `device = true`.
+[[routes]]
+method = "POST"
+path = "/oauth/device_authorization"
+service = "oauth.http/1"
+headers = ["content-type", "vector-basic"]
+public = true
+max_body = 4096
+client = true
+rate = "60/minute"
+
+[[routes]]
+method = "GET"
+path = "/oauth/device"
+service = "oauth.http/1"
+public = true
+client = true
+rate = "60/minute"
+
+# A person types a code here: few tries, so that nobody finds one by trying.
+[[routes]]
+method = "POST"
+path = "/oauth/device"
+service = "oauth.http/1"
+headers = ["content-type", "vector-login-time"]
+public = true
+max_body = 4096
+client = true
+rate = "10/minute"

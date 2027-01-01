@@ -1,8 +1,10 @@
 //! One version of the app, under `vector2 dev`: started for it, or forked from
-//! a template. It says `loaded` and what it has loaded, waits for `go`, serves,
-//! and says `ready URL` once its port is open.
+//! a template. It says `loaded` and what it has loaded, and runs its start hooks
+//! while the version before still serves. Then it says `started`, waits for `go`,
+//! opens its port and says `ready URL TIME`. With `@on_start(alone=True)` or a
+//! debugger it says `loaded alone` and waits for `go` before the hooks.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use pyo3::exceptions::PyKeyboardInterrupt;
 use pyo3::prelude::*;
@@ -68,15 +70,20 @@ fn started(py: Python<'_>, child: &Child, mut reader: Reader, writer: Writer) ->
         writer.lock().unwrap_or_else(PoisonError::into_inner).say(line)
     };
     // `loaded` first, so the switch does not wait for the list.
-    let mut lines = vec!["loaded".to_string()];
+    let alone = child.debug.is_some() || app.get().starts_alone();
+    let mut lines = vec![if alone { "loaded alone".to_string() } else { "loaded".to_string() }];
     lines.extend(record.map(|record| record.lines()).unwrap_or_default());
     lines.push("end".into());
     if say(&writer, &lines.join("\n")).is_err() {
         return Ok(1);
     }
-    let Some(port) = py.detach(|| v2_cli::wait_go(&mut reader)) else {
-        return Ok(0);
-    };
+    let mut port = None;
+    if alone {
+        let Some(given) = py.detach(|| v2_cli::wait_go(&mut reader)) else {
+            return Ok(0);
+        };
+        port = given;
+    }
     // Now: the version before this one has ended and left the port.
     if let Some(debug) = child.debug.filter(|debug| !debug.wait) {
         match debugging::open(py, debug) {
@@ -109,7 +116,9 @@ fn started(py: Python<'_>, child: &Child, mut reader: Reader, writer: Writer) ->
                     return;
                 };
                 debugging::say_routes();
-                let _ = say(&writer, &format!("ready {url}"));
+                let now = args.py().import("time").and_then(|time| time.call_method1("strftime", ("%H:%M:%S",)));
+                let now = now.map(|now| now.to_string()).unwrap_or_default();
+                let _ = say(&writer, &format!("ready {url} {now}"));
                 // A stop must reach the server while the rest is read.
                 gate.attach(server.unbind(), stop_server);
                 // A service of a split app also says what it reaches.
@@ -121,11 +130,42 @@ fn started(py: Python<'_>, child: &Child, mut reader: Reader, writer: Writer) ->
         )?
     };
     let stops = gate.clone();
-    v2_cli::watch_stops(reader, move || stops.request(stop_server));
+    let (go, gone) = mpsc::channel();
+    v2_cli::watch_link(
+        reader,
+        {
+            let go = go.clone();
+            move |port| {
+                let _ = go.send(Some(port));
+            }
+        },
+        move || {
+            let _ = go.send(None);
+            stops.request(stop_server);
+        },
+    );
+    let turn = match alone {
+        true => None,
+        false => Some(turn(py, writer, gone)?),
+    };
+    let options = PyDict::new(py);
+    options.set_item("turn", turn)?;
     let host = child.host.as_deref();
     py.import("vector2._loop")?
-        .call_method1("run", (&app, host, port, &ready))?;
+        .call_method("run", (&app, host, port, &ready), Some(&options))?;
     Ok(0)
+}
+
+/// Says that the start hooks have ended, and waits until the version before has too.
+/// Gives `(port,)`, or None when this version is not needed any more.
+fn turn(py: Python<'_>, writer: Arc<Mutex<Writer>>, go: mpsc::Receiver<Option<Option<u16>>>) -> PyResult<Bound<'_, PyCFunction>> {
+    let go = Mutex::new(go);
+    PyCFunction::new_closure(py, None, None, move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| {
+        args.py().detach(|| {
+            let _ = writer.lock().unwrap_or_else(PoisonError::into_inner).say("started");
+            go.lock().unwrap_or_else(PoisonError::into_inner).recv().ok().flatten().map(|port| (port,))
+        })
+    })
 }
 
 /// First stop drains the requests, the second cuts them off.

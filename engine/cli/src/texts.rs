@@ -133,6 +133,17 @@ pub fn needs_value(option: &str) -> String {
 
 /// The line that says the app is ready. With `http_tcp` off only HTTP/3
 /// answers, so the line says how a browser or curl can reach it too.
+/// After a new version that did not start: what serves now. `hooks`: it was loaded, so
+/// a start hook may have been in the way of the version that still runs.
+pub fn still_serves(since: &str, hooks: bool) -> String {
+    let of = if since.is_empty() { "before".to_string() } else { format!("of {since}") };
+    let mut line = format!("The version {of} still serves. Save again to retry");
+    if hooks {
+        line.push_str(". A start hook that cannot run beside it: @on_start(alone=True)");
+    }
+    line
+}
+
 pub fn ready_line(url: &str, seconds: f64, http_tcp_off: bool) -> String {
     let mut line = format!("ready  {url} in {seconds:.2} s");
     if http_tcp_off {

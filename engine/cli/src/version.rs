@@ -99,13 +99,26 @@ impl Version {
         }
     }
 
-    /// Reads what was loaded, up to `ready URL`. Gives the address.
-    pub async fn ready(&mut self, record: &mut Record) -> Option<String> {
+    /// Reads what was loaded, up to `started`: the start hooks have run. None: one
+    /// failed, or something else did.
+    pub async fn started(&mut self, record: &mut Record) -> Option<()> {
+        self.up_to("started", record).await.map(drop)
+    }
+
+    /// Reads up to `ready URL TIME`. Gives the address and the time of day.
+    pub async fn ready(&mut self, record: &mut Record) -> Option<(String, String)> {
+        let said = self.up_to("ready", record).await?;
+        let (url, time) = said.trim().split_once(' ').unwrap_or((said.trim(), ""));
+        Some((url.to_string(), time.to_string()))
+    }
+
+    /// Keeps what was loaded, until a line that starts with `word`. Gives its rest.
+    async fn up_to(&mut self, word: &str, record: &mut Record) -> Option<String> {
         let peer = self.peer.as_mut()?;
         for _ in 0..MOST * 2 {
             let line = peer.line().await?;
-            if let Some(url) = line.strip_prefix("ready ") {
-                return Some(url.trim().to_string());
+            if let Some(rest) = line.strip_prefix(word).filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+                return Some(rest.to_string());
             }
             if line != "end" && !record.take(&line) {
                 return None;

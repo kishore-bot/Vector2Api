@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http::header::ORIGIN;
+use http::header::{AUTHORIZATION, ORIGIN};
 use http::{HeaderMap, Method};
 use pyo3::PyResult;
 use pyo3::exceptions::PyRuntimeError;
@@ -102,6 +102,12 @@ fn method_of(spec: &WebRoute) -> PyResult<Method> {
 
 /// The name a module asks for to learn that a request came from this computer.
 pub(super) const LOCAL: &str = "vector-local";
+/// The name a module asks for to get what follows `Basic` in `Authorization`: the id and
+/// the secret of a program. A bearer token never goes to a module.
+const BASIC: &str = "vector-basic";
+/// The name a module asks for to learn when the caller last signed in, in seconds
+/// since 1970. Left out when the token does not say it.
+const LOGIN_TIME: &str = "vector-login-time";
 
 /// A text cell; a text too long for a cell is NULL, which the service sees as missing.
 pub(super) fn text(value: &str) -> Cell<'_> {
@@ -139,6 +145,14 @@ pub(super) fn pairs<'a>(
             }
             continue;
         }
+        // Also made by the engine: a client that sends this name is not heard.
+        if name == LOGIN_TIME {
+            continue;
+        }
+        if name == BASIC {
+            pairs.extend(basic_of(headers)?.map(|sent| (Cow::from(BASIC), sent)));
+            continue;
+        }
         for value in headers.get_all(name.as_str()) {
             // Refused, not left out: the module would take a broken `origin` for none.
             let value = value.to_str().map_err(|_| Error::BadRequest)?;
@@ -159,6 +173,18 @@ pub(super) fn pairs<'a>(
         pairs.push((Cow::from("client:address"), address));
     }
     Ok(pairs)
+}
+
+/// What follows `Basic` in the one `Authorization` header (RFC 7617).
+fn basic_of(headers: &HeaderMap) -> Result<Option<&str>, Error> {
+    let mut all = headers.get_all(AUTHORIZATION).iter();
+    let Some(value) = all.next() else { return Ok(None) };
+    if all.next().is_some() {
+        return Err(Error::BadRequest);
+    }
+    let value = value.to_str().map_err(|_| Error::BadRequest)?;
+    let basic = value.split_once(' ').filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"));
+    Ok(basic.map(|(_, sent)| sent.trim()))
 }
 
 /// Runs one module route: builds the arguments and calls the service. The arguments
@@ -199,6 +225,10 @@ fn run(
     };
     if let Some(jkt) = &proven {
         pairs.push((Cow::from("dpop:jkt"), jkt));
+    }
+    let signed_in = who.as_ref().and_then(|who| who.identity.authenticated()).map(|at| at.to_string());
+    if let Some(at) = signed_in.as_deref().filter(|_| spec.headers.iter().any(|name| name == LOGIN_TIME)) {
+        pairs.push((Cow::from(LOGIN_TIME), at));
     }
     // Every cell borrows something that lives until the call is made.
     // Only for a mounted route or one with a rest: `[entry, rest]` after the body.
@@ -341,6 +371,22 @@ mod tests {
         assert_eq!(found, [("x-shown", "1"), ("cookie:__Host-r", "v"), ("client:address", "192.0.2.1")]);
         let twice = headers(&[("cookie", "__Host-r=v; __Host-r=w")]);
         assert_eq!(pairs(&spec, &twice, None, false).err(), Some(Error::BadRequest));
+    }
+
+    #[test]
+    fn a_module_gets_the_secret_of_a_program_but_never_a_token() {
+        let mut spec = spec(&[], false);
+        spec.headers = vec![BASIC.into(), LOGIN_TIME.into()];
+        let given = |sent: &[(&'static str, &'static str)]| {
+            let sent = headers(sent);
+            pairs(&spec, &sent, None, false).map(|found| found.iter().map(|(_, value)| (*value).to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(given(&[("authorization", "basic YTpi")]), Ok(vec!["YTpi".to_owned()]));
+        for other in ["Bearer t", "DPoP t", "Basic", "t"] {
+            assert_eq!(given(&[("authorization", other)]), Ok(vec![]), "{other}");
+        }
+        assert_eq!(given(&[("vector-basic", "YTpi"), ("vector-login-time", "1")]), Ok(vec![]), "only the engine says it");
+        assert_eq!(given(&[("authorization", "Basic YTpi"), ("authorization", "Basic YTpj")]), Err(Error::BadRequest));
     }
 
     #[test]

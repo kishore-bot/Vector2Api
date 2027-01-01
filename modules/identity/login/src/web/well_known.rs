@@ -37,8 +37,8 @@ struct KeySet<'a> {
 struct Metadata<'a> {
     issuer: &'a str,
     jwks_uri: String,
-    /// Required by RFC 8414. There is no authorization endpoint here, so the one
-    /// honest value is `none`.
+    /// Required by RFC 8414. Without the module `oauth`, which brings its own value,
+    /// there is no authorization endpoint, so the one honest value is `none`.
     response_types_supported: [&'static str; 1],
     /// RFC 9449, section 5.1: only when proofs are taken.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,13 +70,26 @@ pub(crate) fn answer(state: &State, request: &Request<'_>, name: &str) -> Result
             let keys = ring.published(state.now()).filter_map(|key| jwk(&key.kid, &key.point)).collect();
             Web::public(&KeySet { keys }, MAX_AGE)
         }
-        "oauth-authorization-server" => {
+        // The second name is where OpenID Connect looks. Both say the same.
+        "oauth-authorization-server" | "openid-configuration" => {
             let issuer = state.config.issuer.as_deref().ok_or(Fault::NotFound)?;
             let jwks_uri = format!("{issuer}/.well-known/jwks.json");
             let dpop_signing_alg_values_supported = (state.config.dpop != Dpop::Off).then_some(["ES256"]);
+            let more = state.outside.metadata();
+            if more.is_none() && name == "openid-configuration" {
+                return Err(Fault::NotFound);
+            }
             let response_types_supported = ["none"];
             let metadata = Metadata { issuer, jwks_uri, response_types_supported, dpop_signing_alg_values_supported };
-            Web::public(&metadata, MAX_AGE)
+            let Some(more) = more else { return Web::public(&metadata, MAX_AGE) };
+            let whole = serde_json::to_value(&metadata).map_err(|_| Fault::internal("the metadata could not be written"))?;
+            let mut whole = whole.as_object().cloned().unwrap_or_default();
+            whole.extend(more.iter().map(|(name, value)| match value.as_str() {
+                // The module that answers there knows only the path.
+                Some(path) if name.ends_with("_endpoint") => (name.clone(), format!("{}{path}", issuer.trim_end_matches('/')).into()),
+                _ => (name.clone(), value.clone()),
+            }));
+            Web::public(&whole, MAX_AGE)
         }
         _ => Err(Fault::NotFound),
     }

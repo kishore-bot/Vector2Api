@@ -97,7 +97,7 @@ impl Plan {
                 sections.push((name.clone(), Section::empty()));
                 continue;
             }
-            let table = config.module_section(name);
+            let table = own_keys.table(config, &module.manifest)?;
             web.extend(place_web(name, switched(config, name, module.manifest.routes.clone())?, table.as_ref())?);
             // The values of such a section stand in its entries.
             let table = table.filter(|_| !module.manifest.entries);
@@ -170,11 +170,8 @@ impl Plan {
             if !manifest.uses.iter().any(|used| used.service == "events.take/1") {
                 continue;
             }
-            let Some(section) = config.module_section(&manifest.name) else {
-                continue;
-            };
-            out |= section.contains_key("send") && forwarded.contains(&manifest.name.as_str());
-            into |= section.contains_key("receive");
+            out |= self.sets(&manifest.name, "send") && forwarded.contains(&manifest.name.as_str());
+            into |= self.sets(&manifest.name, "receive");
         }
         match () {
             () if sends && !out => Some("[events] forward = [\"nats/out\"] and send in the section of that broker"),
@@ -259,17 +256,19 @@ impl Plan {
         found.manifest.door.as_ref()
     }
 
+    /// Whether the section of the module has this key, for the service that runs here.
+    fn sets(&self, module: &str, key: &str) -> bool {
+        self.sections.iter().any(|(name, section)| name == module && section.has(key))
+    }
+
     /// The brokers whose section says `receive`: what others publish there
     /// comes in as events.
-    pub(crate) fn receivers(&self, config: &mut Config) -> Vec<String> {
+    pub(crate) fn receivers(&self) -> Vec<String> {
         let brokers = self.loaded.iter().filter(|one| {
             one.manifest.uses.iter().any(|used| used.service == "events.take/1")
         });
         let names = brokers.map(|one| one.manifest.name.clone());
-        let received = |name: &String| {
-            config.module_section(name).is_some_and(|section| section.contains_key("receive"))
-        };
-        names.filter(received).collect()
+        names.filter(|name| self.sets(name, "receive")).collect()
     }
 
     /// `(module, service, gives)` of each module that makes paths at the start.

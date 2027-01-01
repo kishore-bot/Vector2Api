@@ -75,6 +75,9 @@ pub(crate) trait AccountStore {
     /// Removes the session and, in the same transaction, notes `sid` as ended until
     /// `until`. `false`: there was no such session, and nothing is noted.
     fn end_session<'a>(&'a self, id: &'a str, sid: &'a str, until: i64) -> Step<'a, bool>;
+    /// Notes `sid` as ended until `until`, for a grant of the module `oauth`, whose row
+    /// is not here.
+    fn note_ended<'a>(&'a self, sid: &'a str, until: i64) -> Step<'a, ()>;
     fn prune_sessions<'a>(&'a self, user: &'a str, now: i64) -> Step<'a, ()>;
 
     /// The ended accounts that still count, by user id after `after`.

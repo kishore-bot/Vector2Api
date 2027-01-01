@@ -3,7 +3,8 @@
 Accounts, passwords (argon2id), access tokens (JWT, ES256), refresh tokens, API
 keys, two-step login, passkeys and password reset. It is all done in Rust; your
 code only says who may call what. For accounts of another provider (Google,
-Keycloak, Entra) use `oidc`: [oidc.md](oidc.md).
+Keycloak, Entra) use `oidc`: [oidc.md](oidc.md). To let other programs use these
+accounts, add `oauth`: [oauth.md](oauth.md).
 
 ## A whole app
 
@@ -104,9 +105,11 @@ curl -sk -o /dev/null -w '%{http_code}\n' -X POST $B/auth/logout -H 'content-typ
 The key (`vk_...`) is shown only once. Send it as `authorization: Bearer vk_...`.
 It never does more than its owner may, and it cannot change the account.
 
-- `permissions` are names that the ACCOUNT has (`[login] permissions`, or given to this
-  user). What a [role](roles.md) gives its owner cannot be in a key: an app whose
-  permissions all come from roles has no use for keys.
+- `permissions` are names that you have yourself now: from the account (`[login]
+  permissions`, or given to this user) or from a [role](roles.md). Another name is
+  refused with 422. Write the permissions, not the name of the role.
+- Each use asks again what the owner may do. Take a role away, and the key loses what
+  it had from it; give it back, and the key has it again.
 - With several workers a new key is known to all of them within 5 seconds: until then
   another worker may answer 401. A removed key stops within 10 seconds.
 

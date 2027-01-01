@@ -17,6 +17,7 @@
 #   V2_PG_OS_USER  who runs the cluster when this script runs as root (default postgres).
 #   V2_NATS_LINES  the lines of [nats] for a running server with JetStream. Unset:
 #                  the one broker test stays skipped.
+#   V2_RABBITMQ_LINES  the same with [rabbitmq] of a running RabbitMQ, in place of NATS.
 #   V2_WITH_KAFKA  set: also build the Kafka broker (it compiles librdkafka).
 #   VECTOR_TEST_AIOQUIC, VECTOR_TEST_MONGO, VECTOR_TEST_NEO4J  for cargo tests, passed on.
 set -euo pipefail
@@ -330,16 +331,19 @@ else
 fi
 
 # A broker: only with a server that the caller runs.
-if [ -n "${V2_NATS_LINES:-}" ]; then
+broker=nats lines="${V2_NATS_LINES:-}"
+[ -z "${V2_RABBITMQ_LINES:-}" ] || broker=rabbitmq lines="$V2_RABBITMQ_LINES"
+if [ -n "$lines" ]; then
     new_pg services
-    export VECTOR2_TEST_SERVICES_DATABASE=postgres VECTOR2_TEST_SERVICES_BROKER_NAME=nats
+    export VECTOR2_TEST_SERVICES_DATABASE=postgres VECTOR2_TEST_SERVICES_BROKER_NAME=$broker
     export VECTOR2_TEST_SERVICES_BROKER="[db]
 $PG_LINES
-[nats]
-$V2_NATS_LINES"
-    migrate services '"postgres", "events", "nats"' "$VECTOR2_TEST_SERVICES_BROKER" "$PING"
+[$broker]
+$lines"
+    # The app that makes the tables is not split, so it has no lines for each service.
+    migrate services '"postgres", "events", "'$broker'"' "${VECTOR2_TEST_SERVICES_BROKER%%\[rabbitmq.receive_of\]*}" "$PING"
 else
-    say "V2_NATS_LINES is not set: the broker test of test_services_flow.py is skipped"
+    say "V2_NATS_LINES and V2_RABBITMQ_LINES are not set: the broker test of test_services_flow.py is skipped"
 fi
 
 # ---------------------------------------------------------------- run

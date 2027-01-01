@@ -1,6 +1,7 @@
 //! The loop of `vector2 dev`: start a version, let it load, swap it in, and
 //! start again when a file changes. The old version serves until the new one
-//! has loaded, so a mistake in the code does not stop the server.
+//! has loaded and its start hooks have run, so neither a mistake in the code nor a
+//! database that is down stops the server.
 //!
 //! The first version is a fresh process. A later one is a fork of a template
 //! when that is as good as a fresh start, and a fresh process else.
@@ -65,6 +66,8 @@ struct State {
     port: Option<u16>,
     /// The address that was last shown with `ready`.
     url: String,
+    /// The time of day when the current version began to serve.
+    since: String,
     /// The changes that no serving version has seen yet.
     pending: Option<Batch>,
     /// What the last version that served had loaded.
@@ -209,17 +212,27 @@ async fn swap(plan: &Arc<Plan>, events: &mut Events, state: &mut State) -> Resul
             (new.map_err(Break::Fail)?, made)
         }
     };
-    let loaded = events.until(new.says("loaded")).await;
-    if !matches!(loaded, Ok(Some(_))) {
+    let mut record = Record::default();
+    let began_hooks = std::cell::Cell::new(false);
+    let started = async {
+        let how = new.says("loaded").await?;
+        if how == "alone" {
+            return Some(());
+        }
+        began_hooks.set(true);
+        new.started(&mut record).await
+    };
+    let started = events.until(started).await;
+    if !matches!(started, Ok(Some(()))) {
         new.stop().await;
-        loaded?;
+        started?;
         if matches!(made, Made::Fork { .. }) {
             state.failed = state.failed.saturating_add(1);
         }
         if let Some(previous) = state.current.as_mut()
             && previous.is_running()
         {
-            println!("The version before this one is still running");
+            println!("{}", texts::still_serves(&state.since, began_hooks.get()));
         }
         return Ok(());
     }
@@ -229,8 +242,7 @@ async fn swap(plan: &Arc<Plan>, events: &mut Events, state: &mut State) -> Resul
     state.ready = false;
     new.tell(&go_line(state.port)).await;
     let current = state.current.insert(new);
-    let mut record = Record::default();
-    let Some(url) = events.until(current.ready(&mut record)).await? else {
+    let Some((url, since)) = events.until(current.ready(&mut record)).await? else {
         return Ok(());
     };
     if state.port == Some(0) {
@@ -263,6 +275,7 @@ async fn swap(plan: &Arc<Plan>, events: &mut Events, state: &mut State) -> Resul
         println!("{}", texts::ready_line(&url, seconds, tcp_off));
         state.url = url;
     }
+    state.since = since;
     state.ready = true;
     state.failed = 0;
     if let Some(batch) = state.pending.take() {

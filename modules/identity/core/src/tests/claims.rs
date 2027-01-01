@@ -124,6 +124,23 @@ fn claim_names_fixed_tenant_and_tenant_list() {
 }
 
 #[test]
+fn a_token_of_a_program_keeps_its_cap_and_a_broken_one_is_refused() {
+    let plain = check(&policy(), &claims()).expect("good");
+    assert_eq!(plain.cap, None);
+    let mut given = with("v2_cap", json!(["orders:read"]));
+    given["v2_held"] = json!(["member", "orders:read"]);
+    given["permissions"] = json!(["orders:read"]);
+    let found = check(&policy(), &given).expect("good");
+    assert_eq!((found.cap, found.permissions), (Some(vec!["orders:read".into()]), vec!["member".into(), "orders:read".into()]));
+    // Names without a cap are not believed: they say more than `permissions`.
+    given.as_object_mut().expect("claims").remove("v2_cap");
+    assert_eq!(check(&policy(), &given).expect("good").permissions, ["orders:read"]);
+    for broken in [json!(null), json!(7), json!([7]), json!({"a": 1}), json!(["a b"])] {
+        assert!(check(&policy(), &with("v2_cap", broken.clone())).is_none(), "{broken}");
+    }
+}
+
+#[test]
 fn a_bound_token_says_its_key_and_a_broken_binding_refuses_it() {
     let key = "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I";
     let found = check(&policy(), &with("cnf", json!({"jkt": key}))).expect("accepted");

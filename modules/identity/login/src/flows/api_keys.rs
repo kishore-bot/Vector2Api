@@ -63,7 +63,7 @@ pub(crate) async fn create(
         }
     };
     let account = proven(state, caller, password, address).await?;
-    let cap = api_key::cap(new.permissions, &account.permissions)?;
+    let cap = api_key::cap(new.permissions, &account.permissions, &caller.permissions)?;
     // Last: a request that is refused for another reason uses no code up.
     two_step::demand(state, &account, code, address).await?;
     let (key, digest) = api_key::issue()?;

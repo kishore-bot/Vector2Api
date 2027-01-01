@@ -6,6 +6,7 @@ use tokio::sync::Semaphore;
 use v2_sdk::Level;
 
 use crate::ended::EndedTable;
+use crate::flows::outside::Outside;
 use crate::hashing::Hashing;
 use crate::keys::KeyTable;
 use crate::mail::Outbox;
@@ -33,6 +34,8 @@ pub struct State {
     pub(crate) hashing: Hashing,
     pub(crate) keys: KeyTable,
     pub(crate) ended: EndedTable,
+    /// What the module `oauth` said, when the app has it.
+    pub(crate) outside: Outside,
     pub(crate) outbox: Option<Box<dyn Outbox>>,
     /// The module `roles`, when the app has it.
     pub(crate) members: Option<Box<dyn Memberships>>,
@@ -108,6 +111,7 @@ impl State {
             hashing: Hashing::new(config.hashes_at_once),
             keys: KeyTable::default(),
             ended: EndedTable::default(),
+            outside: Outside::default(),
             behind: Arc::new(Semaphore::new(BEHIND)),
             signer,
             store,

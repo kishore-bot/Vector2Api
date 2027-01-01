@@ -11,10 +11,14 @@ use std::sync::Arc;
 
 use v2_sdk::{Call, Error, Level, Reply, Val, Work};
 
+use crate::flows::outside::PROGRAM;
 use crate::state::State;
 
 /// `None`: no account of this id in this tenant.
 pub(crate) async fn direct(state: &State, tenant: &str, user: &str) -> Result<Option<Vec<String>>, Error> {
+    if user.starts_with(PROGRAM) {
+        return Ok(state.outside.rights(tenant, user));
+    }
     let found = state.store.account(user).await.map_err(|error| {
         (state.log)(Level::Error, &format!("login: the rights of an account cannot be read: {error:?}"));
         Error::refused("E_UNAVAILABLE", "the rights of the account cannot be read now")

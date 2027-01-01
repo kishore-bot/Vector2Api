@@ -185,10 +185,103 @@ def test_a_syntax_error_keeps_the_old_version_until_it_is_repaired(project):
         run.edit("features/orders/service.py", service("2"))
         time.sleep(0.6)
         (project / "features/orders/service.py").write_text("def value(:\n")
-        run.until("still running")
+        run.until("still serves")
         assert run.get() == "2"
         run.edit("features/orders/service.py", service("3"))
         assert run.get() == "3"
+
+
+HOOKED = """
+import asyncio
+from pathlib import Path
+
+from vector2 import App, on_start, on_stop, query, unit
+
+VERSION = "{version}"
+LOG = Path(__file__).with_name("hooks.log")
+
+
+def note(text: str) -> None:
+    with LOG.open("a") as log:
+        log.write(text + VERSION + " ")
+
+
+@unit(path="/orders")
+class Orders:
+    @on_start{options}
+    async def warm_up(self) -> None:
+        {work}
+        note("start")
+
+    @on_stop
+    async def leave(self) -> None:
+        note("stop")
+
+    @query(public=True)
+    async def value(self) -> str:
+        return VERSION
+
+
+app = App(Orders)
+"""
+
+
+def hooked(version: str, work: str = "await asyncio.sleep(0)", options: str = "") -> str:
+    return HOOKED.format(version=version, work=work, options=options)
+
+
+DOWN = 'raise ConnectionRefusedError("the database is down")'
+
+
+@pytest.fixture
+def one_file(tmp_path: Path) -> Path:
+    write(tmp_path, {"app.py": hooked("1"), "vector.toml": "[server]\nhttp_tcp = true\n"})
+    return tmp_path
+
+
+@linux
+@pytest.mark.parametrize("words", [(), ("--full",)])
+def test_a_start_hook_that_fails_leaves_the_old_version_serving(one_file, words):
+    with dev(one_file, *words) as run:
+        time.sleep(0.6)
+        (one_file / "app.py").write_text(hooked("2", DOWN))
+        line = run.until("still serves", "Nothing is running")
+        assert "The version of " in line and "@on_start(alone=True)" in line, "\n".join(run.said)
+        assert any("the database is down" in said for said in run.said), "\n".join(run.said)
+        assert run.get() == "1"
+        run.edit("app.py", hooked("3"))
+        assert run.get() == "3"
+        # The new one has started before the old one stops; the one that failed did neither.
+        assert (one_file / "hooks.log").read_text().split() == ["start1", "start3", "stop1"]
+
+
+@linux
+def test_the_old_version_answers_while_a_start_hook_runs(one_file):
+    with dev(one_file) as run:
+        time.sleep(0.6)
+        (one_file / "app.py").write_text(hooked("2", "note('enter'); await asyncio.sleep(3)"))
+        end = time.monotonic() + 20
+        while "enter2" not in (one_file / "hooks.log").read_text() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert run.get() == "1"
+        # A change during the hook: that version is given up and never serves.
+        (one_file / "app.py").write_text(hooked("3"))
+        run.served()
+        assert run.get() == "3"
+        assert "start2" not in (one_file / "hooks.log").read_text()
+
+
+@linux
+def test_a_hook_that_is_alone_waits_for_the_old_version_to_end(one_file):
+    with dev(one_file) as run:
+        run.edit("app.py", hooked("2", options="(alone=True)"))
+        assert run.get() == "2"
+        assert (one_file / "hooks.log").read_text().split() == ["start1", "stop1", "start2"]
+        time.sleep(0.6)
+        (one_file / "app.py").write_text(hooked("3", DOWN, options="(alone=True)"))
+        run.until("Nothing is running")
+        run.edit("app.py", hooked("4", options="(alone=True)"))
+        assert run.get() == "4"
 
 
 @linux
@@ -209,7 +302,7 @@ def test_a_new_a_renamed_and_a_deleted_file(project):
         assert run.get() == "5"
         time.sleep(0.6)
         (project / "features/orders/more.py").rename(project / "features/orders/other.py")
-        run.until("still running")
+        run.until("still serves")
         run.edit("features/orders/service.py", service("6"))
         assert run.get() == "6"
         (project / "features/orders/other.py").unlink()

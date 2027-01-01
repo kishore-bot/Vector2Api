@@ -82,6 +82,11 @@ pub(super) fn refuse_hooked_contracts(
 }
 
 impl App {
+    /// Whether a start hook may not run beside another version of the app.
+    pub(crate) fn starts_alone(&self) -> bool {
+        self.hooks.iter().any(|hook| hook.starts && hook.alone)
+    }
+
     /// `(number of the unit, method, name)` of each route that is open to
     /// everybody and has no `rate=`, for `vector2 check`.
     pub(crate) fn open_without_rate(&self) -> Vec<(usize, &str, &str)> {

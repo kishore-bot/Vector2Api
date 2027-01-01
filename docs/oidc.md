@@ -165,8 +165,10 @@ checks are those of [login.md](login.md#a-stolen-token-is-worthless-dpop).
 | `/.well-known/oauth-authorization-server` | the address of the keys (RFC 8414), only with `issuer` |
 
 `[login] publish = false` switches both off. Any language can check the tokens
-with these: ES256, `typ` `at+jwt`, and check `iss`, `aud` and `exp`. The
-document is for finding keys only: `/auth/login` is not an OAuth token endpoint.
+with these: ES256, `typ` `at+jwt`, and check `iss`, `aud` and `exp`. Without the
+module [`oauth`](oauth.md) the document is for finding keys only: `/auth/login` is not an
+OAuth token endpoint. With it, other programs get tokens too, and this app keeps the
+limits of such a token, also when its own roles would give the person more.
 
 In `dev` without `login.key` every start makes a new key, so the published key
 changes at each start.

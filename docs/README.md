@@ -50,6 +50,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 
 - [login.md](login.md): your own accounts, tokens, API keys, with a whole app.
 - [oidc.md](oidc.md): accounts of another server, also of another 2.0 app.
+- [oauth.md](oauth.md): your app as the login server of other apps, of AI agents and of scripts.
 - [sessions.md](sessions.md): the login of a browser in cookies, and when it ends.
 - [cookie_sessions.md](cookie_sessions.md): `CookieSession[T]`, a cart or a look in a sealed cookie.
 - [guard.md](guard.md): `@guard`, may this call go on.
