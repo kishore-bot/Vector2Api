@@ -2299,6 +2299,7 @@ checksum = "a0555a5f2ac759c253a55f129e234c771e6fc23d9c904f4ac86b58a6628f1318"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -6306,8 +6307,8 @@ version = "2.0.0-beta.2"
 name = "v2-events"
 version = "2.0.0-beta.2"
 dependencies = [
- "chrono",
  "getrandom 0.4.4",
+ "jiff",
  "serde_json",
  "tempfile",
  "tokio",
@@ -6611,9 +6612,8 @@ name = "v2-jobs"
 version = "2.0.0-beta.2"
 dependencies = [
  "base64 0.23.1",
- "chrono",
- "chrono-tz",
  "getrandom 0.4.4",
+ "jiff",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6913,8 +6913,8 @@ dependencies = [
 name = "v2-oasf"
 version = "2.0.0-beta.2"
 dependencies = [
- "chrono",
  "http",
+ "jiff",
  "serde_json",
  "v2-sdk",
 ]

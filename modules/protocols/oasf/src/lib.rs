@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use http::Uri;
 use serde_json::json;
 use v2_sdk::{Args, Error, Host, Module, NoSettings, Reply, Service, Val};
+
+mod times;
 
 struct Oasf;
 
@@ -58,9 +59,7 @@ fn record(_: &(), args: Args<'_>) -> Result<Reply, Error> {
     if !locator(url) {
         return Err(invalid("Give a credential-free HTTPS locator."));
     }
-    let time = DateTime::parse_from_rfc3339(text(args, 5, 64)?)
-        .map_err(|_| invalid("Give an RFC 3339 creation time."))?;
-    let created_at = time.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::AutoSi, true);
+    let created_at = times::utc_text(text(args, 5, 64)?).ok_or_else(|| invalid("Give an RFC 3339 creation time."))?;
     let authors = args.list(6)?;
     let skills = args.list(7)?;
     if authors.is_empty() || authors.len() > 16 || skills.len() > 32 {
@@ -103,4 +102,57 @@ mod tests {
         assert!(taxonomy("images_computer_vision/image_segmentation"));
         assert!(!taxonomy("images_computer_vision//image_segmentation"));
     }
+
+    #[test]
+    fn creation_times_are_read_and_written_as_before() {
+        let found: String = TIMES.iter().map(|given| format!("{given} => {:?}\n", times::utc_text(given))).collect();
+        assert_eq!(found, include_str!("times.golden").replace('\r', ""));
+    }
+
+    const TIMES: [&str; 44] = [
+        "2027-01-01T00:00:00Z",
+        "2027-01-01t00:00:00z",
+        "2027-01-01 00:00:00Z",
+        "2027-01-01_00:00:00Z",
+        "2027-01-01T00:00:00+00:00",
+        "2027-01-01T00:00:00-00:00",
+        "2027-01-01T02:30:00+02:00",
+        "2026-12-31T23:00:00-05:30",
+        "2027-01-01T00:00:00+23:59",
+        "2027-01-01T00:00:00+24:00",
+        "2027-01-01T00:00:00+0200",
+        "2027-01-01T00:00:00+02",
+        "2027-01-01T00:00:00\u{2212}02:00",
+        "2027-01-01T00:00:00.1Z",
+        "2027-01-01T00:00:00.100000Z",
+        "2027-01-01T00:00:00.000001Z",
+        "2027-01-01T00:00:00.000000Z",
+        "2027-01-01T00:00:00.1234567Z",
+        "2027-01-01T00:00:00.123456789999Z",
+        "2027-01-01T00:00:00.Z",
+        "2027-01-01T00:00:00,5Z",
+        "2016-12-31T23:59:60Z",
+        "2016-12-31T23:59:60.5+01:00",
+        "2027-01-01T24:00:00Z",
+        "2027-01-01T00:00Z",
+        "2027-01-01T00:00:00",
+        "2027-01-01",
+        "20270101T000000Z",
+        "2027-02-29T00:00:00Z",
+        "2028-02-29T12:00:00Z",
+        "0000-01-01T00:00:00Z",
+        "9999-12-31T23:59:59-01:00",
+        "+002027-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z[Europe/Berlin]",
+        "2027-01-01T00:00:00+01:00[Europe/Berlin]",
+        " 2027-01-01T00:00:00Z",
+        "2027-01-01T12:00:60Z",
+        "2027-01-01T00:00:61Z",
+        "2027-01-01T00:00:00+02:60",
+        "2027-01-01T00:00:00z ",
+        "2027-13-01T00:00:00Z",
+        "0000-01-01T00:00:00+01:00",
+        "2027-01-01T00:00:00 +02:00",
+        "2027-01-01T00:00:00+02:00:00",
+    ];
 }

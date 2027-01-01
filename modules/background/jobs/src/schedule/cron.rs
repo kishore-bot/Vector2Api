@@ -1,20 +1,29 @@
 //! A five field cron line in a named time zone, as in 1.0.0: a wall minute that
 //! summer time skips does not run, and one that comes twice runs twice.
 //!
-//! Own code and `chrono-tz`: the fields are few, and these two rules are a choice
+//! Own code and `jiff`: the fields are few, and these two rules are a choice
 //! that a crate for cron would make for us.
 
-use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::{AmbiguousOffset, Offset, TimeZone, TimeZoneDatabase};
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const WEEKDAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 /// A leap day comes within eight years; a line without a time in nine has none.
 const DAYS: u32 = 366 * 9;
 
+/// A zone by its exact name, from the rules that are built in, so that every
+/// machine computes the same times. `jiff` also takes another writing of a name;
+/// that is refused, as before.
+fn named(zone: &str) -> Option<TimeZone> {
+    let found = TimeZoneDatabase::bundled().get(zone).ok()?;
+    (!found.is_unknown() && found.iana_name() == Some(zone)).then_some(found)
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Cron {
-    zone: Tz,
+    zone: TimeZone,
     minutes: Vec<u32>,
     hours: Vec<u32>,
     days: Vec<u32>,
@@ -70,7 +79,7 @@ impl Cron {
         let [minute, hour, day, month, weekday] = parts.as_slice() else {
             return Err("cron needs five fields: minute, hour, day, month, weekday".into());
         };
-        let zone: Tz = zone.parse().map_err(|_| "set timezone to a named time zone such as Europe/Berlin")?;
+        let zone = named(zone).ok_or("set timezone to a named time zone such as Europe/Berlin")?;
         let read = |text, first, last, names: &[&str], what: &str| {
             field(text, first, last, names).ok_or_else(|| format!("the cron {what} is {text}; use {first} to {last}"))
         };
@@ -99,44 +108,48 @@ impl Cron {
         Ok(made)
     }
 
-    fn matches(&self, day: NaiveDate) -> bool {
-        if !self.months.contains(&day.month()) {
+    fn matches(&self, day: Date) -> bool {
+        let has = |list: &[u32], value: i8| list.iter().any(|one| u32::from(value.unsigned_abs()) == *one);
+        if !has(&self.months, day.month()) {
             return false;
         }
-        let of_month = self.days.contains(&day.day());
-        let of_week = self.weekdays.contains(&day.weekday().num_days_from_sunday());
+        let of_month = has(&self.days, day.day());
+        let of_week = has(&self.weekdays, day.weekday().to_sunday_zero_offset());
         if self.either { of_month || of_week } else { of_month && of_week }
     }
 
     /// The first time after `now`.
-    pub(crate) fn next_after(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let mut day = now.with_timezone(&self.zone).date_naive().pred_opt()?;
-        let mut best: Option<DateTime<Utc>> = None;
+    pub(crate) fn next_after(&self, now: Timestamp) -> Option<Timestamp> {
+        let mut day = self.zone.to_datetime(now).date().yesterday().ok()?;
+        let mut best: Option<Timestamp> = None;
         for _ in 0..DAYS {
             // No zone is more than a day away from UTC.
-            let start = day.and_time(NaiveTime::MIN).and_utc();
-            if best.is_some_and(|best| start - Duration::days(1) >= best) {
+            let start = Offset::UTC.to_timestamp(day.at(0, 0, 0, 0)).ok()?;
+            if best.is_some_and(|best| start.as_second() - 86_400 >= best.as_second()) {
                 return best;
             }
             if self.matches(day) {
                 self.on(day, now, &mut best);
             }
-            day = day.succ_opt()?;
+            // The calendar ends in the year 9999.
+            let Ok(next) = day.tomorrow() else { break };
+            day = next;
         }
         best
     }
 
-    fn on(&self, day: NaiveDate, now: DateTime<Utc>, best: &mut Option<DateTime<Utc>>) {
+    fn on(&self, day: Date, now: Timestamp, best: &mut Option<Timestamp>) {
         for &hour in &self.hours {
             for &minute in &self.minutes {
-                let Some(wall) = day.and_hms_opt(hour, minute, 0) else { continue };
-                let times = match self.zone.from_local_datetime(&wall) {
-                    LocalResult::Single(one) => [Some(one), None],
-                    LocalResult::Ambiguous(first, second) => [Some(first), Some(second)],
-                    LocalResult::None => [None, None],
+                let (Ok(hour), Ok(minute)) = (i8::try_from(hour), i8::try_from(minute)) else { continue };
+                let wall = day.at(hour, minute, 0, 0);
+                let offsets = match self.zone.to_ambiguous_timestamp(wall).offset() {
+                    AmbiguousOffset::Unambiguous { offset } => [Some(offset), None],
+                    AmbiguousOffset::Fold { before, after } => [Some(before), Some(after)],
+                    // Summer time skips it.
+                    AmbiguousOffset::Gap { .. } => [None, None],
                 };
-                for time in times.into_iter().flatten() {
-                    let time = time.with_timezone(&Utc);
+                for time in offsets.into_iter().flatten().filter_map(|offset| offset.to_timestamp(wall).ok()) {
                     if now < time && best.is_none_or(|best| time < best) {
                         *best = Some(time);
                     }
@@ -148,15 +161,15 @@ impl Cron {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
 
     use super::Cron;
 
-    fn at(text: &str) -> DateTime<Utc> {
+    fn at(text: &str) -> Timestamp {
         text.parse().expect("a time")
     }
 
-    fn after(line: &str, zone: &str, now: &str) -> DateTime<Utc> {
+    fn after(line: &str, zone: &str, now: &str) -> Timestamp {
         Cron::parse(line, zone).expect("good").next_after(at(now)).expect("a time")
     }
 
