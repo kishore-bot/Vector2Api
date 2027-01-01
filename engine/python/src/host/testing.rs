@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pyo3::prelude::*;
 
+use super::isolate;
+
 /// Set by the test client around its run of the app. A variable of the
 /// environment alone does not stop a mail from going out.
 static TEST_CLIENT: AtomicBool = AtomicBool::new(false);
@@ -18,8 +20,13 @@ pub(super) fn asked() -> bool {
 /// only with the module `testing` (which never opens in release), keep what they
 /// would send and follow the clock of the test.
 #[pyfunction]
-pub(crate) fn test_run(on: bool) {
+pub(crate) fn test_run(py: Python<'_>, on: bool) {
     TEST_CLIENT.store(on, Relaxed);
+    match on {
+        true => isolate::begin(),
+        // Removing what the run made may wait for a server.
+        false => py.detach(isolate::end),
+    }
 }
 
 /// Moves the clock of the test to this many microseconds from the real one.
