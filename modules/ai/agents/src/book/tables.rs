@@ -224,6 +224,26 @@ pub(crate) fn functions() -> Vec<Function> {
                     .limit(50),
             )
             .gives(&COLUMNS),
+        Function::new(FORGET, &[A_TENANT, A_ID, A_USER])
+            .then(
+                remove(RUNS)
+                    .when(TENANT.eq(A_TENANT))
+                    .when(ID.eq(A_ID))
+                    .when(USER.eq(A_USER))
+                    .when(any([STATE.eq("done"), STATE.eq("stopped"), STATE.eq("failed")])),
+            )
+            .gives_count(),
+    ];
+    all.extend(spend_functions());
+    all.extend(clean_functions());
+    all.extend(crate::person::functions());
+    all.extend(crate::memory::tables::functions());
+    all
+}
+
+/// The spend of each day: of a user and of a tenant.
+fn spend_functions() -> [Function; 4] {
+    [
         Function::new(DAY_ROW, &[A_TENANT, A_WHO, A_DAY])
             .then(
                 put(SPEND, &[TENANT, WHO, DAY])
@@ -267,15 +287,12 @@ pub(crate) fn functions() -> Vec<Function> {
                     .set(CALLS.set(CALLS.plus(-1_i64))),
             )
             .gives_count(),
-        Function::new(FORGET, &[A_TENANT, A_ID, A_USER])
-            .then(
-                remove(RUNS)
-                    .when(TENANT.eq(A_TENANT))
-                    .when(ID.eq(A_ID))
-                    .when(USER.eq(A_USER))
-                    .when(any([STATE.eq("done"), STATE.eq("stopped"), STATE.eq("failed")])),
-            )
-            .gives_count(),
+    ]
+}
+
+/// What finds and removes old rows.
+fn clean_functions() -> [Function; 4] {
+    [
         // Old: not changed for `keep`, and no lease lives. A block is found, then
         // removed with the condition asked again. No `take`: Neo4j has none.
         Function::new(OLD_RUNS, &[BACK, MOST])
@@ -296,8 +313,5 @@ pub(crate) fn functions() -> Vec<Function> {
         Function::new(DROP_OLD_SPEND, &[IDS, BEFORE_DAY])
             .then(remove(SPEND).when(ID.among(IDS)).when(DAY.lt(BEFORE_DAY)))
             .gives_count(),
-    ];
-    all.extend(crate::person::functions());
-    all.extend(crate::memory::tables::functions());
-    all
+    ]
 }
