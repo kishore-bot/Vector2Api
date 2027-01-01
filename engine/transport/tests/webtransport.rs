@@ -46,9 +46,8 @@ fn echo() -> Route {
     .session(rule)
 }
 
-#[tokio::test]
-#[ignore = "set VECTOR_TEST_AIOQUIC to a Python executable with aioquic installed"]
-async fn an_independent_client_talks_and_is_closed() {
+/// Runs one of the Python clients against a server with the echo route.
+async fn client(script: &str, args: &[&str]) {
     let python = std::env::var_os("VECTOR_TEST_AIOQUIC").expect("set VECTOR_TEST_AIOQUIC");
     let server = support::serve(vec![echo()], Limits::default());
     let mut cert = String::new();
@@ -56,9 +55,11 @@ async fn an_independent_client_talks_and_is_closed() {
         write!(cert, "{byte:02x}").unwrap();
     }
     let port = server.running.addr().port().to_string();
+    let (script, args) = (script.to_owned(), args.iter().map(|&one| one.to_owned()).collect::<Vec<_>>());
     let output = tokio::task::spawn_blocking(move || {
         Command::new(python)
-            .args(["-u", "-c", include_str!("webtransport_client.py"), &port, &cert])
+            .args(["-u", "-c", &script, &port, &cert])
+            .args(args)
             .output()
             .expect("start aioquic client")
     })
@@ -70,4 +71,16 @@ async fn an_independent_client_talks_and_is_closed() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[tokio::test]
+#[ignore = "set VECTOR_TEST_AIOQUIC to a Python executable with aioquic installed"]
+async fn a_hostile_client_is_cut_and_gives_its_seat_back() {
+    client(include_str!("webtransport_attacks.py"), &["48", "60"]).await;
+}
+
+#[tokio::test]
+#[ignore = "set VECTOR_TEST_AIOQUIC to a Python executable with aioquic installed"]
+async fn an_independent_client_talks_and_is_closed() {
+    client(include_str!("webtransport_client.py"), &[]).await;
 }
