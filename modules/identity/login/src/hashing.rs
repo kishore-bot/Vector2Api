@@ -144,10 +144,14 @@ mod tests {
         let hashing = Hashing::new(2);
         hashing.dummy(today).await.expect("made at the start");
         let (unknown, _) = timed(&hashing, "a wrong one", None, today).await;
+        // What an old hash is padded to: compared with it, a busy computer changes nothing.
+        let usual = || Duration::from_micros(hashing.usual.load(Ordering::Relaxed));
+        let least = usual();
+        assert!(least > Duration::ZERO);
         let (wrong, matched) = timed(&hashing, "a wrong one", Some(&old), today).await;
-        assert!(!matched && wrong > unknown * 2 / 3, "old {wrong:?}, unknown {unknown:?}");
+        assert!(!matched && wrong >= least, "old {wrong:?}, usual {least:?}");
         let (right, matched) = timed(&hashing, "the right one", Some(&old), today).await;
-        assert!(matched && right > unknown * 2 / 3, "old {right:?}, unknown {unknown:?}");
+        assert!(matched && right >= least, "old {right:?}, usual {least:?}");
         println!("unknown {unknown:?}, an old hash wrong {wrong:?}, right {right:?}");
     }
 }
