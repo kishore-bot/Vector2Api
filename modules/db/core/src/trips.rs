@@ -77,6 +77,7 @@ fn reads(source: &Source, start: usize) -> bool {
         | Source::Cells { of, .. }
         | Source::Blind { of, .. }
         | Source::BlindAll { of, .. }
+        | Source::SortKey { of, .. }
         | Source::NoNulls { of } => reads(of, start),
         Source::Seal { of, key, .. } | Source::Open { of, key, .. } => reads(of, start) || reads(key, start),
         Source::Const(_)

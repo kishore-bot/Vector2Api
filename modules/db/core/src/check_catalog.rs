@@ -2,7 +2,7 @@
 //! kinds it needs, and encrypted fields are not used as keys or in rules.
 
 use crate::error::{Error, Res};
-use crate::model::{Catalog, Field, FieldId, Kind, MAX_FIELD_BYTES, Made, Model, ModelId};
+use crate::model::{Catalog, Field, FieldId, Kind, MAX_FIELD_BYTES, Made, Model, ModelId, SORTED};
 
 pub const MAX_MODELS: usize = 1_000;
 pub const MAX_FIELDS: usize = 256;
@@ -68,6 +68,9 @@ fn check_model(catalog: &Catalog, model: &Model) -> Res<()> {
     }
     for field in &model.fields {
         check_field(catalog, field, &at)?;
+        if field.made == Some(Made::Sorted) {
+            check_sorted(model, field, &at)?;
+        }
     }
     for unique in &model.unique {
         if unique.fields.is_empty() {
@@ -91,6 +94,22 @@ fn check_model(catalog: &Catalog, model: &Model) -> Res<()> {
                 return Err(Error::new(&at, "an encrypted field cannot be indexed; index a plain field"));
             }
         }
+    }
+    Ok(())
+}
+
+/// A sort column is a nullable text beside the plain text that its name says.
+fn check_sorted(model: &Model, column: &Field, at: &str) -> Res<()> {
+    let at = format!("{at}: field \"{}\"", column.name);
+    let base = column.name.strip_suffix(SORTED);
+    let found = model.fields.iter().enumerate().find(|(_, field)| Some(&*field.name) == base);
+    let Some((place, field)) = found else {
+        return Err(Error::new(&at, "a sort column stands beside the text that its name says"));
+    };
+    let plain = field.kind == Kind::Text && !field.encrypted && field.made.is_none() && field.refers.is_none();
+    let keyed = [Some(model.key), model.tenant].into_iter().flatten().any(|id| usize::from(id.0) == place);
+    if !plain || keyed || column.kind != Kind::Text || !column.nullable {
+        return Err(Error::new(&at, "Sorted() suits a plain text: not encrypted, no key, tenant or reference"));
     }
     Ok(())
 }

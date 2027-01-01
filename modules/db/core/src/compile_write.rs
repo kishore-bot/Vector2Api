@@ -43,6 +43,7 @@ pub(crate) fn add(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let given: Vec<FieldId> = clocks.iter().map(|(field, _)| *field).collect();
     complete_row(b, index, *model, &mut written, like, &given)?;
     let owned = b.owned(&written, *model, many)?;
+    b.sort_new(*model, &mut written, many)?;
     b.seal_new(*model, &mut written, many)?;
     let mut give = b.needed[index].clone();
     // The rows are found again by a key that is made here, else by the one that the
@@ -177,6 +178,7 @@ pub(crate) fn change(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         let row = b.key_of_change(*model, wheres)?;
         b.seal_puts(*model, &mut puts, row)?;
     }
+    b.sort_puts(*model, &mut puts)?;
     let mut named = None;
     if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
         // `restrict` refuses a change that names no row.
@@ -261,6 +263,7 @@ pub(crate) fn save(b: &mut Build<'_>, step: &Step) -> Res<()> {
     b.bump(*model, &mut puts)?;
     let owned = b.owned(&slots_of(&puts), *model, false)?;
     b.seal_puts(*model, &mut puts, key_slot)?;
+    b.sort_puts(*model, &mut puts)?;
     let key_name = b.field_name(*model, owner.key)?;
     if b.asks_after(*model, set.iter().map(|(field, _)| *field)) {
         // A row that is not there, or hidden, has ended the call before.

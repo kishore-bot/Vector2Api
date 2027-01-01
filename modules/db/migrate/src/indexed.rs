@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ring::rand::{SecureRandom, SystemRandom};
 use v2_db::model::Catalog;
 
+use crate::sorted_step;
 use crate::apply::Report;
 use crate::database::{Database, Work};
 use crate::error::Error;
@@ -370,7 +371,7 @@ fn plan<T: Store>(store: &T, before: &Snapshot, after: &Snapshot) -> Vec<Step> {
                 continue;
             }
             let statement = store.make(name, fields, text);
-            made.push(if unique(text) && existed {
+            let step = if unique(text) && existed {
                 let why = format!(
                     "make a unique rule, which fails when two rows have the same values. Find them with: {}",
                     store.find_double(name, fields)
@@ -378,7 +379,8 @@ fn plan<T: Store>(store: &T, before: &Snapshot, after: &Snapshot) -> Vec<Step> {
                 Step::new(statement, Risk::Review, &why)
             } else {
                 Step::new(statement, Risk::Safe, "build index beside the traffic")
-            });
+            };
+            made.push(if existed { sorted_step::indexed(step, name, fields) } else { step });
         }
     }
     [removed, tables, made].concat()

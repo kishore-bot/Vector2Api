@@ -40,6 +40,7 @@ pub(crate) fn set_many(b: &mut Build<'_>, step: &Step) -> Res<()> {
     }
     b.item = None;
     let owned = b.owned(&written[1..], *model, true)?;
+    b.sort_new(*model, &mut written, true)?;
     b.seal_new(*model, &mut written, true)?;
     written.remove(0);
 

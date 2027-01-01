@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use v2_sql::{Dialect, Sqlite};
 
+use crate::sorted_step;
 use crate::error::Error;
 use crate::names;
 use crate::plan_rename::{follow, moved, rename_steps};
@@ -122,7 +123,9 @@ fn in_place(name: &str, was: &Table, target: &Table, dropped: &mut Vec<Step>, ch
     for (column, text) in &target.columns {
         if !was.columns.contains_key(column) {
             let sql = format!("ALTER TABLE {} ADD COLUMN {} {text}", Sqlite.quote(name), Sqlite.quote(column));
-            changes.push(Step::new(sql, Risk::Safe, "add column"));
+            let step = Step::new(sql, Risk::Safe, "add column");
+            let has = |base: &str| target.columns.contains_key(base);
+            changes.push(sorted_step::added(step, name, column, has));
         }
     }
     for (index, text) in &target.indexes {

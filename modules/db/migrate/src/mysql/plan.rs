@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use v2_sql::{Dialect, MySql};
 
+use crate::sorted_step;
 use crate::error::Error;
 use crate::names;
 use crate::plan_rename::{follow, moved, rename_steps};
@@ -230,7 +231,9 @@ fn columns(name: &str, was: &Table, target: &Table, out: &mut Buckets) {
             }
             Some(_) => continue,
         };
-        out.columns.push(step);
+        // A new column only: a change of one is no fill.
+        let has = |base: &str| !was.columns.contains_key(column) && target.columns.contains_key(base);
+        out.columns.push(sorted_step::added(step, name, column, has));
     }
 }
 

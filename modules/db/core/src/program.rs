@@ -135,6 +135,12 @@ pub enum Source {
         column: Arc<Column>,
         many: bool,
     },
+    /// The sort key of a `Sorted()` text, for the hidden column. With `many`,
+    /// the value is a list.
+    SortKey {
+        of: Box<Self>,
+        many: bool,
+    },
     /// The hashes of one value with every key, for `==`.
     BlindAll {
         of: Box<Self>,

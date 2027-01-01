@@ -16,13 +16,14 @@ pub(crate) fn take(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     b.range_slot(limit, 1, MAX_ROWS, "limit");
     let mut puts = b.puts(*model, set)?;
     b.bump(*model, &mut puts)?;
+    b.sort_puts(*model, &mut puts)?;
     let cols = b.needed[index].clone();
     let op = b.push_op(
         Op::Take {
             model: *model,
             fields: cols.clone(),
             filter,
-            order: order.clone(),
+            order: b.stored_order(*model, order)?,
             limit,
             set: puts,
         },

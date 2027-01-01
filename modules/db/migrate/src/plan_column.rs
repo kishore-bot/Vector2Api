@@ -37,7 +37,8 @@ impl ColumnSpec {
             None => (head, false),
         };
         let kind = rest;
-        let known = KINDS.iter().any(|kind_of| d.type_name(*kind_of) == kind);
+        let plain = kind.strip_suffix(crate::ddl::BYTE_ORDER).unwrap_or(kind);
+        let known = KINDS.iter().any(|kind_of| d.type_name(*kind_of) == plain);
         if !known {
             return Err(bad(table, column, &format!("the type {kind} is not one of the model types")));
         }

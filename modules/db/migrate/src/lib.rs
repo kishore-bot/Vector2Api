@@ -37,6 +37,7 @@ mod plan_rename;
 mod postgres;
 mod rollback;
 mod snapshot;
+mod sorted_step;
 mod sql;
 mod state;
 mod step;
