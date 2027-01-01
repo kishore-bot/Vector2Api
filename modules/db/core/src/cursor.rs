@@ -34,7 +34,8 @@ pub fn encode_into(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Reads base64url text without padding. None when a character is not in the alphabet.
+/// Reads base64url text without padding. None when a character is not in the
+/// alphabet, or the end is not as a writer leaves it.
 #[must_use]
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
@@ -50,7 +51,8 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
             buffer &= (1 << bits) - 1;
         }
     }
-    Some(out)
+    // A whole letter left over, or bits that no byte takes: not our text.
+    (bits < 6 && buffer == 0).then_some(out)
 }
 
 /// One value of the JSON list, before its kind is known.
@@ -183,7 +185,13 @@ fn parse_time(text: &str) -> Option<i64> {
     if !(1..=9999).contains(&year) || hour < 0 || minute < 0 || second < 0 {
         return None;
     }
-    if !(1..=12).contains(&month) || !(1..=31).contains(&mday) || hour > 23 || minute > 59 || second > 59 {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + i64::from(leap),
+        _ => 31,
+    };
+    if !(1..=12).contains(&month) || !(1..=last).contains(&mday) || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     let days = days_from_civil(year, month, mday);
@@ -297,6 +305,25 @@ mod tests {
         let mut text = Vec::new();
         encode_into(json.as_bytes(), &mut text);
         values(std::str::from_utf8(&text).expect("ascii"), &[Kind::Decimal])
+    }
+
+    #[test]
+    fn a_day_that_no_month_has_is_no_time() {
+        for good in ["2024-02-29T00:00:00+00:00", "2000-02-29T00:00:00+00:00", "2025-12-31T23:59:59+00:00"] {
+            assert!(parse_time(good).is_some(), "{good}");
+        }
+        for made_up in ["2025-02-29T00:00:00+00:00", "1900-02-29T00:00:00+00:00", "2025-02-31T00:00:00+00:00", "2025-04-31T00:00:00+00:00"] {
+            assert!(parse_time(made_up).is_none(), "{made_up}");
+        }
+    }
+
+    #[test]
+    fn bits_that_no_writer_leaves_are_refused() {
+        // `[1]` is `WzFd`, and `[12]` is `WzEyXQ`: the last letter holds two bits only.
+        assert_eq!(decode("WzEyXQ").as_deref(), Some(&b"[12]"[..]));
+        for made_up in ["WzEyXR", "WzEyXQAAA", "W"] {
+            assert!(decode(made_up).is_none(), "{made_up}");
+        }
     }
 
     #[test]
