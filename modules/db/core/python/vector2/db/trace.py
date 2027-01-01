@@ -27,6 +27,8 @@ _INSTEAD = {
     "plan-compare": "compare a field of the row, such as project.id",
     "plan-self": "pass the value as an argument, or use a module constant",
 }
+# For a word that was called in a way that Python itself refuses.
+_CALL = "the word with what it takes, such as find(Task, where=[Task.id == id]) or remove(Task, where=[Task.id == id])"
 
 
 def trace(function: Callable[..., Any], methods: Mapping[str, Callable[..., Any]]) -> s.Plan:
@@ -53,7 +55,7 @@ def trace(function: Callable[..., Any], methods: Mapping[str, Callable[..., Any]
         except StartupError:
             raise
         except Exception as error:
-            raise StartupError(traced(_where(function, error), str(error), "see the message above", "plan-trace")) from None
+            raise StartupError(traced(_where(function, error), str(error), _CALL, "plan-trace")) from None
     if "return" not in hints:
         raise StartupError(traced(where, "the @db function needs a return annotation, such as -> Task or -> list[Task].",
                                   "annotate the return with the type of the answer", "plan-answer"))
