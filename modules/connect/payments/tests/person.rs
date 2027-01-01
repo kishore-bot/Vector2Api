@@ -143,6 +143,11 @@ fn only_old_noted_rows_forget_who_paid() {
         insert(file, "other", "other", "ann", 31);
         insert(file, "case", "acme", "ANN", 31);
         insert(file, "bob", "acme", "bob", 31);
+        // Answers that were never sent: the money did not surely move.
+        for state in ["claimed", "ran", "settling", "unknown", "refused", "failed"] {
+            insert(file, state, "acme", "ann", 1);
+            file.execute("UPDATE v2_payments SET state = ?1 WHERE id = ?1", [state]).expect("a state");
+        }
         // Before the erase nothing is noted.
         assert!(!row(file, "old").3);
     });
@@ -190,6 +195,7 @@ fn only_old_noted_rows_forget_who_paid() {
         }).collect();
         // The answer that was sent to this person, and nobody else's.
         assert!(text.contains(r#""answer":"answer-of-new""#), "{text}");
-        assert!(!["of-other", "of-case", "of-bob", "of-old"].iter().any(|one| text.contains(one)), "{text}");
+        assert!(!["of-other", "of-case", "of-bob", "of-old", "of-claimed", "of-ran", "of-settling", "of-unknown",
+            "of-refused", "of-failed"].iter().any(|one| text.contains(one)), "{text}");
     });
 }
