@@ -170,15 +170,26 @@ async def test_an_error_keeps_its_class(serving):
 
 async def test_a_full_pool_answers_503_and_who_left_frees_a_place(serving):
     async with serving(app()) as (client, _):
-        # 2 run, 16 wait.
-        tasks = [asyncio.create_task(client.call("GET", f"/work/wait?number={n}")) for n in range(18)]
-        await asyncio.sleep(1)
-        reply = await client.call("GET", "/work/wait?number=99")
-        assert reply.status == 503 and "@on(blocking)" in reply.text, reply.text
+        # 2 run, 16 wait: of 19 calls exactly one is refused, in whatever order they come in.
+        tasks = {asyncio.create_task(client.call("GET", f"/work/wait?number={n}")) for n in range(19)}
+        done, waiting = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        assert [one.result().status for one in done] == [503] and "@on(blocking)" in done.pop().result().text
         # The other pool still answers.
         assert (await client.call("GET", "/work/quick")).json == 3
         await client.call("GET", "/work/open")
-        assert sorted([(await one).json for one in tasks]) == list(range(18))
+        answers = [await one for one in waiting]
+        assert [one.status for one in answers] == [200] * 18 and len({one.json for one in answers}) == 18
+
+
+async def test_calls_that_come_at_once_get_every_place(serving):
+    slow = Slow()
+    async with serving(app()):
+        # All in one turn of the loop: no thread has taken a call yet, and the 2 that run count all the same.
+        calls = [asyncio.create_task(slow.wait(n)) for n in range(19)]
+        await asyncio.sleep(0.1)
+        slow.gate.set()
+        answers = await asyncio.gather(*calls, return_exceptions=True)
+    assert answers[:18] == list(range(18)) and isinstance(answers[18], Unavailable), answers
 
 
 async def test_a_call_that_was_given_up_never_runs(serving):

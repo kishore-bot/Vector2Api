@@ -46,6 +46,8 @@ struct State {
     queue: VecDeque<Job>,
     threads: usize,
     idle: usize,
+    /// Calls that run now.
+    running: usize,
     /// Another app of this process has started: end when the queue is empty.
     closed: bool,
 }
@@ -180,7 +182,8 @@ impl Pool {
     /// Gives the job back when the queue is full.
     fn give(self: &Arc<Self>, job: Job) -> Result<(), Job> {
         let mut state = lock(&self.state);
-        if state.queue.len() >= self.size.saturating_mul(WAITING) {
+        // What runs counts too: of calls that come at once, no thread has taken one yet.
+        if state.queue.len() + state.running >= self.size.saturating_mul(WAITING + 1) {
             return Err(job);
         }
         state.queue.push_back(job);
@@ -216,10 +219,13 @@ impl Pool {
         self.news.notify_all();
     }
 
-    /// The next job. None: this thread ends, and is not counted any more.
-    fn next(&self) -> Option<Job> {
+    /// The next job; `ran`: this thread comes from one. None: this thread ends, and is
+    /// not counted any more.
+    fn next(&self, ran: bool) -> Option<Job> {
         let mut state = lock(&self.state);
+        state.running -= usize::from(ran);
         if let Some(job) = state.queue.pop_front() {
+            state.running += 1;
             return Some(job);
         }
         state.idle += 1;
@@ -229,8 +235,9 @@ impl Pool {
             .unwrap_or_else(PoisonError::into_inner);
         state.idle -= 1;
         let job = state.queue.pop_front();
-        if job.is_none() {
-            state.threads -= 1;
+        match job {
+            Some(_) => state.running += 1,
+            None => state.threads -= 1,
         }
         job
     }
@@ -240,8 +247,10 @@ impl Pool {
     fn serve(&self) {
         HERE.set(true);
         Python::try_attach(|py| {
-            while let Some(job) = py.detach(|| self.next()) {
+            let mut ran = false;
+            while let Some(job) = py.detach(|| self.next(ran)) {
                 job.run(py);
+                ran = true;
             }
         });
     }
