@@ -148,9 +148,12 @@ Every other module that changes something on another computer (webhooks,
 payments, AI models, storage) is stopped: a POST, PUT, PATCH or DELETE that would
 leave this computer fails. A GET or HEAD still goes, so that sign-in keys can be
 read at the start. Brokers (NATS, Kafka, Redis, MQTT), `remote` services and a
-library of your own are not held back: point them at this computer. The same
-goes for a Redis `[cache]` and for the folder of `local` storage: the client uses
-them as they are and does not empty them, so give the dev flavor its own.
+library of your own are not held back: point them at this computer.
+
+A client has files and cache keys of its own. The folder of `local` storage is a
+temporary one, removed when the client ends, and the keys of `[cache]` get a
+prefix of the run, such as `shop-test-1a2b3c4d5e6f7081`. Only those are removed.
+What the app stored is not read and not touched.
 
 ## Jobs
 

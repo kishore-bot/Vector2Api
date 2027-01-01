@@ -434,7 +434,8 @@ fn open_set(py: Python<'_>, plan: &Plan, loaded: &[Loaded]) -> PyResult<()> {
     delivery::listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
     delivery::open_log();
     v2_loader::set_test(super::testing::asked() && plan.uses("testing"));
-    let set = Set::open(loaded, &plan.sections, plan.kinds.clone(), CALLS);
+    let sections = super::isolate::sections(&plan.sections)?;
+    let set = Set::open(loaded, &sections, plan.kinds.clone(), CALLS);
     let set = set.map_err(|error| {
         close(py); // Writes the lines that say why, and takes the reader away again.
         startup(error)

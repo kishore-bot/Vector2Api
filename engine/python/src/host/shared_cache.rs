@@ -12,6 +12,7 @@ use v2_security::RateStore;
 use v2_transport::redis_rates::RedisRates;
 use v2_valkey::Settings;
 
+use super::isolate;
 use crate::errors::{StartupError, from_core, stop};
 
 const SERVICE: &str = "db.cache/1";
@@ -56,9 +57,11 @@ impl SharedRates {
 
     /// The counters of the server, over those of this machine.
     pub(crate) fn over(&self, machine: Arc<dyn RateStore>) -> PyResult<Arc<dyn RateStore>> {
-        let link = self.settings.link(Arc::new(|line: &str| eprintln!("vector2: {line}")));
+        let mut settings = self.settings.clone();
+        isolate::apart(&mut settings);
+        let link = settings.link(Arc::new(|line: &str| eprintln!("vector2: {line}")));
         let link = link.map_err(StartupError::new_err)?;
-        let prefix = format!("{}:{}", self.settings.prefix, self.flavor);
+        let prefix = format!("{}:{}", settings.prefix, self.flavor);
         Ok(Arc::new(RedisRates::new(link, prefix, machine)))
     }
 }
@@ -93,12 +96,24 @@ impl SharedCache {
         Ok(Some(Self { pairs, flavor: config.flavor.clone(), databases }))
     }
 
+    /// The pairs of `[cache]`, with the prefix of the run while a test runs.
+    fn pairs(&self) -> PyResult<Vec<(String, String)>> {
+        let mut pairs = self.pairs.clone();
+        let mut settings = Settings::from_pairs(&pairs).map_err(StartupError::new_err)?;
+        isolate::apart(&mut settings);
+        for (_, value) in pairs.iter_mut().filter(|(key, _)| key == "prefix") {
+            value.clone_from(&settings.prefix);
+        }
+        Ok(pairs)
+    }
+
     pub(super) fn give(&self, set: &Arc<Set>, loaded: &[Loaded]) -> PyResult<()> {
+        let given = self.pairs()?;
         for module in loaded.iter().filter(|one| gives(one)) {
             let target = set
                 .target_of(&module.manifest.name, SERVICE)
                 .map_err(|error| StartupError::new_err(error.to_string()))?;
-            let pairs: Vec<[Cell<'_>; 2]> = cells(&self.pairs)?;
+            let pairs: Vec<[Cell<'_>; 2]> = cells(&given)?;
             let databases: Vec<[Cell<'_>; 2]> = cells(&self.databases)?;
             let pairs: Vec<Cell<'_>> = pairs.iter().map(|pair| list(pair)).collect::<PyResult<_>>()?;
             let databases: Vec<Cell<'_>> = databases.iter().map(|pair| list(pair)).collect::<PyResult<_>>()?;

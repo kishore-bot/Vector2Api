@@ -55,6 +55,7 @@ mod states;
 mod tag;
 mod stats;
 mod steps;
+mod isolate;
 mod testing;
 mod verify;
 mod watch;
