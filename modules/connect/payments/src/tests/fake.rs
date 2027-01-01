@@ -198,8 +198,13 @@ pub(crate) fn signer() -> (EcdsaKeyPair, Key) {
 
 /// A compact ES256 token with these claims.
 pub(crate) fn sign(pair: &EcdsaKeyPair, claims: &Value) -> String {
+    sign_text(pair, &claims.to_string())
+}
+
+/// As `sign`, for claims that a `Value` cannot hold.
+pub(crate) fn sign_text(pair: &EcdsaKeyPair, claims: &str) -> String {
     let part = |text: String| URL_SAFE_NO_PAD.encode(text);
-    let signed = format!("{}.{}", part(json!({"alg": "ES256"}).to_string()), part(claims.to_string()));
+    let signed = format!("{}.{}", part(json!({"alg": "ES256"}).to_string()), part(claims.to_owned()));
     let signature = pair.sign(&SystemRandom::new(), signed.as_bytes()).expect("signed");
     format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()))
 }

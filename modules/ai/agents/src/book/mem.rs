@@ -218,6 +218,14 @@ impl Book for MemBook {
         Ok(())
     }
 
+    async fn release(&self, tenant: &str, day: i64, who: &str, tokens: i64) -> Result<(), Error> {
+        if let Some((used, calls)) = self.pages().spend.get_mut(&(tenant.to_owned(), day, who.to_owned())) {
+            *used = used.saturating_sub(tokens).max(0);
+            *calls = (*calls - 1).max(0);
+        }
+        Ok(())
+    }
+
     fn forget(&self, tenant: &str, id: &str) {
         self.pages().runs.remove(&key(tenant, id));
     }

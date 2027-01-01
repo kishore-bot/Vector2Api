@@ -78,7 +78,10 @@ pub struct Settings {
 impl Entries {
     /// One `[storage]` entry of kind `local`, for tests.
     pub(crate) fn one_for_tests() -> Self {
-        let pairs = vec![("kind".to_owned(), "local".to_owned())];
+        let pairs = vec![
+            ("kind".to_owned(), "local".to_owned()),
+            ("signing_key".to_owned(), "0123456789012345678901234567890a".to_owned()),
+        ];
         let settings = Settings::from_pairs(pairs, "/app", "dev").expect("test settings");
         Self(vec![Named { name: String::new(), settings }])
     }

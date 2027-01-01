@@ -329,3 +329,27 @@ async fn the_records_of_finished_uploads_are_bounded_and_open_ones_stay() {
     let done = files.files.borrow().keys().filter(|path| path.ends_with("/done")).count();
     assert_eq!(done, 1060);
 }
+
+/// A part of the same offset, and one that a cut delete left, count to the quota
+/// until the upload is old: finishing removes them too.
+#[tokio::test(flavor = "current_thread")]
+async fn finishing_leaves_no_part_also_when_asked_again() {
+    let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    let made = create(&files, &config, &who, 5, 100).await;
+    let id = header(&made, "location").strip_prefix("/uploads?id=").expect("location").to_owned();
+    let sent = serve(&files, &config, &who, part(&id, 0), &mut body(b"hello"), 200).await;
+    assert_eq!(sent.expect("part").status, 204);
+    let short = format!("{}/{id}/p0.2", who.folder);
+    files.files.borrow_mut().insert(short.clone(), b"he".to_vec());
+    let parts = || files.files.borrow().keys().filter(|path| path.contains("/p0.")).count();
+    finish(&files, &who, &id, 200).await.expect("finished");
+    assert_eq!(parts(), 0);
+    files.files.borrow_mut().insert(short.clone(), b"he".to_vec());
+    finish(&files, &who, &id, 200).await.expect("again");
+    assert_eq!(parts(), 0);
+    // A part that cannot be removed does not hold a finished file back.
+    files.files.borrow_mut().insert(short.clone(), b"he".to_vec());
+    let mut stuck = files;
+    stuck.broken = Some(short);
+    finish(&stuck, &who, &id, 200).await.expect("still done");
+}

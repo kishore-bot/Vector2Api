@@ -4,11 +4,14 @@
 //! checkout of this call) and `payment_amount`. SD-JWT disclosures, key binding
 //! and receipts are not implemented, so a token with `~` is refused.
 
+use std::collections::BTreeMap;
+
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::Value;
+use serde_json::value::RawValue;
 use v2_sdk::Error;
 
 use crate::errors::invalid;
@@ -52,6 +55,15 @@ pub(crate) fn checkout_id(settings: &PaySettings, operation: &str, units: u128) 
     URL_SAFE_NO_PAD.encode(digest(&SHA256, text.as_bytes()))
 }
 
+/// `payment_amount.amount` of the claims as it stands in the token: a `Value`
+/// keeps a number past 64 bits only roughly.
+fn amount(body: &str) -> Option<u128> {
+    let bytes = URL_SAFE_NO_PAD.decode(body).ok()?;
+    let object = |text: &str| serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(text).ok();
+    let claims = object(std::str::from_utf8(&bytes).ok()?)?;
+    object(claims.get("payment_amount")?.get())?.get("amount")?.get().parse().ok()
+}
+
 /// The id of a valid mandate for exactly this checkout, or why it is refused. The
 /// id is the digest of the signed part: one signature can be written several ways.
 pub(crate) fn verify(key: &Key, token: &str, checkout: &str, units: u128, now: i64) -> Result<String, &'static str> {
@@ -84,8 +96,7 @@ pub(crate) fn verify(key: &Key, token: &str, checkout: &str, units: u128, now: i
     if claims.get("transaction_id").and_then(Value::as_str) != Some(checkout) {
         return Err("the mandate is for another checkout");
     }
-    let amount = claims.get("payment_amount").and_then(|a| a.get("amount")).and_then(Value::as_u64);
-    if amount.map(u128::from) != Some(units) {
+    if amount(body) != Some(units) {
         return Err("the mandate is for another amount");
     }
     Ok(hex_digest(&[signed.as_bytes()]))

@@ -129,8 +129,7 @@ impl Config {
         if !self.serves() {
             return Ok(());
         }
-        let local = ["http://localhost", "http://127.0.0.1"].iter().any(|start| self.url.starts_with(start));
-        if !(self.url.starts_with("https://") || local) || self.url.contains(['?', '#', '@', ' ']) {
+        if !(self.url.starts_with("https://") || of_this_computer(&self.url)) || self.url.contains(['?', '#', '@', ' ']) {
             return Err(refuse("url must be the https://... address of /a2a, without a query or a user"));
         }
         if self.name.is_empty() || self.description.is_empty() {
@@ -149,8 +148,30 @@ impl Config {
     }
 }
 
+/// Whether the public address is plain HTTP to this computer.
+fn of_this_computer(url: &str) -> bool {
+    ["http://localhost", "http://127.0.0.1"].iter().any(|start| {
+        url.strip_prefix(start).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+    })
+}
+
 impl Settings for Config {
     fn parse(args: Args<'_>) -> Result<Self, Error> {
         Self::from_pairs(settings::pairs(PLACE, args)?)
+    }
+}
+
+#[cfg(test)]
+mod address {
+    use super::of_this_computer;
+
+    #[test]
+    fn a_name_that_only_starts_like_this_computer_is_another_one() {
+        for good in ["http://localhost", "http://localhost:8/a2a", "http://127.0.0.1/a2a"] {
+            assert!(of_this_computer(good), "{good}");
+        }
+        for bad in ["http://localhost.evil.com/a2a", "http://127.0.0.1.evil.com", "https://localhost"] {
+            assert!(!of_this_computer(bad), "{bad}");
+        }
     }
 }

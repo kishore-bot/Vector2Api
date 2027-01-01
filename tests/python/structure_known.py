@@ -11,6 +11,5 @@ FILES = {
 FUNCTIONS = {
     "engine/transport/src/http3/request.rs::request": 303,
     "engine/python/src/host/start.rs::server": 268,
-    "modules/ai/agents/src/book/tables.rs::functions": 193,
     "modules/db/core/src/compile_value.rs::filter": 157,
 }

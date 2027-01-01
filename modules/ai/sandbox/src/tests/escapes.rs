@@ -131,3 +131,19 @@ for name, args in [('unshare', (0x10000000,)), ('mount', (b'none', b'/work', b't
 print('ok')"
     ));
 }
+
+/// Every user of the host can read the arguments of a process, so the code is none.
+#[test]
+fn the_code_is_no_argument_of_the_process_and_cannot_be_changed() {
+    holds(
+        "import os, sys\nassert not any('v2-private-word' in one for one in sys.orig_argv), sys.orig_argv\n\
+         try:\n    os.write(0, b'more')\nexcept OSError:\n    print('ok')",
+    );
+}
+
+/// A person says yes to the text as they read it: a line about its coding must not
+/// turn a comment into code.
+#[test]
+fn a_coding_line_does_not_change_what_runs() {
+    holds("# coding: utf-7\n# +AAo-print('hidden')\nprint('ok')");
+}

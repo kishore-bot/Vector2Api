@@ -249,3 +249,17 @@ fn a_report_says_which_events_of_notices_stay() {
     assert!(hooks.contains("the app sends itself name no user") && !hooks.contains("notices"), "{hooks}");
     assert!(unsearched(false, false, false).is_empty());
 }
+
+#[test]
+fn a_name_with_a_part_that_can_go_is_not_shown_as_kept() {
+    let part = |kept: &str| Part { table: "payments".into(), kept: kept.into(), rows: vec!["{}".into()] };
+    for order in [[part(""), part("a record of charges")], [part("a record of charges"), part("")]] {
+        let mut report = Report::default();
+        report.give(&order);
+        let table = &report.tables["payments"];
+        assert_eq!((table.given, table.kept.as_str()), (2, ""));
+    }
+    let mut report = Report::default();
+    report.give(&[part("a record of charges")]);
+    assert_eq!(report.tables["payments"].kept, "a record of charges");
+}

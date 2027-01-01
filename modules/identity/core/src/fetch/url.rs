@@ -22,7 +22,11 @@ pub fn checked_url(url: &str, dev: bool) -> Result<(), Setup> {
         return Err(bad);
     }
     let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split_once(']').ok_or(bad)?.0,
+        // Only a port may follow the bracket.
+        Some(v6) => match v6.split_once(']').ok_or(bad)? {
+            (host, after) if after.is_empty() || after.starts_with(':') => host,
+            _ => return Err(bad),
+        },
         None => authority.split(':').next().unwrap_or(""),
     };
     let loopback = host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());

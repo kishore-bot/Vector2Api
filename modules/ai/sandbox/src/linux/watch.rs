@@ -17,7 +17,7 @@ use crate::outcome::{Limits, Outcome};
 const SETUP: Duration = Duration::from_secs(10);
 
 /// Moves a descriptor above 2, so that setting the streams cannot overwrite it.
-fn high(fd: i32) -> Result<OwnedFd, Error> {
+pub(super) fn high(fd: i32) -> Result<OwnedFd, Error> {
     // SAFETY: `fd` was just opened and is closed here; the new one is owned.
     unsafe {
         let moved = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10);
@@ -50,8 +50,6 @@ struct Process {
 impl Process {
     /// Clones into new namespaces; the child runs `child::start` and never comes back.
     fn start(plan: &Plan, out: &OwnedFd, err: &OwnedFd, status: &OwnedFd) -> Result<Self, Error> {
-        let null = File::open("/dev/null").map_err(|_| failed("/dev/null"))?;
-        let input = high(std::os::fd::IntoRawFd::into_raw_fd(null))?;
         let flags = libc::CLONE_NEWUSER
             | libc::CLONE_NEWNS
             | libc::CLONE_NEWNET
@@ -74,7 +72,7 @@ impl Process {
             libc::pthread_sigmask(libc::SIG_SETMASK, &raw const all, &raw mut before);
             let pid = libc::syscall(libc::SYS_clone3, &raw mut args, size_of::<libc::clone_args>());
             if pid == 0 {
-                child::start(plan, input.as_raw_fd(), out.as_raw_fd(), err.as_raw_fd(), status.as_raw_fd());
+                child::start(plan, plan.code.as_raw_fd(), out.as_raw_fd(), err.as_raw_fd(), status.as_raw_fd());
             }
             let error = std::io::Error::last_os_error();
             libc::pthread_sigmask(libc::SIG_SETMASK, &raw const before, std::ptr::null_mut());

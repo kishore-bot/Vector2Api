@@ -165,4 +165,5 @@ fn only_https_and_loopback_in_dev() {
         assert!(checked_url(bad, false).is_err(), "{bad}");
     }
     assert!(checked_url("http://a.example", true).is_err());
+    assert!(checked_url("http://[::1].a.example/k", true).is_err() && checked_url("https://[::1]x/k", false).is_err());
 }
