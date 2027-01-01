@@ -6,6 +6,7 @@ use v2_sdk::Error;
 use crate::caller::Caller;
 use crate::layout::Found;
 use crate::store::Files;
+use crate::sweep::gone_is_fine;
 use crate::tus;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,15 +63,23 @@ pub(crate) async fn finish(files: &impl Files, who: &Caller, id: &str, now: u64)
     if found.done {
         // The app may have removed the file since.
         files.size(&who.asker, &done.path).await?.ok_or_else(missing)?;
+        // A delete that was cut before left parts behind.
+        remove_parts(files, who, &found).await?;
         return Ok(done);
     }
     assemble(files, who, &folder, &found, &done.path).await?;
     files.put(&who.asker, &format!("{folder}/done"), Vec::new()).await?;
-    for (offset, length) in &found.parts {
-        match files.delete(&who.asker, &format!("{folder}/p{offset}.{length}")).await {
-            Err(error) if error.code() == "E_NOT_FOUND" => {}
-            other => other?,
-        }
-    }
+    remove_parts(files, who, &found).await?;
     Ok(done)
+}
+
+/// Every part, also a shorter one of an offset that a longer one covers.
+async fn remove_parts(files: &impl Files, who: &Caller, found: &Found) -> Result<(), Error> {
+    for path in &found.files {
+        if !path.rsplit('/').next().is_some_and(|name| name.starts_with('p')) {
+            continue;
+        }
+        gone_is_fine(files.delete(&who.asker, path).await)?;
+    }
+    Ok(())
 }
