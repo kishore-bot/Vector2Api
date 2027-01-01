@@ -59,9 +59,9 @@ pub enum EventLoop {
 }
 
 impl EventLoop {
-    /// What runs when nobody says it. Ours where its tests ran: it never ran on a Mac.
+    /// What runs when nobody says it: ours on the systems that it has code for.
     pub const DEFAULT: Self =
-        if cfg!(any(target_os = "linux", windows)) { Self::Vector2loop } else { Self::Uvloop };
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) { Self::Vector2loop } else { Self::Uvloop };
 
     /// As `vector.toml` and `VECTOR_LOOP` write it.
     pub const fn name(self) -> &'static str {
