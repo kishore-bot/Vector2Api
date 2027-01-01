@@ -9,7 +9,7 @@ use crate::answer::{self, Answer, Proposed};
 use crate::ask::{Request, build, send};
 use crate::project::Engine;
 use crate::store::Store;
-use crate::{Args, change, files, hosted, prompt};
+use crate::{Args, address, change, files, hosted, prompt};
 
 fn status(settings: Option<&AdvisorSettings>, store: &Store) -> AiStatus {
     let Some(settings) = settings else {
@@ -59,6 +59,7 @@ pub(crate) fn key(args: &Args, settings: &AdvisorSettings, given: Option<String>
                     args.flavor
                 ));
             }
+            address::check(&Store::open(&args.folder)?, &args.flavor, &settings.base_url)?;
             Some(vault.get(name).map_err(|error| error.to_string())?)
         }
         (None, None) => None,
