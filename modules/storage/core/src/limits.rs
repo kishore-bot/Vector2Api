@@ -31,6 +31,8 @@ pub const UPLOAD_IDLE_SECONDS: u64 = 60;
 /// Open uploads, in total and per tenant.
 pub const MAX_UPLOADS: usize = 256;
 pub const MAX_UPLOADS_PER_TENANT: usize = 8;
+/// How often an upload is aborted at a provider that does not do it.
+pub const MAX_ABORTS: u32 = 5;
 /// Open reads, in total and per tenant. The engine closes one nobody asks for.
 pub const MAX_STREAMS: usize = 512;
 pub const MAX_STREAMS_PER_TENANT: usize = 16;

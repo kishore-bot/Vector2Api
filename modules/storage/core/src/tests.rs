@@ -26,6 +26,8 @@ struct Script {
     /// A commit waits for this when `hold` is set.
     go_on: Notify,
     hold: Mutex<bool>,
+    /// How many of the next aborts fail.
+    fail_aborts: Mutex<u32>,
 }
 
 fn get<T: Copy>(value: &Mutex<T>) -> T {
@@ -72,7 +74,15 @@ impl Upload for FakeUpload {
 
     fn abort(&mut self) -> Fut<'_, ()> {
         self.0.note("abort");
-        Box::pin(async { Ok(()) })
+        let mut left = self.0.fail_aborts.lock().unwrap_or_else(PoisonError::into_inner);
+        let fails = *left > 0;
+        *left = left.saturating_sub(1);
+        Box::pin(async move {
+            match fails {
+                true => Err(uncertain()),
+                false => Ok(()),
+            }
+        })
     }
 
     fn discard(&mut self) {}
@@ -158,6 +168,25 @@ async fn an_idle_upload_is_aborted_without_another_call() {
     let _id = storage.begin(&caller(), "", "a.txt").await.unwrap();
     tokio::time::sleep(Duration::from_secs(121)).await;
     assert_eq!(script.log(), ["abort"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_abort_that_failed_is_tried_again_and_only_so_often() {
+    for (fails, aborts) in [(2, 3), (100, 5)] {
+        let (storage, script) = storage();
+        *script.fail_aborts.lock().unwrap() = fails;
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let heard = said.clone();
+        storage.warn_with(move |line| heard.lock().unwrap().push(line.to_owned()));
+        let before = script.log().len();
+        let id = storage.begin(&caller(), "", "a.txt").await.unwrap();
+        storage.end(&caller(), "", id, false).await.unwrap_err();
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(script.log().len() - before, aborts, "{fails} failures");
+        let said = said.lock().unwrap();
+        assert_eq!(said.len(), aborts.min(fails as usize), "{said:?}");
+        assert_eq!(said.iter().any(|line| line.contains("given up")), fails as usize > aborts);
+    }
 }
 
 #[tokio::test]

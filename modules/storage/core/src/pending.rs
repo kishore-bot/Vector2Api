@@ -23,6 +23,20 @@ impl Pending {
         self.slot.as_mut().ok_or_else(|| failed("the upload was already finished"))
     }
 
+    /// Aborts at the provider and ends the upload. One whose abort fails is kept
+    /// and aborted later; `failed` counts the aborts that failed before.
+    pub async fn abort(mut self, failed: u32) -> Result<(), Error> {
+        // Cut short, `Drop` keeps the upload.
+        let done = self.slot()?.body.abort().await;
+        let shared = self.shared.clone();
+        let slot = self.finish()?;
+        if let Err(error) = &done {
+            let gone = lock(&shared).abort_failed(slot.body, failed + 1, error);
+            drop(gone);
+        }
+        done
+    }
+
     /// Gives the slot to the caller: the call has finished with it and keeps it.
     pub fn finish(mut self) -> Result<Slot<Box<dyn Upload>>, Error> {
         self.slot.take().ok_or_else(|| failed("the upload was already finished"))

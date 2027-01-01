@@ -149,3 +149,6 @@ they are.
 - A link is for the storage entry that made it, also where two entries share one
   key. Links of an earlier release stay valid until they expire. While old and new
   workers run side by side, an old one refuses a link of a new one.
+- An unfinished upload that the provider does not cancel is tried 5 times and then
+  named in the log. Give the bucket a lifecycle rule that removes unfinished uploads,
+  so nothing is paid for parts that stay.

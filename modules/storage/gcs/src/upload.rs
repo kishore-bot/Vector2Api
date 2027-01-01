@@ -132,11 +132,15 @@ impl GcsUpload {
     async fn cancel(&mut self) -> Result<(), Error> {
         self.buffer.clear();
         if let Some(session) = self.session.clone() {
-            // The address is forgotten only afterwards: a cancel that is cut short runs again.
-            let done = self.remote.call(Step::Read, Method::DELETE, session, &[], Bytes::new()).await;
+            // The address is forgotten only once the provider has done it: a cancel
+            // that is cut short or fails runs again.
+            let status = self.remote.call(Step::Read, Method::DELETE, session, &[], Bytes::new()).await?.status;
+            // Google answers 499 for a cancelled session, and 404 or 410 for one
+            // that is gone. These say that it was not done.
+            if matches!(status, 401 | 403 | 429 | 500..) {
+                return Err(failed(format!("the provider did not cancel the upload: status {status}")));
+            }
             self.session = None;
-            // Google answers 499 for a cancelled session: the status says nothing more.
-            done?;
         }
         Ok(())
     }
@@ -229,6 +233,20 @@ mod tests {
         upload.abort().await.expect("abort");
         let last = server.seen().pop().expect("a request");
         assert!(last.head.starts_with("DELETE /session "));
+    }
+
+    #[tokio::test]
+    async fn a_cancel_that_failed_keeps_the_session_to_cancel_it_again() {
+        let server = Server::start().await;
+        let whole = format!("bytes=0-{}", PART - 1);
+        server.answer([session(&server), Reply::new(308).header("Range", &whole), Reply::new(503), Reply::new(499)]);
+        let mut upload = upload(&server);
+        upload.write(Bytes::from(vec![1u8; PART])).await.expect("write");
+        upload.abort().await.expect_err("the provider failed");
+        upload.abort().await.expect("abort");
+        let seen = server.seen();
+        assert_eq!(seen.len(), 4);
+        assert!(seen[3].head.starts_with("DELETE /session "));
     }
 
     #[tokio::test]
