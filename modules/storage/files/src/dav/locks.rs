@@ -9,7 +9,8 @@ use super::{Answer, Request, xml};
 
 const DEFAULT_SECONDS: u64 = 180;
 const MOST_SECONDS: u64 = 3600;
-/// Locks in all, and of one tenant.
+/// Locks in all, and of one tenant. A tenant gets at most a tenth of the places that
+/// are free, so even many greedy tenants leave some to the others.
 const MOST: usize = 10_000;
 const MOST_OF_TENANT: usize = 1000;
 
@@ -85,7 +86,8 @@ pub(crate) fn lock(locks: &Locks, tenant: &str, request: &Request, key: &str, no
         }
         Some(_) => return Answer::text(423, "this resource is already locked"),
         None => {
-            if map.len() >= MOST || map.keys().filter(|(of, _)| of == tenant).count() >= MOST_OF_TENANT {
+            let room = MOST_OF_TENANT.min(MOST.saturating_sub(map.len()).div_ceil(10));
+            if map.keys().filter(|(of, _)| of == tenant).count() >= room {
                 return Answer::text(503, "too many locks are held. Unlock some first");
             }
             let Some(token) = new_token() else {
@@ -108,4 +110,38 @@ pub(crate) fn unlock(locks: &Locks, tenant: &str, request: &Request, key: &str, 
         return Answer::new(204);
     }
     Answer::text(409, "no lock on this resource has that token")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Held, Locks, MOST, MOST_OF_TENANT, Request, lock};
+
+    #[test]
+    fn a_few_tenants_cannot_take_every_place() {
+        let locks = Locks::default();
+        for tenant in 0..50 {
+            let mine = format!("bad{tenant}");
+            for number in 0..MOST_OF_TENANT {
+                if lock(&locks, &mine, &Request::default(), &number.to_string(), 0).status != 200 {
+                    break;
+                }
+            }
+        }
+        assert!(locks.map(0).len() < MOST);
+        assert_eq!(lock(&locks, "good", &Request::default(), "a", 0).status, 200);
+    }
+
+    #[test]
+    fn one_tenant_has_a_share_of_what_is_free() {
+        let locks = Locks::default();
+        for number in 0..900 {
+            let held = Held { token: String::new(), ends: 9 };
+            locks.map(0).insert(("one".into(), number.to_string()), held);
+        }
+        // 9,100 places are free: a tenth of them is 910.
+        for number in 900..910 {
+            assert_eq!(lock(&locks, "one", &Request::default(), &number.to_string(), 0).status, 200);
+        }
+        assert_eq!(lock(&locks, "one", &Request::default(), "over", 0).status, 503);
+    }
 }
