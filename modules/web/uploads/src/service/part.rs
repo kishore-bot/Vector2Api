@@ -6,6 +6,7 @@ use v2_sdk::Error;
 use crate::body::Body;
 use crate::caller::Caller;
 use crate::date;
+use crate::flying::Flight;
 use crate::layout::{Found, MOST_PARTS};
 use crate::store::Files;
 use crate::tus::{self, Answer, Asked};
@@ -46,12 +47,12 @@ struct Writing<'a, F> {
     info: String,
 }
 
-/// Whether `size` more bytes fit the quota of `[files]`. At the start every user
-/// of a tenant is told the same room, so it is asked again for each part.
-async fn fits(files: &impl Files, who: &Caller, info: &str, size: u64) -> Result<bool, Error> {
+/// Whether the bytes that fly now fit the quota of `[files]` beside what is stored. At the
+/// start every user of a tenant is told the same room, so it is asked again for each part.
+async fn fits(files: &impl Files, who: &Caller, info: &str, flying: u64) -> Result<bool, Error> {
     let Some(quota) = files.quota().await? else { return Ok(true) };
     let noted = files.size(&who.asker, info).await?.unwrap_or(0);
-    Ok(files.used(&who.asker).await?.saturating_sub(noted).saturating_add(size) <= quota)
+    Ok(files.used(&who.asker).await?.saturating_sub(noted).saturating_add(flying) <= quota)
 }
 
 impl<F: Files> Writing<'_, F> {
@@ -67,7 +68,8 @@ impl<F: Files> Writing<'_, F> {
             return Ok(Some(Answer::refuse(409, "a newer request writes this upload. Ask with HEAD where it stands")));
         };
         let size = data.len() as u64;
-        if !fits(self.files, self.who, &self.info, size).await? {
+        let (_flight, flying) = Flight::begin(self.files, &self.who.tenant, size);
+        if !fits(self.files, self.who, &self.info, flying).await? {
             return Ok(Some(super::create::no_room()));
         }
         let path = format!("{}/p{}.{size}", self.folder, self.at);

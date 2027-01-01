@@ -258,6 +258,26 @@ async fn users_of_one_tenant_do_not_pass_the_quota_together() {
     assert_eq!(answers, [204, 507]);
 }
 
+/// The parts of the same moment do not see each other in storage, only here.
+#[tokio::test(flavor = "current_thread")]
+async fn parts_of_the_same_moment_do_not_pass_the_quota_together() {
+    let (mut files, config) = (Memory::default(), Config::default());
+    let users = ["ann", "bob", "cat", "dan"].map(caller);
+    let mut ids = Vec::new();
+    for who in &users {
+        let made = create(&files, &config, who, 400, 100).await;
+        ids.push(header(&made, "location").strip_prefix("/uploads?id=").expect("location").to_owned());
+    }
+    files.quota = Some(1000);
+    let data = vec![b'x'; 400];
+    let send = async |at: usize| {
+        serve(&files, &config, &users[at], part(&ids[at], 0), &mut body(&data), 200).await.expect("answer").status
+    };
+    let (a, b, c, d) = tokio::join!(send(0), send(1), send(2), send(3));
+    let kept = [a, b, c, d].iter().filter(|status| **status == 204).count();
+    assert!((1..=2).contains(&kept), "{a} {b} {c} {d}");
+}
+
 /// An upload that fills the quota to the last byte gets all its parts.
 #[tokio::test(flavor = "current_thread")]
 async fn an_upload_of_the_whole_quota_is_taken() {

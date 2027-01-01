@@ -12,6 +12,7 @@
 mod body;
 mod caller;
 mod date;
+mod flying;
 mod layout;
 mod person;
 mod service;
