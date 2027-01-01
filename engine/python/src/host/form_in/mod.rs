@@ -3,6 +3,7 @@
 
 mod collect;
 mod multipart;
+mod queue;
 mod save;
 mod sniff;
 mod urlencoded;
