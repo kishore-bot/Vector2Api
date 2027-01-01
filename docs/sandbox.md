@@ -48,6 +48,8 @@ Here the route says who may enter. `done` has `returncode`, `stdout`, `stderr`,
   in, installed packages, `/usr/src`, `/usr/local/src` and `/usr/local/etc` are
   hidden; an app made with `config=` is refused, as its folder is not known; an empty working folder of 64 MiB in memory. No `/proc`, `/home`,
   `/etc` files of the host.
+- The code is no argument of the process, which every user of the host could
+  read: the interpreter reads it from a sealed file in memory.
 - No environment variable, no open file or socket of the server
   (`close_range`), no rights (`no_new_privs`).
 - One process and one thread, and no socket of any kind (`seccomp`).

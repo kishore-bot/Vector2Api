@@ -50,8 +50,13 @@ fn short() -> Limits {
 /// The processes of the host whose command line holds `token`.
 fn running(token: &str) -> usize {
     let entries = std::fs::read_dir("/proc").expect("/proc");
-    let lines = entries.flatten().filter_map(|one| std::fs::read(one.path().join("cmdline")).ok());
-    lines.filter(|line| line.windows(token.len()).any(|part| part == token.as_bytes())).count()
+    // The code of a run is the file in memory that its process has as input.
+    let code = entries.flatten().filter_map(|one| {
+        let input = one.path().join("fd/0");
+        let memory = std::fs::read_link(&input).ok()?.to_string_lossy().starts_with("/memfd:v2-code");
+        memory.then(|| std::fs::read(input).ok())?
+    });
+    code.filter(|code| code.windows(token.len()).any(|part| part == token.as_bytes())).count()
 }
 
 #[test]
