@@ -185,14 +185,55 @@ fn a_row_written_after_the_first_look_keeps_the_table_and_the_history() {
     assert_eq!((server.history.len(), server.journal.len()), (2, 0));
 }
 
-#[test]
-fn a_half_done_migration_says_to_finish_it_first() {
+/// The second revision made its table and stopped before it was recorded.
+fn half_done() -> (App, Server) {
     let (app, mut server) = made();
-    // The second revision made its table and stopped before it was recorded.
     server.history.pop();
     server.journal.push("2".into());
-    let error = run(&app, &mut server, &["rollback"]).expect_err("refused").to_string();
-    assert!(error.contains("run vector2 migrate first"), "{error}");
+    (app, server)
+}
+
+#[test]
+fn a_half_done_migration_is_rolled_back_to_the_one_before() {
+    let (app, mut server) = half_done();
+    let digest = approved(&app, &mut server);
+    run(&app, &mut server, &["rollback", "--approve", &digest]).expect("rolled back");
+    assert_eq!(server.tables.keys().collect::<Vec<_>>(), ["orders"]);
+    assert_eq!((server.history.len(), server.journal.len()), (1, 0));
+    // The file waits again, and can run.
+    run(&app, &mut server, &["migrate"]).expect("applied");
+    assert_eq!((server.tables.len(), server.history.len()), (2, 2));
+}
+
+#[test]
+fn a_half_done_migration_with_rows_in_its_new_table_keeps_them() {
+    let (app, mut server) = half_done();
+    server.tables.insert("notes".into(), 1);
+    let digest = approved(&app, &mut server);
+    let error = run(&app, &mut server, &["rollback", "--approve", &digest]).expect_err("refused").to_string();
+    assert!(error.contains("stored data in notes"), "{error}");
+    assert_eq!(server.tables.get("notes"), Some(&1));
+    assert_eq!((server.history.len(), server.journal.len()), (1, 1));
+}
+
+#[test]
+fn a_rollback_that_was_stopped_can_be_run_again() {
+    for at in 0.. {
+        let (app, mut server) = made();
+        let digest = approved(&app, &mut server);
+        server.stop_after = Some(server.seen.len() + at);
+        let answer = run(&app, &mut server, &["rollback", "--approve", &digest]);
+        let stopped = server.stop_after.is_none();
+        if answer.is_err() && !(server.history.len() == 1 && server.journal.is_empty()) {
+            let digest = approved(&app, &mut server);
+            run(&app, &mut server, &["rollback", "--approve", &digest]).unwrap_or_else(|error| panic!("at {at}: {error}"));
+        }
+        assert_eq!(server.tables.keys().collect::<Vec<_>>(), ["orders"], "at {at}");
+        assert_eq!((server.history.len(), server.journal.len()), (1, 0), "at {at}");
+        if !stopped {
+            break;
+        }
+    }
 }
 
 #[test]

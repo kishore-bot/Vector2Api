@@ -189,6 +189,9 @@ async def _asked(client):
     assert (await send("/code/use", code="eur ")).status in (404, 409, 422)
     assert (await send("/code/use", code="eur")).status == 200
     assert (await read("/code/get", code="eur"))["about"] == "x"
+    # Only the key itself is stricter on MySQL.
+    assert (await send("/code/put", code="eur ")).status in (200, 409)
+    assert (await read("/code/get", code="eur"))["code"] == "eur"
 
     # Too long for a server is a clear answer, and nothing is cut.
     for length in (300, 70_000):

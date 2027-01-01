@@ -519,10 +519,10 @@ The same `@db` function can give another answer on another database:
 
 | What | Which database does what |
 | --- | --- |
-| Spaces at the end of a text | MySQL and MariaDB do not count them in `==`, `in_`, unique rules and keys (`"ann"` is `"ann "`). The others keep them apart. The tenant is compared exactly everywhere |
+| Spaces at the end of a text | `==`, `!=`, `in_` and links keep `"ann"` and `"ann "` apart everywhere. A key and a unique rule of MySQL and MariaDB do not: the second of the two is a conflict there, and `<`, `group` and the order take both as equal |
 | Order and `<` of text | PostgreSQL sorts by the locale of the database; SQLite, MySQL, MariaDB and MongoDB sort by bytes |
-| A `Decimal` in an answer | MySQL and MariaDB write 10 decimal places (`1.5000000000`); PostgreSQL writes the places that were stored |
-| A long `str` | MySQL and MariaDB hold 255 characters in a column with a key, unique rule or index, and 64 KiB in another; a longer text fails there |
+| A `Decimal` in an answer | `1.50` comes back as `1.50` from PostgreSQL and as `1.5` from MySQL, MariaDB and SQLite. MySQL and MariaDB refuse more than 10 decimal places |
+| A long `str` | MySQL and MariaDB hold 255 characters in a column with a key, unique rule or index, and 64 KiB in another; a longer text is refused with 422 there |
 | A `datetime` | MongoDB keeps milliseconds and cuts the rest; the others keep microseconds |
 
 ## Rows a user may see: `only`
@@ -580,6 +580,9 @@ MySQL, MariaDB and MongoDB, which run a rollback in no transaction:
   those documents stay, and the next `vector2 migrate` says what to do with them
   when both hold some.
 - A run that stopped in between is repaired by the next `migrate` or `rollback`.
+- A migration that stopped half way can be finished by `migrate` or undone by
+  `rollback`, also there only where nothing is lost. The very first one and one that
+  renames something can only be finished.
 - A single field that goes cannot be guarded so: a value that the app writes
   after the look is lost.
 
