@@ -54,4 +54,8 @@ def test_a_good_app_has_no_problem_and_an_unused_section_is_one(tmp_path):
 
 def test_a_module_that_is_not_installed_is_said_once_with_what_to_do(tmp_path):
     code, said = check(tmp_path, CONFIG + '[modules]\nuse = ["nosuch"]\n', GOOD)
-    assert code != 0 and said == "the module nosuch is not installed. Run: vector2 install nosuch", said
+    what = "the module nosuch is not installed. Run: vector2 install nosuch"
+    assert code != 0 and said == what, said
+    # In the terminal too.
+    done = subprocess.run([sys.executable, "-m", "vector2", "check"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert (done.stdout + done.stderr).count(what) == 1, done.stdout + done.stderr
