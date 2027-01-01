@@ -107,22 +107,13 @@ def _transport_class():
     class _Transport(TcpTransport):
         """The start, the end and the errors, as asyncio's socket transport."""
 
+        __slots__ = ("_extra", "_server", "__weakref__")
         _start_tls_compatible = True
         _sendfile_compatible = constants._SendfileMode.TRY_NATIVE
 
         def __init__(self, loop, sock, context, protocol, waiter, extra, server):
-            extra = dict(extra or {})
-            extra["socket"] = trsock.TransportSocket(sock)
-            try:
-                extra["sockname"] = sock.getsockname()
-            except OSError:
-                extra["sockname"] = None
-            if "peername" not in extra:
-                try:
-                    extra["peername"] = sock.getpeername()
-                except OSError:
-                    extra["peername"] = None
-            self._extra, self._server = extra, server
+            self._extra = dict(extra) if extra else None
+            self._server = server
             self.set_protocol(protocol)
             if server is not None:
                 server._attach(self)
@@ -162,7 +153,31 @@ def _transport_class():
             self._set_empty_waiter(None)
 
         def get_extra_info(self, name, default=None):
-            return self._extra.get(name, default)
+            extra = self._extra
+            if extra is not None and name in extra:
+                return extra[name]
+            sock = self._sock
+            if sock is None:
+                return default
+            if name == "socket":
+                value = trsock.TransportSocket(sock)
+            elif name == "sockname":
+                try:
+                    value = sock.getsockname()
+                except OSError:
+                    value = None
+            elif name == "peername":
+                try:
+                    value = sock.getpeername()
+                except OSError:
+                    value = None
+            else:
+                return default
+            if extra is None:
+                extra = {}
+                self._extra = extra
+            extra[name] = value
+            return value
 
         def set_write_buffer_limits(self, high=None, low=None):
             if high is None:

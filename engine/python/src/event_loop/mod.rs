@@ -30,10 +30,12 @@ use gil::GilCell;
 use handle::Handle;
 use tcp::TcpTransport;
 
-/// Events taken from the kernel in one poll wait.
+/// Events taken from the kernel in one poll wait (peak cap).
 const EVENTS: usize = 1024;
+/// Initial events capacity before growing under heavy concurrent readiness.
+const EVENTS_INIT: usize = 128;
 /// Maximum recycled `LoopHandle` instances kept in the local pool.
-const HANDLE_POOL_CAP: usize = 512;
+const HANDLE_POOL_CAP: usize = 256;
 
 /// Currently running `LoopCore` pointer while executing `run_once_inner` under the GIL.
 pub(super) static ACTIVE_CORE_PTR: AtomicUsize = AtomicUsize::new(0);
@@ -83,6 +85,7 @@ struct LocalState {
     trash: Vec<Py<PyAny>>,
     stale: Vec<fds::Watcher>,
     buffer: Vec<u8>,
+    small_reads: u8,
     thread_id: Option<Py<PyAny>>,
     attrs: attrs::Attrs,
     poller: Option<Arc<os::Poller>>,
@@ -128,9 +131,16 @@ impl LoopCore {
         let mut drained = {
             let mut cross = handle::lock(&self.cross.ready.0);
             if cross.is_empty() {
+                if cross.capacity() > 512 {
+                    cross.shrink_to(128);
+                }
                 return;
             }
-            std::mem::take(&mut *cross)
+            let taken = std::mem::take(&mut *cross);
+            if cross.capacity() > 512 {
+                cross.shrink_to(128);
+            }
+            taken
         };
         self.local.with(py, |state| {
             for handle in drained.drain(..) {
@@ -150,14 +160,7 @@ impl LoopCore {
     #[new]
     fn new() -> PyResult<Self> {
         let poller = Arc::new(os::Poller::new()?);
-        let state = LocalState {
-            ready: VecDeque::with_capacity(64),
-            pending_writes: Vec::with_capacity(16),
-            handle_pool: Vec::with_capacity(64),
-            poller: Some(Arc::clone(&poller)),
-            events: Events(Vec::with_capacity(EVENTS)),
-            ..LocalState::default()
-        };
+        let state = LocalState { poller: Some(Arc::clone(&poller)), ..LocalState::default() };
         Ok(Self {
             local: GilCell::new(state),
             cross: Box::new(CrossState {

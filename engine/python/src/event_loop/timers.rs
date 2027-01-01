@@ -59,7 +59,18 @@ impl Timers {
         }
         let first = self.heap.swap_remove(0);
         self.sink(0);
+        let cap = self.heap.capacity();
+        if cap > 512 && self.heap.len() * 4 <= cap {
+            self.shrink();
+        }
         Some(first)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn shrink(&mut self) {
+        let cap = self.heap.capacity();
+        self.heap.shrink_to((self.heap.len() * 2).max(256).min(cap));
     }
 
     fn sink(&mut self, mut at: usize) {
@@ -98,6 +109,10 @@ impl Timers {
         self.heap = kept;
         for at in (0..self.heap.len() / ARITY + 1).rev() {
             self.sink(at);
+        }
+        let cap = self.heap.capacity();
+        if cap > 512 && self.heap.len() * 4 <= cap {
+            self.shrink();
         }
     }
 }

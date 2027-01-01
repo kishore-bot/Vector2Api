@@ -16,7 +16,7 @@ use super::stream::{dict_get, dict_peek, no_override};
 
 const PYDICT_EVENT_DEALLOCATED: c_int = 5;
 const GEN_LEN: usize = 256;
-const TABLE_LEN: usize = 128;
+const TABLE_LEN: usize = 64;
 
 type PyDictWatchCallback = unsafe extern "C" fn(
     event: c_int,

@@ -118,22 +118,27 @@ pub(super) struct Failed {
 pub(super) struct Handle {
     body: GilCell<Body>,
     cancelled: AtomicBool,
-    when: Option<f64>,
+    when: f64,
     scheduled: AtomicBool,
     cancelled_timers: Option<Arc<AtomicUsize>>,
     again: bool,
+    is_timer: bool,
 }
 
 impl Handle {
     pub(super) fn new(call: Call, context: Py<PyAny>, timer: Option<(f64, Arc<AtomicUsize>)>) -> Self {
-        let (when, cancelled_timers) = timer.map_or((None, None), |(when, count)| (Some(when), Some(count)));
+        let (is_timer, when, cancelled_timers) = match timer {
+            Some((w, count)) => (true, w, Some(count)),
+            None => (false, 0.0, None),
+        };
         Self {
             body: GilCell::new(Body { call: Some(call), context: Some(context) }),
             cancelled: AtomicBool::new(false),
             when,
-            scheduled: AtomicBool::new(when.is_some()),
+            scheduled: AtomicBool::new(is_timer),
             cancelled_timers,
             again: false,
+            is_timer,
         }
     }
 
@@ -159,7 +164,7 @@ impl Handle {
     /// Clears references if this is a one-shot non-timer handle eligible for pooling.
     #[inline]
     pub(super) fn try_reset_for_pool(&self, py: Python<'_>) -> bool {
-        if self.again || self.when.is_some() {
+        if self.again || self.is_timer {
             return false;
         }
         self.cancelled.store(false, Ordering::Relaxed);
@@ -175,7 +180,7 @@ impl Handle {
 
     #[inline]
     pub(super) fn is_one_shot(&self) -> bool {
-        !self.again && self.when.is_none()
+        !self.again && !self.is_timer
     }
 
     #[inline]
@@ -301,7 +306,7 @@ impl Handle {
     }
 
     fn when(&self) -> PyResult<f64> {
-        self.when.ok_or_else(|| PyAttributeError::new_err("when"))
+        if self.is_timer { Ok(self.when) } else { Err(PyAttributeError::new_err("when")) }
     }
 
     #[getter(_cancelled)]
@@ -320,12 +325,12 @@ impl Handle {
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        let mut said = String::from(if self.when.is_some() { "<TimerHandle" } else { "<Handle" });
+        let mut said = String::from(if self.is_timer { "<TimerHandle" } else { "<Handle" });
         if self.is_cancelled() {
             said.push_str(" cancelled");
         }
-        if let Some(when) = self.when {
-            said.push_str(&format!(" when={when}"));
+        if self.is_timer {
+            said.push_str(&format!(" when={}", self.when));
         }
         if let Some(call) = self.held(py).0 {
             let source = py.import("asyncio.format_helpers")?.call_method1("_format_callback_source", (call.callback, call.args.tuple(py)?))?;

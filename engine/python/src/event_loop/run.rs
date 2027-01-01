@@ -126,13 +126,13 @@ fn collect(py: Python<'_>, core: &LoopCore, poller: &Poller, events: &[Event]) -
                             ready.push_back(Ready::Callback(handle.clone_ref(py)));
                         }
                     }
-                    Watcher::ServerDrain { server, handle } => {
-                        if is_cancelled(py, handle) {
+                    Watcher::ServerDrain(pair) => {
+                        if is_cancelled(py, &pair.1) {
                             let (old, source) = fds.unwatch(poller, fd, side);
                             stale.extend(old);
                             trash.extend(source);
                         } else {
-                            ready.push_back(Ready::ServerDrain(server.clone_ref(py), handle.clone_ref(py)));
+                            ready.push_back(Ready::ServerDrain(pair.0.clone_ref(py), pair.1.clone_ref(py)));
                         }
                     }
                     Watcher::ModuleDrain(handle) => {
@@ -335,6 +335,28 @@ fn drain_module(core: &Bound<'_, LoopCore>, handle: Py<PyAny>) -> PyResult<()> {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn reclaim_local(state: &mut LocalState) {
+    state.fds.reclaim();
+    if state.ready.is_empty() && state.ready.capacity() > 1024 {
+        state.ready.shrink_to(256);
+    }
+    if state.pending_writes.is_empty() && state.pending_writes.capacity() > 256 {
+        state.pending_writes.shrink_to(64);
+    }
+    if state.trash.is_empty() && state.trash.capacity() > 256 {
+        state.trash.shrink_to(64);
+    }
+    if state.stale.is_empty() && state.stale.capacity() > 64 {
+        state.stale.shrink_to(16);
+    }
+    let ecap = state.events.0.capacity();
+    if ecap > super::EVENTS_INIT * 2 && state.ready.is_empty() {
+        state.events.0.shrink_to(super::EVENTS_INIT);
+    }
+}
+
 fn run_once_inner(core: &Bound<'_, LoopCore>, cached_poller: Option<&std::sync::Arc<Poller>>) -> PyResult<()> {
     let py = core.py();
     let inner = core.get();
@@ -357,7 +379,11 @@ fn run_once_inner(core: &Bound<'_, LoopCore>, cached_poller: Option<&std::sync::
         let timeout = prepare(py, inner, state, stopping);
         let trash = (!state.trash.is_empty()).then(|| std::mem::take(&mut state.trash));
         state.fds.flush(poller);
-        Ok((owned, std::mem::take(&mut state.events.0), timeout, trash))
+        let mut evs = std::mem::take(&mut state.events.0);
+        if evs.capacity() < super::EVENTS_INIT {
+            evs.reserve(super::EVENTS_INIT - evs.len());
+        }
+        Ok((owned, evs, timeout, trash))
     })?;
     let poller = cached_poller.or(owned_poller.as_ref()).expect("checked");
     let had_trash = if let Some(trash) = trash {
@@ -367,10 +393,16 @@ fn run_once_inner(core: &Bound<'_, LoopCore>, cached_poller: Option<&std::sync::
         false
     };
     let waited = wait(py, inner, poller, &mut events, timeout, had_trash);
+    let n_events = events.len();
     let todo = match waited {
         Ok(()) => collect(py, inner, poller, &events),
         Err(_) => 0,
     };
+    if n_events == events.capacity() && events.capacity() < super::EVENTS {
+        let next = (events.capacity() * 2).min(super::EVENTS);
+        events.reserve(next - events.len());
+    }
+    events.clear();
     let (stale, trash) = inner.local.with(py, |state| {
         state.events.0 = events;
         let stale = (!state.stale.is_empty()).then(|| std::mem::take(&mut state.stale));
@@ -408,6 +440,15 @@ fn run_once_inner(core: &Bound<'_, LoopCore>, cached_poller: Option<&std::sync::
     if inner.has_pending_writes.load(Ordering::Relaxed) {
         tcp::write::flush_pending(py, inner)?;
     }
+    inner.local.with(py, |state| {
+        if state.fds.needs_reclaim()
+            || (state.ready.is_empty() && state.ready.capacity() > 1024)
+            || state.pending_writes.capacity() > 256
+            || state.events.0.capacity() > super::EVENTS_INIT * 2
+        {
+            reclaim_local(state);
+        }
+    });
     Ok(())
 }
 

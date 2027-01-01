@@ -10,7 +10,8 @@ use super::super::os::{self, READ};
 use super::write::{os_error, retry, with_buffer};
 use super::{Takes, TcpTransport, stream};
 
-/// As `_SelectorTransport.max_size`.
+/// Base read buffer; grows dynamically up to `MOST` when saturated and shrinks on idle small reads.
+const BASE_READ: usize = 64 * 1024;
 const MOST: usize = 256 * 1024;
 
 #[cold]
@@ -164,22 +165,46 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
         return Err(PyRuntimeError::new_err("the connection is lost"));
     };
     let core = this.core.bind(py).get();
-    let mut buffer = core.local.with(py, |state| std::mem::take(&mut state.buffer));
-    if buffer.capacity() < MOST {
-        buffer.reserve(MOST - buffer.len());
+    let (mut buffer, small_reads) = core.local.with(py, |state| {
+        (std::mem::take(&mut state.buffer), state.small_reads)
+    });
+    if buffer.capacity() < BASE_READ {
+        buffer.reserve(BASE_READ - buffer.len());
     }
-    let result = match os::sock_read_buf(fd, &mut buffer) {
-        Err(errno) => with_context(py, context, || read_failed(slf, errno)),
-        Ok(0) => with_context(py, context, || end(slf)),
-        Ok(count) => match deliver(slf, protocol.bind(py), cache.as_ref().map(|c| c.bind(py).get()), context, &buffer[..count]) {
-            Ok(()) => Ok(()),
-            Err(error) => on_deliver_error(slf, context, error),
-        },
+    let cap = buffer.capacity();
+    let (result, next_small) = match os::sock_read_buf(fd, &mut buffer) {
+        Err(errno) => (with_context(py, context, || read_failed(slf, errno)), small_reads),
+        Ok(0) => (with_context(py, context, || end(slf)), small_reads),
+        Ok(count) => {
+            let res = match deliver(slf, protocol.bind(py), cache.as_ref().map(|c| c.bind(py).get()), context, &buffer[..count]) {
+                Ok(()) => Ok(()),
+                Err(error) => on_deliver_error(slf, context, error),
+            };
+            let next = if count == cap && cap < MOST {
+                let target = (cap * 2).min(MOST);
+                buffer.reserve(target - buffer.len());
+                0
+            } else if cap > BASE_READ && count <= 8192 {
+                let s = small_reads.saturating_add(1);
+                if s >= 64 {
+                    buffer = Vec::with_capacity(BASE_READ);
+                    0
+                } else {
+                    s
+                }
+            } else {
+                0
+            };
+            (res, next)
+        }
     };
     super::super::gil::drop_py(py, protocol);
     if let Some(cache) = cache {
         super::super::gil::drop_py(py, cache);
     }
-    core.local.with(py, |state| state.buffer = buffer);
+    core.local.with(py, |state| {
+        state.buffer = buffer;
+        state.small_reads = next_small;
+    });
     result
 }

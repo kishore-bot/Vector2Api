@@ -129,7 +129,8 @@ fn fd_of(core: &LoopCore, py: Python<'_>, file: &Bound<'_, PyAny>) -> PyResult<i
 /// Cancels a replaced callback handle outside `local` borrows.
 pub(super) fn cancel_watcher(py: Python<'_>, watcher: Watcher) -> PyResult<()> {
     let handle = match watcher {
-        Watcher::Callback(handle) | Watcher::ServerDrain { handle, .. } | Watcher::ModuleDrain(handle) => handle,
+        Watcher::Callback(handle) | Watcher::ModuleDrain(handle) => handle,
+        Watcher::ServerDrain(pair) => pair.1,
         Watcher::Transport(_) => return Ok(()),
     };
     match handle.bind(py).cast_exact::<Handle>() {
@@ -155,10 +156,10 @@ fn native_watcher(py: Python<'_>, given: &Given<'_, '_>, handle: &Py<PyAny>) -> 
     let name = cb.getattr(pyo3::intern!(py, "__name__")).ok()?;
     if let Ok(server) = owner.cast_exact::<crate::host::Server>() {
         if name.eq("drain").unwrap_or(false) {
-            return Some(Watcher::ServerDrain {
-                server: server.clone().unbind(),
-                handle: handle.clone_ref(py),
-            });
+            return Some(Watcher::ServerDrain(Box::new((
+                server.clone().unbind(),
+                handle.clone_ref(py),
+            ))));
         }
     } else if let Ok(module) = owner.cast_exact::<pyo3::types::PyModule>()
         && module.name().ok().is_some_and(|n| n == "vector2._engine")
