@@ -54,6 +54,10 @@ class Ids:
                 return index
         raise TypeError(f"{cls.__name__} has no field {name}")
 
+    def classes(self) -> tuple[type, ...]:
+        """The models of the catalog, in the order of their ids."""
+        return tuple(self._ids)
+
     def has(self, cls: type) -> bool:
         """Whether the catalog has the model already."""
         return cls in self._ids

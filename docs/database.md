@@ -69,6 +69,9 @@ class Seller(Model, tenant=True, unique=[("shop", "number")]):
   (the default: the customer stays, 409), `cascade` (they go too) or `set_null` (the field
   is emptied, so its type needs `| None`).
 - A model that comes later in the file is named as text: `Ref("Seller")`.
+- MongoDB has no links of its own, so the engine applies `on_delete` itself. It also
+  looks at a model of the app that no `@db` function uses. It cannot see the model of
+  another app that shares the database: rows there keep pointing to a removed one.
 - Two fields that are only together unique are `unique=[("shop", "number")]`. A primary
   key of two fields does not exist.
 - One to many: the rows that point here come with `Children`, their number with `Count`.

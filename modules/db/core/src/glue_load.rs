@@ -38,7 +38,7 @@ impl<B: Backend> Glue<B> {
     /// # Errors
     /// The owner is loaded already, a table name is not allowed, or a plan is wrong.
     pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, items.len().clamp(4, 10), AT)?;
+        let f = parts(items, items.len().clamp(4, 11), AT)?;
         let name = text(&f[0], AT)?;
         let owner = text(&f[3], AT)?;
         if !owner.is_empty() {
@@ -52,6 +52,9 @@ impl<B: Backend> Glue<B> {
         };
         if let Some(raw) = f.get(9).filter(|_| owner.is_empty()) {
             rules.views = list(raw, AT)?.iter().map(|one| view(one, AT)).collect::<Result<Vec<_>, _>>()?.into();
+        }
+        if let Some(raw) = f.get(10).filter(|_| owner.is_empty()) {
+            rules.referring = Some(Arc::new(crate::decode_model::catalog(raw)?));
         }
         let ruled: Vec<Arc<str>> = rules
             .picked(rules.all())
