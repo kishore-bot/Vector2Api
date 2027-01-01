@@ -45,6 +45,8 @@ class Facilitator(BaseHTTPRequestHandler):
     # What /verify and /settle answer: (status, headers, body).
     answers: dict = {}
     asked: list[str] = []
+    # Seconds before the answer.
+    slow: dict[str, float] = {}
 
     def do_POST(self):
         self.rfile.read(int(self.headers["content-length"]))
@@ -52,6 +54,7 @@ class Facilitator(BaseHTTPRequestHandler):
         self.asked.append(action)
         good = {"isValid": True} if action == "verify" else {"success": True, "transaction": "0xabc"}
         status, headers, body = self.answers.get(action, (200, {}, json.dumps(good).encode()))
+        time.sleep(self.slow.get(action, 0))
         # Status 0: no answer within the time of the module.
         if not status:
             time.sleep(3)
@@ -116,11 +119,26 @@ async def test_one_payment_serves_one_call_and_a_bad_facilitator_gives_nothing(k
                 headers["payment-signature"] = header or payment(nonce)
                 return await client.call("POST", path, None, headers)
 
-            # Thirty times at once: one run, and every other answer asks for no new payment.
-            replies = await asyncio.gather(*(pay(1) for _ in range(30)))
+            # Thirty times at once: one run, and every other answer asks for no new payment. One that
+            # comes while the payment is settled is told to send the same again (docs/payments.md).
+            Facilitator.slow = {"settle": 0.3}
+            first = asyncio.create_task(pay(1))
+            while "settle" not in Facilitator.asked:
+                await asyncio.sleep(0.01)
+            waits = await pay(1)
+            assert (waits.status, waits.error) == (503, "E_PAYMENT_UNKNOWN"), waits.body
+            assert (await first).status == 200
+            Facilitator.slow, Facilitator.asked = {}, []
+            RUNS.clear()
+            replies = await asyncio.gather(*(pay(9) for _ in range(30)))
             assert RUNS == ["make"]
-            assert all(r.status in (200, 409) for r in replies), {r.status for r in replies}
+            said = {(r.status, r.error) for r in replies if r.status != 200}
+            assert said <= {(409, "E_PAYMENT_IN_USE"), (503, "E_PAYMENT_UNKNOWN")}, said
             assert Facilitator.asked.count("settle") == 1
+            # Sent again, every one of them gets the answer that was paid for.
+            again = await asyncio.gather(*(pay(9) for _ in range(5)))
+            assert [r.status for r in again] == [200] * 5 and len({r.body for r in again}) == 1
+            assert RUNS == ["make"] and Facilitator.asked.count("settle") == 1
 
             # The same payment somewhere else: refused, nothing runs, the answer is not given.
             for where in [{"path": "/shop/other"}, {"token": "eve"}, {"token": None}]:
