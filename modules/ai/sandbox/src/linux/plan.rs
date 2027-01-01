@@ -89,6 +89,10 @@ fn script(code: &str) -> Result<OwnedFd, Error> {
     watch::high(file.into_raw_fd())
 }
 
+/// Reads the code from the input and runs it. The bytes are made text first: text
+/// is compiled as it reads, also when a line of it names another coding.
+const LOADER: &str = "exec(compile(__import__('sys').stdin.buffer.read().decode(),'<string>','exec'))";
+
 /// The interpreter as a real path: the given one, the one of the server, or the
 /// first `python3` of PATH.
 fn interpreter(given: Option<&Path>) -> Result<PathBuf, Error> {
@@ -213,8 +217,7 @@ impl Plan {
 
         let masks = masked.iter().map(|one| path(&inside(&root, one))).collect::<Result<_, _>>()?;
         let mut args = vec![path(&python)?];
-        // `-`: the code is read from the input.
-        for arg in ["-I", "-S", "-B", "-"] {
+        for arg in ["-I", "-S", "-B", "-c", LOADER] {
             args.push(text(arg.as_bytes())?);
         }
         args.push(text(b"PYTHONIOENCODING=utf-8")?);

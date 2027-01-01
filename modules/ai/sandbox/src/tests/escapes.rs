@@ -140,3 +140,10 @@ fn the_code_is_no_argument_of_the_process_and_cannot_be_changed() {
          try:\n    os.write(0, b'more')\nexcept OSError:\n    print('ok')",
     );
 }
+
+/// A person says yes to the text as they read it: a line about its coding must not
+/// turn a comment into code.
+#[test]
+fn a_coding_line_does_not_change_what_runs() {
+    holds("# coding: utf-7\n# +AAo-print('hidden')\nprint('ok')");
+}
