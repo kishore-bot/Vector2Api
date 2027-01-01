@@ -36,6 +36,17 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// The key of a `Sorted()` text; of no text, no key.
+pub(crate) fn sort_key(value: &Datum) -> Result<Datum, Fault> {
+    match value {
+        Datum::Null => Ok(Datum::Null),
+        Datum::Text(text) => crate::sorted::key(text)
+            .map(|key| Datum::Text(key.into()))
+            .ok_or_else(|| Fault::Broken("the sort key of a text cannot be made".into())),
+        _ => Err(Fault::Form("a Sorted() field takes a text".into())),
+    }
+}
+
 /// The value at `path` inside `value`. A missing value stays None all the way.
 pub fn walk_datum<'a>(value: &'a Datum, path: &[u16]) -> Result<&'a Datum, Fault> {
     let mut current = value;
@@ -113,6 +124,13 @@ pub fn eval<R: Rows>(
                 value => keys.blind(column, ctx.tenant, &value),
             }
         }
+        Source::SortKey { of, many } => match eval(of, ctx, slots, results)? {
+            Datum::List(values) if *many => {
+                let keys = values.iter().map(sort_key).collect::<Result<Vec<_>, _>>()?;
+                Ok(Datum::List(keys.into()))
+            }
+            value => sort_key(&value),
+        },
         Source::BlindAll { of, column } => {
             let value = eval(of, ctx, slots, results)?;
             Ok(Datum::List(ctx.keys()?.blind_all(column, ctx.tenant, &value)?.into()))

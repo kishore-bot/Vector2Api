@@ -228,6 +228,7 @@ impl<'a> Build<'a> {
             | Source::Cells { of, .. }
             | Source::Blind { of, .. }
             | Source::BlindAll { of, .. }
+            | Source::SortKey { of, .. }
             | Source::NoNulls { of } => self.reads_open(of),
             Source::Seal { of, key, .. } | Source::Open { of, key, .. } => self.reads_open(of) || self.reads_open(key),
             // `NewKey` reads only slots that are filled before it is.

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::datum::Datum;
-use crate::model::{BLIND, Catalog, FieldId, Model, ModelId};
+use crate::model::{BLIND, Catalog, FieldId, Made, Model, ModelId};
 use crate::person::check::Path;
 use crate::person::marks::{Marks, Mode, Owner};
 use crate::person::{Level, Source};
@@ -17,7 +17,7 @@ fn arg(arg: u16) -> Value {
     Value::Arg { arg, path: Vec::new() }
 }
 
-/// Every field but the hash columns of encrypted fields.
+/// Every field but the hash columns of encrypted fields and the sort columns.
 fn shown(model: &Model) -> Vec<(Box<str>, FieldId)> {
     let hash = |name: &str| {
         name.strip_suffix(BLIND)
@@ -25,7 +25,7 @@ fn shown(model: &Model) -> Vec<(Box<str>, FieldId)> {
     };
     (0_u16..)
         .zip(&model.fields)
-        .filter(|(_, field)| !hash(&field.name))
+        .filter(|(_, field)| !hash(&field.name) && field.made != Some(Made::Sorted))
         .map(|(at, field)| (field.name.clone(), FieldId(at)))
         .collect()
 }

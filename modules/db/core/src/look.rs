@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::datum::Datum;
 use crate::driver::{Begin, Driver, Fault, Rows};
-use crate::model::{BLIND, Catalog, Field, FieldId, Kind, Model, ModelId};
+use crate::model::{BLIND, Catalog, Field, FieldId, Kind, Made, Model, ModelId};
 use crate::op::{Filter, Op, Slot};
 use crate::plan::{Order, Sign};
 
@@ -73,6 +73,8 @@ fn hidden(field: &Field) -> Option<&'static str> {
         Some("encrypted")
     } else if field.name.ends_with(BLIND) {
         Some("hash")
+    } else if field.made == Some(Made::Sorted) {
+        Some("sort key")
     } else if field.kind == Kind::Bytes {
         Some("bytes")
     } else {
