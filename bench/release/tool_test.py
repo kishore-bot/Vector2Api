@@ -85,7 +85,7 @@ class VersionTest(unittest.TestCase):
             "pyproject.toml": '[project]\nname = "vector2api"\nversion = "2.0.0b2"\n',
             "Cargo.toml": '[workspace.package]\nversion = "2.0.0-beta.2"\n[dependencies]\nx = { version = "2.0.0" }\n',
             "Cargo.lock": '[[package]]\nname = "v2-core"\nversion = "2.0.0-beta.2"\n[[package]]\nname = "v2-x"\nversion = "1.0.0"\nsource = "registry"\n',
-            "CHANGELOG.md": "# Changes\n\n## 2.0.0b2\n\nOne thing.\n\n### New\n\n- Two.\n\n## 2.0.0b1\n\nOld.\n",
+            "CHANGELOG.md": "# Changes\n\n## 2.0.0b2\n\nOne [thing](docs/a.md#b), [two](https://x.example).\n\n### New\n\n- Two.\n\n## 2.0.0b1\n\nOld.\n",
         }
         files |= dict.fromkeys(tool.TOLD, 'Install "vector2api==2.0.0b2". The stable version is 1.0.0. Python 3.15.3\n')
         for name, text in files.items():
@@ -97,7 +97,7 @@ class VersionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             src = self.repository(folder)
             self.assertEqual(tool.version_faults(src), [])
-            self.assertEqual(tool.notes(src), "One thing.\n\n### New\n\n- Two.\n")
+            self.assertEqual(tool.notes(src), f"One [thing]({tool.HOME}/blob/v2.0.0b2/docs/a.md#b), [two](https://x.example).\n\n### New\n\n- Two.\n")
             changed = tool.bump(src, "2.0.0rc1")
             self.assertEqual(len(changed), 2 + len(tool.TOLD))
             self.assertIn('version = "2.0.0-rc.1"\n[dependencies]\nx = { version = "2.0.0" }', (src / "Cargo.toml").read_text())

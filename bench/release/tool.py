@@ -32,6 +32,7 @@ FORBIDDEN = re.compile(
 )
 
 
+HOME = "https://github.com/kishore-bot/Vector2Api"
 # The files that tell users which version to install, as `2.0.0b3`.
 TOLD = ("README.md", "docs/pypi.md", "docs/start.md", ".github/ISSUE_TEMPLATE/bug.yml")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:(a|b|rc)(\d+))?")
@@ -63,7 +64,9 @@ def notes(src: Path) -> str:
     parts = re.split(r"(?m)^## ", text)
     if len(parts) < 2 or parts[1].splitlines()[0].strip() != version:
         raise SystemExit(f"tool: the newest heading of CHANGELOG.md is not ## {version}")
-    return parts[1].split("\n", 1)[1].strip() + "\n"
+    text = parts[1].split("\n", 1)[1].strip() + "\n"
+    # On the page of a release a link to a file of the repository has to be whole.
+    return re.sub(r"\]\((?!https?:|#)", f"]({HOME}/blob/v{version}/", text)
 
 
 def version_faults(src: Path) -> list[str]:
