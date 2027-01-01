@@ -19,7 +19,7 @@ forward = ["nats/out"]           # every stored event goes to the broker
 [nats]
 servers = ["broker.example:4222"]
 user = "shop"                    # the password is a secret, see below
-send = "shop.{type}"             # {type} is the event type
+send = "shop.{type}"             # {type} is the name of the event class: shop.Paid
 receive = ["billing.paid"]       # where messages come from
 accept = ["Paid"]                # the only event types that may come in
 tenants = ["billing.*=acme"]     # source = tenant; "news=" is no tenant
