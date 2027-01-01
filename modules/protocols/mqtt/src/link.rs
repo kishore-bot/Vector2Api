@@ -107,7 +107,7 @@ impl MqttLink {
         let mut all = identity::subscribed();
         let old: Vec<String> = all.iter().filter(|filter| !wanted.contains(filter)).cloned().collect();
         all.extend(wanted.iter().filter(|filter| !all.contains(filter)).cloned().collect::<Vec<_>>());
-        const NOT_KEPT: Fault = Fault::Down("the list of subscriptions in the temp folder cannot be written");
+        const NOT_KEPT: Fault = Fault::Down("the list of subscriptions in .vector/mqtt cannot be written");
         if !identity::remember(&all) {
             return Err(NOT_KEPT);
         }

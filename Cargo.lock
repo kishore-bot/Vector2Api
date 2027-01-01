@@ -6834,6 +6834,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "v2-brokers",
+ "v2-config",
  "v2-db-use",
  "v2-sdk",
 ]
