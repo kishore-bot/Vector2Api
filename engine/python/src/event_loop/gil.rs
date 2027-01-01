@@ -3,15 +3,13 @@
 //! No closure passed to [`GilCell::with`] may call arbitrary Python code or
 //! drop a `Py<T>` whose destructor can re-enter this cell.
 
-#[cfg(debug_assertions)]
-use std::cell::Cell;
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 
 use pyo3::{Py, Python};
 
 pub(super) struct GilCell<T> {
     value: UnsafeCell<T>,
-    #[cfg(debug_assertions)]
+    /// Checked in every build: two borrows at once would be undefined behaviour.
     borrowed: Cell<bool>,
 }
 
@@ -23,26 +21,22 @@ impl<T> GilCell<T> {
     pub(super) fn new(value: T) -> Self {
         Self {
             value: UnsafeCell::new(value),
-            #[cfg(debug_assertions)]
             borrowed: Cell::new(false),
         }
     }
 
     #[inline]
     pub(super) fn with<R>(&self, _py: Python<'_>, body: impl FnOnce(&mut T) -> R) -> R {
-        #[cfg(debug_assertions)]
         struct Guard<'a>(&'a Cell<bool>);
-        #[cfg(debug_assertions)]
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
                 self.0.set(false);
             }
         }
-        #[cfg(debug_assertions)]
-        let _guard = {
-            assert!(!self.borrowed.replace(true), "re-entrant borrow of GilCell");
-            Guard(&self.borrowed)
-        };
+        if self.borrowed.replace(true) {
+            entered_twice();
+        }
+        let _guard = Guard(&self.borrowed);
         // SAFETY: GIL is held and no nested borrow exists.
         body(unsafe { &mut *self.value.get() })
     }
@@ -50,13 +44,18 @@ impl<T> GilCell<T> {
     /// Read-only access for CPython GC `__traverse__` (which cannot take `Python<'_>`).
     #[inline]
     pub(super) fn traverse<R>(&self, body: impl FnOnce(&T) -> R) -> Option<R> {
-        #[cfg(debug_assertions)]
         if self.borrowed.get() {
             return None;
         }
         // SAFETY: GC traversal runs with stop-the-world / GIL held and only reads fields.
         Some(body(unsafe { &*self.value.get() }))
     }
+}
+
+#[cold]
+#[inline(never)]
+fn entered_twice() -> ! {
+    panic!("re-entrant borrow of GilCell");
 }
 
 impl<T: Default> Default for GilCell<T> {
