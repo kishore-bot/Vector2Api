@@ -100,9 +100,11 @@ pub(crate) async fn run(
     let migrations = |mut sql: sql::CommandSql, words| {
         let call = CommandCall { folder: PathBuf::from(folder), entry: entry.to_owned(), words, flavor: flavor.to_owned() };
         let (database, options) = (&database, &options);
-        async move { v2_migrate::run_command(&mut sql, database, catalog, call, options).await }
+        // On the heap: inside the work of the links it is too large for the stack of
+        // a module's thread in a build without optimization.
+        Box::pin(async move { v2_migrate::run_command(&mut sql, database, catalog, call, options).await })
     };
-    links::command(&mut sql, catalog, parsed, words, &at, migrations).await.map_err(shown)
+    Box::pin(links::command(&mut sql, catalog, parsed, words, &at, migrations)).await.map_err(shown)
 }
 
 /// The database text is for the log only; it can hold values of nodes.
