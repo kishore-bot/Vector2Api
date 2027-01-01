@@ -141,6 +141,7 @@ work_seconds = 60                # the time limit of one marked method
 
 | Module | Shown | Erased | Stays, and why |
 | --- | --- | --- | --- |
+| oauth | the programs that the person gave access, with what they may do and until when | all of them | nothing |
 | login | account, sessions, API keys, two-step, recovery codes, passkeys, login codes (no secret) | the account and all of these | the row that ends its tokens |
 | roles | memberships, the log | memberships | the log of role changes |
 | jobs | jobs, batches, sagas | the same, once a batch or saga has ended; a waiting job of another module only forgets the user | |

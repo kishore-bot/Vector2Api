@@ -29,6 +29,7 @@ uses = [
     "engine.works/1?",
     "engine.work/1?",
     "login.person_export/1?", "login.person_erase/1?", "login.user/1?",
+    "oauth.person_export/1?", "oauth.person_erase/1?", "oauth.ready/1?",
     "roles.person_export/1?", "roles.person_erase/1?", "roles.roles_of/1?",
     "jobs.person_export/1?", "jobs.person_erase/1?", "jobs.add/1?",
     "agents.person_export/1?", "agents.person_erase/1?", "agents.get/1?",

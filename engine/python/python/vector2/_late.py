@@ -1,4 +1,5 @@
-"""What waits for a start: the hooks of the app, and the objects with `lazy=True`,
+"""What waits for a start: the modules, the hooks of the app, under `vector2 dev` the end
+of the version before, and the objects with `lazy=True`,
 which are filled before the first call that can reach them. Which ones a call
 reaches, and the pause after a failure, is `Gate` of the engine."""
 
@@ -11,6 +12,9 @@ from vector2 import _rights
 from vector2._engine import StartupError
 
 log = logging.getLogger("vector2")
+
+# How long a module has to answer its `prepare` or `ready` service.
+_MODULE_START = 30
 
 
 async def ready(late):
@@ -95,3 +99,28 @@ async def hooks(hooks, late):
                 log.error("%s did not finish stopping within %gs and was cut off", name, timeout)
             except Exception:
                 log.error("%s failed while stopping", name, exc_info=True)
+
+
+async def started(app, kind):
+    """Calls the services that modules name as `prepare` or `ready`, one after the
+    other, in the order in which the modules were opened."""
+    for module, service in app._module_starts(kind):
+        try:
+            async with asyncio.timeout(_MODULE_START):
+                await app._module_start(module, service)
+        except TimeoutError as error:
+            raise StartupError(f"the module {module} did not answer {service} within {_MODULE_START}s") from error
+        except Exception as error:
+            raise StartupError(f"the module {module} cannot start: {error}") from error
+
+
+class NotNeeded(Exception):
+    """A newer version of `vector2 dev` takes the place of this one."""
+
+
+async def turn_of(wait):
+    """The port that `vector2 dev` gives, or None for that of the settings."""
+    given = await asyncio.to_thread(wait)
+    if given is None:
+        raise NotNeeded
+    return given[0]

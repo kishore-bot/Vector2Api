@@ -41,6 +41,10 @@ impl Server {
                     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
                     all.lock().expect("lock").push(text.clone());
                     let (status, json) = answer(head, body);
+                    // 0: this server hangs.
+                    if status == 0 {
+                        std::future::pending::<()>().await;
+                    }
                     let json = json.replace("HOST", &host);
                     let reply = format!(
                         "HTTP/1.1 {status} Test\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{json}",
@@ -240,4 +244,37 @@ async fn callers_that_wait_for_a_dead_server_fail_together() {
         assert!(call.await.expect("no panic"));
     }
     assert!(server.count("GET /.well-known") <= 3, "{} tries", server.count("GET /.well-known"));
+}
+
+#[tokio::test]
+async fn a_login_server_that_hangs_does_not_hold_calls_that_have_a_good_token() {
+    let server = Server::start(|head, _| match head.split(' ').nth(1) {
+        Some("/bills") => (200, "1".into()),
+        _ => (0, String::new()),
+    })
+    .await;
+    let endpoint = server.endpoint();
+    let tokens = endpoint.tokens.as_ref().expect("tokens");
+    let soon = Instant::now() + Duration::from_secs(30);
+    tokens.keep(Some(Arc::new(Token { value: "t0".into(), made: Instant::now(), renew: Instant::now(), end: soon })));
+    let began = Instant::now();
+    let (first, others) = tokio::join!(ask(&endpoint, Method::GET, None), async {
+        // While the first one asks, the others go on with the old token at once.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let began = Instant::now();
+        for _ in 0..5 {
+            assert_eq!(ask(&endpoint, Method::GET, None).await.expect("answer"), 200);
+        }
+        began.elapsed()
+    });
+    assert_eq!(first.expect("the old token is good"), 200);
+    assert!(others < Duration::from_secs(1) && began.elapsed() < Duration::from_secs(4), "{others:?}");
+    // And nobody asks again at once.
+    let began = Instant::now();
+    assert_eq!(ask(&endpoint, Method::GET, None).await.expect("answer"), 200);
+    assert!(began.elapsed() < Duration::from_secs(1));
+    // Without a token the failure comes before the call itself is over.
+    tokens.keep(None);
+    let error = ask(&server.endpoint(), Method::GET, None).await.expect_err("nothing to use");
+    assert_eq!(error.message(), SILENT);
 }
