@@ -92,7 +92,8 @@ for `[ai]`, else the name of `[ai.NAME]`. A proposed tool call runs nothing.
 | `redact`, `redact_key` | off | `["email", "phone"]` hidden from the provider; needs the secret `ai.redact_key`, 32 characters |
 
 `vector2 secrets set ai.api_key --flavor release` stores a key. Limits are per
-tenant and per user, in each worker. A call first reserves `max_input +
+tenant and per user, in each worker, and all profiles count in the same numbers:
+they are one budget of a user. A call first reserves `max_input +
 max_output`, so with the defaults three calls at once fit, not four.
 When a provider's answer names no usage, the call counts as the estimate of its
 input (a byte as a token) plus `max_output`, also for cost.
