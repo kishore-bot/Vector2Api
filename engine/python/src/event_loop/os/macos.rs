@@ -24,6 +24,9 @@ struct ChangeState {
     registered: HashMap<i32, u32>,
 }
 
+// SAFETY: `udata` of each `kevent` holds our own encoded fd and generation, no pointer.
+unsafe impl Send for ChangeState {}
+
 pub(in crate::event_loop) struct Poller {
     kq: i32,
     changes: Mutex<ChangeState>,

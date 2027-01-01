@@ -1,0 +1,23 @@
+# Newer libraries once a month, a week or more before the monthly update (the second
+# Tuesday). A known hole is another matter: GitHub sends that correction at once.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: pre-release
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 5
+    groups:
+      small: { update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: pre-release
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: pip
+    directory: /
+    target-branch: pre-release
+    schedule: { interval: monthly }
+    groups:
+      python: { patterns: ["*"] }
