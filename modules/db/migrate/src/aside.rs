@@ -56,16 +56,28 @@ async fn back<D: Stepped, S: Sql>(d: &D, sql: &mut S, table: &str) -> Result<(),
 }
 
 /// Renames each table of `gone` to its side name, and gives every name back when
-/// one of them holds a value.
+/// one of them holds a value or a statement fails: the history still says that the
+/// tables are there, so nothing else would notice that one is not.
 pub(crate) async fn set_aside<D: Stepped, S: Sql>(d: &D, sql: &mut S, gone: &[String]) -> Result<(), Error> {
+    let Err(mut failed) = look(d, sql, gone).await else { return Ok(()) };
+    for table in gone {
+        // What cannot be given back now is repaired by the next run.
+        let there = d.exists(sql, &side_of(table)).await;
+        if matches!(there, Ok(true))
+            && let Err(error @ Error::Rollback(_)) = back(d, sql, table).await
+        {
+            failed = error;
+        }
+    }
+    Err(failed)
+}
+
+async fn look<D: Stepped, S: Sql>(d: &D, sql: &mut S, gone: &[String]) -> Result<(), Error> {
     for table in gone {
         d.rename(sql, table, &side_of(table)).await?;
     }
     for table in gone {
         if d.occupied(sql, &side_of(table), None).await? {
-            for table in gone {
-                back(d, sql, table).await?;
-            }
             return Err(refused(table));
         }
     }

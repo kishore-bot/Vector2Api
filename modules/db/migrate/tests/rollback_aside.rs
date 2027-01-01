@@ -23,6 +23,8 @@ struct Server {
     late: Option<String>,
     stop_after: Option<usize>,
     seen: Vec<String>,
+    /// A statement with this text fails once.
+    stop_at: Option<String>,
 }
 
 /// The names in `"..."` of a statement.
@@ -33,6 +35,10 @@ fn quoted(sql: &str) -> Vec<&str> {
 impl Server {
     fn answer(&mut self, sql: &str, args: &[String]) -> Result<Vec<Vec<String>>, String> {
         self.seen.push(sql.to_owned());
+        if self.stop_at.as_ref().is_some_and(|text| sql.starts_with(text.as_str())) {
+            self.stop_at = None;
+            return Err("Broken(\"stopped\")".into());
+        }
         if self.stop_after == Some(self.seen.len() - 1) {
             self.stop_after = None;
             return Err("Broken(\"stopped\")".into());
@@ -193,6 +199,38 @@ fn a_half_done_migration_says_to_finish_it_first() {
     server.journal.push("2".into());
     let error = run(&app, &mut server, &["rollback"]).expect_err("refused").to_string();
     assert!(error.contains("run vector2 migrate first"), "{error}");
+}
+
+#[test]
+fn a_rename_that_fails_gives_the_names_back_at_once() {
+    let app = App::new();
+    let mut server = Server { tables: [("orders".to_owned(), 1)].into(), ..Server::default() };
+    let tables = ["orders", "notes", "tags"];
+    for upto in [1, 3] {
+        let call = CommandCall {
+            folder: app.folder.clone(),
+            entry: String::new(),
+            words: vec!["migrate".to_owned()],
+            flavor: "dev".to_owned(),
+        };
+        block_on(run_command(&mut server, &MySql, &catalog(&tables[..upto]), call, &Options::default())).expect("made");
+    }
+    let rollback = |server: &mut Server, words: &[&str]| {
+        let call = CommandCall {
+            folder: app.folder.clone(),
+            entry: String::new(),
+            words: words.iter().map(|word| (*word).to_owned()).collect(),
+            flavor: "dev".to_owned(),
+        };
+        block_on(run_command(server, &MySql, &catalog(&tables), call, &Options::default()))
+    };
+    let (_, text) = rollback(&mut server, &["rollback"]).expect("asked");
+    let digest = text.split_whitespace().skip_while(|word| *word != "--approve").nth(1).expect("a digest").to_owned();
+    // The second of the two new tables.
+    server.stop_at = Some("RENAME TABLE \"tags\"".into());
+    rollback(&mut server, &["rollback", "--approve", &digest]).expect_err("failed");
+    assert_eq!(server.tables.keys().collect::<Vec<_>>(), ["notes", "orders", "tags"]);
+    assert_eq!((server.history.len(), server.journal.len()), (2, 0));
 }
 
 #[test]
