@@ -53,7 +53,11 @@ impl<B: Backend> Glue<B> {
         if let Some(raw) = f.get(9).filter(|_| owner.is_empty()) {
             rules.views = list(raw, AT)?.iter().map(|one| view(one, AT)).collect::<Result<Vec<_>, _>>()?.into();
         }
-        if let Some(raw) = f.get(10).filter(|_| owner.is_empty()) {
+        if let Some(raw) = f.get(10).filter(|_| owner.is_empty() && B::REFERS) {
+            // A text says why one of those models cannot be read.
+            if let Val::Text(why) = raw {
+                return Err(Error::refused("E_VALIDATION", why.to_string()));
+            }
             rules.referring = Some(Arc::new(crate::decode_model::catalog(raw)?));
         }
         let ruled: Vec<Arc<str>> = rules

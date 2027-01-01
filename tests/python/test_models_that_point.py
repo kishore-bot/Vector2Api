@@ -38,6 +38,13 @@ class Apart(Model, table="mp_apart"):
     id: int = key()
 
 
+class Wrong(Model, table="mp_wrong"):
+    """No function uses it, and its link has another type than the key."""
+
+    id: int = key()
+    crew: Annotated[str, Ref(Crew)]
+
+
 @unit(path="/crews")
 class Crews:
     @db
