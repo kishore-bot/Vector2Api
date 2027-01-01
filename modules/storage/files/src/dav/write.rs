@@ -92,6 +92,34 @@ async fn receive(
     Ok((size, None))
 }
 
+/// Looked at again before the file is kept: while the client sent, a lock may
+/// have come, or the file that this one replaces may have gone.
+#[allow(clippy::too_many_arguments)] // The write, and what bounds it.
+async fn still_allowed(
+    files: &impl Files,
+    config: &Config,
+    dav: &Dav,
+    who: &Caller,
+    (key, if_header): (&str, Option<&str>),
+    (size, old): (u64, Option<u64>),
+    now: u64,
+    flight: &mut Flight<'_>,
+) -> Result<Option<Answer>, Error> {
+    if dav.locks.blocks(&who.tenant, key, if_header, now, false) {
+        return Ok(Some(Answer::text(423, "this resource was locked while it was sent")));
+    }
+    // A new file is counted in full already.
+    let Some(old) = old else { return Ok(None) };
+    let there = files.size(&who.asker, key).await?.unwrap_or(0);
+    if there >= old {
+        return Ok(None);
+    }
+    dav.usage.forget(&who.tenant);
+    let adding = size.saturating_sub(there);
+    flight.holds(adding);
+    fits(files, config, dav, who, (adding, adding), now).await
+}
+
 #[allow(clippy::too_many_arguments)] // The request and what bounds it.
 pub(super) async fn put(
     files: &impl Files,
@@ -99,7 +127,7 @@ pub(super) async fn put(
     dav: &Dav,
     who: &Caller,
     body: &mut impl Body,
-    key: &str,
+    (key, if_header): (&str, Option<&str>),
     now: u64,
 ) -> Result<Answer, Error> {
     if key.is_empty() {
@@ -118,7 +146,11 @@ pub(super) async fn put(
     // it adds, so that uploads at the same moment do not each take the whole rest.
     // One process, as the lock of the tenant.
     let mut flight = dav.flying.begin(&who.tenant);
-    let received = receive(files, config, dav, who, body, upload, old.unwrap_or(0), now, &mut flight).await;
+    let mut received = receive(files, config, dav, who, body, upload, old.unwrap_or(0), now, &mut flight).await;
+    if let Ok((size, None)) = received {
+        let late = still_allowed(files, config, dav, who, (key, if_header), (size, old), now, &mut flight).await;
+        received = late.map(|refused| (size, refused));
+    }
     let keep = matches!(received, Ok((_, None)));
     let ended = files.end(&who.asker, upload, keep).await;
     let (size, refused) = received?;
@@ -257,7 +289,10 @@ pub(super) async fn copy_or_move(
     };
     // Checked as a copy also for a move: both are there for a moment.
     let adding = total(&sources).saturating_sub(total(&replaced));
-    if let Some(refused) = fits(files, config, dav, who, (adding, 0), now).await? {
+    // Said before the check, so that an upload that runs meanwhile counts it too.
+    let mut flight = dav.flying.begin(&who.tenant);
+    flight.holds(adding);
+    if let Some(refused) = fits(files, config, dav, who, (adding, adding), now).await? {
         return Ok(refused);
     }
     // Copy first: a file is replaced as a whole. Then remove what the source

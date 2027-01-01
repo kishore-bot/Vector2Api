@@ -140,7 +140,7 @@ pub(crate) async fn serve(
         "PROPFIND" => read::propfind(files, config, who, &request, &key).await,
         // No property of a client is kept.
         "PROPPATCH" => Ok(Answer::text(403, "properties cannot be changed")),
-        "PUT" => write::put(files, config, dav, who, body, &key, now).await,
+        "PUT" => write::put(files, config, dav, who, body, (&key, request.if_header.as_deref()), now).await,
         "DELETE" => write::delete(files, who, &key).await,
         "MKCOL" => write::mkcol(files, who, &request, &key).await,
         "LOCK" => Ok(locks::lock(&dav.locks, &who.tenant, &request, &key, now)),

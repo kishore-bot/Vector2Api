@@ -7,6 +7,10 @@ use v2_sdk::Error;
 /// WebDAV neither shows nor touches it.
 pub(crate) const PARTS: &str = "_uploads";
 
+/// The longest path storage takes, in bytes. Checked here too: a lock holds its
+/// path without asking storage.
+const MAX_PATH: usize = 512;
+
 const KEPT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
 fn invalid(message: &str) -> Error {
@@ -16,6 +20,9 @@ fn invalid(message: &str) -> Error {
 /// A decoded path below the WebDAV folder, checked: "" is the root folder.
 pub(crate) fn checked(rest: &str) -> Result<String, Error> {
     let rest = rest.trim_matches('/');
+    if rest.len() > MAX_PATH {
+        return Err(invalid("the path is too long"));
+    }
     if !rest.is_empty() {
         let bad = |part: &str| {
             part.is_empty() || part.starts_with('.') || part.contains(['\\', ':']) || part.chars().any(char::is_control)

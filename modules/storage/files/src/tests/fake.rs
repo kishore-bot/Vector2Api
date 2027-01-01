@@ -14,6 +14,8 @@ pub(super) struct Memory(
     /// A disk as Windows has it: it keeps the case of a name and does not tell two
     /// apart by it.
     pub Cell<bool>,
+    /// A copy waits before it writes, so that other requests run meanwhile.
+    pub Cell<bool>,
 );
 
 impl Memory {
@@ -95,6 +97,10 @@ impl Files for Memory {
 
     async fn copy(&self, who: &Val, from: &str, to: &str) -> Result<(), Error> {
         let data = self.get(who, from).await?;
+        if self.3.get() {
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
+        }
         let real = self.real(to);
         self.0.borrow_mut().insert(real, data);
         let _ = who;

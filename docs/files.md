@@ -54,6 +54,10 @@ folder onto a file, is 409: delete the destination first.
   only letters, digits, `_`, `-` and `.`, as in storage.
 - A `PUT` is read as it arrives. `[storage] max_size` bounds one file. One
   tenant may send 16 at the same moment; another is refused with 429.
+- A `PUT` looks at locks and the quota again before the file is kept, so a
+  lock taken while it was sent answers 423. A path may have 512 bytes.
+- A client that gives up an upload over HTTP/2 holds one of the 8 upload places
+  of its tenant for up to 90 seconds.
 - The folder `_uploads` of unfinished uploads is never shown or changed.
 - The `quota` counts all files of the tenant, uploads too. The sum is kept for 5
   seconds, and up to 1000000 files are counted.
