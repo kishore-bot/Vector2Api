@@ -53,7 +53,7 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
                 println!("{}\n", report::end(py, &folder, &listed.unwrap_or_default())?);
             }
             found.extend(app.get().findings().into_iter().map(of_finding));
-            let unrun = app.get().unrun(py)?.into_iter();
+            let unrun = app.get().unrun(py, true)?.into_iter();
             found.extend(unrun.map(|text| plain(problem("hook.unrun", text))));
             let unlisted = app.get().unlisted(py)?.into_iter();
             found.extend(unlisted.map(|text| plain(warning("hook.unlisted", text))));

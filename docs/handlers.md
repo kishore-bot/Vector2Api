@@ -196,6 +196,10 @@ or the query, under the name outside; a header or a cookie needs its option.
 
 ## Once: a request that may be sent again
 
+When the network breaks, a client cannot know whether its order arrived, so it sends the
+same one twice. With `once=True` the second gets the answer of the first, and nothing runs
+again:
+
 ```python
 @command(once=True, allow="orders:write")
 async def place(self, new: NewOrder) -> Order:
@@ -238,6 +242,9 @@ Refused at the start: `once=True` with `public=True`, on a route with a step of 
 module (such as `@paid`), or when the command reaches no database or two.
 
 ## Public and private
+
+Every route is closed until you say who may call it. To let somebody in without a token,
+open that one method:
 
 `public=True` needs no caller. Without it, a caller must send a bearer token,
 and the answer without one is 401. `allow="reports.read"` also asks for a

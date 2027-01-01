@@ -1,7 +1,8 @@
 # Guard
 
 `@guard` marks a class that says whether a call may go on. Name it with
-`guards=` on a unit, a feature or the app.
+`guards=` on a unit, a feature or the app. It runs before every handler there, and a
+"no" is answered with 403.
 
 ```python
 from vector2 import App, Call, command, guard, query, unit
