@@ -14,7 +14,7 @@ pub const HELP: &str = "vector2 build: one package of the app, for a server.
 release and uat are small and closed. dev is quick to make and keeps everything:
 it is for a computer of your team, not for a public server.
 Settings, if you need any: [build] leave_out and platform in vector.toml.
-Exit codes: 0 made, 1 not made.";
+Exit codes: 0 made, 1 not made, 2 made, but it did not start on this computer.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {

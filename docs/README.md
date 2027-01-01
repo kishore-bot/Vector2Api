@@ -112,6 +112,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [doctor.md](doctor.md): `vector2 audit` (known faults in packages) and `vector2 doctor`.
 - [decision.md](decision.md): why the code is as it is, and a warning when that code changed.
 - [vscode.md](vscode.md): the VS Code extension, suggestions and safe changes.
+- [build.md](build.md): `vector2 build`, one file of your app for a server.
 - [container.md](container.md): the container file, for Podman and Docker.
 - [windows.md](windows.md): what is different on Windows.
 - [dashboard.md](dashboard.md): Pulse in the terminal.

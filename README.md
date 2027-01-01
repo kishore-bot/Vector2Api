@@ -97,7 +97,7 @@ The engine is small. Everything else is a module that you add when you need it, 
 | **Background** | [Events](docs/events.md), [batches](docs/batches.md), [sagas](docs/sagas.md), [brokers](docs/brokers.md), [locks](docs/locks.md), [flags](docs/flags.md) |
 | **AI** | [Agent memory](docs/agent-memory.md), [sandbox](docs/sandbox.md), [evals](docs/evals.md), [A2A](docs/a2a.md), [MCP tools](docs/mcp_client.md), [LangChain](docs/langchain.md) |
 | **Connect** | [HTTP](docs/http.md), [gRPC](docs/grpc.md), [GraphQL](docs/graphql.md), [MQTT](docs/mqtt.md), [webhooks](docs/webhooks.md), [mail, SMS, push](docs/notify.md), [payments](docs/payments.md) |
-| **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [doctor and audit](docs/doctor.md), [profiler](docs/profiler.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
+| **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [doctor and audit](docs/doctor.md), [profiler](docs/profiler.md), [build](docs/build.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
 
 ## One code base, three shapes
 

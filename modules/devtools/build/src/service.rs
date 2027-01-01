@@ -33,6 +33,17 @@ pub fn credentials(settings: &Settings, name: &str) -> Vec<String> {
     found
 }
 
+/// The folders of the app that it writes to, with their names in `/var/lib/NAME`. The
+/// package has them empty, because nothing can be put over a folder that is not there.
+pub fn own_folders(settings: &Settings) -> Vec<(&'static str, String)> {
+    let mut found = vec![("vector", ".vector".to_owned())];
+    let files = settings.files.as_deref().map(|path| path.trim_start_matches("./").trim_end_matches('/'));
+    if let Some(path) = files.filter(|path| *path != ".vector" && !path.starts_with(".vector/")) {
+        found.push(("files", path.to_owned()));
+    }
+    found
+}
+
 /// The words that start the app, behind the path of Python.
 pub fn words(flavor: &str) -> String {
     format!("-I -B -u -m vector2 run --flavor {flavor}")
@@ -46,11 +57,12 @@ pub fn text(settings: &Settings, name: &str, version: &str, flavor: &str) -> Str
             given.push_str("Environment=VECTOR_KEY_FILE=%d/vector.key\n");
         }
     }
-    let data = match &settings.files {
-        // Local storage must lie in the folder of the app, and each version has its own.
-        Some(path) => format!("StateDirectory={name} {name}/files\nBindPaths=/var/lib/{name}/files:/opt/{name}/current/app/{path}\n"),
-        None => format!("StateDirectory={name}\n"),
-    };
+    let (mut folders, mut binds) = (String::new(), String::new());
+    for (own, path) in own_folders(settings) {
+        folders.push_str(&format!(" {name}/{own}"));
+        binds.push_str(&format!("BindPaths=/var/lib/{name}/{own}:/opt/{name}/current/app/{path}\n"));
+    }
+    let data = format!("# What modules write into the folder of the app stays there too, for every version.\nStateDirectory={name}{folders}\n{binds}");
     let rights = match settings.port {
         // A port below 1024 needs this one right.
         1..1024 => "AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n",
@@ -75,6 +87,7 @@ KillMode=mixed
 TimeoutStopSec={}
 # A user that exists only while the service runs. Its data is in /var/lib/{name}.
 DynamicUser=yes
+User={name}
 {data}{given}{rights}NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -120,6 +133,16 @@ mod tests {
         ] {
             assert!(text.lines().any(|one| one == line), "{line}\n{text}");
         }
+    }
+
+    #[test]
+    fn a_folder_that_the_app_writes_to_is_kept_for_every_version() {
+        let of = |path: &str| {
+            let settings = settings(&format!("[modules]\nuse = [\"local\"]\n[storage]\nkind = \"local\"\n{path}"));
+            own_folders(&settings).into_iter().map(|(_, path)| path).collect::<Vec<_>>()
+        };
+        assert_eq!((of(""), of("path = \"./data/up/\"\n")), (vec![".vector".to_owned()], vec![".vector".to_owned(), "data/up".to_owned()]));
+        assert!(text(&settings(""), "shop", "1", "uat").contains("\nStateDirectory=shop shop/vector\nBindPaths=/var/lib/shop/vector:/opt/shop/current/app/.vector\n"));
     }
 
     #[test]

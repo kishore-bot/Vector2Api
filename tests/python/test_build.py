@@ -88,10 +88,10 @@ name = "{top}/server/shop.db"
 FRESH = {**os.environ, "UV_NO_CACHE": "1"}
 
 
-def run(*words, cwd, code=0, env=FRESH):
+def run(*words, cwd, code=0, env=FRESH, out=False):
     done = subprocess.run([str(word) for word in words], cwd=cwd, capture_output=True, text=True, timeout=400, env=env)
     assert done.returncode == code, f"{words}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}"
-    return done.stdout if code == 0 else done.stderr
+    return done.stdout if out or code == 0 else done.stderr
 
 
 @pytest.fixture(scope="module")
@@ -162,8 +162,10 @@ def test_no_key_no_test_and_no_path_of_this_computer_is_inside(top, shop, built,
     names = [str(path.relative_to(unpacked)) for path in unpacked.rglob("*")]
     inside = {name.removeprefix("app/") for name in names if name.startswith("app/")}
     assert {"app.py", "vector.toml", "pyproject.toml"} <= inside
-    for name in (".env", "certs", "readme.txt", "shop.db", "drafts", "tests", "wheels", "dist", ".vector"):
+    for name in (".env", "certs", "readme.txt", "shop.db", "drafts", "tests", "wheels", "dist"):
         assert name not in inside
+    # An empty folder: the service puts its data there.
+    assert os.listdir(unpacked / "app/.vector") == []
     assert not [name for name in names if name.endswith((".pyi", "/v2-build", ".key", ".pem")) or "/pip" in name or "/tkinter" in name]
     # The start asks for each name of [modules] use, so the tool is known without its program.
     assert any(name.endswith("vector2/build/module.toml") for name in names)
@@ -239,6 +241,21 @@ def test_what_cannot_work_on_a_server_is_refused_before_anything_is_fetched(shop
     assert "no wheels of vector2api for linux-aarch64 yet" in run(vector2, "build", "--platform", "linux-aarch64", cwd=shop, code=1)
     assert "release, uat or dev" in run(vector2, "build", "prod", cwd=shop, code=1)
     assert "needs uv" in run(vector2, "build", cwd=shop, code=1, env={**FRESH, "PATH": "/nowhere"})
+
+
+def test_an_app_that_does_not_start_here_is_said_and_never_called_started(shop, vector2):
+    source = (shop / "app.py").read_text()
+    (shop / "app.py").write_text(
+        source.replace("import App,", "import on_start, App,").replace(
+            "class Shop:\n", 'class Shop:\n    @on_start\n    async def server_only(self) -> None:\n        raise RuntimeError("only there")\n\n'
+        )
+    )
+    try:
+        said = run(vector2, "build", "--out", "other", cwd=shop, code=2, out=True)
+    finally:
+        (shop / "app.py").write_text(source)
+        shutil.rmtree(shop / "other", ignore_errors=True)
+    assert "NOT STARTED it was started here and ended at its start" in said and "only there" in said and "ready in" not in said
 
 
 def test_dev_keeps_everything_and_starts(shop, vector2):

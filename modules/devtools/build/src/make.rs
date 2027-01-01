@@ -13,9 +13,9 @@ use crate::environment::{self, Environment, TOOLS};
 use crate::platform::{NAMES, Platform};
 use crate::project::Project;
 use crate::report::Report;
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 use crate::stage::packages::{self, Outcome};
-use crate::stage::{Stage, bytecode, python, trim};
+use crate::stage::{Stage, bytecode, python, remove, trim};
 use crate::trial::{self, Trial};
 use crate::{scripts, service, tools};
 
@@ -127,6 +127,13 @@ fn put_together(plan: &Plan, temp: &Path) -> Result<(Stage, Outcome), String> {
         trim::packages(&stage, &format!("{library}/site-packages"))?;
     }
     stage.app(&plan.app)?;
+    let secrets = stage.at("app").join(v2_config::SECRETS_FILE);
+    if let Ok(sealed) = fs::read_to_string(&secrets) {
+        match settings::secrets_of(&sealed, flavor)? {
+            Some(own) => fs::write(&secrets, own).map_err(|error| format!("cannot write secrets.toml: {error}"))?,
+            None => remove(&secrets)?,
+        }
+    }
     let (name, version) = (&project.name, &project.version);
     match platform {
         Platform::Linux => {
@@ -140,8 +147,8 @@ fn put_together(plan: &Plan, temp: &Path) -> Result<(Stage, Outcome), String> {
     }
     let start = scripts::start(settings, name, version, flavor, *platform, &file, outcome.glibc.as_deref());
     stage.write("START.txt", start.as_bytes())?;
-    if let Some(path) = &settings.files {
-        let rel = format!("app/{}", path.trim_start_matches("./").trim_end_matches('/'));
+    for (_, path) in service::own_folders(settings) {
+        let rel = format!("app/{path}");
         fs::create_dir_all(stage.at(&rel)).map_err(|error| format!("cannot make {rel}: {error}"))?;
         stage.empty.insert(rel);
     }
@@ -192,7 +199,7 @@ fn finish(plan: &Plan, stage: &Stage, outcome: Outcome, temp: &Path) -> Result<R
     fs::create_dir_all(&out).map_err(|error| format!("cannot make {}: {error}", out.display()))?;
     let part = Part(out.join(format!(".{file}.part")));
     archive::write(&content, &top, &part.0, *platform, !plan.dev())?;
-    let trial = try_out(plan, stage, temp)?;
+    let trial = try_out(plan, stage, temp);
     let sha256 = archive::sha256(&part.0)?;
     let to = out.join(&file);
     fs::rename(&part.0, &to).map_err(|error| format!("cannot write {}: {error}", to.display()))?;
@@ -227,22 +234,23 @@ impl Drop for Part {
     }
 }
 
-fn try_out(plan: &Plan, stage: &Stage, temp: &Path) -> Result<Trial, String> {
+fn try_out(plan: &Plan, stage: &Stage, temp: &Path) -> Trial {
     let here = Platform::here().map_or("of another kind", Platform::name);
     if !plan.runs_here() {
-        return Ok(Trial::Skipped(format!("this computer is {here}. Check it on the server: see START.txt in the package")));
+        return Trial::Skipped(format!("this computer is {here}. Check it on the server: see START.txt in the package"));
     }
     let flavor = plan.args.flavor.as_str();
     // The build must not reach what belongs to the real app.
     if let Some(module) = plan.settings.talks() {
-        return Ok(Trial::Skipped(format!("the module {module} would reach the servers of {flavor}. The package was checked, not started")));
+        return Trial::Skipped(format!("the module {module} would reach the servers of {flavor}. The package was checked, not started"));
     }
     if plan.settings.sealed && !plan.dev() {
-        return Ok(Trial::Skipped(format!("the secrets of {flavor} are not opened for a trial. The package was checked, not started")));
+        return Trial::Skipped(format!("the secrets of {flavor} are not opened for a trial. The package was checked, not started"));
     }
     plan.step("starting the package");
     let key = plan.key().filter(|_| plan.dev());
-    trial::start(stage, &plan.settings, flavor, &stage.at(plan.platform.python()), temp, key.as_deref())
+    let python = stage.at(plan.platform.python());
+    trial::start(stage, &plan.settings, flavor, &python, temp, key.as_deref()).unwrap_or_else(Trial::Failed)
 }
 
 fn left_words(plan: &Plan, modules: &[String]) -> Vec<String> {
@@ -270,7 +278,7 @@ fn notes(plan: &Plan, outcome: &Outcome) -> Vec<String> {
         notes.push(format!("[build] leave_out names {name}, which is not there"));
     }
     if plan.settings.files.is_some() && !plan.dev() {
-        notes.push("local storage lies in the folder of each version. The service file keeps it in one place; without the service use another kind of [storage]".into());
+        notes.push("local storage lies in the folder of each version. The service file keeps it in /var/lib; without the service use another kind of [storage]".into());
     }
     notes
 }

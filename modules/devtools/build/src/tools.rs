@@ -7,8 +7,8 @@ use std::process::Command;
 
 /// The settings of uv that only say where files come from. Every other `UV_` variable
 /// is taken away: some switch the check of hashes off.
-const UV_KEPT: [&str; 14] = [
-    "UV_CACHE_DIR", "UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_OFFLINE", "UV_HTTP_TIMEOUT",
+const UV_KEPT: [&str; 15] = [
+    "UV_CACHE_DIR", "UV_PYTHON_CACHE_DIR", "UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_OFFLINE", "UV_HTTP_TIMEOUT",
     "UV_PYTHON_INSTALL_MIRROR", "UV_KEYRING_PROVIDER", "UV_NATIVE_TLS", "UV_SYSTEM_CERTS", "UV_CREDENTIALS_DIR", "UV_LOCK_TIMEOUT", "UV_CONCURRENT_DOWNLOADS",
 ];
 
@@ -57,13 +57,18 @@ pub fn output(command: &mut Command) -> Result<String, String> {
     if done.status.success() {
         return Ok(said);
     }
-    let errors = String::from_utf8_lossy(&done.stderr);
-    Err(last_lines(if errors.trim().is_empty() { &said } else { &errors }, 12))
+    Err(some_lines(&format!("{said}\n{}", String::from_utf8_lossy(&done.stderr)), 16))
 }
 
-pub fn last_lines(text: &str, most: usize) -> String {
+/// The lines of a text, without the middle of a long one: the first lines say what
+/// happened, the last ones why.
+pub fn some_lines(text: &str, most: usize) -> String {
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
-    lines[lines.len().saturating_sub(most)..].join("\n")
+    if lines.len() <= most {
+        return lines.join("\n");
+    }
+    let first = most / 3;
+    format!("{}\n...\n{}", lines[..first].join("\n"), lines[lines.len() - (most - first)..].join("\n"))
 }
 
 #[cfg(test)]
@@ -81,7 +86,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_end_of_a_long_text_is_shown() {
-        assert_eq!(last_lines("a\n\nb\nc\n", 2), "b\nc");
+    fn the_middle_of_a_long_text_is_left_out() {
+        assert_eq!(some_lines("a\n\nb\nc\n", 3), "a\nb\nc");
+        assert_eq!(some_lines("a\nb\nc\nd\ne", 3), "a\n...\nd\ne");
     }
 }

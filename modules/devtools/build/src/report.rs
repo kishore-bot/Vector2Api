@@ -74,7 +74,7 @@ impl Report {
                 let memory = memory_mb.map_or_else(String::new, |size| format!(", {size} MB of memory"));
                 line("started", &format!("ready in {ready_ms} ms{memory}"));
             }
-            Trial::Skipped(why) => line("NOT STARTED", why),
+            Trial::Skipped(why) | Trial::Failed(why) => line("NOT STARTED", why),
         }
         for note in &self.notes {
             line("note", note);
@@ -93,7 +93,8 @@ impl Report {
         }
         let trial = match &self.trial {
             Trial::Started { ready_ms, memory_mb } => json!({"started": true, "ready_ms": ready_ms, "memory_mb": memory_mb}),
-            Trial::Skipped(why) => json!({"started": false, "why": why}),
+            Trial::Skipped(why) => json!({"started": false, "failed": false, "why": why}),
+            Trial::Failed(why) => json!({"started": false, "failed": true, "why": why}),
         };
         json!({
             "format": 1, "file": self.file, "sha256": self.sha256, "bytes": self.bytes, "unpacked_bytes": self.content_bytes,

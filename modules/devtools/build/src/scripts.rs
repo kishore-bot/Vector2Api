@@ -83,6 +83,12 @@ pub fn start(settings: &Settings, name: &str, version: &str, flavor: &str, platf
         first.push_str(&format!("  sudo install -d -m 700 /etc/{name}     # put here, for root only: {}\n", keys.join(", ")));
     }
     let key = if settings.sealed { format!("VECTOR_KEY_FILE=/etc/{name}/vector.key ") } else { String::new() };
+    // The service has a user that exists only while it runs, and its data belongs to it.
+    let unit = format!("{name}-tables");
+    let mut rights = format!("--unit={unit} -p DynamicUser=yes -p User={name} -p StateDirectory={name}");
+    if settings.sealed {
+        rights.push_str(&format!(" -p LoadCredential=vector.key:/etc/{name}/vector.key -p Environment=VECTOR_KEY_FILE=/run/credentials/{unit}.service/vector.key"));
+    }
     text.push_str(&format!(
         "
 FIRST TIME
@@ -94,7 +100,9 @@ FIRST TIME
 
 EACH NEXT VERSION
   The same without the folder in /etc, and at the end: sudo systemctl daemon-reload && sudo systemctl restart {name}
-  Changes of the database are a step of their own before the restart: bin/{name} migrate --flavor {flavor}
+
+TABLES OF THE DATABASE: a step of its own, before the start of each version that changes them
+  sudo systemd-run --pipe --wait {rights} /opt/{name}/{name}-{version}/bin/{name} migrate --flavor {flavor}
 
 GOING BACK
   sudo ln -sfn {name}-OLD /opt/{name}/current && sudo systemctl restart {name}

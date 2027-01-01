@@ -28,6 +28,9 @@ pub enum Trial {
     Started { ready_ms: u64, memory_mb: Option<f64> },
     /// Not tried, and why.
     Skipped(String),
+    /// Tried, and it did not run. The package is made: what the app asks for may be on
+    /// the server only.
+    Failed(String),
 }
 
 /// The server of the trial. It ends with this value, whatever happens.
@@ -79,17 +82,17 @@ pub fn start(stage: &Stage, settings: &Settings, flavor: &str, python: &Path, te
             Ok(line) => said.push(line),
             Err(why) => {
                 let what = if why == RecvTimeoutError::Timeout { "did not listen within 60 seconds" } else { "ended at its start" };
-                return Err(format!("the package was started here and {what}:\n{}", tools::last_lines(&said.join("\n"), LINES)));
+                return Err(format!("it was started here and {what}:\n{}", tools::some_lines(&said.join("\n"), LINES)));
             }
         }
         if said.len() > 10_000 {
-            return Err("the package was started here, and it writes without an end before it listens".into());
+            return Err("it was started here, and it writes without an end before it listens".into());
         }
     }
     let ready_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
     if settings.http_tcp {
         tools::output(tools::python(python).args(["-I", "-c", ASK, &port.to_string()]))
-            .map_err(|why| format!("the package was started here and does not answer /healthz:\n{why}"))?;
+            .map_err(|why| format!("it was started here and does not answer /healthz:\n{why}"))?;
     }
     let memory_mb = memory(running.0.id());
     stop(&mut running.0, Duration::from_secs(settings.drain + 15))?;
@@ -147,11 +150,11 @@ fn stop(child: &mut Child, patience: Duration) -> Result<(), String> {
     while began.elapsed() < patience {
         match child.try_wait().map_err(|error| error.to_string())? {
             Some(code) if code.success() => return Ok(()),
-            Some(code) => return Err(format!("the package was started here, and its stop ended with {code}")),
+            Some(code) => return Err(format!("it was started here, and its stop ended with {code}")),
             None => std::thread::sleep(Duration::from_millis(20)),
         }
     }
-    Err(format!("the package was started here and did not stop within {} seconds", patience.as_secs()))
+    Err(format!("it was started here and did not stop within {} seconds", patience.as_secs()))
 }
 
 /// Windows sends no quiet stop to a program without a window of its own.

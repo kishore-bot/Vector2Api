@@ -1,5 +1,5 @@
 //! The Python of the package: python-build-standalone, downloaded by uv, which checks
-//! its hash. Always a new copy: one that is installed here may have been changed.
+//! its hash. Always unpacked anew: one that is installed here may have been changed.
 
 use std::fs;
 use std::path::Path;
@@ -20,6 +20,12 @@ pub fn add(stage: &mut Stage, temp: &Path, platform: Platform, version: &str) ->
     let folder = temp.join("python");
     let key = platform.python_key(version);
     let mut uv = tools::uv(&["python", "install", "--no-bin", "--install-dir"]);
+    if std::env::var_os("UV_PYTHON_CACHE_DIR").is_none() {
+        // The download stays in the cache of uv, so that the next build needs no network.
+        // uv compares its hash each time it is unpacked (tried with a changed one).
+        let cache = tools::output(&mut tools::uv(&["cache", "dir"]))?;
+        uv.env("UV_PYTHON_CACHE_DIR", Path::new(cache.trim()).join("vector2-python"));
+    }
     if cfg!(windows) {
         uv.env("UV_PYTHON_INSTALL_REGISTRY", "0");
     }

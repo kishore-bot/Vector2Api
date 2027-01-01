@@ -40,7 +40,10 @@ fn main() -> ExitCode {
                 true => println!("{}", report.json()),
                 false => print!("{}", report::clean(&report.text())),
             }
-            ExitCode::SUCCESS
+            match report.trial {
+                trial::Trial::Failed(_) => ExitCode::from(2),
+                _ => ExitCode::SUCCESS,
+            }
         }
         Err(why) => {
             if json {

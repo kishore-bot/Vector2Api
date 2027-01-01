@@ -112,7 +112,7 @@ impl Installer<'_> {
             } else {
                 return Err(format!(
                     "pyproject.toml names {name}, and {LOCK} has no hash for it. List your libraries in requirements.in, then:\n  \
-                     uv pip compile requirements.in --generate-hashes --python-version {} --python-platform {} -o {LOCK}",
+                     uv pip compile requirements.in --generate-hashes --only-binary :all: --python-version {} --python-platform {} -o {LOCK}",
                     self.asked.environment.short(),
                     self.asked.platform.wheels()
                 ));
@@ -151,12 +151,12 @@ impl Installer<'_> {
         }
         self.install_lines(From::Address, "own-addresses", &by_address)?;
         self.install_lines(From::Folder, "own-folder", &from_folder)?;
-        self.from_index(&from_index)?;
+        self.index(&from_index)?;
         if asked.uvloop && asked.platform == Platform::Linux && !asked.project.locked.contains("uvloop") {
             let line = self.uvloop()?;
             match self.has_wheel("uvloop") {
                 true => self.install_lines(From::Folder, "uvloop", &[line])?,
-                false => self.from_index(&[line])?,
+                false => self.index(&[line])?,
             }
         }
         Ok(())
@@ -173,7 +173,7 @@ impl Installer<'_> {
 
     /// A package of a fixed version from the index, whose hashes are asked first. The
     /// name must be ours or the one of the engine.
-    fn from_index(&self, lines: &[String]) -> Result<(), String> {
+    fn index(&self, lines: &[String]) -> Result<(), String> {
         for line in lines {
             if !line.contains("==") {
                 return Err(format!("pyproject.toml must name one version of the engine, such as {line}==2.0.0"));
@@ -303,7 +303,7 @@ fn about(text: &str) -> Installed {
 /// A package needs one that is not there.
 fn needs_are_there(all: &[Installed]) -> Result<(), String> {
     for one in all {
-        for need in one.needs.iter().filter(|need| !all.iter().any(|other| other.name == **need)) {
+        if let Some(need) = one.needs.iter().find(|need| !all.iter().any(|other| other.name == **need)) {
             let advice = match need.strip_prefix("vector2api-") {
                 Some(module) => format!("Run: vector2 install {module}"),
                 None => format!("Make {LOCK} again with uv pip compile, which finds all of them"),

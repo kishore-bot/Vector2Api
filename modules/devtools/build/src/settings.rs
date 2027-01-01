@@ -12,9 +12,9 @@ const FILE: &str = v2_config::FILE;
 
 /// Modules that talk to nobody outside of this computer. An app with another one is
 /// not started by the build: it would reach the real servers of its flavor.
-const QUIET: [&str; 27] = [
+const QUIET: [&str; 28] = [
     "build", "compression", "context", "csv", "dashboard", "db", "evals", "events", "files", "flags", "format", "geo", "graphql", "guard", "jobs", "jsonrpc",
-    "languages", "local", "locks", "login", "openapi", "profiler", "pulse", "sandbox", "sqlite", "static", "uploads",
+    "languages", "local", "locks", "login", "openapi", "profiler", "pulse", "sandbox", "sqlite", "static", "storage", "uploads",
 ];
 
 #[derive(Debug)]
@@ -149,6 +149,18 @@ pub fn for_trial(source: &str, flavor: &str, sqlite: &[String], folder: &Path) -
     toml::to_string(&all).map_err(text)
 }
 
+/// `secrets.toml` with the sealed values of one flavor. None: it has none of it. The
+/// server has only that key, and `check` there would call all others unreadable.
+///
+/// # Errors
+/// The file is not TOML.
+pub fn secrets_of(source: &str, flavor: &str) -> Result<Option<String>, String> {
+    let all: Table = source.parse().map_err(|_| format!("{} is not valid TOML", v2_config::SECRETS_FILE))?;
+    let Some(own) = all.get(flavor).and_then(Value::as_table).filter(|own| !own.is_empty()) else { return Ok(None) };
+    let text = toml::to_string(&Table::from_iter([(flavor.to_owned(), Value::Table(own.clone()))])).map_err(text)?;
+    Ok(Some(format!("# The sealed values of {flavor}, put here by vector2 build.\n{text}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +198,14 @@ mod tests {
         let of = |names: &str| read(&format!("[modules]\nuse = [{names}]\n"), "release").1.unwrap();
         assert_eq!(of("\"db\", \"sqlite\", \"build\"").talks(), None);
         assert_eq!(of("\"db\", \"postgres\"").talks(), Some("postgres"));
+    }
+
+    #[test]
+    fn only_the_sealed_values_of_the_flavor_go_in() {
+        let source = "[dev]\n\"session.key\" = \"v2:a:DEV\"\n[release]\n\"session.key\" = \"v2:b:REL\"\n";
+        let text = secrets_of(source, "release").unwrap().unwrap();
+        assert!(text.contains("\"session.key\" = \"v2:b:REL\"") && !text.contains("DEV"), "{text}");
+        assert_eq!(secrets_of(source, "uat").unwrap(), None);
     }
 
     #[test]
