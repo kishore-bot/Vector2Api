@@ -62,6 +62,18 @@ pub(super) struct Ai {
     pub(super) shown: String,
 }
 
+impl Ai {
+    /// What was said about problems that are looked for anew. A question that runs
+    /// goes on, and the talk of the assistant stays.
+    pub(super) fn forget(&mut self) {
+        if !self.busy {
+            self.answer = None;
+            self.checked = Checked::default();
+            self.note = None;
+        }
+    }
+}
+
 impl Server {
     /// `what`: `--status`, `--allow`, `--forbid`, `--show` or nothing, which asks the model.
     pub(super) fn run_advise(&mut self, what: Option<&'static str>, key: Option<Bound>) {
@@ -246,9 +258,21 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
-    use v2_studio_format::AiStatus;
+    use v2_studio_format::{Advise, AiStatus};
 
-    use super::bound;
+    use super::{Ai, bound};
+
+    #[test]
+    fn a_reload_takes_the_explanation_of_the_old_problems_away() {
+        let told = || Ai { answer: Some(Advise::default()), note: Some("old".into()), ..Ai::default() };
+        let mut ai = told();
+        ai.forget();
+        assert!(ai.answer.is_none() && ai.note.is_none());
+        // A question that runs is not touched: its answer is about to come.
+        let mut ai = Ai { busy: true, ..told() };
+        ai.forget();
+        assert!(ai.answer.is_some());
+    }
 
     #[test]
     fn a_key_leaves_only_with_the_address_it_was_stored_for() {
