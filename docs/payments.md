@@ -119,7 +119,8 @@ settles or frees it by itself. The log names such rows (id, state and age, at mo
 
 ## Forgetting who paid
 
-A payment is a record of charges: an erase of `userdata` removes nothing. Set how
+A payment is a record of charges: an export of `userdata` shows it, with the stored
+answer that was sent to the person, and an erase removes nothing. Set how
 long the names must be kept:
 
 ```toml

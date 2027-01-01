@@ -11,7 +11,7 @@ use v2_userdata_contract::{Ask, Shown, Source, erase_reply, export_reply, read_a
 
 use crate::core::Core;
 use crate::retention::now_micros;
-use crate::store::{AMOUNT, ASSET, FORGET, ID, MADE, NETWORK, OPERATION, PAYER, PAYMENTS, PERSON, STATE, TENANT};
+use crate::store::{AMOUNT, ANSWER, ASSET, FORGET, ID, MADE, NETWORK, OPERATION, PAYER, PAYMENTS, PERSON, STATE, TENANT};
 
 const PAID_BY: Fun = Fun("paid_by_person");
 const NEWEST: Fun = Fun("newest_of_person");
@@ -21,7 +21,8 @@ const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_PERSON: Arg = Arg::of("person", PERSON);
 const A_CURSOR: Arg = Arg::text("cursor").optional();
 const A_IDS: Arg = Arg::of("ids", ID).list();
-const PART: i64 = 200;
+// A stored answer is up to 64 KiB.
+const PART: i64 = 50;
 pub(crate) const DAY: i64 = 86_400_000_000;
 
 const KEPT: &str = "a record of charges: it must show what was paid, and by whom. Set [payments] keep_days \
@@ -46,6 +47,8 @@ const SOURCES: &[Source] = &[Source {
         Shown::Text(ASSET),
         Shown::Text(STATE),
         Shown::Time(MADE),
+        // What was sent to this person for the money.
+        Shown::Maybe(ANSWER),
     ],
 }];
 
@@ -53,7 +56,7 @@ pub(crate) fn functions() -> [Function; 3] {
     [
         Function::new(PAID_BY, &[A_TENANT, A_PERSON, A_CURSOR])
             .then(page(PAYMENTS, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(PERSON.eq(A_PERSON)).by(ID.asc()))
-            .gives(&[ID, TENANT, PERSON, OPERATION, PAYER, AMOUNT, NETWORK, ASSET, STATE, MADE]),
+            .gives(&[ID, TENANT, PERSON, OPERATION, PAYER, AMOUNT, NETWORK, ASSET, STATE, MADE, ANSWER]),
         Function::new(NEWEST, &[A_TENANT, A_PERSON])
             .then(find(PAYMENTS).when(TENANT.eq(A_TENANT)).when(PERSON.eq(A_PERSON)).by(MADE.desc()).limit(1))
             .gives(&[TENANT, PERSON, MADE]),

@@ -106,7 +106,7 @@ fn insert(file: &Connection, id: &str, tenant: &str, user: &str, days: i64) {
     file.execute(
         "INSERT INTO v2_payments (id, tenant, person, binding, operation, payer, amount, network, asset, \
          mandate, state, status, answer, receipt, made) VALUES (?1, ?2, ?3, 'b', 'A.make', '0x33', '10', \
-         'n', 'a', ?1, 'settled', 200, '{}', ?4, strftime('%Y-%m-%dT%H:%M:%S.000000Z', ?5, 'unixepoch'))",
+         'n', 'a', ?1, 'settled', 200, 'answer-of-' || ?1, ?4, strftime('%Y-%m-%dT%H:%M:%S.000000Z', ?5, 'unixepoch'))",
         rusqlite::params![id, tenant, user, receipt, made],
     )
     .expect("a row");
@@ -183,5 +183,13 @@ fn only_old_noted_rows_forget_who_paid() {
         let Value::List(parts) = tables[0].get() else { panic!("no table") };
         let Value::Text(kept) = parts[1].get() else { panic!("no reason") };
         assert!(kept.contains("kept until "), "{kept}");
+        let Value::List(rows) = parts[2].get() else { panic!("no rows") };
+        let text: String = rows.iter().map(|row| match row.get() {
+            Value::Text(row) => row.to_owned(),
+            _ => panic!("no row"),
+        }).collect();
+        // The answer that was sent to this person, and nobody else's.
+        assert!(text.contains(r#""answer":"answer-of-new""#), "{text}");
+        assert!(!["of-other", "of-case", "of-bob", "of-old"].iter().any(|one| text.contains(one)), "{text}");
     });
 }
