@@ -365,6 +365,30 @@ fn every_provider_gets_the_conversation_in_its_order() {
 }
 
 #[test]
+fn a_system_text_that_is_to_be_cached_says_so_to_anthropic() {
+    let mut keys = base_pairs();
+    keys[0].1 = "anthropic";
+    let profile = Profile::parse("", &pairs(&keys)).expect("a good profile");
+    let system = |cache| Plan {
+        items: vec![
+            Item::Text { role: Role::System, text: "the rules".into(), cache },
+            Item::Text { role: Role::System, text: "of today".into(), cache: false },
+            Item::Text { role: Role::User, text: "hi".into(), cache: false },
+        ],
+        ..Plan::default()
+    };
+    let sent = |cache| {
+        let built = provider::build_chat(&profile.chat.endpoint(), &system(cache), 100, false).expect("built");
+        serde_json::from_slice::<serde_json::Value>(&built.body).expect("JSON")["system"].clone()
+    };
+    assert_eq!(sent(false), serde_json::json!("the rules\nof today"));
+    assert_eq!(sent(true), serde_json::json!([
+        {"type": "text", "text": "the rules", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "of today"},
+    ]));
+}
+
+#[test]
 fn a_phone_number_with_an_area_code_in_brackets_is_hidden_whole() {
     let key = Secret::text("0123456789abcdef0123456789abcdef");
     let mut redaction = Redaction::new(false, true, Some(&key), "acme").expect("state").expect("on");

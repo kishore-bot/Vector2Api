@@ -23,16 +23,20 @@ pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) ->
         "messages": messages(plan)?,
         "stream": stream,
     });
-    let system: Vec<&str> = plan
+    let system: Vec<(&str, bool)> = plan
         .items
         .iter()
         .filter_map(|item| match item {
-            Item::Text { role: Role::System, text, .. } => Some(text.as_str()),
+            Item::Text { role: Role::System, text, cache } => Some((text.as_str(), *cache)),
             _ => None,
         })
         .collect();
-    if !system.is_empty() {
-        request["system"] = json!(system.join("\n"));
+    if system.iter().any(|(_, cache)| *cache) {
+        // Blocks, because only a block can carry the mark of the cache.
+        request["system"] = system.iter().map(|(text, cache)| text_block(text, *cache)).collect();
+    } else if !system.is_empty() {
+        let texts: Vec<&str> = system.iter().map(|(text, _)| *text).collect();
+        request["system"] = json!(texts.join("\n"));
     }
     if let Some(temperature) = plan.temperature {
         request["temperature"] = json!(temperature);
@@ -54,6 +58,15 @@ fn schema(text: &str) -> Result<Value, Error> {
     serde_json::from_str(text).map_err(|_| refused("E_VALIDATION", "a schema must be JSON Schema text"))
 }
 
+/// `cache`: the provider keeps everything up to this block for the next request.
+fn text_block(text: &str, cache: bool) -> Value {
+    let mut block = json!({"type": "text", "text": text});
+    if cache {
+        block["cache_control"] = json!({"type": "ephemeral"});
+    }
+    block
+}
+
 /// The Anthropic messages. Consecutive turns of one role are merged, as the API asks.
 /// Every block is a typed block: text, tool_use or tool_result.
 fn messages(plan: &Plan) -> Result<Vec<Value>, Error> {
@@ -67,11 +80,7 @@ fn messages(plan: &Plan) -> Result<Vec<Value>, Error> {
             Item::Text { role: Role::System, .. } => {}
             Item::Text { role, text, cache } => {
                 let role = if *role == Role::Assistant { "assistant" } else { "user" };
-                let mut block = json!({"type": "text", "text": text});
-                if *cache {
-                    block["cache_control"] = json!({"type": "ephemeral"});
-                }
-                push(role, block);
+                push(role, text_block(text, *cache));
             }
             Item::Calls(calls) => {
                 for call in calls {
