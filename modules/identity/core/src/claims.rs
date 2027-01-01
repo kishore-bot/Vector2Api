@@ -7,6 +7,9 @@ use serde_json::{Map, Value};
 
 /// The most permission names of one caller (`engine/security/src/auth.rs`).
 pub const MAX_PERMISSIONS: usize = 64;
+/// Claims of a token that an app with `login` and `oauth` made for another program.
+pub const CAP: &str = "v2_cap";
+pub const HELD: &str = "v2_held";
 /// The longest permission name, tenant and user.
 const MAX_NAME: usize = 256;
 
@@ -76,6 +79,9 @@ pub struct Identity {
     pub tenant: String,
     pub user: String,
     pub permissions: Vec<String>,
+    /// The most that the token may do here, whatever a role gives its user: it is of a
+    /// program that the person allowed some things (the module `oauth`).
+    pub cap: Option<Vec<String>>,
     /// `exp` of the token, in seconds since 1970.
     pub expires: u64,
     /// `auth_time`: when the person logged in, when the issuer says it.
@@ -148,7 +154,15 @@ impl Policy {
             return None;
         }
         let authenticated = claims.get("auth_time").and_then(seconds);
-        let permissions = permissions(self.permissions.find(claims))?;
+        // A cap that cannot be read must not become a token without one.
+        let cap = match claims.get(CAP) {
+            None => None,
+            Some(cap) => Some(permissions(Some(cap))?),
+        };
+        // Beside its cap our own server says all names of the account: a role of this app
+        // is found by its name.
+        let held = claims.get(HELD).filter(|_| cap.is_some() && self.permissions == ClaimName::flat("permissions"));
+        let permissions = permissions(held.or_else(|| self.permissions.find(claims)))?;
         // A binding that cannot be read must not become a token without one.
         let key = match claims.get("cnf") {
             None => None,
@@ -157,7 +171,7 @@ impl Policy {
                 Some(jkt) => Some(jkt.as_str().filter(|jkt| v2_dpop::is_thumbprint(jkt))?.to_owned()),
             },
         };
-        Some(Identity { tenant, user, permissions, expires, authenticated, key })
+        Some(Identity { tenant, user, permissions, cap, expires, authenticated, key })
     }
 
     /// `aud` and `azp`.

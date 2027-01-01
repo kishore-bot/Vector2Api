@@ -29,6 +29,7 @@ mod rules;
 mod settings;
 mod state;
 mod store;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod token;

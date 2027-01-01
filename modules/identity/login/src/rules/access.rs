@@ -49,10 +49,10 @@ pub(crate) struct Claims {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) scope: Option<String>,
     /// The most that the token may do, whatever a role gives the person.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "v2_cap", default, skip_serializing_if = "Option::is_none")]
     pub(crate) cap: Option<Vec<String>>,
     /// All names of the account, for our own check: a role is found by its name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "v2_held", default, skip_serializing_if = "Option::is_none")]
     pub(crate) held: Option<Vec<String>>,
 }
 
@@ -282,13 +282,13 @@ mod tests {
             serde_json::from_str(&format!("{text}{more}}}")).expect("claims")
         };
         assert!(read("").whole());
-        assert!(read(r#","client_id":"phone","cap":[],"held":[]"#).whole());
+        assert!(read(r#","client_id":"phone","v2_cap":[],"v2_held":[]"#).whole());
         for part in [
             r#","client_id":"phone""#,
-            r#","cap":[]"#,
-            r#","held":["admin"]"#,
-            r#","client_id":"phone","held":["admin"]"#,
-            r#","client_id":"phone","cap":null,"held":["admin"]"#,
+            r#","v2_cap":[]"#,
+            r#","v2_held":["admin"]"#,
+            r#","client_id":"phone","v2_held":["admin"]"#,
+            r#","client_id":"phone","v2_cap":null,"v2_held":["admin"]"#,
         ] {
             assert!(!read(part).whole(), "{part}");
         }
