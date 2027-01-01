@@ -145,4 +145,6 @@ Add `"testing"` to `[modules] use` of the flavor `dev`.
 - A send may take up to four times `timeout`, longer than the 30 seconds of a
   request (`[limits] request_deadline`). Then the caller gets 504 and does not
   know whether the mail went.
-- One new connection for each mail, no queue, no delay, no templates.
+- A worker sends at most 16 mails at once. The next waits in order, and the wait
+  is part of its time; without a free place it fails with `relay_unavailable`.
+- One new connection for each mail, no stored queue, no delay, no templates.

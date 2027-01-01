@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use rustls::ClientConfig;
 use serde_json::Value;
-use tokio::time::Instant;
+use tokio::sync::Semaphore;
+use tokio::time::{Instant, timeout_at};
 use v2_sdk::{Call, Error, Host, Level, Reply, Val, Work};
 
 use crate::address::bad;
@@ -20,6 +21,19 @@ use crate::mime;
 use crate::session;
 use crate::settings::MailSettings;
 
+/// The most sends of one worker at once. A relay limits connections.
+pub(crate) const AT_ONCE: usize = 16;
+
+/// The places of the sends; a send waits for one in the order it came.
+#[derive(Clone)]
+pub(crate) struct Places(Arc<Semaphore>);
+
+impl Default for Places {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(AT_ONCE)))
+    }
+}
+
 /// One mailer per instance. Clone is cheap: the settings and the TLS setup are shared.
 #[derive(Clone)]
 pub struct Mailer {
@@ -27,6 +41,7 @@ pub struct Mailer {
     pub(crate) tls: Option<Arc<ClientConfig>>,
     pub(crate) host: Option<Host>,
     pub(crate) kept: Kept,
+    pub(crate) places: Places,
 }
 
 /// The service `mail.send/1`. Args: `[message, key TEXT or NULL]`. Answers the Message-ID.
@@ -93,6 +108,10 @@ pub(crate) async fn run(mailer: Mailer, id: String, envelope: Envelope) -> Resul
     let settings = mailer.settings.clone();
     let deadline = Instant::now() + session::whole(settings.timeout);
     let outcome: Result<usize, Fault> = async {
+        // The wait is part of the time of the send. A caller that leaves, leaves the queue.
+        let Ok(Ok(_place)) = timeout_at(deadline, mailer.places.0.acquire()).await else {
+            return Err(Fault::temporary("no free place to send in time"));
+        };
         let mut wire = session::open(&settings, mailer.tls.as_ref(), deadline).await?;
         let refused = deliver::transfer(&mut wire, &envelope).await?;
         session::quit(&mut wire).await;
