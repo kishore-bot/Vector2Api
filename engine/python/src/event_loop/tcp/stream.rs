@@ -9,9 +9,8 @@ use pyo3::types::{PyBool, PyByteArray, PyDict, PyInt, PyString, PyTuple, PyWeakr
 use super::super::LoopCore;
 use super::super::gil::drop_py;
 use super::{Takes, TcpTransport};
-use super::stream_cache::{
-    ReaderTable, check_reader_overrides, dict_gen, set_watched_item, wake_waiter, watch_dict, watchers_available,
-};
+use super::stream_cache::{ReaderTable, check_reader_overrides, wake_waiter};
+use super::watch::{dict_gen, set_watched_item, watch_dict, watchers_available};
 
 /// Borrows or materializes an object's `__dict__` once so hot reads/writes avoid
 /// `PyObject_GenericGetAttr` / `PyObject_GenericSetAttr` MRO walks.

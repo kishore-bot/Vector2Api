@@ -9,7 +9,7 @@ use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyInt, PyTuple};
 
 use super::super::LoopCore;
 use super::stream::{dict_get, dict_set};
-use super::stream_cache::set_watched_item;
+use super::watch::set_watched_item;
 
 pub(super) enum StepOut {
     Next(Py<PyAny>),

@@ -45,6 +45,9 @@ v2-studio-format = { path = "../../tools/studio/format" }
 v2-valkey = { path = "../valkey" }
 v2-transport = { path = "../transport" }
 
+[build-dependencies]
+pyo3-build-config = "0.30.1"
+
 [target.'cfg(windows)'.dependencies]
 v2-beneath = { path = "../beneath" }
 
