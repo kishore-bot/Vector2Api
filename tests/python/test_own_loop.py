@@ -1522,3 +1522,122 @@ def test_abort_right_after_small_write_still_sends():
         return log, data
 
     assert _run("vector2loop", abort_after_write) == _run("asyncio", abort_after_write)
+
+
+def test_two_loops_in_two_threads_do_not_crash():
+    deterministic = """
+import asyncio, gc, socket, sys, threading, time
+name = sys.argv[1]
+make = (lambda: __import__("vector2._event_loop", fromlist=["Vector2Loop"]).Vector2Loop()) if name == "vector2loop" else asyncio.SelectorEventLoop
+
+t1_in_wait = threading.Event()
+t1_freed = threading.Event()
+
+def thread1():
+    loop_a = make()
+    async def wait_a():
+        loop_a.call_later(0.01, t1_in_wait.set)
+        await asyncio.sleep(0.06)
+    loop_a.run_until_complete(wait_a())
+    loop_a.close()
+    del loop_a
+    gc.collect()
+    # Overwrite freed PyObject heap memory with new objects
+    _junk = [[i] * 16 for i in range(500)]
+    del _junk
+    gc.collect()
+    t1_freed.set()
+
+t = threading.Thread(target=thread1)
+t.start()
+assert t1_in_wait.wait(5)
+time.sleep(0.02)  # Ensure thread1 is inside epoll_wait with ACTIVE_CORE_PTR == loop_a
+
+loop_b = make()
+# While thread1 is sleeping in wait(), thread2 enters run_once_inner (saves prev = loop_a)
+# Wait for 0.12s so thread1 finishes, closes & frees loop_a BEFORE loop_b finishes its turn.
+loop_b.run_until_complete(asyncio.sleep(0.12))
+assert t1_freed.wait(5)
+
+# After loop_b.run_until_complete exits, ActiveCoreGuard restored prev == freed loop_a!
+# Driving a StreamReadOp coroutine step touches the active-core pointer directly.
+async def make_reader():
+    srv = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
+    r, w = await asyncio.open_connection("127.0.0.1", srv.sockets[0].getsockname()[1])
+    w.close()
+    srv.close()
+    return r
+
+r = loop_b.run_until_complete(make_reader())
+op = r.readline()
+try:
+    op.send(None)
+except StopIteration:
+    pass
+finally:
+    op.close()
+loop_b.close()
+t.join(5)
+"""
+    stress = """
+import asyncio, faulthandler, sys, threading, time
+name = sys.argv[1]
+faulthandler.enable()
+sys.setswitchinterval(1e-4)
+if name == "vector2loop":
+    from vector2._event_loop import Vector2Loop as make
+else:
+    make = asyncio.SelectorEventLoop
+LINE = b"y" * 900 + b"\\n"
+BIG = LINE * 200
+end = time.monotonic() + 1.5
+errors = []
+
+async def serve(r, w):
+    try:
+        while line := await r.readline():
+            w.write(line)
+        await w.drain()
+    except ConnectionError:
+        pass
+    finally:
+        w.close()
+
+async def talk(port):
+    r, w = await asyncio.open_connection("127.0.0.1", port, limit=4096)
+    w.write(BIG)
+    n = 0
+    await asyncio.sleep(0)
+    for _ in range(200):
+        n += len(await r.readline())
+    w.close()
+    assert n == len(BIG)
+
+async def main(seconds):
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, limit=4096)
+    port = server.sockets[0].getsockname()[1]
+    until = time.monotonic() + seconds
+    while time.monotonic() < min(until, end):
+        await asyncio.wait_for(asyncio.gather(*(talk(port) for _ in range(4))), 10)
+    server.close()
+
+def worker(who):
+    try:
+        while time.monotonic() < end:
+            with asyncio.Runner(loop_factory=make) as runner:
+                runner.run(main(0.01 if who else 99))
+    except BaseException as exc:
+        errors.append(f"{who}: {type(exc).__name__}: {exc}")
+
+threads = [threading.Thread(target=worker, args=(n,), daemon=True) for n in range(2)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(15)
+assert not any(t.is_alive() for t in threads), "thread hung"
+assert not errors, errors
+"""
+    for script in (deterministic, stress):
+        for name in ("asyncio", "vector2loop"):
+            res = subprocess.run([sys.executable, "-c", script, name], capture_output=True, text=True, timeout=20)
+            assert res.returncode == 0, f"{name} failed (rc={res.returncode}): {res.stderr}"

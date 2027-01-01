@@ -203,8 +203,9 @@ fn feed_uncached(
 /// Feeds `data` straight into `StreamReader._buffer` and wakes `_waiter`.
 /// Returns `false` if the stream/protocol was subclassed or monkeypatched.
 #[inline]
-pub(super) fn feed(core: &LoopCore, protocol: &Bound<'_, PyAny>, cache: &StreamCache, data: &[u8]) -> PyResult<bool> {
+pub(super) fn feed(core_bound: &Bound<'_, LoopCore>, protocol: &Bound<'_, PyAny>, cache: &StreamCache, data: &[u8]) -> PyResult<bool> {
     let py = protocol.py();
+    let core = core_bound.get();
     let pdict = dict_of(protocol);
     let Some(weak) = get_cached_weak(protocol, cache, pdict.as_ref())? else {
         return Ok(false);
@@ -234,8 +235,7 @@ pub(super) fn feed(core: &LoopCore, protocol: &Bound<'_, PyAny>, cache: &StreamC
             if !check_reader_overrides(&reader, rdict, originals)? {
                 return Ok(false);
             }
-            let active_core = super::super::ACTIVE_CORE_PTR.load(std::sync::atomic::Ordering::Relaxed);
-            let Some(c) = ReaderTable::fetch(core, py, &reader, rdict, active_core, Some((true, true)))? else {
+            let Some(c) = ReaderTable::fetch(core, py, &reader, rdict, core_bound.as_ptr() as usize, Some((true, true)))? else {
                 return feed_uncached(protocol, cache, &reader, Some(rdict), data);
             };
             c

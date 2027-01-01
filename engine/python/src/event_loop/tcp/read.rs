@@ -114,13 +114,12 @@ fn on_deliver_error(slf: &Bound<'_, TcpTransport>, context: Option<*mut ffi::PyO
 
 #[inline]
 fn deliver(
-    slf: &Bound<'_, TcpTransport>,
+    core: &Bound<'_, super::super::LoopCore>,
     protocol: &Bound<'_, PyAny>,
     cache: Option<&super::StreamCache>,
     context: Option<*mut ffi::PyObject>,
     data: &[u8],
 ) -> PyResult<()> {
-    let core = slf.get().core.bind(slf.py()).get();
     if let Some(cache) = cache
         && stream::feed(core, protocol, cache, data)?
     {
@@ -164,7 +163,8 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
         }
         return Err(PyRuntimeError::new_err("the connection is lost"));
     };
-    let core = this.core.bind(py).get();
+    let core_bound = this.core.bind(py);
+    let core = core_bound.get();
     let (mut buffer, small_reads) = core.local.with(py, |state| {
         (std::mem::take(&mut state.buffer), state.small_reads)
     });
@@ -176,7 +176,7 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
         Err(errno) => (with_context(py, context, || read_failed(slf, errno)), small_reads),
         Ok(0) => (with_context(py, context, || end(slf)), small_reads),
         Ok(count) => {
-            let res = match deliver(slf, protocol.bind(py), cache.as_ref().map(|c| c.bind(py).get()), context, &buffer[..count]) {
+            let res = match deliver(core_bound, protocol.bind(py), cache.as_ref().map(|c| c.bind(py).get()), context, &buffer[..count]) {
                 Ok(()) => Ok(()),
                 Err(error) => on_deliver_error(slf, context, error),
             };

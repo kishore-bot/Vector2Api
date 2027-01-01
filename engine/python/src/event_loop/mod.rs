@@ -37,8 +37,20 @@ const EVENTS_INIT: usize = 128;
 /// Maximum recycled `LoopHandle` instances kept in the local pool.
 const HANDLE_POOL_CAP: usize = 256;
 
-/// Currently running `LoopCore` pointer while executing `run_once_inner` under the GIL.
-pub(super) static ACTIVE_CORE_PTR: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Active `LoopCore` pointer on the current OS thread only while inside `run_once_inner`.
+    static ACTIVE_CORE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+pub(super) fn current_core_ptr() -> usize {
+    ACTIVE_CORE.with(std::cell::Cell::get)
+}
+
+#[inline]
+pub(super) fn swap_core_ptr(ptr: usize) -> usize {
+    ACTIVE_CORE.with(|cell| cell.replace(ptr))
+}
 
 /// Heap-allocated cross-thread state so 64-byte cache-line alignment is honored
 /// independently of CPython's 16-byte `PyObject_Malloc` alignment.

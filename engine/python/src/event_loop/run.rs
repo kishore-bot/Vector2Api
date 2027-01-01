@@ -12,20 +12,20 @@ use super::gil::drop_py;
 use super::handle::{Failed, Handle};
 use super::os::{Event, Poller, READ, WRITE};
 use super::schedule::{cancel_watcher, closed, now};
-use super::{ACTIVE_CORE_PTR, LocalState, LoopCore, Ready, current_tid, tcp};
+use super::{LocalState, LoopCore, Ready, current_tid, swap_core_ptr, tcp};
 
 struct ActiveCoreGuard(usize);
 
 impl Drop for ActiveCoreGuard {
     #[inline]
     fn drop(&mut self) {
-        ACTIVE_CORE_PTR.store(self.0, Ordering::Relaxed);
+        swap_core_ptr(self.0);
     }
 }
 
 #[inline]
 fn enter_active_core(core: &Bound<'_, LoopCore>) -> ActiveCoreGuard {
-    let prev = ACTIVE_CORE_PTR.swap(core.as_ptr() as usize, Ordering::Relaxed);
+    let prev = swap_core_ptr(core.as_ptr() as usize);
     ActiveCoreGuard(prev)
 }
 

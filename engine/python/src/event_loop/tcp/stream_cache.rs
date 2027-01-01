@@ -400,6 +400,13 @@ pub(super) fn populate_slot(
     let loop_obj = dict_get(Some(rdict), reader, intern!(py, "_loop"))?;
     let loop_is_core = core_ptr != 0 && loop_obj.as_ptr() as usize == core_ptr;
     drop_py(py, loop_obj.unbind());
+    if !loop_is_core {
+        drop_py(py, buffer.unbind());
+        if let Some(w) = waiter {
+            drop_py(py, w);
+        }
+        return Ok(None);
+    }
 
     let (overrides_checked, overrides_ok) = overrides.unwrap_or((false, false));
 

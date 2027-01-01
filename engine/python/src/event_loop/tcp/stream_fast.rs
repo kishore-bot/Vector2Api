@@ -1,8 +1,6 @@
 //! SIMD `memchr`/`memmem`-backed `StreamReader` awaitables (`readline`,
 //! `readuntil`, `read`, `readexactly`) in Rust with direct `am_send` & watched dict cache.
 
-use std::sync::atomic::Ordering;
-
 use pyo3::exceptions::{PyStopIteration, PyValueError};
 use pyo3::ffi;
 use pyo3::intern;
@@ -10,7 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict};
 
 use super::super::gil::drop_py;
-use super::super::{ACTIVE_CORE_PTR, LoopCore};
+use super::super::{LoopCore, current_core_ptr};
 use super::stream::{dict_get, dict_of, dict_peek, dict_set};
 use super::stream_cache::{ReaderTable, set_watched_item};
 use super::stream_view::{ReaderView, StepOut, asyncio_exc, discard_front, extract_seps, find_earliest, stop_with, take_front};
@@ -266,11 +264,12 @@ impl StreamReadOp {
     }
 
     fn step_with_cache(&mut self, py: Python<'_>, reader: &Bound<'_, PyAny>, rdict: Option<&Bound<'_, PyDict>>) -> PyResult<StepOut> {
-        let core_ptr = ACTIVE_CORE_PTR.load(Ordering::Relaxed);
+        let core_ptr = current_core_ptr();
         if core_ptr != 0
             && let Some(rdict) = rdict
         {
-            // SAFETY: `ACTIVE_CORE_PTR` points to the live `LoopCore` running on this thread.
+            // SAFETY: `ACTIVE_CORE` thread-local is set only by `ActiveCoreGuard` on this OS thread
+            // for the live `LoopCore` frame on its call stack.
             let core_b = unsafe { Bound::from_borrowed_ptr(py, core_ptr as *mut ffi::PyObject).cast_into_unchecked::<LoopCore>() };
             let core = core_b.get();
             if let Some(cached) = ReaderTable::fetch(core, py, reader, rdict, core_ptr, None)? {
