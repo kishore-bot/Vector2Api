@@ -1,5 +1,5 @@
-# The OpenAPI description of the app and one docs page. Off in the flavor release
-# unless [openapi] serve = true.
+# The OpenAPI description of the app and one docs page. Served in the flavor dev;
+# in uat and release only with [openapi] serve = true.
 [module]
 name = "openapi"
 about = "OpenAPI description and the docs page"

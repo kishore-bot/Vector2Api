@@ -52,8 +52,8 @@ impl Config {
                 other => return Err(settings::unknown(PLACE, other, &KEYS)),
             }
         }
-        // A production app does not show its routes unless its owner says so.
-        config.serve = serve.unwrap_or(flavor != "release");
+        // An app that others reach does not show its routes unless its owner says so.
+        config.serve = serve.unwrap_or(flavor == "dev");
         Ok(config)
     }
 }
