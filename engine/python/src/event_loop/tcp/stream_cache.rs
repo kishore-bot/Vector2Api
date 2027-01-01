@@ -2,7 +2,7 @@
 
 use std::ffi::c_int;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pyo3::ffi;
 use pyo3::gc::{PyTraverseError, PyVisit};
@@ -14,9 +14,22 @@ use pyo3::types::{PyByteArray, PyDict, PyInt, PyString, PyTuple};
 use super::super::gil::drop_py;
 use super::stream::{dict_get, dict_peek, no_override};
 
-const PYDICT_EVENT_DEALLOCATED: c_int = 5;
-const GEN_LEN: usize = 256;
+const PYDICT_EVENT_ADDED: c_int = 0;
+const PYDICT_EVENT_MODIFIED: c_int = 1;
+const GEN_LEN: usize = 1024;
 const TABLE_LEN: usize = 64;
+
+thread_local! {
+    static RUST_WRITING_ITEM: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+struct WriteGuard((usize, usize));
+
+impl Drop for WriteGuard {
+    fn drop(&mut self) {
+        RUST_WRITING_ITEM.with(|cell| cell.set(self.0));
+    }
+}
 
 type PyDictWatchCallback = unsafe extern "C" fn(
     event: c_int,
@@ -31,21 +44,21 @@ unsafe extern "C" {
 }
 
 static DICT_GEN: [AtomicU64; GEN_LEN] = [const { AtomicU64::new(1) }; GEN_LEN];
-static RUST_WRITING_DICT: AtomicUsize = AtomicUsize::new(0);
 static WATCHER_ID: OnceLock<c_int> = OnceLock::new();
 
 unsafe extern "C" fn on_dict_event(
     event: c_int,
     dict: *mut ffi::PyObject,
-    _key: *mut ffi::PyObject,
+    key: *mut ffi::PyObject,
     _new_value: *mut ffi::PyObject,
 ) -> c_int {
-    if event != PYDICT_EVENT_DEALLOCATED && RUST_WRITING_DICT.load(Ordering::Relaxed) == dict as usize {
+    if (event == PYDICT_EVENT_ADDED || event == PYDICT_EVENT_MODIFIED)
+        && RUST_WRITING_ITEM.with(std::cell::Cell::get) == (dict as usize, key as usize)
+    {
         return 0;
     }
     let idx = ((dict as usize) >> 5) & (GEN_LEN - 1);
-    let next = DICT_GEN[idx].load(Ordering::Relaxed).wrapping_add(1);
-    DICT_GEN[idx].store(next, Ordering::Relaxed);
+    DICT_GEN[idx].fetch_add(1, Ordering::Relaxed);
     0
 }
 
@@ -80,15 +93,14 @@ pub(super) fn watch_dict(dict: &Bound<'_, PyDict>) -> bool {
     true
 }
 
-/// Writes `dict[key] = value` while suppressing invalidation of `dict`'s watcher slot.
-/// Callers must ensure overwriting any prior value cannot execute arbitrary `__del__`.
+/// Writes `dict[key] = value` while suppressing invalidation of `(dict, key)` on the current thread
+/// for `ADDED`/`MODIFIED` events. Callers must avoid arbitrary `__del__` on the replaced value.
 #[inline]
 pub(super) fn set_watched_item(dict: &Bound<'_, PyDict>, key: &Bound<'_, PyString>, value: &Bound<'_, PyAny>) -> PyResult<()> {
     let py = dict.py();
-    RUST_WRITING_DICT.store(dict.as_ptr() as usize, Ordering::Relaxed);
+    let _guard = RUST_WRITING_ITEM.with(|cell| WriteGuard(cell.replace((dict.as_ptr() as usize, key.as_ptr() as usize))));
     // SAFETY: `dict`, `key`, and `value` are valid Python objects and GIL is held.
     let rc = unsafe { ffi::PyDict_SetItem(dict.as_ptr(), key.as_ptr(), value.as_ptr()) };
-    RUST_WRITING_DICT.store(0, Ordering::Relaxed);
     if rc == 0 { Ok(()) } else { Err(PyErr::fetch(py)) }
 }
 
@@ -172,7 +184,7 @@ pub(in crate::event_loop) struct ReaderSlot {
 }
 
 impl ReaderSlot {
-    fn dispose(self, py: Python<'_>) {
+    pub(super) fn dispose(self, py: Python<'_>) {
         drop_py(py, self.buffer);
         if let Some(waiter) = self.waiter {
             drop_py(py, waiter);
@@ -339,6 +351,20 @@ impl ReaderTable {
         };
         core.local.with(py, |state| state.readers.insert(py, slot));
         Ok(Some(copy))
+    }
+
+    /// Removes the slot for `rdict_ptr` so the caller can dispose it outside `GilCell::with`.
+    #[inline]
+    pub(super) fn evict(&mut self, rdict_ptr: usize) -> Option<ReaderSlot> {
+        if self.slots.is_empty() || rdict_ptr == 0 {
+            return None;
+        }
+        let idx = Self::idx(rdict_ptr);
+        if self.slots[idx].as_ref().is_some_and(|slot| slot.rdict_ptr == rdict_ptr) {
+            self.slots[idx].take()
+        } else {
+            None
+        }
     }
 
     pub(in crate::event_loop) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {

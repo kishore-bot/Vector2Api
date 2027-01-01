@@ -1,5 +1,7 @@
 //! Non-TLS TCP transport backed by `GilCell` and direct `LoopCore` dispatch.
 
+use std::sync::atomic::Ordering;
+
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::intern;
@@ -8,8 +10,9 @@ use pyo3::types::{PyDict, PyTuple};
 
 use super::LoopCore;
 use super::gil::{GilCell, drop_py};
+use super::handle::{Args, Call};
 use super::os::{READ, WRITE};
-use super::schedule::{unwatch, watch_transport};
+use super::schedule::{push_local, unwatch, watch_transport};
 
 pub(super) mod read;
 mod stream;
@@ -18,39 +21,26 @@ pub(in crate::event_loop) mod stream_fast;
 mod stream_view;
 pub(super) mod write;
 
-#[derive(Default)]
-pub(super) struct FeedMeta {
+pub(super) struct StreamCache {
+    pub(super) originals: Py<PyTuple>,
     pub(super) pdict: Option<Py<PyDict>>,
     pub(super) pdict_gen: u64,
     pub(super) proto_ver: u32,
     pub(super) weak: Option<Py<PyAny>>,
+    pub(super) rdict_ptr: usize,
 }
 
-#[pyclass(frozen, module = "vector2._engine")]
-pub(super) struct StreamCache {
-    pub(super) originals: Py<PyTuple>,
-    pub(super) meta: GilCell<FeedMeta>,
-}
-
-#[pymethods]
 impl StreamCache {
-    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        visit.call(&self.originals)?;
-        self.meta
-            .traverse(|meta| {
-                visit.call(&meta.pdict)?;
-                visit.call(&meta.weak)?;
-                Ok(())
-            })
-            .unwrap_or(Ok(()))
+    pub(super) fn new(originals: Py<PyTuple>) -> Self {
+        Self { originals, pdict: None, pdict_gen: 0, proto_ver: 0, weak: None, rdict_ptr: 0 }
     }
 
-    fn __clear__(&self, py: Python<'_>) {
-        let old = self.meta.with(py, std::mem::take);
-        if let Some(d) = old.pdict {
+    pub(super) fn dispose(self, py: Python<'_>) {
+        drop_py(py, self.originals);
+        if let Some(d) = self.pdict {
             drop_py(py, d);
         }
-        if let Some(w) = old.weak {
+        if let Some(w) = self.weak {
             drop_py(py, w);
         }
     }
@@ -61,10 +51,11 @@ enum Takes {
     Data,
     Buffered,
     /// An unmodified `StreamReaderProtocol`, with cached asyncio originals and dict watcher metadata.
-    Stream(Py<StreamCache>),
+    Stream(Box<StreamCache>),
 }
 
 struct Inner {
+    context: Option<Py<PyAny>>,
     sock: Option<Py<PyAny>>,
     protocol: Option<Py<PyAny>>,
     fd: i32,
@@ -86,7 +77,6 @@ struct Inner {
 #[pyclass(subclass, frozen, module = "vector2._engine")]
 pub(super) struct TcpTransport {
     core: Py<LoopCore>,
-    context: Option<Py<PyAny>>,
     inner: GilCell<Inner>,
 }
 
@@ -126,13 +116,39 @@ impl TcpTransport {
         Ok(())
     }
 
+    fn dispose_stream(&self, py: Python<'_>, cache: StreamCache) {
+        if cache.rdict_ptr != 0 {
+            let evicted = self.core.bind(py).get().local.with(py, |state| state.readers.evict(cache.rdict_ptr));
+            if let Some(slot) = evicted {
+                slot.dispose(py);
+            }
+        }
+        cache.dispose(py);
+    }
+
     pub(super) fn lose(slf: &Bound<'_, Self>, error: Py<PyAny>) -> PyResult<()> {
         let py = slf.py();
         let this = slf.get();
-        let context = PyDict::new(py);
-        context.set_item(intern!(py, "context"), &this.context)?;
+        let core = this.core.bind(py);
+        let core_ref = core.get();
+        let context = this.inner.with(py, |inner| inner.context.as_ref().map(|c| c.clone_ref(py)));
         let lost = slf.getattr(intern!(py, "_call_connection_lost"))?;
-        this.core.bind(py).call_method(intern!(py, "call_soon"), (lost, error), Some(&context))?;
+        if !core_ref.closed.load(Ordering::Acquire) && !core_ref.debug.load(Ordering::Relaxed) {
+            let ctx = match context {
+                Some(ctx) => ctx,
+                // SAFETY: GIL is held; fallback if `_release()` cleared `inner.context`.
+                None => unsafe { Bound::from_owned_ptr_or_err(py, pyo3::ffi::PyContext_CopyCurrent()) }?.unbind(),
+            };
+            push_local(core_ref, py, Call { callback: lost.unbind(), args: Args::One(error) }, ctx)?;
+            return Ok(());
+        }
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "context"), &context)?;
+        let res = core.call_method(intern!(py, "call_soon"), (lost, error), Some(&kwargs));
+        if let Some(ctx) = context {
+            drop_py(py, ctx);
+        }
+        res?;
         Ok(())
     }
 
@@ -196,6 +212,7 @@ impl TcpTransport {
             None => Some(unsafe { Bound::from_owned_ptr_or_err(py, pyo3::ffi::PyContext_CopyCurrent()) }?.unbind()),
         };
         let inner = Inner {
+            context,
             sock: Some(sock.unbind()),
             protocol: None,
             fd,
@@ -213,23 +230,20 @@ impl TcpTransport {
             pending: false,
             lost: 0,
         };
-        Ok(Self { core, context, inner: GilCell::new(inner) })
+        Ok(Self { core, inner: GilCell::new(inner) })
     }
 
     fn _set_protocol(&self, py: Python<'_>, protocol: Py<PyAny>, buffered: bool, stream: Option<Py<PyTuple>>) -> PyResult<()> {
         let takes = match stream {
             _ if buffered => Takes::Buffered,
-            Some(originals) => Takes::Stream(Py::new(
-                py,
-                StreamCache { originals, meta: GilCell::new(FeedMeta::default()) },
-            )?),
+            Some(originals) => Takes::Stream(Box::new(StreamCache::new(originals))),
             None => Takes::Data,
         };
         let (old_takes, old_proto) = self
             .inner
             .with(py, |inner| (std::mem::replace(&mut inner.takes, takes), inner.protocol.replace(protocol)));
         if let Takes::Stream(old_cache) = old_takes {
-            drop_py(py, old_cache);
+            self.dispose_stream(py, *old_cache);
         }
         if let Some(old_proto) = old_proto {
             drop_py(py, old_proto);
@@ -391,12 +405,19 @@ impl TcpTransport {
     }
 
     fn _release(&self, py: Python<'_>) {
-        let (sock, protocol, drained, takes) = self.inner.with(py, |inner| {
+        let (sock, protocol, drained, context, takes) = self.inner.with(py, |inner| {
             inner.fd = -1;
             inner.pending = false;
             inner.reading = false;
             inner.writing = false;
-            (inner.sock.take(), inner.protocol.take(), inner.drained.take(), std::mem::replace(&mut inner.takes, Takes::Data))
+            inner.out.release();
+            (
+                inner.sock.take(),
+                inner.protocol.take(),
+                inner.drained.take(),
+                inner.context.take(),
+                std::mem::replace(&mut inner.takes, Takes::Data),
+            )
         });
         if let Some(s) = sock {
             drop_py(py, s);
@@ -407,8 +428,11 @@ impl TcpTransport {
         if let Some(d) = drained {
             drop_py(py, d);
         }
+        if let Some(ctx) = context {
+            drop_py(py, ctx);
+        }
         if let Takes::Stream(c) = takes {
-            drop_py(py, c);
+            self.dispose_stream(py, *c);
         }
     }
 
@@ -434,14 +458,16 @@ impl TcpTransport {
 
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.core)?;
-        visit.call(&self.context)?;
         self.inner
             .traverse(|inner| {
+                visit.call(&inner.context)?;
                 visit.call(&inner.sock)?;
                 visit.call(&inner.drained)?;
                 visit.call(&inner.protocol)?;
                 if let Takes::Stream(cache) = &inner.takes {
-                    visit.call(cache)?;
+                    visit.call(&cache.originals)?;
+                    visit.call(&cache.pdict)?;
+                    visit.call(&cache.weak)?;
                 }
                 Ok(())
             })

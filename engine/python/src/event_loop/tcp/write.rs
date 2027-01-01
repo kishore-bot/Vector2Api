@@ -14,6 +14,7 @@ use super::super::os::{self, WRITE};
 use super::TcpTransport;
 
 const WARN_AFTER: u32 = 5;
+const DIRECT_WRITE_THRESHOLD: usize = 64 * 1024;
 const SHRINK_THRESHOLD: usize = 256 * 1024;
 const KEEP_CAPACITY: usize = 64 * 1024;
 
@@ -42,6 +43,11 @@ impl Outgoing {
         }
     }
 
+    pub(super) fn release(&mut self) {
+        self.buf = Vec::new();
+        self.sent = 0;
+    }
+
     #[inline]
     fn push(&mut self, data: &[u8]) {
         if data.is_empty() {
@@ -50,9 +56,9 @@ impl Outgoing {
         if self.sent >= self.buf.len() {
             self.buf.clear();
             self.sent = 0;
-        } else if self.sent > 0 && self.buf.len() + data.len() > self.buf.capacity() {
+        } else if self.sent > 0 && self.buf.len().saturating_add(data.len()) > self.buf.capacity() {
             let rem = self.buf.len() - self.sent;
-            if rem <= self.buf.capacity() / 2 {
+            if rem.saturating_add(data.len()) <= self.buf.capacity() {
                 self.buf.copy_within(self.sent.., 0);
                 self.buf.truncate(rem);
                 self.sent = 0;
@@ -186,29 +192,46 @@ fn refuse(py: Python<'_>, transport: &TcpTransport, method: &str) -> PyResult<()
     })
 }
 
+fn fail_and_drain(slf: &Bound<'_, TcpTransport>, py: Python<'_>, errno: i32, was_writing: bool) -> PyResult<()> {
+    if was_writing {
+        slf.get().unwatch(py, WRITE)?;
+    }
+    failed(slf, errno)?;
+    let err = os_error(py, errno);
+    let res = drained(py, slf.get(), Some(&err));
+    drop_py(py, err);
+    res
+}
+
 fn drained(py: Python<'_>, transport: &TcpTransport, error: Option<&Py<PyAny>>) -> PyResult<()> {
     let waiter = transport.inner.with(py, |inner| inner.drained.as_ref().map(|w| w.clone_ref(py)));
     let Some(waiter) = waiter else {
         return Ok(());
     };
-    if !waiter.call_method0(py, intern!(py, "done"))?.is_truthy(py)? {
-        match error {
-            Some(error) => waiter.call_method1(py, intern!(py, "set_exception"), (error,))?,
-            None => waiter.call_method1(py, intern!(py, "set_result"), (py.None(),))?,
-        };
-    }
+    let res = (|| -> PyResult<()> {
+        if !waiter.call_method0(py, intern!(py, "done"))?.is_truthy(py)? {
+            match error {
+                Some(error) => waiter.call_method1(py, intern!(py, "set_exception"), (error,))?,
+                None => waiter.call_method1(py, intern!(py, "set_result"), (py.None(),))?,
+            };
+        }
+        Ok(())
+    })();
     drop_py(py, waiter);
-    Ok(())
+    res
+}
+
+enum WriteOutcome {
+    Done(bool),
+    SentAll(bool),
+    Failed(i32, bool),
+    Dropped,
 }
 
 #[inline]
-fn queue_slice(slf: &Bound<'_, TcpTransport>, py: Python<'_>, bytes: &[u8]) -> PyResult<()> {
+fn queue_slice(slf: &Bound<'_, TcpTransport>, py: Python<'_>, bytes: &[u8]) -> PyResult<WriteOutcome> {
     let this = slf.get();
-    enum Outcome {
-        Done(bool),
-        Dropped,
-    }
-    let outcome = this.inner.with(py, |inner| -> PyResult<Outcome> {
+    this.inner.with(py, |inner| -> PyResult<WriteOutcome> {
         if inner.eof {
             return Err(PyRuntimeError::new_err("Cannot call write() after write_eof()"));
         }
@@ -216,12 +239,27 @@ fn queue_slice(slf: &Bound<'_, TcpTransport>, py: Python<'_>, bytes: &[u8]) -> P
             return Err(PyRuntimeError::new_err("unable to write; sendfile is in progress"));
         }
         if inner.lost > 0 {
-            return Ok(Outcome::Dropped);
+            return Ok(WriteOutcome::Dropped);
         }
         if bytes.is_empty() {
-            return Ok(Outcome::Done(false));
+            return Ok(WriteOutcome::Done(false));
         }
-        inner.out.push(bytes);
+        let tail = if bytes.len() >= DIRECT_WRITE_THRESHOLD
+            && inner.out.is_empty()
+            && !inner.pending
+            && !inner.closing
+            && inner.fd >= 0
+        {
+            match os::sock_write(inner.fd, bytes) {
+                Ok(sent) if sent >= bytes.len() => return Ok(WriteOutcome::SentAll(inner.writing)),
+                Ok(sent) => &bytes[sent..],
+                Err(errno) if retry(errno) => bytes,
+                Err(errno) => return Ok(WriteOutcome::Failed(errno, inner.writing)),
+            }
+        } else {
+            bytes
+        };
+        inner.out.push(tail);
         if !inner.writing && !inner.pending && inner.fd >= 0 && !inner.out.is_empty() {
             inner.pending = true;
             let core = this.core.bind(py).get();
@@ -232,35 +270,49 @@ fn queue_slice(slf: &Bound<'_, TcpTransport>, py: Python<'_>, bytes: &[u8]) -> P
         if pause {
             inner.protocol_paused = true;
         }
-        Ok(Outcome::Done(pause))
-    })?;
+        Ok(WriteOutcome::Done(pause))
+    })
+}
+
+#[inline]
+fn finish_write(slf: &Bound<'_, TcpTransport>, py: Python<'_>, outcome: WriteOutcome) -> PyResult<()> {
     match outcome {
-        Outcome::Dropped => {
-            dropped(py, this)?;
+        WriteOutcome::Dropped => {
+            dropped(py, slf.get())?;
             Ok(())
         }
-        Outcome::Done(true) => {
+        WriteOutcome::SentAll(was_writing) => {
+            if was_writing {
+                slf.get().unwatch(py, WRITE)?;
+            }
+            drained(py, slf.get(), None)
+        }
+        WriteOutcome::Failed(errno, was_writing) => fail_and_drain(slf, py, errno, was_writing),
+        WriteOutcome::Done(true) => {
             slf.call_method1(intern!(py, "_flow"), ("pause_writing",))?;
             Ok(())
         }
-        Outcome::Done(false) => Ok(()),
+        WriteOutcome::Done(false) => Ok(()),
     }
 }
 
 #[inline]
 pub(super) fn write(slf: &Bound<'_, TcpTransport>, data: &Bound<'_, PyAny>) -> PyResult<()> {
     let py = slf.py();
-    if let Ok(bytes) = data.cast_exact::<PyBytes>() {
-        return queue_slice(slf, py, bytes.as_bytes());
-    }
-    check(data)?;
-    if !data.is_truthy()? {
-        return queue_slice(slf, py, &[]);
-    }
-    with_buffer(data, ffi::PyBUF_SIMPLE, |start, length| {
-        let slice = if length == 0 { &[] } else { unsafe { std::slice::from_raw_parts(start, length) } };
-        queue_slice(slf, py, slice)
-    })?
+    let outcome = if let Ok(bytes) = data.cast_exact::<PyBytes>() {
+        queue_slice(slf, py, bytes.as_bytes())?
+    } else {
+        check(data)?;
+        if !data.is_truthy()? {
+            queue_slice(slf, py, &[])?
+        } else {
+            with_buffer(data, ffi::PyBUF_SIMPLE, |start, length| {
+                let slice = if length == 0 { &[] } else { unsafe { std::slice::from_raw_parts(start, length) } };
+                queue_slice(slf, py, slice)
+            })??
+        }
+    };
+    finish_write(slf, py, outcome)
 }
 
 pub(super) fn writelines(slf: &Bound<'_, TcpTransport>, list: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -272,24 +324,43 @@ pub(super) fn writelines(slf: &Bound<'_, TcpTransport>, list: &Bound<'_, PyAny>)
     }
     for data in list.try_iter()? {
         let data = data?;
-        if data.is_truthy()? {
-            with_bytes(&data, |bytes| this.inner.with(py, |inner| inner.out.push(bytes)))?;
+        if let Ok(bytes) = data.cast_exact::<PyBytes>() {
+            let slice = bytes.as_bytes();
+            if !slice.is_empty() {
+                this.inner.with(py, |inner| inner.out.push(slice));
+            }
+        } else if data.is_truthy()? {
+            with_bytes(&data, |bytes| {
+                if !bytes.is_empty() {
+                    this.inner.with(py, |inner| inner.out.push(bytes));
+                }
+            })?;
         }
     }
-    let queue = this.inner.with(py, |inner| {
-        if !inner.writing && !inner.pending && inner.fd >= 0 && !inner.out.is_empty() {
+    let (queue, pause) = this.inner.with(py, |inner| {
+        let queue = if !inner.writing && !inner.pending && inner.fd >= 0 && !inner.out.is_empty() {
             inner.pending = true;
             true
         } else {
             false
-        }
+        };
+        let pause = if inner.out.len() > inner.high && !inner.protocol_paused {
+            inner.protocol_paused = true;
+            true
+        } else {
+            false
+        };
+        (queue, pause)
     });
     if queue {
         let core = this.core.bind(py).get();
         core.has_pending_writes.store(true, Ordering::Relaxed);
         core.local.with(py, |state| state.pending_writes.push(slf.clone().unbind()));
     }
-    maybe_pause(slf)
+    if pause {
+        slf.call_method1(intern!(py, "_flow"), ("pause_writing",))?;
+    }
+    Ok(())
 }
 
 /// Flushes all writes accumulated during the turn in one contiguous write per socket.
@@ -352,10 +423,7 @@ fn flush_one_mode(slf: &Bound<'_, TcpTransport>, defer_lost: bool) -> PyResult<(
         }
     });
     if let Some(errno) = error {
-        if was_writing {
-            this.unwatch(py, WRITE)?;
-        }
-        return failed(slf, errno).and_then(|()| drained(py, this, Some(&os_error(py, errno))));
+        return fail_and_drain(slf, py, errno, was_writing);
     }
     if watch_write {
         TcpTransport::watch(slf, WRITE)?;

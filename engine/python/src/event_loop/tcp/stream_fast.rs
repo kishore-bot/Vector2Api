@@ -31,6 +31,17 @@ pub(in crate::event_loop) struct StreamReadOp {
     done: bool,
 }
 
+#[cold]
+#[inline(never)]
+fn evict_slot(py: Python<'_>, core_ptr: usize, rdict_ptr: usize) {
+    // SAFETY: `core_ptr` is the live `LoopCore` on this thread's stack during `step_with_cache`.
+    let core_b = unsafe { Bound::from_borrowed_ptr(py, core_ptr as *mut ffi::PyObject).cast_into_unchecked::<LoopCore>() };
+    let evicted = core_b.get().local.with(py, |state| state.readers.evict(rdict_ptr));
+    if let Some(slot) = evicted {
+        slot.dispose(py);
+    }
+}
+
 impl StreamReadOp {
     #[inline]
     fn finish(&mut self, py: Python<'_>) {
@@ -154,13 +165,10 @@ impl StreamReadOp {
             ReadKind::ReadAll(acc) => {
                 if buffer.len() > 0 {
                     let limit = view.limit(py)?;
-                    while buffer.len() > 0 {
-                        let take = buffer.len().min(limit.max(1));
-                        let slice = unsafe { buffer.as_bytes() };
-                        acc.extend_from_slice(&slice[..take]);
-                        discard_front(buffer, take)?;
-                        view.maybe_resume(py, buffer.len(), limit)?;
-                    }
+                    // SAFETY: GIL is held and no Python code runs while copying from `buffer`.
+                    acc.extend_from_slice(unsafe { buffer.as_bytes() });
+                    buffer.resize(0)?;
+                    view.maybe_resume(py, 0, limit)?;
                 }
                 if eof {
                     let out = PyBytes::new(py, acc).unbind().into_any();
@@ -284,8 +292,14 @@ impl StreamReadOp {
                 if self.waiting {
                     self.waiting = false;
                     if waiter_ref.is_some() {
+                        if let Err(err) = set_watched_item(rdict, intern!(py, "_waiter"), &py.None().into_bound(py)) {
+                            if let Some(w) = waiter_ref {
+                                drop_py(py, w);
+                            }
+                            drop_py(py, buffer_ref);
+                            return Err(err);
+                        }
                         core.local.with(py, |state| state.readers.set_waiter(py, rdict, None));
-                        set_watched_item(rdict, intern!(py, "_waiter"), &py.None().into_bound(py))?;
                     }
                 }
                 if let Some(w) = waiter_ref {
@@ -295,6 +309,7 @@ impl StreamReadOp {
                     drop_py(py, buffer_ref);
                     let exc = dict_get(Some(rdict), reader, intern!(py, "_exception"))?;
                     if !exc.is_none() {
+                        evict_slot(py, core_ptr, rdict.as_ptr() as usize);
                         return Err(PyErr::from_value(exc));
                     }
                     return self.step_fallback(py, reader, Some(rdict));
@@ -308,7 +323,11 @@ impl StreamReadOp {
                     waiter_is_none,
                 };
                 let res = self.step_dispatch(py, &view, buffer_ref.bind(py), eof);
+                let empty = buffer_ref.bind(py).len() == 0;
                 drop_py(py, buffer_ref);
+                if (eof && empty) || res.is_err() {
+                    evict_slot(py, core_ptr, rdict.as_ptr() as usize);
+                }
                 return res;
             }
         }
@@ -413,11 +432,18 @@ impl StreamReadOp {
         Ok(())
     }
 
-    fn __clear__(&mut self) {
+    fn __clear__(&mut self, py: Python<'_>) {
         self.waiting = false;
         self.done = true;
-        self.rdict = None;
-        self.reader = None;
+        if let Some(d) = self.rdict.take() {
+            drop_py(py, d);
+        }
+        if let Some(r) = self.reader.take() {
+            drop_py(py, r);
+        }
+        if let ReadKind::UntilRaw(sep) = std::mem::replace(&mut self.kind, ReadKind::Line) {
+            drop_py(py, sep);
+        }
     }
 }
 

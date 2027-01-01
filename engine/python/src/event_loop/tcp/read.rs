@@ -115,14 +115,13 @@ fn on_deliver_error(slf: &Bound<'_, TcpTransport>, context: Option<*mut ffi::PyO
 #[inline]
 fn deliver(
     core: &Bound<'_, super::super::LoopCore>,
+    transport: &TcpTransport,
     protocol: &Bound<'_, PyAny>,
-    cache: Option<&super::StreamCache>,
+    is_stream: bool,
     context: Option<*mut ffi::PyObject>,
     data: &[u8],
 ) -> PyResult<()> {
-    if let Some(cache) = cache
-        && stream::feed(core, protocol, cache, data)?
-    {
+    if is_stream && stream::feed(core, transport, protocol, data)? {
         return Ok(());
     }
     deliver_bytes(protocol, context, data)
@@ -132,34 +131,30 @@ fn deliver(
 pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
     let py = slf.py();
     let this = slf.get();
-    let (fd, buffered, protocol, cache) = this.inner.with(py, |inner| {
+    let (fd, buffered, is_stream, protocol, context) = this.inner.with(py, |inner| {
         if inner.lost > 0 || inner.fd < 0 || inner.closing || inner.paused {
-            return (-1, false, None, None);
+            return (-1, false, false, None, None);
         }
         let buffered = matches!(inner.takes, Takes::Buffered);
-        let cache = match &inner.takes {
-            Takes::Stream(cache) if !buffered => Some(cache.clone_ref(py)),
-            _ => None,
-        };
+        let is_stream = matches!(inner.takes, Takes::Stream(_));
         let protocol = if !buffered { inner.protocol.as_ref().map(|p| p.clone_ref(py)) } else { None };
-        (inner.fd, buffered, protocol, cache)
+        let context = inner.context.as_ref().map(|c| c.clone_ref(py));
+        (inner.fd, buffered, is_stream, protocol, context)
     });
     if fd < 0 {
-        if let Some(protocol) = protocol {
-            super::super::gil::drop_py(py, protocol);
-        }
-        if let Some(cache) = cache {
-            super::super::gil::drop_py(py, cache);
-        }
         return Ok(());
     }
-    let context = this.context.as_ref().map(|ctx| ctx.as_ptr());
+    let ctx_ptr = context.as_ref().map(Py::as_ptr);
     if buffered {
-        return with_context(py, context, || into_theirs(slf, fd));
+        let res = with_context(py, ctx_ptr, || into_theirs(slf, fd));
+        if let Some(ctx) = context {
+            super::super::gil::drop_py(py, ctx);
+        }
+        return res;
     }
     let Some(protocol) = protocol else {
-        if let Some(cache) = cache {
-            super::super::gil::drop_py(py, cache);
+        if let Some(ctx) = context {
+            super::super::gil::drop_py(py, ctx);
         }
         return Err(PyRuntimeError::new_err("the connection is lost"));
     };
@@ -173,12 +168,12 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
     }
     let cap = buffer.capacity();
     let (result, next_small) = match os::sock_read_buf(fd, &mut buffer) {
-        Err(errno) => (with_context(py, context, || read_failed(slf, errno)), small_reads),
-        Ok(0) => (with_context(py, context, || end(slf)), small_reads),
+        Err(errno) => (with_context(py, ctx_ptr, || read_failed(slf, errno)), small_reads),
+        Ok(0) => (with_context(py, ctx_ptr, || end(slf)), small_reads),
         Ok(count) => {
-            let res = match deliver(core_bound, protocol.bind(py), cache.as_ref().map(|c| c.bind(py).get()), context, &buffer[..count]) {
+            let res = match deliver(core_bound, this, protocol.bind(py), is_stream, ctx_ptr, &buffer[..count]) {
                 Ok(()) => Ok(()),
-                Err(error) => on_deliver_error(slf, context, error),
+                Err(error) => on_deliver_error(slf, ctx_ptr, error),
             };
             let next = if count == cap && cap < MOST {
                 let target = (cap * 2).min(MOST);
@@ -199,8 +194,8 @@ pub(in crate::event_loop) fn ready(slf: &Bound<'_, TcpTransport>) -> PyResult<()
         }
     };
     super::super::gil::drop_py(py, protocol);
-    if let Some(cache) = cache {
-        super::super::gil::drop_py(py, cache);
+    if let Some(ctx) = context {
+        super::super::gil::drop_py(py, ctx);
     }
     core.local.with(py, |state| {
         state.buffer = buffer;

@@ -8,7 +8,7 @@ use pyo3::types::{PyBool, PyByteArray, PyDict, PyInt, PyString, PyTuple, PyWeakr
 
 use super::super::LoopCore;
 use super::super::gil::drop_py;
-use super::StreamCache;
+use super::{Takes, TcpTransport};
 use super::stream_cache::{
     ReaderTable, check_reader_overrides, dict_gen, set_watched_item, wake_waiter, watch_dict, watchers_available,
 };
@@ -102,29 +102,16 @@ fn tuple_item<'py>(tuple: &Bound<'py, PyTuple>, at: isize) -> Bound<'py, PyAny> 
     unsafe { Bound::from_borrowed_ptr(tuple.py(), ffi::PyTuple_GET_ITEM(tuple.as_ptr(), at)) }
 }
 
-#[inline]
-fn get_cached_weak(protocol: &Bound<'_, PyAny>, cache: &StreamCache, pdict: Option<&Bound<'_, PyDict>>) -> PyResult<Option<Py<PyAny>>> {
-    let py = protocol.py();
+#[cold]
+#[inline(never)]
+fn validate_and_cache_weak(
+    py: Python<'_>,
+    transport: &TcpTransport,
+    protocol: &Bound<'_, PyAny>,
+    originals: &Bound<'_, PyTuple>,
+    pdict: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Option<Py<PyAny>>> {
     let p_ver = type_version(protocol);
-    if let Some(pdict) = pdict
-        && p_ver != 0
-        && watchers_available()
-    {
-        let hit = cache.meta.with(py, |meta| {
-            if let Some(cached_dict) = &meta.pdict
-                && cached_dict.as_ptr() == pdict.as_ptr()
-                && meta.proto_ver == p_ver
-                && dict_gen(pdict.as_ptr()) == meta.pdict_gen
-            {
-                return meta.weak.as_ref().map(|w| Some(w.clone_ref(py)));
-            }
-            None
-        });
-        if let Some(weak) = hit {
-            return Ok(weak);
-        }
-    }
-    let originals = cache.originals.bind(py);
     if !protocol.get_type().is(tuple_item(originals, 0)) || !no_override(pdict, intern!(py, "data_received"))? {
         return Ok(None);
     }
@@ -136,33 +123,29 @@ fn get_cached_weak(protocol: &Bound<'_, PyAny>, cache: &StreamCache, pdict: Opti
     }
     let weak = dict_get(pdict, protocol, intern!(py, "_stream_reader_wr"))?;
     let next_ver = type_version(protocol);
-    if let Some(pdict) = pdict
+    let (new_pdict, new_weak, new_ver, new_gen) = if let Some(pdict) = pdict
         && next_ver != 0
         && watch_dict(pdict)
     {
-        let p_gen = dict_gen(pdict.as_ptr());
-        let weak_unbind = weak.clone().unbind();
-        let old = cache.meta.with(py, |meta| {
-            let old_d = meta.pdict.replace(pdict.clone().unbind());
-            let old_w = meta.weak.replace(weak_unbind);
-            meta.proto_ver = next_ver;
-            meta.pdict_gen = p_gen;
-            (old_d, old_w)
-        });
-        if let Some(d) = old.0 {
-            drop_py(py, d);
-        }
-        if let Some(w) = old.1 {
-            drop_py(py, w);
-        }
+        (Some(pdict.clone().unbind()), Some(weak.clone().unbind()), next_ver, dict_gen(pdict.as_ptr()))
     } else {
-        let old = cache.meta.with(py, std::mem::take);
-        if let Some(d) = old.pdict {
-            drop_py(py, d);
-        }
-        if let Some(w) = old.weak {
-            drop_py(py, w);
-        }
+        (None, None, 0, 0)
+    };
+    let old = transport.inner.with(py, |inner| {
+        let Takes::Stream(cache) = &mut inner.takes else {
+            return (new_pdict, new_weak);
+        };
+        let old_d = std::mem::replace(&mut cache.pdict, new_pdict);
+        let old_w = std::mem::replace(&mut cache.weak, new_weak);
+        cache.proto_ver = new_ver;
+        cache.pdict_gen = new_gen;
+        (old_d, old_w)
+    });
+    if let Some(d) = old.0 {
+        drop_py(py, d);
+    }
+    if let Some(w) = old.1 {
+        drop_py(py, w);
     }
     Ok(Some(weak.unbind()))
 }
@@ -171,13 +154,12 @@ fn get_cached_weak(protocol: &Bound<'_, PyAny>, cache: &StreamCache, pdict: Opti
 #[inline(never)]
 fn feed_uncached(
     protocol: &Bound<'_, PyAny>,
-    cache: &StreamCache,
+    originals: &Bound<'_, PyTuple>,
     reader: &Bound<'_, PyAny>,
     rdict: Option<&Bound<'_, PyDict>>,
     data: &[u8],
 ) -> PyResult<bool> {
     let py = protocol.py();
-    let originals = cache.originals.bind(py);
     let reader_type = reader.get_type();
     if !no_override(rdict, intern!(py, "feed_data"))?
         || !no_override(rdict, intern!(py, "_wakeup_waiter"))?
@@ -212,12 +194,70 @@ fn feed_uncached(
 /// Feeds `data` straight into `StreamReader._buffer` and wakes `_waiter`.
 /// Returns `false` if the stream/protocol was subclassed or monkeypatched.
 #[inline]
-pub(super) fn feed(core_bound: &Bound<'_, LoopCore>, protocol: &Bound<'_, PyAny>, cache: &StreamCache, data: &[u8]) -> PyResult<bool> {
+pub(super) fn feed(
+    core_bound: &Bound<'_, LoopCore>,
+    transport: &TcpTransport,
+    protocol: &Bound<'_, PyAny>,
+    data: &[u8],
+) -> PyResult<bool> {
+    let py = protocol.py();
+    let pdict = dict_of(protocol);
+    let p_ver = type_version(protocol);
+    let (originals_opt, cached_weak, prev_rdict_ptr) = transport.inner.with(py, |inner| {
+        let Takes::Stream(cache) = &inner.takes else {
+            return (None, None, 0);
+        };
+        let hit = if let Some(pdict) = pdict.as_ref()
+            && p_ver != 0
+            && watchers_available()
+            && let Some(cached_dict) = &cache.pdict
+            && cached_dict.as_ptr() == pdict.as_ptr()
+            && cache.proto_ver == p_ver
+            && dict_gen(pdict.as_ptr()) == cache.pdict_gen
+        {
+            cache.weak.as_ref().map(|w| w.clone_ref(py))
+        } else {
+            None
+        };
+        (Some(cache.originals.clone_ref(py)), hit, cache.rdict_ptr)
+    });
+    let Some(originals_py) = originals_opt else {
+        return Ok(false);
+    };
+    let res = feed_with_originals(
+        core_bound,
+        transport,
+        protocol,
+        originals_py.bind(py),
+        pdict.as_ref(),
+        cached_weak,
+        prev_rdict_ptr,
+        data,
+    );
+    drop_py(py, originals_py);
+    res
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn feed_with_originals(
+    core_bound: &Bound<'_, LoopCore>,
+    transport: &TcpTransport,
+    protocol: &Bound<'_, PyAny>,
+    originals: &Bound<'_, PyTuple>,
+    pdict: Option<&Bound<'_, PyDict>>,
+    cached_weak: Option<Py<PyAny>>,
+    prev_rdict_ptr: usize,
+    data: &[u8],
+) -> PyResult<bool> {
     let py = protocol.py();
     let core = core_bound.get();
-    let pdict = dict_of(protocol);
-    let Some(weak) = get_cached_weak(protocol, cache, pdict.as_ref())? else {
-        return Ok(false);
+    let weak = match cached_weak {
+        Some(w) => w,
+        None => match validate_and_cache_weak(py, transport, protocol, originals, pdict)? {
+            Some(w) => w,
+            None => return Ok(false),
+        },
     };
     let weak_b = weak.bind(py);
     if weak_b.is_none() {
@@ -229,14 +269,13 @@ pub(super) fn feed(core_bound: &Bound<'_, LoopCore>, protocol: &Bound<'_, PyAny>
     let Some(reader) = reader_opt else {
         return Ok(true);
     };
-    let originals = cache.originals.bind(py);
     let reader_type = reader.get_type();
     if !reader_type.is(tuple_item(originals, 2)) && !reader_type.is(tuple_item(originals, 5)) {
         return Ok(false);
     }
     let rdict_opt = dict_of(&reader);
     let Some(rdict) = rdict_opt.as_ref() else {
-        return feed_uncached(protocol, cache, &reader, None, data);
+        return feed_uncached(protocol, originals, &reader, None, data);
     };
     let cached = if watchers_available() {
         core.local.with(py, |state| state.readers.get(py, &reader, rdict))
@@ -250,11 +289,19 @@ pub(super) fn feed(core_bound: &Bound<'_, LoopCore>, protocol: &Bound<'_, PyAny>
                 return Ok(false);
             }
             let Some(c) = ReaderTable::fetch(core, py, &reader, rdict, core_bound.as_ptr() as usize, Some((true, true)))? else {
-                return feed_uncached(protocol, cache, &reader, Some(rdict), data);
+                return feed_uncached(protocol, originals, &reader, Some(rdict), data);
             };
             c
         }
     };
+    let rdict_ptr = rdict.as_ptr() as usize;
+    if prev_rdict_ptr != rdict_ptr {
+        transport.inner.with(py, |inner| {
+            if let Takes::Stream(cache) = &mut inner.takes {
+                cache.rdict_ptr = rdict_ptr;
+            }
+        });
+    }
     if !cached.overrides_checked {
         let ok = check_reader_overrides(&reader, rdict, originals)?;
         core.local.with(py, |state| state.readers.set_overrides_ok(rdict, ok));
@@ -283,11 +330,13 @@ pub(super) fn feed(core_bound: &Bound<'_, LoopCore>, protocol: &Bound<'_, PyAny>
     drop_py(py, cached.buffer);
 
     if let Some(waiter) = cached.waiter {
+        if let Err(err) = set_watched_item(rdict, intern!(py, "_waiter"), &py.None().into_bound(py)) {
+            drop_py(py, waiter);
+            return Err(err);
+        }
         core.local.with(py, |state| state.readers.set_waiter(py, rdict, None));
         let waiter_b = waiter.bind(py);
-        if let Err(err) = set_watched_item(rdict, intern!(py, "_waiter"), &py.None().into_bound(py))
-            .and_then(|()| wake_waiter(py, waiter_b))
-        {
+        if let Err(err) = wake_waiter(py, waiter_b) {
             drop_py(py, waiter);
             return Err(err);
         }
@@ -323,8 +372,9 @@ fn pause_cached(core: &LoopCore, reader: &Bound<'_, PyAny>, rdict: &Bound<'_, Py
     }
     match transport.call_method0(intern!(py, "pause_reading")) {
         Ok(_) => {
+            set_watched_item(rdict, paused, &PyBool::new(py, true).to_owned().into_any())?;
             core.local.with(py, |state| state.readers.set_paused(rdict, true));
-            set_watched_item(rdict, paused, &PyBool::new(py, true).to_owned().into_any())
+            Ok(())
         }
         Err(error) if error.is_instance_of::<PyNotImplementedError>(py) => {
             dict_set(Some(rdict), reader, intern!(py, "_transport"), &py.None().into_bound(py))

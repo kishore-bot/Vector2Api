@@ -48,6 +48,23 @@ pub(super) fn take_front(buffer: &Bound<'_, PyByteArray>, count: usize) -> PyRes
     let py = buffer.py();
     // SAFETY: GIL is held and no Python code runs while reading `buffer`.
     let slice = unsafe { buffer.as_bytes() };
+    if count == slice.len() && count >= 1024 {
+        static TAKE_BYTES: PyOnceLock<Option<Py<PyAny>>> = PyOnceLock::new();
+        let method = TAKE_BYTES.get_or_init(py, || {
+            py.get_type::<PyByteArray>()
+                .getattr(intern!(py, "take_bytes"))
+                .ok()
+                .map(Bound::unbind)
+        });
+        if let Some(take_bytes) = method {
+            let mut self_arg = [buffer.as_ptr()];
+            // SAFETY: `buffer` is an exact `PyByteArray`, `take_bytes` is its unbound method descriptor, GIL is held.
+            let out = unsafe {
+                ffi::PyObject_Vectorcall(take_bytes.as_ptr(), self_arg.as_mut_ptr(), 1, std::ptr::null_mut())
+            };
+            return unsafe { Bound::from_owned_ptr_or_err(py, out) }.map(Bound::unbind);
+        }
+    }
     let out = PyBytes::new(py, &slice[..count]).unbind().into_any();
     let rem = slice.len() - count;
     if rem > 0 {
@@ -136,8 +153,8 @@ impl<'a, 'py> ReaderView<'a, 'py> {
         let paused_key = intern!(py, "_paused");
         if self.paused == Some(true) || dict_get(self.rdict, self.reader, paused_key)?.is_truthy()? {
             if let (Some(rdict), Some(core)) = (self.rdict, &self.core) {
-                core.get().local.with(py, |state| state.readers.set_paused(rdict, false));
                 set_watched_item(rdict, paused_key, &PyBool::new(py, false).to_owned().into_any())?;
+                core.get().local.with(py, |state| state.readers.set_paused(rdict, false));
             } else {
                 dict_set(self.rdict, self.reader, paused_key, &PyBool::new(py, false).to_owned().into_any())?;
             }
@@ -170,8 +187,8 @@ impl<'a, 'py> ReaderView<'a, 'py> {
         let waiter_b = waiter.bind(py);
         waiter_b.setattr(intern!(py, "_asyncio_future_blocking"), true)?;
         if let (Some(rdict), Some(core)) = (self.rdict, &self.core) {
-            core.get().local.with(py, |state| state.readers.set_waiter(py, rdict, Some(waiter.clone_ref(py))));
             set_watched_item(rdict, waiter_key, waiter_b)?;
+            core.get().local.with(py, |state| state.readers.set_waiter(py, rdict, Some(waiter.clone_ref(py))));
         } else {
             dict_set(self.rdict, self.reader, waiter_key, waiter_b)?;
         }
