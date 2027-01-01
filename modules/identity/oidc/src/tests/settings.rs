@@ -70,6 +70,22 @@ fn wrong_values_are_refused() {
 }
 
 #[test]
+fn an_address_must_be_proven_unless_the_app_says_otherwise() {
+    let found = config(&API).expect("valid");
+    assert!(found.providers[0].policy(None).require_email_verified);
+    let mut off = pairs(&API);
+    off.push(Val::list([text("require_email_verified"), Val::from(false)]));
+    let off = Config::from_pairs(Pairs::read("oidc", off).expect("pairs")).expect("valid");
+    assert!(!off.providers[0].policy(None).require_email_verified);
+    assert!(!off.providers[0].policy(Some("web".into())).require_email_verified, "the ID token too");
+    // A text is not a switch.
+    let mut wrong = API.to_vec();
+    wrong.push(("require_email_verified", "false"));
+    let message = config(&wrong).map(|_| ()).expect_err("refused");
+    assert!(message.contains("require_email_verified must be true or false"), "{message}");
+}
+
+#[test]
 fn several_providers_come_as_entries() {
     let entry = |name: &str, list: &[(&str, &str)]| Val::list([text(name), Val::list(pairs(list))]);
     let read = |entries: Vec<Val>, top: &[(&str, &str)]| {

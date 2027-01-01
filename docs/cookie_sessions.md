@@ -94,8 +94,11 @@ On a shared computer the next person sees what is left.
 A browser keeps about 4,096 bytes in one cookie, and sends all cookies with
 every request. All session cookies together may take half of
 `[limits] max_header_bytes` (16 KB), so each may have the smaller of 4,096 bytes
-and that half divided by the number of classes. `save` raises when a value is too
-large: keep ids in the cookie and the rest in the database. A proxy in front of
+and that half divided by the number of classes. `save` raises `SessionFull` when a
+value is too large: the client gets 422 `E_SESSION_FULL`, "the session is full",
+and its cookie keeps what it had. Nothing else of the command is saved either,
+because the error ends it. Keep ids in the cookie and the rest in the database.
+Your method may catch it (it is also a `ValueError`) and answer in its own way. A proxy in front of
 the app has a limit of its own, often 8 KB for all headers.
 
 ## Where it does not work

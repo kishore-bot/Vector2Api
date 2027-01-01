@@ -117,6 +117,7 @@ pub(super) fn policy() -> Policy {
         user: ClaimName::flat("sub"),
         permissions: ClaimName::flat("permissions"),
         user_prefix: String::new(),
+        require_email_verified: true,
     }
 }
 

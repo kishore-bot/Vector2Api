@@ -2,6 +2,8 @@
 as packages of their own, so one test does not see the services of another."""
 
 import sys
+import importlib.abc
+import importlib.util
 import types
 
 import pytest
@@ -10,9 +12,19 @@ from vector2 import App, StartupError
 from conftest import TCP
 
 
+class Text(importlib.abc.InspectLoader):
+    def __init__(self, source: str) -> None:
+        self.source = source
+
+    def get_source(self, fullname: str) -> str:
+        return self.source
+
+
 def module(monkeypatch, name: str, source: str) -> types.ModuleType:
     """A module of this name, as if it were a file of the app."""
-    made = types.ModuleType(name)
+    # With a loader, as a module from a file has: Python calls it deprecated to read
+    # the lines of a traceback in a module that has none.
+    made = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, Text(source)))
     monkeypatch.setitem(sys.modules, name, made)
     exec(compile(source, f"{name}.py", "exec"), made.__dict__)
     return made

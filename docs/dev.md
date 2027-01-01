@@ -6,6 +6,10 @@ in the code does not stop the server. It stops before the new one starts: when a
 start hook fails, or a database or broker cannot be opened, nothing serves until
 the next change.
 
+At a change the old version gets about 1 second to finish the requests it still
+answers. A request that runs longer is cut. While you try a slow request, do not
+save.
+
 ```
 vector2 dev [TARGET] [--host HOST] [--port PORT] [--full] [--debug [PORT]] [--debug-wait]
 ```

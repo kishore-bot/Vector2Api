@@ -44,6 +44,25 @@ terminal, and press F5:
 }
 ```
 
+## Secrets on the screen
+
+A debugger shows every value it is asked for, also in a screen share. Type a
+password, token or key as `Secret`, not `str`: a field of the body, of a class with
+`@settings` or a local variable of that type shows no text, only `reveal()` gives
+it. A plain string is shown as it is.
+
+```python
+from dataclasses import dataclass
+
+from vector2 import Secret
+
+
+@dataclass
+class Login:
+    name: str
+    password: Secret
+```
+
 ## The way of a request
 
 Vector Studio shows below the status of an answer what the request passed:

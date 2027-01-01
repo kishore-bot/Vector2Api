@@ -25,6 +25,9 @@ TOKENS = {
     "ann": Caller("acme", "ann"),
     "bob": Caller("acme", "bob"),
     "eve": Caller("beta", "eve"),
+    # The user id of bob, in another tenant.
+    "bee": Caller("beta", "bob"),
+    "mia": Caller("beta", "mia", ["access:manage", "orders:read"]),
     "dee": Caller("delta", "dee", ["access:manage", "orders:read", "orders:refund"]),
 }
 
@@ -128,6 +131,10 @@ async def test_a_role_that_is_given_counts_and_a_taken_one_does_not(serving):
         assert await status("ann", "POST", "/orders/roles", {"name": "admin", "permissions": ["orders:read"]}) == 409
         assert await status("ann", "POST", "/orders/give/bob/reader") == 200
         assert await status("bob", "GET", "/orders") == 200
+        # A role given in one tenant is no role of the same user id in another, also
+        # when that tenant has a role of the same name.
+        assert await status("mia", "POST", "/orders/roles", {"name": "reader", "permissions": ["orders:read"]}) == 200
+        assert await status("bee", "GET", "/orders") == 403
         assert await status("eve", "GET", "/orders") == 403
         assert await status("bob", "POST", "/orders/give/eve/reader") == 403
         assert await status("ann", "POST", "/orders/take/bob/reader") == 200

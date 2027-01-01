@@ -309,3 +309,25 @@ def test_a_killed_parent_takes_every_process_with_it(project):
         time.sleep(1.5)
         os.kill(run.process.pid, signal.SIGKILL)
         assert gone(run.process.pid)
+
+
+def test_a_class_is_declared_without_turning_its_line_into_text_in_python(monkeypatch):
+    """A Ctrl+C that fell into `str()` of the line number was printed as "Exception
+    ignored in: 7" and was then gone. Here `str()` of the line is that interrupt."""
+    from vector2 import App, query, unit
+
+    class Line(int):
+        def __str__(self) -> str:
+            raise KeyboardInterrupt
+
+    @unit
+    class Lined:
+        @query(public=True)
+        async def value(self) -> int:
+            return 1
+
+    Lined.__firstlineno__ = Line(7)
+    lost: list[object] = []
+    monkeypatch.setattr(sys, "unraisablehook", lost.append)
+    App(Lined, config="[server]\nhttp_tcp = true\n")
+    assert not lost, lost

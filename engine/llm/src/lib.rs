@@ -2,6 +2,7 @@
 //! events of a stream. A provider file knows its own API; nothing else does.
 
 pub mod anthropic;
+mod anthropic_schema;
 pub mod gemini;
 pub mod openai;
 pub mod sse;

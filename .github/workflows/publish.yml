@@ -278,7 +278,7 @@ jobs:
         env:
           V2_PUBLISHED: ${{ github.workspace }}/try
         run: |
-          python -m pip install --quiet uv pytest==9.0.3
+          python -m pip install --quiet uv pytest==9.2.0
           python -m pytest -q tests/release/test_published.py
 
   # First the modules, as a draft that nobody else sees: the engine on PyPI names their

@@ -58,6 +58,8 @@ pub struct Config {
     /// The service of a split app that runs here. Services may share the database,
     /// and each one is a reader of its own at the broker.
     pub service: Option<String>,
+    /// The folder of the app.
+    pub folder: PathBuf,
     extra: HashMap<String, String>,
     flavor: String,
 }
@@ -136,6 +138,7 @@ impl Config {
             send_timeout: 10,
             keep_days: 7,
             service: None,
+            folder: PathBuf::new(),
             extra: HashMap::new(),
             flavor: "dev".into(),
         }
@@ -152,11 +155,10 @@ impl Config {
         pairs: Vec<(String, Val)>,
     ) -> Result<Self, Error> {
         let mut made = Self::empty(name);
-        let mut folder = PathBuf::new();
         for (key, value) in pairs {
             let key = key.as_str();
             match key {
-                "folder" => folder = PathBuf::from(settings::text(name, key, value)?),
+                "folder" => made.folder = PathBuf::from(settings::text(name, key, value)?),
                 "flavor" => made.flavor = settings::text(name, key, value)?,
                 "service" => made.service = Some(settings::text(name, key, value)?),
                 // "" is `[db]`, as in `[events]`.
@@ -192,7 +194,7 @@ impl Config {
             }
         }
         if let Some(path) = made.ca_file.take() {
-            made.ca_file = Some(folder.join(path));
+            made.ca_file = Some(made.folder.join(path));
         }
         made.check()?;
         Ok(made)

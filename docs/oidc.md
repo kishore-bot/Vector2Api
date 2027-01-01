@@ -121,8 +121,12 @@ script can read it. A command with the cookie needs the `Origin` of your app, so
 website cannot write for a signed-in person ([sessions.md](sessions.md)).
 
 - **Who is it?** `user_id` is the claim `sub`, which never changes. `user_claim = "email"`
-  reads better, but an address can move to another person. An address that the provider
-  calls unproven is refused.
+  reads better, but an address can move to another person. With it a token must say
+  `email_verified = true`: one that says nothing, or says the address is unproven, is
+  refused (401). Some providers never send this claim (Microsoft Entra). For them write
+  `require_email_verified = false`: a token without the claim is then taken, one that
+  says `false` is still refused, and the start warns you. Do it only when nobody can
+  choose the address there.
 - **What may they do?** `permissions_claim` names a claim of the provider. Most providers
   send none: then give roles in your app ([roles.md](roles.md#the-first-admin-of-a-tenant)).
 - **Which company?** In place of `tenant` write `tenant_claim = "hd"` (Google) or `"tid"`

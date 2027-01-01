@@ -14,7 +14,7 @@ from vector2.declare import (
     Inject, command, event, on_start, on_stop, provider, query, raw, repo, service, session, settings, state, stream, unit, versioned,
 )
 from vector2.errors import (
-    Conflict, DeadlineExceeded, Forbidden, Invalid, NotFound, Problem, RateLimited, SessionClosed, StartupError, TooLarge, Unauthorized,
+    Conflict, DeadlineExceeded, Forbidden, Invalid, NotFound, Problem, RateLimited, SessionClosed, SessionFull, StartupError, TooLarge, Unauthorized,
     Unavailable, Uncertain, VectorError,
 )
 from vector2.hooks import Call, around, guard, on_error
@@ -28,7 +28,7 @@ __all__ = [
     "DeadlineExceeded", "Download", "Email", "Feature", "File", "Flow", "Forbidden", "Form", "Header", "Html", "Inject",
     "Invalid", "IsSuccess", "Json", "LastEventId", "MaxLen", "MaxSize", "Media", "MessageText", "MinLen", "Named",
     "NoContent", "NotFound", "Ok", "Pattern", "Plain", "Problem", "Query", "Range", "Rate", "RateLimited",
-    "Redirect", "Reply", "Request", "Schemes", "Secret", "Send", "Server", "Session", "SessionClosed", "SetCookie",
+    "Redirect", "Reply", "Request", "Schemes", "Secret", "Send", "Server", "Session", "SessionClosed", "SessionFull", "SetCookie",
     "StartupError", "Stats", "Text", "TooLarge", "Types", "Unauthorized", "Unavailable", "Uncertain", "Upload",
     "Url", "VectorError", "Wrapped", "around", "blocking", "combine", "command", "contract", "cpu", "event", "guard", "merge", "on", "on_error", "on_start",
     "on_stop", "on_success", "provider", "query", "raw", "repo", "scope", "service", "session", "settings", "state", "stream",

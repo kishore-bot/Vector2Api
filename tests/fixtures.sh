@@ -66,7 +66,7 @@ if [ -n "${V2_PYTHON:-}" ]; then
 else
     say "making a venv"
     uv venv -q -p "${V2_VERSION:-3.15}" "$OUT/venv"
-    uv pip install -q -p "$OUT/venv/bin/python" uvloop==0.24.0 pytest==9.0.3 debugpy==1.8.23
+    uv pip install -q -p "$OUT/venv/bin/python" uvloop==0.24.0 pytest==9.2.0 debugpy==1.8.23
     PY=$OUT/venv/bin/python
 fi
 

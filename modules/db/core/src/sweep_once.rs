@@ -20,6 +20,10 @@ pub const ONCE_TABLE: &str = "vector2_idempotency_keys";
 pub const SWEEP_PERIOD: Duration = Duration::from_secs(600);
 /// The id of the lease row. A claim is named by 64 hex digits, so never this.
 const LEASE: &str = "sweep";
+/// Tries of one statement while the database is busy, and the pause before the
+/// second one; it doubles each time, 1.5 s in all.
+const TRIES: u32 = 5;
+const BUSY_PAUSE: Duration = Duration::from_millis(100);
 /// Rows of one transaction, and transactions of one sweep.
 const BLOCK: i64 = 200;
 const BLOCKS: u32 = 500;
@@ -132,8 +136,23 @@ impl<D: Driver, P: Pause> Db<D, P> {
             .map_err(|why| self.log_fault(Fault::Broken(format!("sweep of {ONCE_TABLE}: {why}"))))
     }
 
-    /// One statement in a transaction of its own.
+    /// One statement in a transaction of its own. A busy database is asked again
+    /// a few times: giving up would leave the old rows for a whole period, and with
+    /// the lease taken no other worker would sweep in it.
     async fn one_statement(&self, op: &D::Prepared, values: &[Datum], writes: bool) -> Result<D::Rows, Failure> {
+        let mut attempt = 0;
+        loop {
+            match self.tried(op, values, writes).await {
+                Err(Failure::Fault(Fault::Contended(_) | Fault::Unavailable(_))) if attempt + 1 < TRIES => {
+                    self.pause.pause(BUSY_PAUSE * (1 << attempt)).await;
+                    attempt += 1;
+                }
+                done => return done,
+            }
+        }
+    }
+
+    async fn tried(&self, op: &D::Prepared, values: &[Datum], writes: bool) -> Result<D::Rows, Failure> {
         let begin = Begin { writes, limit: self.statement };
         let mut tx = self.driver.begin(begin).await.map_err(|fault| self.log_fault(fault))?;
         match self.driver.run(&mut tx, op, values).await {

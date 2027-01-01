@@ -141,8 +141,13 @@ class Shop:
         try:
             cart.save(value)
         except (TypeError, ValueError) as error:
-            return str(error)
+            return " ".join([str(error), *getattr(error, "__notes__", [])])
         return "saved"
+
+    @command(path="/fill/{size}", public=True)
+    async def fill(self, size: int, cart: CookieSession[Cart]) -> int:
+        cart.save(Cart(items=[size], note="x" * size))
+        return size
 
     @command(path="/service/{item}", public=True)
     async def through_a_service(self, item: int, cart: CookieSession[Cart]) -> Seen:
@@ -326,6 +331,17 @@ async def test_save_checks_what_it_takes(serving):
         assert "set-cookie" not in found.headers, found.text
         said = (await browser.call("GET", "/s/write")).json
         assert said.count("a GET or a @query only reads") == 2, said
+
+
+async def test_a_session_that_the_client_filled_is_refused_and_keeps_what_it_had(serving):
+    async with serving(shop()) as (client, _):
+        browser = Browser(client)
+        assert (await browser.call("POST", "/s/fill/10")).status == 200
+        full = await browser.call("POST", "/s/fill/5000")
+        assert full.status == 422, full.text
+        assert full.json == {"error": {"code": "E_SESSION_FULL", "message": "the session is full"}}
+        assert "set-cookie" not in full.headers, full.headers
+        assert (await browser.call("GET", "/s/see")).json == {"items": [10]}
 
 
 async def test_a_write_with_the_cookie_needs_a_website_that_may(serving):

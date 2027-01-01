@@ -58,6 +58,7 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
             let unlisted = app.get().unlisted(py)?.into_iter();
             found.extend(unlisted.map(|text| plain(warning("hook.unlisted", text))));
             found.extend(versions(&app, &folder)?.into_iter().map(plain));
+            found.extend(writing_queries(&app, &folder)?.into_iter().map(plain));
             found.extend(open_costs(&app, &folder)?.into_iter().map(plain));
             if let Err(error) = py.import("vector2._loop").and_then(|run| run.call_method1("check_locks", (&app,))) {
                 found.push(plain(problem("lock.database", redacted(&error.value(py).to_string()))));
@@ -159,6 +160,17 @@ fn versions(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
     let found: Vec<(PathBuf, u32, String)> =
         module.call_method1("check", (app.call_method0("_units")?, classes))?.extract()?;
     Ok(at_lines("db.version", found, folder))
+}
+
+/// The `@query` routes that call a `@db` function that writes.
+fn writing_queries(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
+    let py = app.py();
+    if !py.import("sys")?.getattr("modules")?.contains("vector2.db")? {
+        return Ok(Vec::new());
+    }
+    let module = py.import("vector2.db.query_check")?;
+    let found = module.call_method1("check", (app.call_method0("_units")?,))?.extract()?;
+    Ok(at_lines("db.query", found, folder))
 }
 
 /// The open routes without `rate=` that send mail or ask AI.

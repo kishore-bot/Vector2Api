@@ -15,6 +15,20 @@ use v2_security::seal;
 use super::encode::Encoder;
 use crate::declare::{CookieKeys, CookieShape};
 
+/// `SessionFull`: the client filled the session, such as a cart that grows, so the
+/// answer is 422 and not 500. The sizes are for the developer, as a note.
+fn full(py: Python<'_>, name: &str, bytes: usize, most: usize) -> PyResult<PyErr> {
+    let made = py.import("vector2.errors")?.getattr("SessionFull")?.call1(("the session is full",))?;
+    made.call_method1(
+        "add_note",
+        (format!(
+            "CookieSession: the cookie {name} would have {bytes} bytes, and may have {most}. Keep less in it, \
+             such as ids, and the rest in the database."
+        ),),
+    )?;
+    Ok(PyErr::from_value(made))
+}
+
 #[pyclass(frozen, module = "vector2", name = "CookieSession")]
 pub(crate) struct CookieSession {
     shape: Arc<CookieShape>,
@@ -147,12 +161,7 @@ impl CookieSession {
             .ok_or_else(|| PyRuntimeError::new_err("the system gives no random bytes"))?;
         let line = self.line(&sealed, age)?;
         if line.len() > keys.most {
-            return Err(PyValueError::new_err(format!(
-                "CookieSession: the cookie {name} would have {} bytes, and may have {}. Keep less in it, \
-                 such as ids, and the rest in the database.",
-                line.len(),
-                keys.most
-            )));
+            return Err(full(py, name, line.len(), keys.most)?);
         }
         self.put(line, Some(value.clone().unbind()))
     }

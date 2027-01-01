@@ -13,7 +13,7 @@ use crate::modules::Env;
 use crate::modules::published::Published;
 
 const ENGINE: &str = "vector2api";
-const PYTEST: &str = "pytest==9.0.3";
+const PYTEST: &str = "pytest==9.2.0";
 
 /// What was made and what is left for the developer.
 #[derive(Debug, Default)]

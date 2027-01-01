@@ -97,7 +97,7 @@ async fn list(core: &Core, states: &[i32], as_json: bool) -> Result<String, Erro
     for row in &rows {
         let error: Option<String> = row.get(ERROR)?;
         let due: Time = row.get(RUN_AT)?;
-        let due = chrono::DateTime::from_timestamp_micros(due.0).map(|at| at.format("%Y-%m-%dT%H:%M:%SZ"));
+        let due = due_text(due);
         if as_json {
             listed.push(Listed {
                 id: row.get(ID)?,
@@ -105,7 +105,7 @@ async fn list(core: &Core, states: &[i32], as_json: bool) -> Result<String, Erro
                 state: word(row.get(STATE)?),
                 tries: row.get(ATTEMPT)?,
                 left: row.get(LEFT)?,
-                next: due.filter(|_| !dead).map(|due| due.to_string()),
+                next: due.filter(|_| !dead),
                 error,
             });
             continue;
@@ -119,7 +119,7 @@ async fn list(core: &Core, states: &[i32], as_json: bool) -> Result<String, Erro
             word(row.get(STATE)?),
             row.get::<i64>(ATTEMPT)?,
             row.get::<i64>(LEFT)?,
-            due.map_or_else(String::new, |due| due.to_string()),
+            due.unwrap_or_default(),
         );
         if let Some(error) = error {
             let _ = write!(text, "  {error}");
@@ -255,5 +255,27 @@ pub(crate) fn command(call: Call<Arc<Core>>) -> Work {
     })
 }
 
+/// The due time as the list shows it: whole seconds, in UTC.
+fn due_text(due: Time) -> Option<String> {
+    jiff::Timestamp::from_microsecond(due.0).ok().map(|at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod due_tests {
+    use super::{Time, due_text};
+
+    #[test]
+    fn a_due_time_is_written_in_whole_seconds() {
+        for (micros, wanted) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (1_835_395_200_999_999, "2028-02-29T00:00:00Z"),
+            (-1, "1969-12-31T23:59:59Z"),
+        ] {
+            assert_eq!(due_text(Time(micros)).as_deref(), Some(wanted), "{micros}");
+        }
+        assert_eq!(due_text(Time(i64::MAX)), None);
+    }
+}
