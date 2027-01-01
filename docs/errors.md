@@ -26,6 +26,7 @@ is the body in both shapes.
 | 415 | `E_MEDIA_TYPE` | The body is not sent as `application/json`, or a [form](forms.md) not as one. |
 | 422 | `E_VALIDATION` | The request was read and a value breaks a type or a rule. `Invalid`. |
 | 422 | `E_IDEMPOTENCY_KEY` | The `Idempotency-Key` belongs to another request. `KeyReused`. |
+| 422 | `E_SESSION_FULL` | The session is full: `CookieSession.save` had no room, such as for a cart that the client keeps filling. `SessionFull`, see [cookie_sessions.md](cookie_sessions.md#size). |
 | 429 | `E_RATE_LIMIT` | Too many requests. `RateLimited`. |
 | 500 | `E_INTERNAL` | A fault of the app. The reason is in the log, never in the answer; `X-Request-Id` names the line. |
 | 502 | `E_UNCERTAIN` | Nobody knows whether it was done. `Uncertain`. |
