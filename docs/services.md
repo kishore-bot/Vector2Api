@@ -93,9 +93,10 @@ that one is not checked.
 The services may share one database or have one each. Each service keeps, delivers
 and reads only its own events; `Flow[T]` of a stored type too. At the broker each
 service is a reader of its own: its name is the `group` (NATS: `consumer`) with
-`-SERVICE` behind it, such as `shop-billing`. RabbitMQ has no such name: there
-give each service a queue of its own, with `receive` in the settings of that
-service, because services that read one queue share its messages.
+`-SERVICE` behind it, such as `shop-billing`. RabbitMQ has no such name: services
+that read one queue share its messages. All services read one `vector.toml`, so with
+`[rabbitmq] receive` each service needs a `vector.toml` of its own where it is
+deployed, with its own queue. `vector2 dev` cannot do that.
 An event from a program that runs without `--service` goes to the first service
 that sees it.
 
