@@ -353,3 +353,41 @@ async fn a_put_that_is_dropped_half_way_gives_its_upload_back() {
     app.put("b", b"x").await;
     assert_eq!(*app.files.4.borrow(), [0]);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_if_header_that_is_not_true_stops_the_request() {
+    let app = App::new(1000);
+    app.put("a", b"old").await;
+    app.put("d/in", b"old").await;
+    let lock = async |path: &str| {
+        let locked = app.send("LOCK", path, |_| {}).await;
+        locked.headers.iter().find(|(name, _)| *name == "lock-token").expect("token").1.clone()
+    };
+    let write = async |method: &str, path: &str, condition: String| {
+        let request = |request: &mut Request| {
+            request.if_header = Some(condition.clone());
+            request.body = b"new".to_vec();
+        };
+        app.send(method, path, request).await.status
+    };
+    // No entity tag is given out, so none matches; an unknown token locks nothing.
+    for condition in ["([\"abc\"])", "(<opaquelocktoken:none>)", "(<DAV:no-lock>)", "(", "()", "junk", "(Not)", ""] {
+        for method in ["PUT", "DELETE"] {
+            assert_eq!(write(method, "a", condition.to_owned()).await, 412, "{method} {condition:?}");
+        }
+    }
+    assert_eq!(disk(&app), ["a=old", "d/in=old"]);
+    assert_eq!(write("PUT", "a", "(Not <DAV:no-lock>)".to_owned()).await, 204);
+    assert_eq!(write("PUT", "a", "(Not [\"abc\"])".to_owned()).await, 204);
+    assert_eq!(write("PUT", "a", "([\"abc\"]) (Not <DAV:no-lock>)".to_owned()).await, 204);
+
+    let token = lock("a").await;
+    assert_eq!(write("PUT", "a", format!("(Not {token})")).await, 412);
+    assert_eq!(write("PUT", "a", format!("({token} [\"abc\"])")).await, 412);
+    assert_eq!(write("PUT", "a", format!("</dav/d/in> ({token})")).await, 412);
+    assert_eq!(write("PUT", "a", format!("</dav/a> ({token})")).await, 204);
+    assert_eq!(write("PUT", "a", format!("({token})")).await, 204);
+    // A lock below a folder that is deleted, named with its address or without.
+    let below = lock("d/in").await;
+    assert_eq!(write("DELETE", "d", format!("</dav/d/in> ({below})")).await, 204);
+}

@@ -2,6 +2,7 @@
 //! Folders are virtual: a folder is there while a file is in it.
 
 mod case;
+mod condition;
 mod locks;
 mod path;
 mod read;
@@ -131,6 +132,18 @@ pub(crate) async fn serve(
     }
     if request.method == "OPTIONS" {
         return Ok(Answer::new(200).header("dav", "1, 2").header("allow", ALLOW).header("ms-author-via", "DAV"));
+    }
+    if let Some(header) = request.if_header.as_deref() {
+        let about = condition::About {
+            tenant: &who.tenant,
+            key: &key,
+            destination: request.destination.as_deref(),
+            prefix: config.prefix(),
+            host: request.host.as_deref(),
+        };
+        if !condition::holds(&dav.locks, header, &about, now) {
+            return Ok(Answer::text(412, "the condition of the If header is not true"));
+        }
     }
     if !reading && !matches!(&*request.method, "LOCK" | "UNLOCK") && locked(config, dav, who, &request, &key, now)? {
         return Ok(Answer::text(423, "this resource is locked. Send its lock token in the If header"));
