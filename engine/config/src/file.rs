@@ -305,7 +305,13 @@ impl Config {
                 continue;
             }
             let claimed = self.claimed.iter().any(|name| name == section);
-            if !claimed && !self.used.iter().any(|(name, _)| name == section) {
+            let used = self.used.iter().any(|(name, _)| name == section);
+            if section == crate::build::SECTION && !used {
+                // Read by `vector2 build` only, as the one above.
+                self.build_settings()?;
+                continue;
+            }
+            if !claimed && !used {
                 refuse!(
                     "{FILE} has [{section}], but nothing uses it. Remove it, or give the app a \
                      class with @settings(\"{section}\")"

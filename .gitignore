@@ -1,6 +1,7 @@
 # Build output and environments
 target/
 build/
+!modules/devtools/build/
 dist/
 .venv/
 __pycache__/
