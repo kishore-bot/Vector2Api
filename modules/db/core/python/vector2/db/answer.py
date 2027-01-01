@@ -138,14 +138,37 @@ def _fits(function: Callable[..., Any], hint: Any, value: Any, path: Path) -> No
     if ok:
         return
     name = _type_name(base)
-    given = "list" if made else "a number" if isinstance(value, Stand) else type(value).__name__
+    given = _given(value, made)
     if path:
         reason = f"{_named(path)} is declared {name}, but the answer gives {given}."
     else:
         reason = f"the function is annotated {name}, but its answer is {given}."
-    _refuse(function, path, reason,
-            "annotate with the type of the answer: a model, list[Model], Page[Model], a result class, list[Result], "
-            "or the type of the number")
+    instead = ("annotate with the type of the answer: a model, list[Model], Page[Model], a result class, list[Result], "
+               "or the type of the number")
+    if isinstance(value, RowStand | RowsRef) and value._into is None and name not in _GIVERS:
+        instead += ". For some fields of the row give the word a class with into=, such as get(Task, id, into=TaskOut)"
+    _refuse(function, path, reason, instead)
+
+
+# What is annotated as one of these wants no fields of a row.
+_GIVERS = ("int", "str", "bool", "float", "None", "NoneType")
+
+
+def _given(value: Any, made: bool) -> str:
+    """What the answer is, in words of the app and not of the plan."""
+    if made:
+        return "a list"
+    if isinstance(value, Stand):
+        return "a number"
+    if isinstance(value, RowStand):
+        return f"a row of {(value._into or value._model).__name__}"
+    if isinstance(value, PageRef):
+        return f"a page of {value._model.__name__}"
+    if isinstance(value, RowsRef):
+        return f"rows of {(value._into or value._model).__name__}"
+    if isinstance(value, GroupRef | ViewStand):
+        return f"{value._cls.__name__}"
+    return "None" if value is None else type(value).__name__
 
 
 def _type_name(base: Any) -> str:

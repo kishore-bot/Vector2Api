@@ -114,7 +114,9 @@ def test_a_missing_return_annotation_is_refused() -> None:
 
 
 def test_a_return_annotation_that_does_not_match_is_refused() -> None:
-    assert "is annotated Project" in refused(wrong_annotation)
+    said = refused(wrong_annotation)
+    assert "is annotated Project" in said and "its answer is a row of Task" in said and "RowStand" not in said, said
+    assert "give the word a class with into=" in said, said
 
 
 def test_a_count_must_be_an_int() -> None:

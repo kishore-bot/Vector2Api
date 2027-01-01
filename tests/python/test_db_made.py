@@ -304,7 +304,7 @@ async def test_a_wrong_type_names_the_line_and_the_field(tmp_path):
             Priorities(priority=2, open=find(MadeTask)),  # here
         ])
 
-    await _refused(tmp_path, wrong, "# here", "many[1].open is declared int, but the answer gives RowsRef")
+    await _refused(tmp_path, wrong, "# here", "many[1].open is declared int, but the answer gives rows of ")
 
 
 async def test_a_list_where_one_object_is_declared(tmp_path):
@@ -313,7 +313,7 @@ async def test_a_list_where_one_object_is_declared(tmp_path):
             one=[Priorities(priority=1, open=count(MadeTask))],  # here
         )
 
-    await _refused(tmp_path, wrong, "# here", "one is declared Priorities, but the answer gives list")
+    await _refused(tmp_path, wrong, "# here", "one is declared Priorities, but the answer gives a list")
 
 
 async def test_another_class_than_the_declared_one(tmp_path):
