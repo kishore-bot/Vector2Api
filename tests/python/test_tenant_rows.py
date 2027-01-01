@@ -65,6 +65,14 @@ class Rows:
         remove(Paper, where=[Paper.id == id])
         remove(Draft, where=[Draft.id == id])
 
+    @db
+    def added(self, id: uuid.UUID) -> None:
+        add(Paper(id=id, text="taken"))
+
+    @command(path="/add/{id}")
+    async def add_at(self, id: uuid.UUID) -> None:
+        await self.added(id)
+
     @command(path="/")
     async def add_one(self) -> uuid.UUID:
         return await self.new("mine")
@@ -113,6 +121,11 @@ async def test_a_key_of_another_tenant_reaches_nothing(serving, tmp_path, backen
         made = await client.call("POST", "/rows", headers=ann)
         assert made.status == 200, made.text
         other = made.json
+        # A key is unique over all tenants, so `add` with it is refused and changes nothing.
+        added = await client.call("POST", f"/rows/add/{other}", headers=far)
+        assert added.status == 409, added.text
+        assert (await client.call("GET", "/rows", headers=ann)).json == ["mine", "mine"]
+        assert (await client.call("GET", "/rows", headers=far)).json == []
         # `save` says that there is no such row; `change` and `remove` match none.
         saved = await client.call("POST", f"/rows/save/{other}", headers=far)
         assert saved.status == 404, saved.text
