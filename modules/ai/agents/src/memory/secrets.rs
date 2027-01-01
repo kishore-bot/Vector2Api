@@ -2,10 +2,9 @@
 //! purpose: a false refusal is cheap, a stored secret is not.
 
 /// `password: x`, `api-key=x` and the like.
-const NAMES: [&str; 10] = [
-    "password", "passwd", "secret", "apikey", "api_key", "api-key", "api key", "bearer", "accesstoken", "privatekey",
-];
-const SPLIT: [(&str, &str); 2] = [("access", "token"), ("private", "key")];
+const NAMES: [&str; 8] = ["password", "passwd", "secret", "apikey", "bearer", "token", "accesstoken", "privatekey"];
+const SPLIT: [(&str, &str); 5] =
+    [("api", "key"), ("secret", "key"), ("access", "key"), ("signing", "key"), ("private", "key")];
 
 /// The name may be in quotes, as in JSON, also JSON that is itself quoted.
 fn assigned(rest: &str) -> bool {
@@ -33,8 +32,10 @@ pub(crate) fn looks_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let bearer = lower.match_indices("bearer").any(|(at, word)| {
         let rest = &text[at + word.len()..];
-        let token = rest.trim_start();
-        token.len() < rest.len() && run_of(token, |one| one.is_ascii_alphanumeric() || "._~+/=-".contains(one)) >= 6
+        let after = rest.trim_start();
+        // The token may be quoted, also in JSON that is itself quoted.
+        let token = after.trim_start_matches(['"', '\'', '\\']);
+        after.len() < rest.len() && run_of(token, |one| one.is_ascii_alphanumeric() || "._~+/=-".contains(one)) >= 6
     });
     let sk = text.match_indices("sk-").any(|(at, word)| {
         run_of(&text[at + word.len()..], |one| one.is_ascii_alphanumeric() || one == '_' || one == '-') >= 16
@@ -65,13 +66,18 @@ mod tests {
             r#"{'api_key' : 'x'}"#,
             r#"{\"access_token\": \"x\"}"#,
             "send Bearer abcdef123",
+            r#"send Bearer \"abcdef123\""#,
+            "token: abc123",
+            "SECRET_KEY=abc",
+            "access_key = abc",
+            r#"{"signing-key": "x"}"#,
             "sk-abcdefghijklmnop",
             "AKIAABCDEFGHIJKLMNOP",
             "-----BEGIN RSA PRIVATE KEY-----",
         ] {
             assert!(looks_secret(secret), "{secret}");
         }
-        for plain in ["likes green tea", "forgot the password yesterday", "a secret santa on friday", "bearer of news", "the \"password\" page"] {
+        for plain in ["likes green tea", "forgot the password yesterday", "a secret santa on friday", "bearer of news", "the \"password\" page", "the token ring", "max_tokens: 5", "a signing key ceremony"] {
             assert!(!looks_secret(plain), "{plain}");
         }
     }
