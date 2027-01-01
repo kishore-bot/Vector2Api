@@ -48,6 +48,9 @@ RUN /opt/venv/bin/python -m compileall -q /src && rm -rf /src/wheels && chmod -R
 
 FROM docker.io/library/python:@PYTHON_IMAGE@
 ENV PATH=/opt/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 VECTOR_KEY_FILE=/run/secrets/vector.key
+# The image comes without the translated library of Python, and the app may not write it:
+# every process would translate it again at its start, for about 0.4 s.
+RUN python -m compileall -q -j 0 -x '/(test|idlelib|turtledemo)/' /usr/local/lib/python@PYTHON@
 # /data is the one folder that the app can write to. Put databases there.
 RUN mkdir /data && chown 10001:10001 /data
 COPY --from=build /opt/venv /opt/venv

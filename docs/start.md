@@ -123,7 +123,7 @@ curl -k https://127.0.0.1:8443/greetings/hello
 | `vector2 new container` | Adds a container file for Podman and Docker. See [container.md](container.md). |
 | `vector2 split NAME` / `join NAME` | Gives a feature its own service, or takes it back. |
 | `vector2 dev` | Serves the app in the `dev` flavor. It starts again after each change of a `.py` or `.toml` file. A mistake in the code keeps the old version running. |
-| `vector2 run` | Serves the app as `vector.toml` says. The flavor is `release` unless you pass `--flavor`. Stops on SIGTERM or Ctrl+C after the running requests end and the modules have stored their own work, within `[limits] drain`. A second signal stops at once. |
+| `vector2 run` | Serves the app as `vector.toml` says. The flavor is `release` unless you pass `--flavor`. Stops on SIGTERM or Ctrl+C after the running requests end and the modules have stored their own work, within `[limits] drain`. A second signal cuts them off. A handler that never returns cannot hold the server: it is ended 20 s after `drain`, or 5 s after a second signal, with exit code 1, and the log names the handler. |
 | `vector2 check` | Imports the app, prints its routes and checks the rules of every flavor. It exits with 1 when a rule is broken. Importing runs your code, so check only code you trust. |
 | `vector2 install NAME` | Adds a module, such as `csv`. See [modules.md](modules.md). |
 | `vector2 remove NAME` | Takes a module out again. |
