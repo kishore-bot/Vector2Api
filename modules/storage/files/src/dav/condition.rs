@@ -63,7 +63,8 @@ fn parse(mut text: &str) -> Option<Vec<List<'_>>> {
 
 /// What the request is about: its own path and that of its `Destination`.
 pub(super) struct About<'a> {
-    pub(super) tenant: &'a str,
+    /// Tenant and user.
+    pub(super) who: (&'a str, &'a str),
     pub(super) key: &'a str,
     pub(super) destination: Option<&'a str>,
     pub(super) prefix: &'a str,
@@ -79,11 +80,11 @@ pub(super) fn holds(locks: &Locks, header: &str, about: &About<'_>, now: u64) ->
         // a lock of anything the request touches: its path, below it, or the target.
         let named = list.resource.map(|tag| path::key_of(about.prefix, tag, about.host).ok());
         let locked = |token: &str| match &named {
-            Some(key) => key.as_deref().is_some_and(|key| locks.has(about.tenant, key, false, token, now)),
+            Some(key) => key.as_deref().is_some_and(|key| locks.has(about.who, key, false, token, now)),
             None => [Some(about.key), destination.as_deref()]
                 .into_iter()
                 .flatten()
-                .any(|key| locks.has(about.tenant, key, true, token, now)),
+                .any(|key| locks.has(about.who, key, true, token, now)),
         };
         list.conditions.iter().all(|(not, token)| token.is_some_and(locked) != *not)
     })
