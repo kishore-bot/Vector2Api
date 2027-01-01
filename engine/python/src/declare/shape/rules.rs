@@ -1,10 +1,16 @@
 //! The rules of one `Annotated`: which fit the type, and what they limit.
 
 use pyo3::prelude::*;
+use pyo3::types::PyType;
 use v2_schema::{TextRule, Type};
 use super::super::tools::{Tools, type_name};
 use crate::errors::stop;
 use super::{MAX_TEXT, MAX_EMAIL, MAX_URL, MAX_TEXT_CHARS, MAX_BYTES};
+
+/// Libraries whose objects in `Annotated` check a value there. Here they check
+/// nothing, so they are refused: who wrote one believes that it holds. Any other
+/// object stays what Python says it is, a note for somebody else.
+const OTHERS: [&str; 6] = ["annotated_types", "pydantic", "pydantic_core", "msgspec", "fastapi", "typer"];
 
 /// The rules of one `Annotated`. Each must fit the type it stands on.
 pub(super) struct Rules<'t, 'py> {
@@ -34,12 +40,36 @@ impl<'t, 'py> Rules<'t, 'py> {
 
     pub(super) fn add(&mut self, extras: impl Iterator<Item = Bound<'py, PyAny>>) -> PyResult<()> {
         for extra in extras {
-            for (name, class) in &self.classes {
-                if extra.is_instance(class)? {
-                    self.found.push((name, extra));
-                    break;
-                }
+            let known = self.classes.iter().find_map(|(name, class)| match extra.is_instance(class) {
+                Ok(true) => Some(Ok(*name)),
+                Ok(false) => None,
+                Err(error) => Some(Err(error)),
+            });
+            match known.transpose()? {
+                Some(name) => self.found.push((name, extra)),
+                None => self.refuse_silent(&extra)?,
             }
+        }
+        Ok(())
+    }
+
+    /// Stops for an object that looks like a check and would check nothing.
+    fn refuse_silent(&self, extra: &Bound<'py, PyAny>) -> PyResult<()> {
+        if let Some((name, _)) = self.classes.iter().find(|(_, class)| extra.is(class)) {
+            stop!("{}: {name} without brackets checks nothing: write {name}(...)", self.here);
+        }
+        let class = match extra.cast::<PyType>() {
+            Ok(class) => class.clone(),
+            Err(_) => extra.get_type(),
+        };
+        let module = class.getattr("__module__")?.extract::<String>().unwrap_or_default();
+        let library = module.split('.').next().unwrap_or_default();
+        if OTHERS.contains(&library) {
+            stop!(
+                "{}: {} of {library} checks nothing here. Use the rules of vector2: Range, MinLen, MaxLen, Pattern",
+                self.here,
+                class.name()?
+            );
         }
         Ok(())
     }

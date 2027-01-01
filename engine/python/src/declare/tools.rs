@@ -277,7 +277,9 @@ pub(crate) fn own<'py>(
     class: &Bound<'py, PyAny>,
     name: &str,
 ) -> PyResult<Option<Bound<'py, PyAny>>> {
-    let found = class.getattr("__dict__")?.call_method1("get", (name,))?;
+    // What is no class, such as a number given by mistake, has none.
+    let Some(namespace) = class.getattr_opt("__dict__")? else { return Ok(None) };
+    let found = namespace.call_method1("get", (name,))?;
     Ok((!found.is_none()).then_some(found))
 }
 

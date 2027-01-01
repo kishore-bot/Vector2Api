@@ -134,7 +134,8 @@ class Notes:
 
 Call them from `async def` code: `await self.titled("a")`. The words are `get`,
 `find`, `page`, `load`, `group`, `count`, `add`, `save`, `change`, `remove` and `check`.
-In a `@command` the calls of one database share one transaction.
+In a `@command` the calls of one database share one transaction. [queries.md](queries.md) shows
+each of them in one app.
 
 ## PostgreSQL on the same computer
 

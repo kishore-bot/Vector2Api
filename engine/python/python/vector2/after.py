@@ -21,6 +21,8 @@ def on_success(route):
     values as `Inject[...]`. An error in it is only logged."""
 
     def mark(method):
+        # Two of them on one method: the engine refuses it at the start.
+        setattr(method, "__vector_twice__", hasattr(method, "__vector_on_success__"))
         setattr(method, "__vector_on_success__", route)
         _marked.append(method)
         return method

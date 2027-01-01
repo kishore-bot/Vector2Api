@@ -3,7 +3,9 @@
 The module `rag` stores your texts in PostgreSQL with pgvector, finds the parts
 that fit a question and lets a model answer from them, with the sources. Each
 tenant sees only its own documents. It needs `ai` ([ai.md](ai.md)) and a
-PostgreSQL with pgvector 0.8 or newer; other databases do not work.
+PostgreSQL with pgvector 0.8 or newer; other databases do not work. Take 0.8.7 or
+newer: [earlier versions](https://github.com/pgvector/pgvector/blob/master/CHANGELOG.md)
+have faults in memory while they build an index.
 
 ```toml
 [server]

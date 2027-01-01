@@ -43,7 +43,13 @@ impl<'py> Method<'_, 'py> {
     ) -> PyResult<(Takes, WorkDraft)> {
         let (tools, place) = (self.tools, self.place.clone());
         let py = tools.py;
-        let (classes, status): (Bound<'py, PyTuple>, Option<i64>) = self.mark.extract()?;
+        let (classes, status, twice): (Bound<'py, PyTuple>, Option<i64>, bool) = self.mark.extract()?;
+        if twice {
+            stop!(
+                "{place} has @on_error twice, and only one would count. Name all errors in one, such as \
+                 @on_error(A, B), or make two methods."
+            );
+        }
         if classes.is_empty() {
             stop!("{place}: @on_error names the errors that it takes, such as @on_error(PaymentDown)");
         }
@@ -94,6 +100,16 @@ impl<'py> Method<'_, 'py> {
         let Some(first) = parameters.next() else {
             stop!("{place}: the first parameter after self is the error");
         };
+        if let Some(hint) = hints.get_item(&first.name)?
+            && !may_be_error(tools, &hint)?
+        {
+            stop!(
+                "{place}({}): the first parameter after self is the error, and its type is a class of errors, \
+                 not {}",
+                first.name,
+                type_name(&hint)
+            );
+        }
         let mut args = vec![Given {
             name: PyString::intern(py, &first.name).unbind(),
             from: WorkArg::Passed(Passed::Error),
@@ -177,6 +193,29 @@ fn declared<'py>(tools: &Tools<'py>, hints: &Bound<'py, PyDict>, place: &str) ->
              such as -> Problem or -> Problem | VectorError, or remove status=."
         ),
     }
+}
+
+/// Whether an error can be of the type `hint`. Only a class that no error is,
+/// or a union with one, says no: what cannot be judged here is left alone.
+fn may_be_error<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>) -> PyResult<bool> {
+    let hint = tools.opened(hint)?;
+    if tools.injected(&hint)?.is_some() {
+        return Ok(false);
+    }
+    if tools.is_origin(&hint, &tools.union)? {
+        for member in tools.args(&hint)? {
+            if !may_be_error(tools, &member)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let builtins = tools.py.import("builtins")?;
+    let (error, object) = (builtins.getattr("BaseException")?, builtins.getattr("object")?);
+    Ok(match hint.cast::<PyType>() {
+        Ok(class) => class.is(&object) || class.is_subclass(&error)?,
+        Err(_) => !hint.is_none(),
+    })
 }
 
 /// Whether the hint is `Caller | None`.

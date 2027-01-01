@@ -33,8 +33,33 @@ class Pair:
     two: Line
 
 
+class Mark(Model, table="pt_mark"):
+    id: int = key()
+    line: int
+    seen: int = 0
+
+
+@dataclass
+class Marked:
+    title: str
+    marks: int
+
+
 @unit(path="/lines")
 class Lines:
+    @db
+    def mark(self, id: int) -> int:
+        return add(Mark(line=id)).id
+
+    @db
+    @command(path="/direct/{id}", allow="open")
+    def behind(self, id: int) -> Marked:
+        """The line is asked for when the answer about the mark is there: a later trip."""
+        mark = get(Mark, id, lock=True)
+        line = get(Line, mark.line, lock=True)
+        change(Mark, where=[Mark.id == mark.id], seen=Mark.seen + 1)
+        return Marked(title=line.title, marks=mark.seen)
+
     @db
     def put(self, title: str) -> int:
         return add(Line(title=title)).id
@@ -75,6 +100,20 @@ class Lines:
         find(Line, order=Line.id, limit=50)
         find(Line, order=Line.id, limit=50)
         return "read"
+
+    @command(path="/mark/{id}", allow="open")
+    async def new_mark(self, id: int) -> int:
+        return await self.mark(id)
+
+    @command(path="/behind/{id}", allow="open")
+    async def seen(self, id: int) -> list[str]:
+        made = await self.behind(id)
+        return [made.title, str(made.marks)]
+
+    @command(path="/apart/{id}", allow="open")
+    async def apart(self, id: int) -> str:
+        await self.mark(id)
+        return (await self.read(id)).title
 
     @command(path="/unread/{title}", allow="open")
     async def unread(self, title: str) -> list[str]:
@@ -195,6 +234,24 @@ async def test_a_changed_table_does_not_stop_statements_sent_together(served):
         for title in ("b", "c"):
             reply = await post(f"both/{title}")
             assert (reply.status, reply.json) == (200, title), reply.text
+
+
+async def test_a_changed_table_does_not_stop_a_later_statement(served):
+    """The plan that no longer fits is the one of a later trip, so the fault has ended
+    the transaction. What the engine holds whole runs again from its start; when code of
+    the app runs in between it cannot, and the client is told to try again."""
+    async with served('pool = 1') as post:
+        row = (await post("put/one")).json
+        mark = (await post(f"mark/{row}")).json
+        assert (await post(f"behind/{mark}")).json == ["one", "0"]
+        assert (await post(f"apart/{row}")).json == "one"
+        sql("alter table pt_line alter column title type varchar(200)")
+        reply = await post(f"direct/{mark}")
+        assert (reply.status, reply.json) == (200, {"title": "one", "marks": 1}), reply.text
+        assert (await post(f"behind/{mark}")).json == ["one", "2"], "the write of the lost try counted"
+        sql("alter table pt_line alter column title type varchar(210)")
+        assert (await post(f"apart/{row}")).status == 503
+        assert (await post(f"apart/{row}")).status == 200
 
 
 async def test_reads_whose_rows_are_not_used_are_sent_together(served):

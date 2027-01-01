@@ -70,10 +70,20 @@ pub(crate) fn replace(out: &mut String, with: &str, what: &str) {
 fn random_words(text: &str) -> String {
     let part = |c: char| c.is_ascii_alphanumeric() || "-_+".contains(c);
     let random = |word: &str| {
-        word.len() >= 24
-            && word.chars().any(|c| c.is_ascii_digit())
-            && word.chars().any(|c| c.is_ascii_uppercase())
-            && word.chars().any(|c| c.is_ascii_lowercase())
+        let (mut digits, mut upper, mut lower, mut signs) = (0, 0, 0, 0);
+        for byte in word.bytes() {
+            match byte {
+                b'0'..=b'9' => digits += 1,
+                b'A'..=b'Z' => upper += 1,
+                b'a'..=b'z' => lower += 1,
+                _ => signs += 1,
+            }
+        }
+        // A key in hex or base32 has letters of one kind only. Names of that
+        // length have signs between their words, or hardly a digit.
+        let mixed = digits > 0 && upper > 0 && lower > 0;
+        let one_kind = signs == 0 && digits >= 4 && upper + lower >= 1;
+        word.len() >= 24 && (mixed || one_kind)
     };
     let mut out = String::with_capacity(text.len());
     for piece in text.split_inclusive(|c: char| !part(c)) {
@@ -167,4 +177,28 @@ pub(crate) fn literal(text: &str, at: usize) -> Option<(usize, usize)> {
         end += if byte == b'\\' && at_of(text, end + 1) != b'\n' { 2 } else { 1 };
     }
     Some((open, text.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hide;
+
+    #[test]
+    fn a_random_word_is_hidden_under_any_name() {
+        for secret in [
+            "x7KqPz2LmN8vRt4WcY6sBd3F",                                         // mixed
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", // hex
+            "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",                                 // base32
+        ] {
+            let text = hide(&format!("shelf = \"{secret}\"\n"), true);
+            assert!(!text.contains(secret), "{text}");
+        }
+    }
+
+    #[test]
+    fn names_and_plain_words_stay() {
+        let text = "def test_the_second_step_of_2027_is_shown(self): MAX_CONNECTIONS_PER_HOST_2 = 1\n\
+                    id = '550e8400-e29b-41d4-a716-446655440000'; internationalizationsupport2()\n";
+        assert_eq!(hide(text, true), text);
+    }
 }

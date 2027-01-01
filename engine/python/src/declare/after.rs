@@ -78,6 +78,12 @@ pub(crate) fn collect<'py>(
                     place: format!("{}.{name}", type_name(&class)),
                     name,
                 };
+                if member.getattr("__vector_twice__")?.is_truthy()? {
+                    stop!(
+                        "{} has @on_success twice, and only one would count. Make a method for each route.",
+                        method.place
+                    );
+                }
                 let routes = method.routes(&route, units, drafts)?;
                 let public = routes.iter().any(|&one| drafts[one].operation.public);
                 let draft = method.compile(graph, unit, &member)?;

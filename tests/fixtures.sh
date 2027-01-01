@@ -351,7 +351,7 @@ if [ $# -gt 0 ]; then
 else
     # One run for each folder: their conftest files and module names would clash.
     for folder in tests/python tests/db/python tests/ai/agents tests/ai/evals tests/ai/rag tests/background/jobs \
-        tests/identity/roles tests/storage/python modules/connect/webhooks/tests modules/connect/notify/tests \
+        tests/identity/roles tests/storage/python tests/connect modules/background/locks/tests modules/connect/webhooks/tests modules/connect/notify/tests \
         modules/devtools/testing/tests; do
         say "pytest $folder"
         "$PY" -m pytest -q -rs -p no:cacheprovider "$folder" || fail "pytest $folder"

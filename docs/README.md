@@ -17,6 +17,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [types.md](types.md): typed bodies and answers, field rules, wrong bodies.
 - [errors.md](errors.md): all error codes, 400 against 422, `fields`.
 - [database.md](database.md): models, `@db`, migrations, bytes and encrypted fields.
+- [queries.md](queries.md): lists, filters, pages, search, changes, versions and soft delete, with one app.
 - [cache.md](cache.md): one `@cached` cache for all workers and machines (Redis, Valkey).
 - [injection.md](injection.md): providers, scopes, cleanup, start and stop, tests.
 - [settings.md](settings.md): `vector.toml` sections, your own settings, secrets, workers, certificates.
@@ -29,6 +30,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [sessions_live.md](sessions_live.md): `@session`, live talk with a client over a WebSocket.
 - [share.md](share.md): `@query(share=True)`.
 - [together.md](together.md): several reads at the same time.
+- [rates.md](rates.md): how often a caller may ask. [cors.md](cors.md): a website on another address. [compression.md](compression.md): smaller answers.
 - [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
 - [openapi.md](openapi.md): the description of your API.
 - [asyncapi-authzen.md](asyncapi-authzen.md): your events described, and "may this user do this?" for other systems.
@@ -82,6 +84,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 ## Other systems
 
 - [http.md](http.md): calls to other services, with typed answers.
+- [csv.md](csv.md): CSV files in and out, with the line of each mistake.
 - [webhooks.md](webhooks.md): `@webhook` for signed calls of Stripe, GitHub and others, and calls to your tenants.
 - [notify.md](notify.md): tell a user by site, mail, webhook, SMS or push.
 - [mail.md](mail.md): send mail over SMTP.
@@ -110,4 +113,5 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [container.md](container.md): the container file, for Podman and Docker.
 - [windows.md](windows.md): what is different on Windows.
 - [dashboard.md](dashboard.md): Pulse in the terminal.
+- [otel.md](otel.md): traces and metrics to an OpenTelemetry collector.
 - [profiler.md](profiler.md): where the CPU time of a worker goes.

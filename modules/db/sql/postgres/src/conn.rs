@@ -86,8 +86,11 @@ impl Conn {
                     Err(fault) => Err(fault),
                 };
                 match again {
-                    // Inside a transaction the first fault ended it: that one is the answer.
-                    Err(Fault::Broken(message)) if message.starts_with(crate::error::AFTER_FAILED) => Err(fault),
+                    // Inside a transaction the first fault ended it. Nothing of it stays, and
+                    // the statement is forgotten, so the whole transaction can run again.
+                    Err(Fault::Broken(message)) if message.starts_with(crate::error::AFTER_FAILED) => {
+                        Err(Fault::Contended("a plan does not fit its table any more".into()))
+                    }
                     answer => answer,
                 }
             }

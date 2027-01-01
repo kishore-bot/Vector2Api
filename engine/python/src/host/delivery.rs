@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use pyo3::exceptions::PyRuntimeError;
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use pyo3::wrap_pyfunction;
@@ -124,13 +125,13 @@ pub(crate) fn module_drain(py: Python<'_>) -> PyResult<()> {
 
 fn deliver(py: Python<'_>, item: Ready) -> PyResult<()> {
     let future = item.future.bind(py);
-    if future.call_method0("done")?.is_truthy()? {
+    if future.call_method0(intern!(py, "done"))?.is_truthy()? {
         return Ok(());
     }
     let hint = item.hint.as_ref().map(|hint| hint.bind(py));
     match into_value(py, item.answer, hint) {
-        Ok(value) => future.call_method1("set_result", (value,)).map(drop),
-        Err(error) => future.call_method1("set_exception", (error.value(py),)).map(drop),
+        Ok(value) => future.call_method1(intern!(py, "set_result"), (value,)).map(drop),
+        Err(error) => future.call_method1(intern!(py, "set_exception"), (error.value(py),)).map(drop),
     }
 }
 
@@ -169,8 +170,9 @@ pub(crate) fn signalled(future: Py<PyAny>) {
 }
 
 fn resolve(future: &Bound<'_, PyAny>) -> PyResult<()> {
-    if !future.call_method0("done")?.is_truthy()? {
-        future.call_method1("set_result", (future.py().None(),))?;
+    let py = future.py();
+    if !future.call_method0(intern!(py, "done"))?.is_truthy()? {
+        future.call_method1(intern!(py, "set_result"), (py.None(),))?;
     }
     Ok(())
 }
