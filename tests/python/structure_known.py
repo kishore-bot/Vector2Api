@@ -2,7 +2,7 @@
 
 FILES = {
     "engine/python/python/vector2/_loop.py": 682,
-    "engine/python/src/host/modules.rs": 536,
+    "engine/python/src/host/modules.rs": 529,
     "modules/db/core/src/check_plan.rs": 525,
     "engine/transport/src/tcp/requests.rs": 523,
     "engine/python/src/declare/contract.rs": 508,

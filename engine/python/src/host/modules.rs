@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use v2_config::{Config, EntryKind, SERVICE_VARIABLE};
+use v2_config::{Config, EntryKind};
 use v2_loader::{DoorSpec, KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
 
-use super::{database_named::databases_named, delivery, shared_cache::SharedCache};
+use super::{database_named::databases_named, delivery, own_keys::OwnKeys, shared_cache::SharedCache};
 use super::doors::{Engine, place_web, switched};
 use super::verify::MAX_AUTH_MODULES;
 use crate::declare::Provided;
@@ -87,8 +87,7 @@ impl Plan {
             .unwrap_or_else(|_| config.folder.clone())
             .display()
             .to_string();
-        // A name in an app that is not split stops the start, in `remote::part`.
-        let service = std::env::var(SERVICE_VARIABLE).ok().filter(|name| !name.is_empty());
+        let own_keys = OwnKeys::new(&app_folder, &config.flavor);
         let mut sections = Vec::with_capacity(names.len());
         let mut web = Vec::new();
         for (module, name) in loaded.iter().zip(&names) {
@@ -108,23 +107,7 @@ impl Plan {
                     section.set(secret, Value::Text(value));
                 }
             }
-            // Every module gets the folder of the app and the flavor first, in every way
-            // it is opened. The user cannot replace them.
-            if section.has("folder") {
-                stop!("[{name}] has the key folder, which the engine fills in by itself. The module has another key, such as dir.");
-            } else if section.has("flavor") {
-                stop!("[{name}] has the key flavor, which the engine fills in by itself. Choose it with --flavor.");
-            }
-            if module.manifest.service {
-                if section.has("service") {
-                    stop!("[{name}] has the key service, which the engine fills in by itself. Choose it with --service.");
-                }
-                if let Some(service) = &service {
-                    section.prepend("service", Value::Text(service.clone()));
-                }
-            }
-            section.prepend("flavor", Value::Text(config.flavor.clone()));
-            section.prepend("folder", Value::Text(app_folder.clone()));
+            own_keys.put(&mut section, name, module.manifest.service)?;
             sections.push((name.clone(), section));
         }
         for entry in &entries {
