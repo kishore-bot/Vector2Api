@@ -37,8 +37,9 @@ For the people who look after Vector2API. Users find the plan in [SECURITY.md](S
 6. **Publish.** The same with `upload` on. It waits for an approval in the environment `pypi`.
    Then the modules go to GitHub, the engine to PyPI, and the release opens. A number can be
    used once and never again.
-7. **After it.** Move the branch `release` to the commit, publish the documentation, and
-   answer the issues that are closed with it. For a security hole, publish the advisory.
+7. **After it.** Move the branch `release` to the commit. In the documentation, chapters 0
+   and 1 of the book name the version: change it, run chapter 1 again, then publish the
+   site. Answer the issues that are closed with it. For a security hole, publish the advisory.
 
 ## When something goes wrong
 
