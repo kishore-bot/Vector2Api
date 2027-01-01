@@ -128,7 +128,9 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
                 } else {
                     self.book.notes(&who.tenant, &who.user, most).await?
                 };
-                memory::prompt(&found, self.settings.max_result)
+                // The notes are input too: at most half of what one call may hold.
+                let all = self.settings.max_result;
+                memory::prompt(&found, agent.input.map_or(all, |input| all.min(input.room() / 2)))
             }
         };
         loop {

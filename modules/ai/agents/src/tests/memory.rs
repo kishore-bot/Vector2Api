@@ -7,6 +7,7 @@ use v2_sdk::Val;
 
 use super::{World, agent, ann, answer, block_on, calls, who};
 use crate::declare::Agent;
+use crate::fit::Input;
 use crate::memo::{Run, State};
 use crate::memory::book::Notes;
 use crate::memory::{self, HEADING, Limits, Refused};
@@ -153,4 +154,19 @@ fn a_refused_note_of_the_model_is_failed_and_not_uncertain() {
     let done = start(&world, &ann(), &agent);
     assert_eq!((done.state, done.body.steps[0].status.as_str()), (State::Done, "failed"));
     assert!(block_on(world.book.notes("acme", "ann", 9)).expect("notes").is_empty());
+}
+
+/// The notes are part of the input of a call, so they leave room for the rest.
+#[test]
+fn notes_leave_room_within_max_input() {
+    let world = World::new([answer("ok")]);
+    for at in 0..3 {
+        keep(&world, &ann(), &format!("{at} {}", "tea ".repeat(500)));
+    }
+    let agent = Agent { memory: 3, input: Some(Input { most: 4096, redacts: false }), ..agent() };
+    start(&world, &ann(), &agent);
+    let said = messages(&world, 0);
+    let bytes: usize = said.iter().map(|(_, text)| text.len()).sum();
+    assert!(bytes < 4096, "{bytes}");
+    assert!(said[1].1.contains("tea"), "some notes are still given");
 }

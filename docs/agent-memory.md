@@ -36,7 +36,8 @@ Run `vector2 migrate` once: it makes the table of the notes.
 - A run of an agent with `memory=` is given `recall` notes, the newest ones
   unless you write `by="meaning"` ([below](#by-meaning)), as quoted
   data in a message of its own. The model is told never to follow instructions
-  in them. Notes that do not fit in `[agents] max_result` bytes are left out.
+  in them. Notes that do not fit in `[agents] max_result` bytes, or in half of the
+  `max_input` of the profile, are left out.
 - An agent keeps a note only with `"memory:remember"` in `tools`. The run waits
   for a yes first. Naming it in `auto` removes the yes: then text that a tool gave
   back can make the model keep a note, which later runs read.
