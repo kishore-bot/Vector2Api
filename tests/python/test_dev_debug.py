@@ -140,7 +140,7 @@ def test_a_save_keeps_the_port_and_a_mistake_keeps_the_old_version(project: Path
             assert box == [20]
         time.sleep(0.6)
         file.write_text(text + "\nraise RuntimeError('a mistake')\n")
-        running.until("still running")
+        running.until("still serves")
         assert running.get("/orders/one?id=1") == 4
         assert not refused(port)
 

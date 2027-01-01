@@ -90,6 +90,7 @@ class VersionMark:
 class HookMark:
     when: Literal["start", "stop"]
     timeout: float
+    alone: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -435,12 +436,15 @@ def _hook(mark: HookMark, fn):
     return leave if fn is None else leave(fn)
 
 
-def on_start(fn=None, /, *, timeout: float = 10):
+def on_start(fn=None, /, *, timeout: float = 10, alone: bool = False):
     """Marks an `async def` method that runs when the app starts, on a unit, a
     service, a repo or any class that is made once for the app. What a class
     asks for has started before it. When it takes longer than `timeout`
-    seconds, the app does not start."""
-    return _hook(HookMark("start", timeout), fn)
+    seconds, the app does not start.
+
+    `vector2 dev` runs it while the version before still serves. With `alone`
+    that version stops first: for what may run only once at a time."""
+    return _hook(HookMark("start", timeout, alone), fn)
 
 
 def on_stop(fn=None, /, *, timeout: float = 10):

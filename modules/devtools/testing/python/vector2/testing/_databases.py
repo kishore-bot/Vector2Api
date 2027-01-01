@@ -9,6 +9,7 @@ import secrets
 
 from vector2 import _engine, _loop, errors
 from vector2._engine import App
+from vector2._starts import started
 
 # The module reads it when it opens: "open" guards the databases, "fresh" also
 # removes the SQLite files.
@@ -107,7 +108,7 @@ class Databases:
         app = self._app
         if not entries:
             return
-        await _loop._started(app, "prepare")
+        await started(app, "prepare")
         app._use_rules()
         _loop.open_app(app)
         for entry in entries:

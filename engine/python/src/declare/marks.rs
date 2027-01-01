@@ -126,4 +126,6 @@ pub(crate) struct HookMark {
     /// "start" or "stop"
     pub when: String,
     pub timeout: f64,
+    /// Not beside the version before, under `vector2 dev`.
+    pub alone: bool,
 }

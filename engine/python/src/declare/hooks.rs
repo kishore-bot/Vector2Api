@@ -23,6 +23,7 @@ pub(crate) struct Hook {
     pub name: String,
     pub starts: bool,
     pub timeout: f64,
+    pub alone: bool,
 }
 
 /// The class of the object that a provider gives, if the app writes it.
@@ -78,7 +79,7 @@ pub(crate) fn hooks_of_start<'py>(
             continue;
         }
         keep_made(&class)?;
-        for (method, member, HookMark { when, timeout }) in marked(&class)? {
+        for (method, member, HookMark { when, timeout, alone }) in marked(&class)? {
             let name = format!("{}.{method}", type_name(&class));
             if !tools.is_function(&member)? || !tools.is_coroutine(&member)? {
                 stop!("{name}: a start or stop hook is an `async def` method");
@@ -96,6 +97,7 @@ pub(crate) fn hooks_of_start<'py>(
                 name,
                 starts: when == "start",
                 timeout,
+                alone,
             });
         }
     }
