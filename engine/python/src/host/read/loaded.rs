@@ -87,7 +87,7 @@ pub(super) fn loaded<'py>(
     };
     let atlas = atlas::wanted().then(|| {
         let name = world.config.app().map(|app| app.name).unwrap_or_default();
-        let receivers = modules.map(|plan| plan.receivers(&mut world.config));
+        let receivers = modules.map(|plan| plan.receivers());
         let made = atlas::Made {
             world,
             start: &plan.start,

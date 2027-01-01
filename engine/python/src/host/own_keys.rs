@@ -2,9 +2,10 @@
 //! user cannot replace them.
 
 use pyo3::prelude::*;
-use v2_config::SERVICE_VARIABLE;
-use v2_loader::{Section, Value};
+use v2_config::{Config, SERVICE_VARIABLE};
+use v2_loader::{Manifest, Section, Value};
 
+use super::of_service;
 use crate::errors::stop;
 
 /// What is the same for every module of the app.
@@ -20,6 +21,11 @@ impl OwnKeys {
     pub(super) fn new(folder: &str, flavor: &str) -> Self {
         let service = std::env::var(SERVICE_VARIABLE).ok().filter(|name| !name.is_empty());
         Self { folder: folder.into(), flavor: flavor.into(), service }
+    }
+
+    /// The section of a module, with the settings of this service in their place.
+    pub(super) fn table(&self, config: &mut Config, module: &Manifest) -> PyResult<Option<toml::Table>> {
+        of_service::table(config, module, self.service.as_deref())
     }
 
     /// Puts the folder of the app and the flavor first, in every way the module is

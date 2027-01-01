@@ -40,6 +40,9 @@ pub struct Manifest {
     /// `service = true`: in a split app the module gets the setting `service`, the
     /// name of the service that runs here, because its tables may be shared.
     pub service: bool,
+    /// Settings that each service of a split app has for itself: `receive` may be
+    /// written as `[NAME.receive_of] SERVICE = [...]`. The module gets `receive`.
+    pub of_service: Vec<String>,
     /// Services that other modules may use, but that the app may not call by name.
     pub private: Vec<String>,
     /// `library = false`: a module with Python declarations only. It has no library,
@@ -211,6 +214,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         app_file: flag("app_file", false)?,
         caller: flag("caller", false)?,
         service: flag("service", false)?,
+        of_service: list("of_service")?,
         private,
         library,
         name,

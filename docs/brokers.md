@@ -97,7 +97,8 @@ is right for the processes of one app and wrong for two apps, which would each g
 part. So outside `dev` an app with `receive` must set it (`dev`: "vector2"). A new name
 starts anew: Kafka and Redis read the topic from its beginning, NATS as the stream says.
 An app that ran without the setting goes on where it was with "vector2".
-In a [split app](services.md) each service adds its name: `shop-billing`.
+In a [split app](services.md) each service adds its name: `shop-billing`. RabbitMQ has no
+such name: there each service has [queues of its own](services.md#stored-events).
 
 Make streams, topics, exchanges and bindings yourself. RabbitMQ: a queue that
 is there with other arguments (such as a quorum queue) is refused at the

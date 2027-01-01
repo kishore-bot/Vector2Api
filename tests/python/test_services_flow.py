@@ -324,3 +324,24 @@ async def test_a_stored_event_crosses_the_services_through_a_broker(tmp_path):
         assert arrived() == orders
     finally:
         shop.stop()
+
+
+@pytest.mark.skipif("VECTOR2_TEST_EVENTS" not in os.environ, reason="VECTOR2_TEST_EVENTS is not set")
+@pytest.mark.parametrize(("lines", "word"), [
+    ('receive = ["events"]\n', '"events" would be read by the services orders and payments'),
+    ('[rabbitmq.receive_of]\norders = ["events"]\npayments = ["bills", "events"]\n', '"events" would be read by'),
+    ('[rabbitmq.receive_of]\norder = ["events"]\n', "names order, but the services are orders, payments"),
+])
+async def test_two_services_with_one_queue_do_not_start(tmp_path, lines, word):
+    shop = Shop(tmp_path, "services")
+    change(tmp_path, "vector.toml", 'use = ["remote"]', 'use = ["remote", "sqlite", "events", "rabbitmq"]')
+    config = tmp_path / "vector.toml"
+    config.write_text(config.read_text() + '[db]\nkind = "sqlite"\nname = "shop.db"\n[rabbitmq]\ntls = false\n'
+                      'servers = ["127.0.0.1:9"]\naccept = ["Charged"]\ntenants = ["events="]\n' + lines, encoding="utf-8")
+    try:
+        shop.start("orders")
+        assert await asyncio.to_thread(shop.running["orders"].wait, 30) != 0
+        log = (tmp_path / "orders.log").read_text(encoding="utf-8")
+        assert word in log and "[rabbitmq.receive_of]" in log, log
+    finally:
+        shop.stop()
