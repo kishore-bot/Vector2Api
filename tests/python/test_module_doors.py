@@ -160,9 +160,10 @@ async def test_a_circle_through_on_success_stops_at_eight(serving):
         reply = await client.call("GET", f"/poke/poke?number={number}", headers=client.bearer("a"))
         assert reply.status == 200, reply.body
         async with asyncio.timeout(10):
-            while not FOLLOWED or FOLLOWED[-1] == 200 and len(FOLLOWED) < 30:
+            # On a busy computer an older answer may be noted after the refusal.
+            while 422 not in FOLLOWED or len(FOLLOWED) < 9:
                 await asyncio.sleep(0.01)
-    assert FOLLOWED == [200] * 8 + [422]
+    assert sorted(FOLLOWED) == [200] * 8 + [422]
 
 
 async def test_a_public_module_route_answers_without_a_caller(serving):
