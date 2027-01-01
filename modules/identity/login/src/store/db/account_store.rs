@@ -228,6 +228,10 @@ impl AccountStore for DbStore {
         Box::pin(async move { self.fits(s::END_SESSION, &[id.into(), sid.into(), until.into()]).await })
     }
 
+    fn note_ended<'a>(&'a self, sid: &'a str, until: i64) -> Step<'a, ()> {
+        Box::pin(async move { Ok(self.call(s::NOTE_ENDED, &[sid.into(), until.into()]).await.map(drop)?) })
+    }
+
     fn prune_sessions<'a>(&'a self, user: &'a str, now: i64) -> Step<'a, ()> {
         Box::pin(async move { self.count(s::PRUNE_SESSIONS, &[user.into(), now.into()]).await.map(drop) })
     }

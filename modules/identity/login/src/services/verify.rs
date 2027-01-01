@@ -65,11 +65,14 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
             (None, Dpop::Required) => Val::Bool(true),
             (None, _) => Val::Null,
         };
+        // For another program: the roles of the person count too, and then the cap.
+        let held = claims.held.as_ref().unwrap_or(&claims.permissions);
+        let cap = claims.cap.as_deref().map_or(Val::Null, texts);
         Val::list([
             Val::Text(claims.tenant),
             Val::Text(claims.sub),
-            texts(&claims.permissions),
-            Val::Null,
+            texts(held),
+            cap,
             Val::Int(claims.exp.min(now + KEPT)),
             claims.auth_time.map_or(Val::Null, Val::Int),
             binding,

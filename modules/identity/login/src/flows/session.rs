@@ -69,6 +69,7 @@ fn tokens(
         sid: &sid,
         authenticated: (authenticated > 0).then_some(authenticated),
         key,
+        client: None,
     };
     let access = state.signer.sign(&who, now, seconds)?;
     let bound = key.is_some();

@@ -234,6 +234,12 @@ impl AccountStore for Memory {
         })
     }
 
+    fn note_ended<'a>(&'a self, sid: &'a str, until: i64) -> Step<'a, ()> {
+        self.step(move |d| {
+            d.ended_sessions.insert(sid.to_owned(), EndedSession { sid: sid.to_owned(), until });
+        })
+    }
+
     fn prune_sessions<'a>(&'a self, user: &'a str, now: i64) -> Step<'a, ()> {
         self.step(move |d| d.sessions.retain(|_, s| s.user != user || s.expires > now))
     }

@@ -80,7 +80,7 @@ fn a_failed_read_keeps_what_is_known() {
 #[test]
 fn a_token_without_an_epoch_is_refused() {
     let rig = rig(&[]);
-    let who = Subject { user: "u", tenant: "acme", permissions: &[], epoch: 0, sid: "s", authenticated: None, key: None };
+    let who = Subject { user: "u", tenant: "acme", permissions: &[], epoch: 0, sid: "s", authenticated: None, key: None, client: None };
     let token = rig.state.signer.sign(&who, START, 60).expect("token");
     let mut parts: Vec<&str> = token.expose().split('.').collect();
     let claims = String::from_utf8(crate::crypto::unb64(parts[1]).expect("b64")).expect("text");
