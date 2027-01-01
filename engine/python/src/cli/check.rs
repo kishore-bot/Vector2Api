@@ -106,13 +106,16 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     if let Err(error) = flushed {
         error.print(py);
     }
-    let refused = |one: &Found| one.1.level == Level::Error;
-    let errors = found.iter().filter(|one| refused(one)).count();
     let raised = ended.as_ref().and_then(|failed| match failed {
         Failed::Raise(error) => Some(error),
         Failed::Say(_) => None,
     });
     pointer::point(py, raised, &folder, found.iter_mut().chain(&mut unprinted));
+    // One mistake in a model is found at each function that uses it. Once the line of the
+    // mistake itself is known, they are the same.
+    let mut said = std::collections::HashSet::new();
+    found.retain(|(line, one)| said.insert((line.clone(), one.text.clone())));
+    let errors = found.iter().filter(|(_, one)| one.level == Level::Error).count();
     // Every problem says why and how to get out. The lines for the terminal are made already.
     for (_, problem) in found.iter_mut().chain(&mut unprinted) {
         v2_advisor::complete(problem);

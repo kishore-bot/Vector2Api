@@ -33,6 +33,7 @@ One page for each feature. New here? Read [start.md](start.md), then [handlers.m
 - [rates.md](rates.md): how often a caller may ask. [cors.md](cors.md): a website on another address. [compression.md](compression.md): smaller answers.
 - [static.md](static.md), [uploads.md](uploads.md), [files.md](files.md): files to and from clients.
 - [openapi.md](openapi.md): the description of your API.
+- [versions.md](versions.md): `@versioned`, an old and a new form of a route side by side.
 - [asyncapi-authzen.md](asyncapi-authzen.md): your events described, and "may this user do this?" for other systems.
 - [languages.md](languages.md): texts and errors in the language of the client.
 
