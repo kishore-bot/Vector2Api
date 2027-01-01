@@ -92,6 +92,7 @@ pub mod seal;
 pub mod runner;
 pub mod search;
 pub mod services;
+pub mod sorted;
 pub mod shape;
 pub mod to_val;
 pub mod tx;
