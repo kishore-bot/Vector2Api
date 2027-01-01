@@ -145,6 +145,14 @@ fn load(call: Call<Arc<State>>) -> Work {
         if state.config.people() && !cookies {
             return Err(wrong("[oauth] has clients with people, and they sign in with a browser: set [login] cookie = true"));
         }
+        // An ID token is for the client, an access token for `name`. With one name for both an
+        // app that trusts `name` would take "who signed in" for "may use this", without a cap.
+        if state.client(&server.name).is_some() {
+            return Err(wrong(&format!(
+                "[oauth.clients.{0}] has the name of [login] name = \"{0}\", which says whom the access tokens are for. Give the client another name",
+                server.name
+            )));
+        }
         // A test may start the same instance again.
         let _ = state.server.set(server);
         Ok(Reply::Nothing)

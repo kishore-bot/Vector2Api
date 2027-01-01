@@ -175,7 +175,7 @@ impl Plan {
         }
         match () {
             () if sends && !out => Some("[events] forward = [\"nats/out\"] and send in the section of that broker"),
-            () if !sends && receives && !into => Some("receive in the section of a broker"),
+            () if !sends && receives && !into => Some("receive in the section of a broker (or [rabbitmq.receive_of])"),
             () => None,
         }
     }

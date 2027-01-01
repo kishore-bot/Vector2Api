@@ -9,7 +9,7 @@ import secrets
 
 from vector2 import _engine, _loop, errors
 from vector2._engine import App
-from vector2._starts import started
+from vector2._late import started
 
 # The module reads it when it opens: "open" guards the databases, "fresh" also
 # removes the SQLite files.

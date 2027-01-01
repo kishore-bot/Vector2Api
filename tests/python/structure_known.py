@@ -1,7 +1,7 @@
 """What is over a limit of `test_structure.py` today, with its size. Only shorten."""
 
 FILES = {
-    "engine/python/python/vector2/_loop.py": 674,
+    "engine/python/python/vector2/_loop.py": 673,
     "engine/python/src/host/modules.rs": 528,
     "modules/db/core/src/check_plan.rs": 525,
     "engine/transport/src/tcp/requests.rs": 523,

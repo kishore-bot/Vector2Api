@@ -15,9 +15,8 @@ from vector2._engine import Flow, FlowReading, ModuleFlow
 from vector2._event_loop import chosen
 from vector2._flows import scope as sending
 from vector2._late import hooks as start_hooks
-from vector2._late import ready
+from vector2._late import NotNeeded, ready, started, turn_of
 from vector2._scopes import allowed, gathering, plain, surrounded
-from vector2._starts import NotNeeded, started, turn_of
 from vector2.errors import DeadlineExceeded, StartupError, VectorError
 from vector2.hooks import Call
 

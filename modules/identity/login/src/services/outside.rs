@@ -32,7 +32,7 @@ fn maybe<'a>(args: &Args<'a>, index: usize) -> Result<Option<&'a str>, Error> {
 }
 
 /// `[metadata JSON, LIST of [program, tenant, permissions]]` ->
-/// `[issuer or NULL, cookies, "off" | "optional" | "required", idle, longest]` (seconds).
+/// `[issuer or NULL, cookies, "off" | "optional" | "required", idle, longest, name]` (seconds).
 /// Once, at the start.
 pub(crate) fn told(call: Call<Arc<State>>) -> Work {
     let done = call.args().and_then(|args| {
@@ -52,7 +52,7 @@ pub(crate) fn told(call: Call<Arc<State>>) -> Work {
             Dpop::Required => "required",
         };
         let issuer = config.issuer.as_deref().filter(|_| config.publish).map_or(Val::Null, Val::from);
-        let times = [Val::Int(config.idle()), Val::Int(config.refresh)];
+        let times = [Val::Int(config.idle()), Val::Int(config.refresh), Val::from(config.name.as_str())];
         Ok(Reply::Value(Val::list([issuer, Val::Bool(config.cookie), Val::from(dpop)].into_iter().chain(times))))
     });
     Box::pin(async move { done })

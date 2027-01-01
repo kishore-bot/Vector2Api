@@ -10,8 +10,8 @@ pub(crate) struct Auth {
     pub unknown: String,
     /// `www-authenticate` of a 403, when an access permission is set.
     pub forbidden: String,
-    /// The metadata document, when an authorization server is set.
-    pub metadata: Option<Vec<u8>>,
+    /// An authorization server is set, so there is a metadata document.
+    pub metadata: bool,
 }
 
 impl Auth {
@@ -30,11 +30,14 @@ impl Auth {
         };
         hints.insert(0, "error=\"insufficient_scope\"".to_owned());
         let forbidden = format!("Bearer {}", hints.join(", "));
-        Self { unknown, forbidden, metadata: resource.map(|resource| metadata(config, resource)) }
+        Self { unknown, forbidden, metadata: resource.is_some() }
     }
 }
 
-fn metadata(config: &Config, resource: &str) -> Vec<u8> {
+/// The description of the endpoint (RFC 9728). `tools`: the permissions of the tools. A
+/// client asks its login server for exactly these scopes, and not for everything there.
+pub(crate) fn metadata(config: &Config, tools: &[&str]) -> Vec<u8> {
+    let resource = config.resource.as_deref().unwrap_or_default();
     let mut out = b"{\"resource\":".to_vec();
     text(&mut out, resource);
     out.extend_from_slice(b",\"authorization_servers\":[");
@@ -45,9 +48,17 @@ fn metadata(config: &Config, resource: &str) -> Vec<u8> {
         text(&mut out, server);
     }
     out.extend_from_slice(b"],\"bearer_methods_supported\":[\"header\"]");
-    if let Some(permission) = &config.permission {
+    let mut scopes: Vec<&str> = config.permission.as_deref().into_iter().chain(tools.iter().copied()).collect();
+    scopes.sort_unstable();
+    scopes.dedup();
+    if !scopes.is_empty() {
         out.extend_from_slice(b",\"scopes_supported\":[");
-        text(&mut out, permission);
+        for (at, scope) in scopes.iter().enumerate() {
+            if at > 0 {
+                out.push(b',');
+            }
+            text(&mut out, scope);
+        }
         out.push(b']');
     }
     out.push(b'}');

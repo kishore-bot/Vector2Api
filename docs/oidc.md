@@ -76,10 +76,11 @@ trusts; make your own authority and one certificate for `localhost`:
 ```sh
 mkdir -p certs
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
-  -subj /CN=test-authority -keyout certs/ca.key -out certs/ca.pem
+  -subj /CN=test-authority -addext keyUsage=critical,keyCertSign,cRLSign \
+  -keyout certs/ca.key -out certs/ca.pem
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost \
   -keyout certs/login.key -out certs/login.csr
-printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > certs/names
+printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nauthorityKeyIdentifier=keyid\n' > certs/names
 openssl x509 -req -in certs/login.csr -CA certs/ca.pem -CAkey certs/ca.key -CAcreateserial \
   -days 30 -extfile certs/names -out certs/login.pem
 ```

@@ -512,6 +512,7 @@ async def test_the_description_of_the_server_is_true(serving, tmp_path):
 @pytest.mark.parametrize(("old", "new", "word"), [
     (f'issuer = "{ISSUER}"\n', "", "[login] issuer"),
     (COOKIE, "", "[login] cookie = true"),
+    ("[oauth.clients.other]", "[oauth.clients.vector2]", "name of [login] name"),
     ('login_page = "/login"\n', "", "login_page"),
     ('tenant = "acme"\npermissions = ["orders:read"]\n[oauth.clients.tv]', 'permissions = ["orders:read"]\n[oauth.clients.tv]', None),
     ("https://shop.example/callback", "http://shop.example/callback", "[oauth.clients.phone] redirect must be https"),

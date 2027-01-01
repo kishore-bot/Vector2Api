@@ -19,8 +19,8 @@ const FIRST: usize = 11;
 
 /// The modules that hold persons, in the order of an erase: the account first, so
 /// that nothing new comes while the rest goes.
-const MODULES: [&str; 10] =
-    ["login", "roles", "jobs", "agents", "rag", "notify", "payments", "uploads", "flags", "webhooks"];
+const MODULES: [&str; 11] =
+    ["login", "oauth", "roles", "jobs", "agents", "rag", "notify", "payments", "uploads", "flags", "webhooks"];
 const EVENTS: usize = FIRST + 3 * MODULES.len();
 
 /// A module that holds persons.

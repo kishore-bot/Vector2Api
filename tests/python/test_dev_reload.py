@@ -119,8 +119,9 @@ def dev(folder: Path, *words: str, wait: str = "ready  "):
         running.until(wait)
         yield running
     finally:
+        # On Windows the version ends by itself when its parent is gone.
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(running.process.pid, signal.SIGKILL)
+            os.killpg(running.process.pid, signal.SIGKILL) if os.name == "posix" else running.process.kill()
         running.process.wait()
 
 
@@ -239,7 +240,6 @@ def one_file(tmp_path: Path) -> Path:
     return tmp_path
 
 
-@linux
 @pytest.mark.parametrize("words", [(), ("--full",)])
 def test_a_start_hook_that_fails_leaves_the_old_version_serving(one_file, words):
     with dev(one_file, *words) as run:
@@ -255,7 +255,6 @@ def test_a_start_hook_that_fails_leaves_the_old_version_serving(one_file, words)
         assert (one_file / "hooks.log").read_text().split() == ["start1", "start3", "stop1"]
 
 
-@linux
 def test_the_old_version_answers_while_a_start_hook_runs(one_file):
     with dev(one_file) as run:
         time.sleep(0.6)
@@ -271,7 +270,6 @@ def test_the_old_version_answers_while_a_start_hook_runs(one_file):
         assert "start2" not in (one_file / "hooks.log").read_text()
 
 
-@linux
 def test_a_hook_that_is_alone_waits_for_the_old_version_to_end(one_file):
     with dev(one_file) as run:
         run.edit("app.py", hooked("2", options="(alone=True)"))

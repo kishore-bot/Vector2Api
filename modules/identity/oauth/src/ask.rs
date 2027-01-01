@@ -14,6 +14,8 @@ pub(crate) struct Server {
     /// Seconds a grant lives without a refresh, and at the most.
     pub(crate) idle: i64,
     pub(crate) longest: i64,
+    /// `[login] name`: whom the access tokens are for.
+    pub(crate) name: String,
 }
 
 pub(crate) struct Tokens {
@@ -96,10 +98,10 @@ impl Login {
         let programs = programs.map(|(name, tenant, permissions)| Val::list([Val::from(name), Val::from(tenant), names(permissions)]));
         let reply = self.told.ask(Val::list([Val::Text(metadata), Val::list(programs)])).await?;
         let items = items(reply)?.ok_or_else(odd)?;
-        match <[Val; 5]>::try_from(items) {
-            Ok([issuer, Val::Bool(cookies), Val::Text(dpop), Val::Int(idle), Val::Int(longest)]) => {
+        match <[Val; 6]>::try_from(items) {
+            Ok([issuer, Val::Bool(cookies), Val::Text(dpop), Val::Int(idle), Val::Int(longest), Val::Text(name)]) => {
                 let server = match issuer {
-                    Val::Text(issuer) => Some(Server { issuer, dpop: dpop != "off", bound_only: dpop == "required", idle, longest }),
+                    Val::Text(issuer) => Some(Server { issuer, dpop: dpop != "off", bound_only: dpop == "required", idle, longest, name }),
                     _ => None,
                 };
                 Ok((server, cookies))

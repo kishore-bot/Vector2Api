@@ -95,7 +95,8 @@ There is nothing to write in Python: calls of this profile carry the token.
   `/.well-known/oauth-authorization-server`, else `/.well-known/openid-configuration`. The
   `issuer` there must be exactly the text in your profile.
 - One token serves all calls of a worker. It is renewed before it ends. When the login
-  server is down, the old one is used until its end; then a call raises `Unavailable`.
+  server is down or hangs, the old one is used until its end, and only one call waits for
+  the new one, two seconds at most. Then a call raises `Unavailable`.
 - When the service answers 401, the next call gets a new token. A read, or a write with
   `idempotency_key`, is sent once more at once.
 - `base` and `issuer` are `https`, and the profile has no secret `bearer`. The secret goes

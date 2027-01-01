@@ -27,6 +27,11 @@ const AHEAD: Duration = Duration::from_secs(60);
 /// The other service refused a token that is younger than this: a new one would not
 /// help, and each call would ask the login server again.
 const YOUNG: Duration = Duration::from_secs(5);
+/// While the old token is still good, a call waits only so long for a new one, and after
+/// a failure nobody asks again for the pause.
+const SHORT: Duration = Duration::from_secs(2);
+const PAUSE: Duration = Duration::from_secs(5);
+const SILENT: &str = "the login server does not answer in time";
 
 pub(crate) struct Login {
     pub(crate) issuer: String,
@@ -53,12 +58,16 @@ struct Asking {
 pub(crate) struct Tokens {
     login: Login,
     client: Outbound,
+    /// For finding the address and for the token together: less than the call itself has,
+    /// so that the failure is known before the call is given up.
+    limit: Duration,
     now: RwLock<Option<Arc<Token>>>,
     asking: Mutex<Asking>,
 }
 
 impl Tokens {
     pub(crate) fn new(login: Login, profile: &Policy) -> Result<Self, Error> {
+        let limit = (profile.timeout / 2).min(LIMIT).max(Duration::from_millis(1));
         let policy = Policy {
             timeout: profile.timeout.min(LIMIT),
             max_response_bytes: MAX_DOCUMENT,
@@ -68,7 +77,7 @@ impl Tokens {
             retries: 0,
             allow_private_hosts: profile.allow_private_hosts.clone(),
         };
-        Ok(Self { login, client: Outbound::new(policy)?, now: RwLock::default(), asking: Mutex::default() })
+        Ok(Self { login, client: Outbound::new(policy)?, limit, now: RwLock::default(), asking: Mutex::default() })
     }
 
     fn known(&self) -> Option<Arc<Token>> {
@@ -79,41 +88,54 @@ impl Tokens {
         *self.now.write().unwrap_or_else(PoisonError::into_inner) = token;
     }
 
-    /// The token for a call. An old one still counts while a new one cannot be had.
+    /// The token for a call. An old one still counts while a new one cannot be had, and
+    /// nobody waits behind the one call that asks for it.
     ///
     /// # Errors
     /// There is none, and the login server gives none. The text holds no secret.
     pub(crate) async fn get(&self) -> Result<String, Error> {
         let came = Instant::now();
-        if let Some(token) = self.known().filter(|token| came < token.renew) {
-            return Ok(token.value.clone());
+        let Some(token) = self.known().filter(|token| came < token.end) else {
+            return self.first(came).await;
+        };
+        if came >= token.renew
+            && let Ok(mut asking) = self.asking.try_lock()
+            && asking.failed.is_none_or(|(at, _)| at.elapsed() >= PAUSE)
+            && let Ok(value) = self.renewed(&mut asking, SHORT.min(self.limit)).await
+        {
+            return Ok(value);
         }
+        Ok(token.value.clone())
+    }
+
+    /// Without a token that counts every call waits for one answer.
+    async fn first(&self, came: Instant) -> Result<String, Error> {
         let mut asking = self.asking.lock().await;
         // Somebody else may have asked while this call waited.
-        let known = self.known();
-        let usable = |token: &Arc<Token>| Instant::now() < token.end;
-        if let Some(token) = known.as_ref().filter(|token| Instant::now() < token.renew) {
+        if let Some(token) = self.known().filter(|token| Instant::now() < token.renew) {
             return Ok(token.value.clone());
         }
-        let why = match asking.failed.filter(|(at, _)| *at >= came) {
-            Some((_, why)) => why,
-            None => match self.ask(&mut asking).await {
-                Ok(token) => {
-                    let value = token.value.clone();
-                    asking.failed = None;
-                    self.keep(Some(Arc::new(token)));
-                    return Ok(value);
-                }
-                Err(why) => {
-                    // The server may have moved its address.
-                    *asking = Asking { endpoint: None, failed: Some((Instant::now(), why)) };
-                    why
-                }
-            },
+        let done = match asking.failed.filter(|(at, _)| *at >= came) {
+            Some((_, why)) => Err(why),
+            None => self.renewed(&mut asking, self.limit).await,
         };
-        match known.filter(usable) {
-            Some(token) => Ok(token.value.clone()),
-            None => Err(Error::refused("E_UNAVAILABLE", why)),
+        done.map_err(|why| Error::refused("E_UNAVAILABLE", why))
+    }
+
+    async fn renewed(&self, asking: &mut Asking, limit: Duration) -> Result<String, &'static str> {
+        let asked = tokio::time::timeout(limit, self.ask(asking)).await;
+        match asked.unwrap_or(Err(SILENT)) {
+            Ok(token) => {
+                let value = token.value.clone();
+                asking.failed = None;
+                self.keep(Some(Arc::new(token)));
+                Ok(value)
+            }
+            Err(why) => {
+                // The server may have moved its address.
+                *asking = Asking { endpoint: None, failed: Some((Instant::now(), why)) };
+                Err(why)
+            }
         }
     }
 
