@@ -7,6 +7,9 @@ use crate::safety::token::Token;
 
 const MAX_SHOWN: usize = 200_000;
 
+/// Headers whose value logs a caller in. It is not shown, whoever sent it.
+const LOGIN: [&str; 4] = ["set-cookie", "authorization", "proxy-authorization", "cookie"];
+
 /// A message in place of an answer.
 pub fn notice(text: &str) -> Html {
     let mut html = Html::new();
@@ -78,7 +81,10 @@ pub fn answer(call: &Call, token: Option<&Token>, again: Option<&str>) -> Html {
         html.raw("<dt>")
             .text(&hide(&header.name))
             .raw("</dt><dd>")
-            .text(&hide(&header.value))
+            .text(&match LOGIN.iter().any(|name| header.name.eq_ignore_ascii_case(name)) {
+                true => "[hidden]".to_owned(),
+                false => hide(&header.value),
+            })
             .raw("</dd>");
     }
     html.raw("</dl></details>");
@@ -122,6 +128,24 @@ mod tests {
         let text = answer(&call, Some(&token), None).finish();
         assert!(!text.contains("s3cret") && !text.contains("<b>"), "{text}");
         assert!(text.contains("class=\"warn\">401"));
+    }
+
+    #[test]
+    fn a_header_that_carries_a_login_is_not_shown() {
+        let names = ["Set-Cookie", "authorization", "Proxy-Authorization", "COOKIE"];
+        let headers: Vec<String> =
+            names.iter().map(|name| format!(r#"{{"name":"{name}","value":"k3pt-{name}"}}"#)).collect();
+        let call = format!(
+            r#"{{"format":1,"status":200,"headers":[{},{{"name":"x-shop","value":"open"}}]}}"#,
+            headers.join(",")
+        );
+        let call: Call = serde_json::from_str(&call).expect("sample");
+        let text = answer(&call, None, None).finish();
+        assert!(!text.contains("k3pt"), "{text}");
+        for name in names {
+            assert!(text.contains(&format!("<dt>{name}</dt><dd>[hidden]</dd>")), "{name}: {text}");
+        }
+        assert!(text.contains("<dd>open</dd>"), "{text}");
     }
 
     fn shown(status: u16, way: &str, again: Option<&str>) -> String {
