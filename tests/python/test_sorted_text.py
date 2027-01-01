@@ -1,22 +1,32 @@
 """`Sorted()`: a text in the order that people expect, the same on every database.
 
-The declarations run when VECTOR2_TEST_ONLY_DB says the modules are built."""
+The declarations and SQLite run when VECTOR2_TEST_ONLY_DB says the modules are
+built; PostgreSQL also needs VECTOR2_TEST_DB and VECTOR2_TEST_DB_CONFIG. MySQL,
+MariaDB, MongoDB and Neo4j run with their lines in VECTOR2_TEST_SERVERS, as in
+test_security_injection.py: their tables of this test are dropped first."""
 
+import json
 import os
 import re
+import sqlite3
+import subprocess
+import sys
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
 import pytest
 
+from conftest import TCP, file_app, own_database
+from vector2 import App, Caller, _loop, command, unit
 from vector2.errors import StartupError
 from vector2.fields import MaxLen
 
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
 
-from vector2.db import Encrypted, Model, Ref, Sorted, key  # noqa: E402
+from vector2.db import Encrypted, Model, Page, Ref, Sorted, add, change, db, key, page  # noqa: E402
 from vector2.db import encode, schema  # noqa: E402
 from vector2.db.schema import spec_of  # noqa: E402
 
@@ -89,3 +99,256 @@ def test_python_and_rust_name_the_hidden_column_the_same() -> None:
     rust = Path(__file__).parents[2] / "modules/db/core/src/model.rs"
     found = re.search(r'pub const SORTED: &str = "([^"]*)";', rust.read_text(encoding="utf-8"))
     assert found and found[1] == schema.SORTED
+
+
+# The order of the root collation: signs, digits, then letters without regard to
+# accent or case before both count. None is the largest.
+ORDER = ["", "_x", "10", "9", "\u00c5ngstr\u00f6m", "ann", "ann ", "\u00c4pfel", "apple", "Apple", "banana",
+         "emil", "\u00c9mile", "O'Neil", "strasse", "stra\u00dfe", "Zebra", "zoo", "z" * 10_000, "\u65e5\u672c", None]
+# Titles that stand twice: the key of the row decides between them.
+TWICE = ["apple", "Zebra", None]
+TABLE = "so_task"
+
+
+class Plain(Model, tenant=True, table=TABLE):
+    """The app before `Sorted()`."""
+
+    id: uuid.UUID = key()
+    tenant_id: str
+    title: str | None = None
+
+
+class Task(Model, tenant=True, table=TABLE):
+    id: uuid.UUID = key()
+    tenant_id: str
+    title: Annotated[str | None, Sorted()] = None
+
+
+@dataclass
+class New:
+    title: Annotated[str, MaxLen(20_000)] | None = None
+
+
+@dataclass
+class Ask:
+    cursor: str | None = None
+
+
+@unit(path="/t")
+class Before:
+    @db
+    def put(self, title: str | None) -> uuid.UUID:
+        return add(Plain(title=title)).id
+
+    @command(path="/add", allow="open")
+    async def make(self, new: New) -> uuid.UUID:
+        return await self.put(new.title)
+
+
+@unit(path="/t")
+class Tasks:
+    @db
+    def put(self, title: str | None) -> uuid.UUID:
+        return add(Task(title=title)).id
+
+    @db
+    def rename(self, id: uuid.UUID, title: str | None) -> None:
+        change(Task, where=[Task.id == id], title=title)
+
+    @db
+    def up(self, cursor: str | None) -> Page[Task]:
+        return page(Task, order=Task.title, size=2, cursor=cursor)
+
+    @db
+    def down(self, cursor: str | None) -> Page[Task]:
+        return page(Task, order=Task.title.desc(), size=2, cursor=cursor)
+
+    @command(path="/add", allow="open")
+    async def make(self, new: New) -> uuid.UUID:
+        return await self.put(new.title)
+
+    @command(path="/rename/{id}", allow="open")
+    async def change_title(self, id: uuid.UUID, new: New) -> None:
+        await self.rename(id, new.title)
+
+    @command(path="/up", allow="open")
+    async def pages_up(self, ask: Ask) -> Page[Task]:
+        return await self.up(ask.cursor)
+
+    @command(path="/down", allow="open")
+    async def pages_down(self, ask: Ask) -> Page[Task]:
+        return await self.down(ask.cursor)
+
+
+ADDRESS, LINES = own_database("v2_sorted_text_test")
+SERVERS = [lines for lines in os.environ.get("VECTOR2_TEST_SERVERS", "").split("\n\n") if lines.strip()]
+BACKENDS = ["sqlite", *(["postgres"] if ADDRESS else []), *SERVERS]
+TOKENS = {name: Caller(tenant, name, ("open",)) for name, tenant in (("ann", "t"), ("bob", "u"))}
+
+# In a process of its own: two copies of SQLite in one process break the locks of each other.
+_RUN = """
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=30)
+with db:
+    print(json.dumps(db.execute(sys.argv[2]).fetchall()))
+"""
+
+
+class Command:
+    def __init__(self, *words):
+        self.left, self.code, self.text = [("db.command/1", "", list(words))], None, ""
+
+    def next(self):
+        return self.left.pop(0) if self.left else None
+
+    def done(self, code, text):
+        self.code, self.text = code, text
+
+
+class Site:
+    """One database of the test, and the app before and after `Sorted()`."""
+
+    def __init__(self, backend, folder):
+        self.folder = folder
+        if backend == "sqlite":
+            self.kind, lines = "sqlite", f'kind = "sqlite"\nname = "{folder.as_posix()}/sorted_test.db"'
+        elif backend == "postgres":
+            self.kind, lines = "postgres", LINES
+            self.sql(f"drop table if exists {TABLE}, vector2_migrations, vector2_open_indexes")
+        else:
+            self.kind = re.search(r'kind = "(\w+)"', backend)[1]
+            lines = backend
+        driver = "mysql" if self.kind == "mariadb" else self.kind
+        self.config = f'{TCP}[modules]\nuse = ["db", "{driver}"]\n[db]\n{lines}\n'
+
+    def sql(self, text):
+        """SQLite and PostgreSQL only: what stands in the database."""
+        if self.kind == "sqlite":
+            file = f"{self.folder.as_posix()}/sorted_test.db"
+            done = subprocess.run([sys.executable, "-c", _RUN, file, text], capture_output=True, text=True, check=True)
+            return [[None if cell is None else str(cell) for cell in row] for row in json.loads(done.stdout)]
+        done = subprocess.run(["psql", ADDRESS, "-v", "ON_ERROR_STOP=1", "-AtF", "\t", "-P", "null=\\N", "-c", text],
+                              capture_output=True, text=True, check=True)
+        return [[None if cell == "\\N" else cell for cell in line.split("\t")] for line in done.stdout.splitlines()]
+
+    def app(self, unit):
+        return file_app(self.folder, self.config, unit, tokens=TOKENS)
+
+    async def command(self, unit, *words):
+        job = Command(*words)
+        await _loop._command(self.app(unit), job, str(self.folder), "dev")
+        return job
+
+    async def migrate(self, unit):
+        """`vector2 migrate`, with a yes where the plan asks for one. Gives the plan it asked about."""
+        job = await self.command(unit, "migrate")
+        if job.code == 0:
+            return ""
+        token = re.search(r"--approve (\w+)", job.text)
+        assert job.code == 3 and token, job.text
+        done = await self.command(unit, "migrate", "--approve", token[1])
+        assert done.code == 0, done.text
+        return job.text
+
+
+@pytest.fixture(params=BACKENDS, ids=lambda one: one if "\n" not in one else re.search(r'kind = "(\w+)"', one)[1])
+def site(request, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    return Site(request.param, tmp_path)
+
+
+class Served:
+    def __init__(self, client):
+        self.client = client
+
+    async def post(self, path, body=None, who="ann"):
+        reply = await self.client.call("POST", f"/t/{path}", body, self.client.bearer(who))
+        assert reply.status in (200, 204), (path, reply.text)
+        return reply.json if reply.body else None
+
+    async def add(self, titles, who="ann"):
+        return {await self.post("add", {"title": title}, who): title for title in titles}
+
+    async def walk(self, path, between=None):
+        """All rows of the pages of 2, as (id, title); `between` runs after the first page."""
+        rows, cursor = [], None
+        for _ in range(400):
+            reply = await self.post(path, {"cursor": cursor})
+            rows += [(item["id"], item["title"]) for item in reply["items"]]
+            cursor = reply["next"]
+            if cursor is None:
+                return rows
+            if between:
+                await between()
+                between = None
+        raise AssertionError("the pages do not end")
+
+
+def expected(rows, down=False):
+    """`rows` (id -> title) as the pages give them: equal titles by the row key, upwards."""
+    place = {title: at for at, title in enumerate(ORDER)}
+    by_key = sorted(rows.items())
+    return sorted(by_key, key=lambda row: place[row[1]], reverse=down)
+
+
+async def check_pages(served, rows):
+    assert await served.walk("up") == expected(rows)
+    assert await served.walk("down") == expected(rows, down=True)
+
+
+async def test_the_pages_go_in_the_order_of_people(site, serving):
+    assert await site.migrate(Tasks) == "", "a new table needs no yes"
+    async with serving(site.app(Tasks)) as (client, _):
+        served = Served(client)
+        rows = await served.add([*reversed(ORDER), *TWICE])
+        await served.add(["aaa", "zzz"], who="bob")
+        await check_pages(served, rows)
+        # A change of a title that was not read yet, between two pages: to the
+        # front of the list it is not seen again, and nothing else is lost.
+        moved = next(id for id, title in rows.items() if title == "banana")
+
+        async def to_the_front():
+            await served.post(f"rename/{moved}", {"title": ""})
+
+        seen = await served.walk("up", between=to_the_front)
+        assert seen == [row for row in expected(rows) if row[0] != moved]
+        rows[moved] = ""
+        await check_pages(served, rows)
+        await served.post(f"rename/{moved}", {"title": None})
+        rows[moved] = None
+        await check_pages(served, rows)
+
+
+async def test_migrate_fills_the_old_rows_and_only_what_differs(site, serving):
+    assert await site.migrate(Before) == ""
+    async with serving(site.app(Before)) as (client, _):
+        served = Served(client)
+        rows = await served.add([*ORDER, *TWICE])
+        # More rows than one block of the fill.
+        many = await served.add(["apple"] * 450)
+    asked = await site.migrate(Tasks)
+    assert ("[review] so_task.title: sorted as people do. Adds a hidden column and its index, "
+            "and fills it for the old rows.") in asked, asked
+    rows.update(many)
+    again = await site.command(Tasks, "migrate")
+    assert again.code == 0 and "No pending changes" in again.text, again.text
+    if site.kind in ("sqlite", "postgres"):
+        keys = f"select title, title_sorted1 from {TABLE} order by id"
+        filled = site.sql(keys)
+        assert all((title is None) == (hidden is None) for title, hidden in filled), filled[:5]
+        assert all(len(hidden) <= 240 for _, hidden in filled if hidden is not None)
+        # Running it again writes no row.
+        versions = f"select xmin, id from {TABLE} order by id" if site.kind == "postgres" else None
+        before = versions and site.sql(versions)
+        assert (await site.command(Tasks, "migrate")).code == 0
+        assert (versions and site.sql(versions)) == before and site.sql(keys) == filled
+        # Another program writes the title only: the next `migrate` makes the keys again.
+        changed, emptied = [id for id, title in rows.items() if title in ("ann", "zoo")]
+        quoted = (lambda id: f"'{id}'")
+        site.sql(f"update {TABLE} set title = 'strasse' where id = {quoted(changed)}")
+        site.sql(f"update {TABLE} set title = null where id = {quoted(emptied)}")
+        rows[changed], rows[emptied] = "strasse", None
+        assert (await site.command(Tasks, "migrate")).code == 0
+    async with serving(site.app(Tasks)) as (client, _):
+        served = Served(client)
+        assert (await served.walk("up")) == expected(rows)

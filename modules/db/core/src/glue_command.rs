@@ -48,6 +48,10 @@ impl<B: Backend> Glue<B> {
         let caches = self.caches_of(&entry);
         let settings = Arc::clone(&self.inner.settings);
         let host = self.inner.host;
+        // The words that apply revisions: the rows that were there get their keys.
+        let applies = matches!(words.first().map(String::as_str), Some("migrate" | "apply"))
+            && !words.iter().any(|word| word == "--plan");
+        let filled = entry.clone();
         let job = tokio::task::spawn_blocking(move || {
             // A command may change anything. Inside the job, which outlives a
             // cancelled call: the answers go when the command is really over.
@@ -63,7 +67,12 @@ impl<B: Backend> Glue<B> {
         .await;
         let outcome = job.map_err(|_| Error::failed("E_INTERNAL", "the database command stopped unexpectedly"))?;
         match outcome {
-            Ok((exit, out)) => Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(out)]))),
+            Ok((exit, out)) => {
+                if applies && exit == 0 {
+                    self.fill_sorted(&filled).await?;
+                }
+                Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(out)])))
+            }
             Err(error) => {
                 if let Some(detail) = &error.detail {
                     host.log(Level::Error, detail);
@@ -105,6 +114,16 @@ impl<B: Backend> Glue<B> {
         }
         let out = format!("{removed} old idempotency keys removed\n");
         Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
+    }
+
+    /// The sort keys of `Sorted()` texts, after the steps of a migration.
+    async fn fill_sorted(&self, entry: &str) -> Result<(), Error> {
+        let databases: Vec<_> =
+            self.lock().loads.iter().filter(|load| load.entry == entry && !load.fixed).map(|load| Arc::clone(&load.db)).collect();
+        for db in databases {
+            db.fill_sorted().await?;
+        }
+        Ok(())
     }
 
     /// `vector2 db turn-key`: every owner of the entry seals its values again.
