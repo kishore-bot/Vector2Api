@@ -45,6 +45,8 @@ update. Update all processes of an app together, and run `vector2 migrate` first
   and devices without a browser.
 - **Your app signs in to another service by itself:** `issuer` and `client_id` in
   [`[http.NAME]`](docs/http.md#your-app-signs-in-by-itself).
+- **[`vector2 build`](docs/build.md)** makes one file of your app for a server, with its own
+  Python, a service for systemd and nothing that is not needed: `vector2 install build`.
 - **Our own event loop, vector2Loop,** is the default on Linux, Windows and macOS.
   `[server] loop` chooses `uvloop` or `asyncio` in its place.
 - **API keys** can hold permissions that come from a role, and lose them with the role.

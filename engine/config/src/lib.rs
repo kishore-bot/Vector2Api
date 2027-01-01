@@ -11,6 +11,7 @@ mod quiet;
 
 mod advisor;
 mod answers;
+mod build;
 mod file;
 mod imports;
 mod modules;
@@ -31,6 +32,7 @@ mod web;
 
 pub use advisor::{AdvisorSettings, PROVIDERS, loopback};
 pub use answers::AnswerSettings;
+pub use build::BuildSettings;
 pub use file::{Config, FILE, SectionType, free_section};
 pub use modules::{EntryKind, SECTION as MODULES_SECTION};
 pub use rows::{Row, RowSource};

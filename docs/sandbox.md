@@ -63,6 +63,11 @@ It needs Linux 5.12 or newer and user namespaces for the server's process. Some
 containers and distributions turn them off. Then, and on Windows or macOS, `run`
 raises `E_UNAVAILABLE` and nothing of the text runs. There is no weaker mode.
 
+Ubuntu turns them off for all programs without an
+[AppArmor profile](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces)
+that has the rule `userns,`. Give one to the Python of your app only. The switch for the whole
+computer, `kernel.apparmor_restrict_unprivileged_userns=0`, opens it for every program.
+
 The kernel is still shared with the host. Against somebody who has a fault of the
 kernel to use, run the app in a virtual machine of its own.
 

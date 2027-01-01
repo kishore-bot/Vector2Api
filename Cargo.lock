@@ -6135,6 +6135,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-build"
+version = "2.0.0-beta.3"
+dependencies = [
+ "flate2",
+ "rcgen",
+ "rustix",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "v2-config",
+ "zip",
+]
+
+[[package]]
 name = "v2-circles"
 version = "2.0.0-beta.3"
 
@@ -8133,6 +8148,7 @@ checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.4",
  "indexmap",
  "libc",
