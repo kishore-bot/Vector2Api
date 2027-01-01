@@ -490,7 +490,7 @@ def test_a_header_put_in_later_is_still_not_sent():
             reply = await Client(server.port).call("GET", "/late/it")
             assert (reply.status, "set-cookie" in reply.headers) == (500, False), reply.text
 
-    asyncio.run(ask())
+    asyncio.run(ask(), loop_factory=asyncio.SelectorEventLoop)
 
 
 def test_a_method_that_is_not_part_of_the_app_is_said(caplog):

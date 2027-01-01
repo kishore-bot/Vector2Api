@@ -107,7 +107,7 @@ def test_a_service_that_is_not_seen_is_named_as_without_the_word(tmp_path):
 def test_a_library_waits_for_its_first_use(project):
     code = ("import asyncio, sys\nfrom app import app\nassert 'colorsys' not in sys.modules\n"
             "async def main():\n    async with app.serve(port=0) as server: print(server.url)\n"
-            "asyncio.run(main())\nassert 'colorsys' not in sys.modules\n"
+            "asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)\nassert 'colorsys' not in sys.modules\n"
             "from unit_of import Times\nfrom adapters import RealClock\nprint(RealClock().now(), 'colorsys' in sys.modules)")
     done = subprocess.run([sys.executable, "-c", code], cwd=project, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and done.stdout.endswith("real 0.0 True\n"), done.stdout + done.stderr
