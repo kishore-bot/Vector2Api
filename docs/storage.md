@@ -127,7 +127,7 @@ checking it. `share_link` needs the permission `files:share`.
 | 403 | `E_FORBIDDEN` | no tenant, no `files:share`, a forged or old link |
 | 404 | `E_NOT_FOUND` | no such file |
 | 413 | `E_TOO_LARGE` | over `max_size`; nothing is stored |
-| 503 | `E_UNAVAILABLE` | a tenant has 8 uploads or 16 reads open |
+| 503 | `E_UNAVAILABLE` | a tenant has 8 uploads or 16 reads open, or 128 reads through its links |
 | 500 | `E_INTERNAL` | a fault of disk or provider, or no `signing_key` |
 | 502 | `E_UNCERTAIN` | nobody knows if a change was done: check first |
 

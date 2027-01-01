@@ -56,6 +56,9 @@ pub(crate) trait Book: Notes {
     async fn reserve(&self, tenant: &str, day: i64, allow: &Allowance<'_>, tokens: i64) -> Result<bool, Error>;
     /// Corrects a reservation by `change` tokens.
     async fn settle(&self, tenant: &str, day: i64, who: &str, change: i64) -> Result<(), Error>;
+    /// Gives back a reservation of `tokens` for which no model was asked: the
+    /// tokens and the call.
+    async fn release(&self, tenant: &str, day: i64, who: &str, tokens: i64) -> Result<(), Error>;
     /// Forgets a run that ended. Only the memory does.
     fn forget(&self, _tenant: &str, _id: &str) {}
 }

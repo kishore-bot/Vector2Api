@@ -408,3 +408,14 @@ fn a_model_on_this_computer_may_be_named_by_its_ipv6_address() {
         assert!(base_address(Kind::OpenAi, bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_phone_number_with_a_slash_is_hidden() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(false, true, Some(&key), "tenant-a").expect("valid key").expect("on");
+    for text in ["call 030/123456 now", "call 0170/1234567 now", "call +49 30/1234567 now"] {
+        let redacted = redaction.redact(text).expect("redact");
+        assert!(redacted.starts_with("call [PHONE_") && redacted.ends_with("] now"), "{redacted}");
+        assert_eq!(redaction.restore(&redacted), text);
+    }
+}

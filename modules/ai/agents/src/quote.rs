@@ -68,7 +68,7 @@ fn unbroken(kept: &str) -> &str {
     // Longer runs are no address: an address has at most about 320 bytes.
     let address = tail(&|one: char| one.is_ascii_alphanumeric() || "._%+-@".contains(one));
     let mut kept = if address <= 320 { &kept[..kept.len() - address] } else { kept };
-    let number = kept.trim_end_matches(|one: char| one.is_ascii_digit() || " .()+-".contains(one));
+    let number = kept.trim_end_matches(|one: char| one.is_ascii_digit() || " .()+-/".contains(one));
     if kept.len() - number.len() <= 64 {
         kept = number;
     }

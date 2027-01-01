@@ -39,10 +39,14 @@ impl Report {
     }
 
     pub(crate) fn give(&mut self, parts: &[Part]) {
+        // As in a plan: one line says "kept" only when all its rows stay.
         for part in parts {
-            let table = self.tables.entry(part.table.clone()).or_default();
+            let new = || Table { kept: part.kept.clone(), ..Table::default() };
+            let table = self.tables.entry(part.table.clone()).or_insert_with(new);
             table.given += i64::try_from(part.rows.len()).unwrap_or(i64::MAX);
-            table.kept.clone_from(&part.kept);
+            if part.kept.is_empty() {
+                table.kept.clear();
+            }
         }
     }
 

@@ -13,7 +13,7 @@ use v2_sdk::Error;
 use crate::backend::Upload;
 use crate::error::{busy, failed, no_handle};
 use crate::limits::{
-    MAX_ABORTS, MAX_STREAMS, MAX_STREAMS_PER_TENANT, MAX_UPLOADS, MAX_UPLOADS_PER_TENANT, SWEEP_SECONDS,
+    MAX_ABORTS, MAX_LINK_STREAMS_PER_TENANT, MAX_STREAMS, MAX_STREAMS_PER_TENANT, MAX_UPLOADS, MAX_UPLOADS_PER_TENANT, SWEEP_SECONDS,
     UPLOAD_IDLE_SECONDS,
 };
 use crate::owner::Owner;
@@ -129,8 +129,18 @@ impl Table {
 
     /// Counts one more open read of `folder`, or refuses.
     pub fn take_stream_seat(&mut self, folder: Option<&str>) -> Result<(), Error> {
+        self.take_seat(folder, MAX_STREAMS_PER_TENANT)
+    }
+
+    /// Counts one more read through a link, apart from the reads of the tenant
+    /// itself. `links` names the count: no folder has a `:`.
+    pub fn take_link_seat(&mut self, links: &str) -> Result<(), Error> {
+        self.take_seat(Some(links), MAX_LINK_STREAMS_PER_TENANT)
+    }
+
+    fn take_seat(&mut self, folder: Option<&str>, most: usize) -> Result<(), Error> {
         let of_tenant = folder.and_then(|folder| self.tenant_streams.get(folder)).copied().unwrap_or(0);
-        if self.streams >= MAX_STREAMS || of_tenant >= MAX_STREAMS_PER_TENANT {
+        if self.streams >= MAX_STREAMS || of_tenant >= most {
             return Err(busy());
         }
         self.streams += 1;

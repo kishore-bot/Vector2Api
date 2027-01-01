@@ -104,6 +104,10 @@ impl Book for Books {
         each!(self, book => book.settle(tenant, day, who, change).await)
     }
 
+    async fn release(&self, tenant: &str, day: i64, who: &str, tokens: i64) -> Result<(), Error> {
+        each!(self, book => book.release(tenant, day, who, tokens).await)
+    }
+
     fn forget(&self, tenant: &str, id: &str) {
         // The database keeps its rows.
         if let Self::Mem(book) = self {

@@ -2,14 +2,16 @@
 //! process with threads, nothing may be allocated, so all texts are ready here.
 
 use std::ffi::{CString, c_char};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Seek, Write};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use v2_sdk::Error;
 
-use super::refused;
+use super::{refused, watch};
 use crate::outcome::Limits;
 
 /// The system folders that the interpreter needs, shown read-only.
@@ -46,6 +48,8 @@ pub(super) struct Plan {
     pub(super) uid_map: CString,
     pub(super) gid_map: CString,
     pub(super) python: CString,
+    /// The code, which the interpreter reads as its input.
+    pub(super) code: OwnedFd,
     _args: Vec<CString>,
     pub(super) argv: Vec<*const c_char>,
     pub(super) envp: Vec<*const c_char>,
@@ -64,6 +68,25 @@ fn path(path: &Path) -> Result<CString, Error> {
 
 fn inside(root: &Path, path: &Path) -> PathBuf {
     root.join(path.strip_prefix("/").unwrap_or(path))
+}
+
+/// The code as a file in memory that nobody can change. Not an argument: every
+/// user of the host can read the arguments of a process.
+fn script(code: &str) -> Result<OwnedFd, Error> {
+    // SAFETY: the name ends in NUL.
+    let fd = unsafe { libc::memfd_create(c"v2-code".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+    if fd < 0 {
+        return Err(refused("no file in memory for the code"));
+    }
+    // SAFETY: the descriptor was just made and nothing else owns it.
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    file.write_all(code.as_bytes()).and_then(|()| file.rewind()).map_err(|_| refused("no file in memory for the code"))?;
+    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+    // SAFETY: only adds seals to our own descriptor.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, seals) } < 0 {
+        return Err(refused("no file in memory for the code"));
+    }
+    watch::high(file.into_raw_fd())
 }
 
 /// The interpreter as a real path: the given one, the one of the server, or the
@@ -190,10 +213,10 @@ impl Plan {
 
         let masks = masked.iter().map(|one| path(&inside(&root, one))).collect::<Result<_, _>>()?;
         let mut args = vec![path(&python)?];
-        for arg in ["-I", "-S", "-B", "-c"] {
+        // `-`: the code is read from the input.
+        for arg in ["-I", "-S", "-B", "-"] {
             args.push(text(arg.as_bytes())?);
         }
-        args.push(text(code.as_bytes())?);
         args.push(text(b"PYTHONIOENCODING=utf-8")?);
         let mut argv: Vec<*const c_char> = args[..args.len() - 1].iter().map(|one| one.as_ptr()).collect();
         argv.push(std::ptr::null());
@@ -211,6 +234,7 @@ impl Plan {
             uid_map: text(format!("1000 {uid} 1").as_bytes())?,
             gid_map: text(format!("1000 {gid} 1").as_bytes())?,
             python: path(&python)?,
+            code: script(code)?,
             _args: args,
             argv,
             envp,

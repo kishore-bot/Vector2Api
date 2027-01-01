@@ -8,7 +8,7 @@ use crate::facilitator::settled;
 use crate::repo::Settled;
 use crate::settings::PaySettings;
 use crate::store;
-use crate::tests::fake::{pairs, settings, sign, signer};
+use crate::tests::fake::{pairs, settings, sign, sign_text, signer};
 use crate::wire;
 use crate::work::methods;
 
@@ -96,4 +96,18 @@ fn a_receipt_loses_the_payer_and_keeps_the_transaction() {
     let left = crate::retention::without_payer(&receipt).and_then(|left| wire::decode(&left)).expect("json");
     assert_eq!(left, json!({"success": true, "transaction": "0x1"}));
     assert_eq!(crate::retention::without_payer("not one"), None);
+}
+
+/// 20 tokens of 18 decimals are more atomic units than 64 bits hold.
+#[test]
+fn a_mandate_may_name_more_units_than_64_bits_hold() {
+    let (pair, key) = signer();
+    let units = 20_000_000_000_000_000_000_u128;
+    let checkout = checkout_id(&settings(), "A.make", units);
+    let claims = format!(
+        r#"{{"vct":"mandate.payment.1","exp":100,"transaction_id":"{checkout}","payment_amount":{{"amount":{units}}}}}"#
+    );
+    let token = sign_text(&pair, &claims);
+    assert_eq!(verify(&key, &token, &checkout, units, 50).err(), None);
+    assert!(verify(&key, &token, &checkout, units + 1, 50).is_err());
 }
