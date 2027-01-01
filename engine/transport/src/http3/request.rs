@@ -25,7 +25,7 @@ use super::shared::{End, Shared};
 use super::write::{WriteEnd, send, send_parts};
 use crate::finishing;
 use crate::flowing;
-use crate::h1_head::no_connection_fields;
+use crate::h1_head::{no_connection_fields, with_host};
 use crate::session::Sessions;
 use crate::webtransport::{self, Server, Takeover};
 
@@ -60,7 +60,7 @@ pub(super) async fn request(
             {
                 budget.store(HEAD_READ, Relaxed);
             }
-            resolved
+            with_host(resolved)
         }
         failed => {
             if let Some(record) = record {
