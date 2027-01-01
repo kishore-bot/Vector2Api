@@ -39,6 +39,7 @@ class Model:
         self.text = "Order 7 is cancelled."
         self.asked: list[dict] = []
         self.usage: dict | None = {"prompt_tokens": 10, "completion_tokens": 3}
+        self.calls = ("Orders__cancel", '{"order": 7}')
 
 
 @contextlib.contextmanager
@@ -51,7 +52,7 @@ def model():
             seen.asked.append({**body, "authorization": self.headers.get("authorization")})
             message = {"content": seen.text}
             if body.get("tools") and not any(one["role"] == "tool" for one in body["messages"]):
-                function = {"name": "Orders__cancel", "arguments": '{"order": 7}'}
+                function = {"name": seen.calls[0], "arguments": seen.calls[1]}
                 message = {"content": "", "tool_calls": [{"id": "c1", "type": "function", "function": function}]}
             answer = {"choices": [{"message": message, "finish_reason": "stop"}]}
             if seen.usage:
@@ -197,3 +198,20 @@ async def test_a_full_tool_result_does_not_end_the_run(tmp_path, monkeypatch, se
             given = next(one["content"] for one in seen.asked[-1]["messages"] if one["role"] == "tool")
             assert re.search(r"\[cut: \d+ of \d+ bytes left out\]", given), given[-200:]
             assert len(given) < 8192
+
+
+async def test_an_agent_runs_code_in_the_sandbox(tmp_path, monkeypatch, serving):
+    pytest.importorskip("vector2.sandbox")
+    code = changed(blocks("python")[0], 'tools=["Orders.get", "Orders.cancel"]',
+                   'tools=["sandbox:python"], auto=["sandbox:python"]')
+    more = '[sandbox]\npermission = "orders"\n'
+    with model() as (seen, url):
+        seen.calls = ("sandbox__python", '{"code": "print(6 * 7)"}')
+        # The modules of the page, and `sandbox`.
+        monkeypatch.setitem(globals(), "PAGE", PAGE.replace('"ai", "agents"]', '"ai", "agents", "sandbox"]'))
+        with app_of_the_page(tmp_path, monkeypatch, url, more, code) as app:
+            async with serving(app) as (client, _):
+                run = (await client.call("POST", "/help/ask", {"question": "6 * 7?"}, client.bearer("ann-token"))).json
+                assert run["state"] == "done", run
+                given = next(one["content"] for one in seen.asked[-1]["messages"] if one["role"] == "tool")
+                assert '"status": 200' in given and "42" in given, given

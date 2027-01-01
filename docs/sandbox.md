@@ -33,6 +33,9 @@ async def calculate(self, code: str, sandbox: Inject[Sandbox]) -> str:
     return done.stdout.decode(errors="replace")
 ```
 
+`runs` is shared: while another tenant used the sandbox in the last hour, one
+tenant cannot hold all the places.
+
 Here the route says who may enter. `done` has `returncode`, `stdout`, `stderr`,
 `timed_out`, `truncated` and `ok`.
 

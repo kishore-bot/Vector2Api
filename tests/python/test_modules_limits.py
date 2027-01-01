@@ -1,4 +1,6 @@
-"""A paid call that a crash cut off is named in the log.
+"""What the modules payments and sandbox say and do over a real app: a paid call
+that a crash cut off is named in the log, and code of a route runs in the sandbox
+with and without a signed-in caller.
 
 VECTOR2_TEST_PAYMENTS=1 says that the modules are installed (tests/fixtures.sh)."""
 
@@ -84,3 +86,44 @@ async def test_cut_off_payments_are_named_in_the_log(tmp_path, monkeypatch, serv
     text = said()[0]
     assert all(f"row{number} ({state}, 3 h)" in text for number, state in enumerate(["claimed", "ran", "settling"]))
     assert "row3" not in text and "row4" not in text, text
+
+
+BOXED = """[server]
+http_tcp = true
+[modules]
+use = ["sandbox"]
+[sandbox]
+runs = 2
+"""
+
+
+CALC = """from vector2 import App, Caller, Inject, command, unit
+from vector2.sandbox import Sandbox
+
+
+@unit
+class Calc:
+    @command
+    async def mine(self, box: Inject[Sandbox]) -> str:
+        return (await box.run("print(6 * 7)")).stdout.decode()
+
+    @command(public=True)
+    async def open(self, box: Inject[Sandbox]) -> str:
+        return (await box.run("print(6 * 7)")).stdout.decode()
+
+
+app = App(Calc, tokens={"a": Caller("acme", "ann")})
+"""
+
+
+async def test_a_route_runs_code_in_the_sandbox_with_and_without_a_caller(tmp_path, monkeypatch, serving):
+    pytest.importorskip("vector2.sandbox")
+    monkeypatch.setenv("VECTOR_FLAVOR", "dev")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "vector.toml").write_text(BOXED, encoding="utf-8")
+    app = loaded(tmp_path, "calc_app", CALC, monkeypatch)
+    async with serving(app) as (client, _):
+        mine = await client.call("POST", "/calc/mine", headers=client.bearer("a"))
+        assert (mine.status, mine.json) == (200, "42\n"), mine.text
+        anyone = await client.call("POST", "/calc/open")
+        assert (anyone.status, anyone.json) == (200, "42\n"), anyone.text

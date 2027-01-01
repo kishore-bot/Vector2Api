@@ -314,7 +314,7 @@ impl Doors for Core {
             }
             Target::Python => {
                 let ask = self.sandbox.ok_or_else(|| odd("sandbox.run/1"))?;
-                return Ok(crate::python::run(ask, arguments, |error| {
+                return Ok(crate::python::run(ask, who.cell.clone(), arguments, |error| {
                     self.warn(&format!("agents: sandbox.run/1 failed: {}", error.code()));
                 })
                 .await);

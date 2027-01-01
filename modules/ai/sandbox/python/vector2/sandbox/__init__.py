@@ -15,7 +15,7 @@ Declarations only; the isolation is in Rust.
 
 from dataclasses import dataclass
 
-from vector2 import _engine
+from vector2 import _engine, _loop
 
 __all__ = ["Outcome", "Sandbox"]
 
@@ -42,4 +42,4 @@ class Sandbox:
 
     async def run(self, code: str, *, seconds: int | None = None) -> Outcome:
         """Runs `code` under the limits of `[sandbox]`; `seconds` may be shorter."""
-        return Outcome(*await _engine.module_ask("sandbox.run/1", (code, seconds), None, ""))
+        return Outcome(*await _engine.module_ask("sandbox.run/1", (code, seconds, _loop.asker.get()), None, ""))
