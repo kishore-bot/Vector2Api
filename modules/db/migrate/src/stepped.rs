@@ -137,6 +137,11 @@ pub(crate) async fn apply<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>
 pub(crate) async fn rollback<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>) -> Result<Report, Error> {
     let Work { revisions, approve, options, .. } = work;
     let count = recorded(d, sql, revisions).await?;
+    // First: with one revision recorded, a second one that stopped would else be
+    // told to write a forward migration.
+    if d.unfinished(sql).await? {
+        return Err(Error::Rollback("the last migration is not finished: run vector2 migrate first".into()));
+    }
     if count == 0 {
         return Err(Error::Rollback("no applied migration to roll back".into()));
     }
@@ -144,9 +149,6 @@ pub(crate) async fn rollback<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<
         return Err(Error::Rollback(
             "the first revision creates every table: write a forward migration instead".into(),
         ));
-    }
-    if d.unfinished(sql).await? {
-        return Err(Error::Rollback("the last migration is not finished: run vector2 migrate first".into()));
     }
     let last = &revisions[count - 1];
     let current = &last.body.schema;

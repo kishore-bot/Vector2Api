@@ -186,6 +186,16 @@ fn a_row_written_after_the_first_look_keeps_the_table_and_the_history() {
 }
 
 #[test]
+fn a_half_done_migration_says_to_finish_it_first() {
+    let (app, mut server) = made();
+    // The second revision made its table and stopped before it was recorded.
+    server.history.pop();
+    server.journal.push("2".into());
+    let error = run(&app, &mut server, &["rollback"]).expect_err("refused").to_string();
+    assert!(error.contains("run vector2 migrate first"), "{error}");
+}
+
+#[test]
 fn a_stop_at_every_statement_of_a_rollback_is_repaired_by_the_next_migrate() {
     for at in 0.. {
         let (app, mut server) = made();
