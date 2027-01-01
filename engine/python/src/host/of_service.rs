@@ -22,6 +22,7 @@ pub(super) fn table(config: &mut Config, module: &Manifest, own: Option<&str>) -
     let Some(mut section) = config.module_section(name) else {
         return Ok(None);
     };
+    secrets(config, module, &mut section)?;
     if module.of_service.is_empty() {
         return Ok(Some(section));
     }
@@ -33,6 +34,30 @@ pub(super) fn table(config: &mut Config, module: &Manifest, own: Option<&str>) -
         }
     }
     Ok(Some(section))
+}
+
+/// Puts the secret `NAME.X.secret` of the vault into each `[NAME.PART.X]`, under the key
+/// `vault`. That key, or the secret itself, in the open file stops the start.
+fn secrets(config: &Config, module: &Manifest, section: &mut Table) -> PyResult<()> {
+    let name = &module.name;
+    for part in &module.secrets_in {
+        let Some(Value::Table(entries)) = section.get_mut(part) else { continue };
+        for (entry, one) in entries {
+            let Value::Table(one) = one else { continue };
+            let open = one.contains_key("vault") || one.get("secret").is_some_and(Value::is_str);
+            if open {
+                stop!(
+                    "vector.toml has a secret of [{name}.{part}.{entry}] in the open. Write secret = true there, and \
+                     store it with `vector2 secrets set {name}.{entry}.secret --flavor {}`",
+                    config.flavor
+                );
+            }
+            if let Some(value) = config.secret(&format!("{name}.{entry}"), "secret").map_err(from_core)? {
+                one.insert("vault".into(), Value::String(value));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Puts the names of `own` (without it: of every service) into `key`.

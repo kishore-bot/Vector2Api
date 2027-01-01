@@ -104,6 +104,11 @@ impl Identity {
         self
     }
 
+    /// When the person last proved who they are, in seconds since 1970.
+    pub fn authenticated(&self) -> Option<i64> {
+        self.authenticated
+    }
+
     /// Whether the login was at most `max_age` seconds before `now`. A time far
     /// ahead of `now` is not believed.
     pub fn logged_in_within(&self, max_age: u32, now: i64) -> bool {

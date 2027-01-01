@@ -84,7 +84,11 @@ pub(crate) fn answer(state: &State, request: &Request<'_>, name: &str) -> Result
             let Some(more) = more else { return Web::public(&metadata, MAX_AGE) };
             let whole = serde_json::to_value(&metadata).map_err(|_| Fault::internal("the metadata could not be written"))?;
             let mut whole = whole.as_object().cloned().unwrap_or_default();
-            whole.extend(more.clone());
+            whole.extend(more.iter().map(|(name, value)| match value.as_str() {
+                // The module that answers there knows only the path.
+                Some(path) if name.ends_with("_endpoint") => (name.clone(), format!("{}{path}", issuer.trim_end_matches('/')).into()),
+                _ => (name.clone(), value.clone()),
+            }));
             Web::public(&whole, MAX_AGE)
         }
         _ => Err(Fault::NotFound),

@@ -43,6 +43,9 @@ pub struct Manifest {
     /// Settings that each service of a split app has for itself: `receive` may be
     /// written as `[NAME.receive_of] SERVICE = [...]`. The module gets `receive`.
     pub of_service: Vec<String>,
+    /// Names of sub-tables whose entries may each have a secret: with `clients`, the
+    /// secret `NAME.X.secret` of the vault is put into `[NAME.clients.X]`.
+    pub secrets_in: Vec<String>,
     /// Services that other modules may use, but that the app may not call by name.
     pub private: Vec<String>,
     /// `library = false`: a module with Python declarations only. It has no library,
@@ -215,6 +218,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         caller: flag("caller", false)?,
         service: flag("service", false)?,
         of_service: list("of_service")?,
+        secrets_in: list("secrets_in")?,
         private,
         library,
         name,

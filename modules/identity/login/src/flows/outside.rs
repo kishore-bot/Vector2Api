@@ -21,6 +21,7 @@ pub(crate) const PROGRAM: &str = "client:";
 #[derive(Default)]
 pub(crate) struct Outside(OnceLock<Told>);
 
+#[derive(PartialEq)]
 struct Told {
     /// More members for the metadata of the server.
     metadata: Map<String, Value>,
@@ -34,7 +35,12 @@ impl Outside {
         metadata: Map<String, Value>,
         programs: HashMap<String, (String, Vec<String>)>,
     ) -> Result<(), Fault> {
-        self.0.set(Told { metadata, programs }).map_err(|_| Fault::internal("oauth spoke twice"))
+        let told = Told { metadata, programs };
+        // The same again is a second start of the same instance, in a test.
+        match *self.0.get_or_init(|| Told { metadata: told.metadata.clone(), programs: told.programs.clone() }) == told {
+            true => Ok(()),
+            false => Err(Fault::internal("oauth spoke twice")),
+        }
     }
 
     pub(crate) fn metadata(&self) -> Option<&Map<String, Value>> {

@@ -140,7 +140,8 @@ fn a_program_acts_for_itself_in_its_tenant_only() {
         assert!(outside::program(&rig.state, "nightly", &scope, "s", None).expect("ok").is_none(), "nobody said it");
         let programs = HashMap::from([("nightly".to_owned(), ("acme".to_owned(), names(&["read", "write"])))]);
         rig.state.outside.told(Map::new(), programs.clone()).expect("once");
-        assert!(rig.state.outside.told(Map::new(), programs).is_err(), "twice");
+        rig.state.outside.told(Map::new(), programs).expect("the same again");
+        assert!(rig.state.outside.told(Map::new(), HashMap::new()).is_err(), "something else");
         let given = outside::program(&rig.state, "nightly", &scope, "s", None).expect("ok").expect("given");
         let got = judged(&rig, &given.access).expect("good");
         assert_eq!((&got[0], &got[1]), (&Val::from("acme"), &Val::from("client:nightly")));

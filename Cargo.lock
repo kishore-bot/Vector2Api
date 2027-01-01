@@ -6928,6 +6928,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "v2-oauth"
+version = "2.0.0-beta.2"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "serde_json",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "v2-db-use",
+ "v2-sdk",
+ "v2-userdata-contract",
+]
+
+[[package]]
 name = "v2-observe-wire"
 version = "2.0.0-beta.2"
 dependencies = [
