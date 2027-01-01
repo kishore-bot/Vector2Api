@@ -316,6 +316,15 @@ pub(crate) fn flush_pending(py: Python<'_>, core: &LoopCore) -> PyResult<()> {
 
 /// Attempts to flush `slf` now; arms `WRITE` on `epoll` if `EAGAIN`.
 pub(super) fn flush_one(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
+    flush_one_mode(slf, false)
+}
+
+/// Flushes pending writes during `close()`, deferring `connection_lost` via `call_soon`.
+pub(super) fn flush_on_close(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
+    flush_one_mode(slf, true)
+}
+
+fn flush_one_mode(slf: &Bound<'_, TcpTransport>, defer_lost: bool) -> PyResult<()> {
     let py = slf.py();
     let this = slf.get();
     let (error, watch_write, was_writing) = this.inner.with(py, |inner| {
@@ -358,7 +367,11 @@ pub(super) fn flush_one(slf: &Bound<'_, TcpTransport>) -> PyResult<()> {
         }
         drained(py, this, None)?;
         if closing {
-            slf.call_method1(intern!(py, "_call_connection_lost"), (py.None(),))?;
+            if defer_lost {
+                TcpTransport::lose(slf, py.None())?;
+            } else {
+                slf.call_method1(intern!(py, "_call_connection_lost"), (py.None(),))?;
+            }
         } else if eof {
             this.shut(py)?;
         }

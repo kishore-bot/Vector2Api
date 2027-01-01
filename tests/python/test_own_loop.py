@@ -1470,3 +1470,29 @@ def test_interrupt_in_one_connection_does_not_stop_the_others():
 
     assert run_case("asyncio") == [b"hello again"] * 3
     assert run_case("vector2loop") == [b"hello again"] * 3
+
+
+def test_connection_lost_runs_after_close_returns():
+    async def after_close():
+        log = []
+
+        class LogProto(asyncio.Protocol):
+            def connection_lost(self, exc):
+                log.append(("lost", type(exc).__name__))
+
+        srv = socket.create_server(("127.0.0.1", 0))
+        a = socket.create_connection(srv.getsockname())
+        b, _ = srv.accept()
+        srv.close()
+        a.setblocking(False)
+        b.setblocking(False)
+        t, _ = await asyncio.get_running_loop().create_connection(LogProto, sock=a)
+        t.write(b"hello")
+        t.close()
+        log.append("close returned")
+        data = await asyncio.wait_for(asyncio.get_running_loop().sock_recv(b, 64), 2)
+        await asyncio.sleep(0.02)
+        b.close()
+        return log, data
+
+    assert _run("vector2loop", after_close) == _run("asyncio", after_close)

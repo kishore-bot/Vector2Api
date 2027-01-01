@@ -96,7 +96,7 @@ impl TcpTransport {
         Ok(())
     }
 
-    fn lose(slf: &Bound<'_, Self>, error: Py<PyAny>) -> PyResult<()> {
+    pub(super) fn lose(slf: &Bound<'_, Self>, error: Py<PyAny>) -> PyResult<()> {
         let py = slf.py();
         let this = slf.get();
         let context = PyDict::new(py);
@@ -260,7 +260,7 @@ impl TcpTransport {
         }
         this.unwatch(py, READ)?;
         if this.inner.with(py, |inner| inner.pending) {
-            write::flush_one(slf)?;
+            write::flush_on_close(slf)?;
         }
         let drained = this.inner.with(py, |inner| {
             let drained = inner.out.is_empty();
