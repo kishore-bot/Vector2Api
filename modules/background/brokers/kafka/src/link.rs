@@ -83,7 +83,7 @@ fn for_producer(config: &Config) -> ClientConfig {
 
 fn for_consumer(config: &Config) -> ClientConfig {
     let mut made = common(config);
-    made.set("group.id", config.extra("group", "vector2"))
+    made.set("group.id", config.reader("group"))
         .set("enable.auto.commit", "false")
         .set("auto.offset.reset", "earliest")
         // What the library reads ahead, in memory.

@@ -2,6 +2,8 @@
 name = "rabbitmq"
 about = "RabbitMQ for events"
 state = "trial"
+# In a split app each service has its own marks and its own name at the broker.
+service = true
 needs = ["events", "db.run/1"]
 # From the vault: `vector2 secrets set rabbitmq.password`.
 secrets = ["password", "secret"]

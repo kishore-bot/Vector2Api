@@ -45,7 +45,7 @@ async fn follow(core: Arc<Core>, mut after: Option<i64>, mut out: Out, host: Asy
         let mut last = after.unwrap_or_default();
         // Made before the look, so a place given meanwhile is not slept over.
         let woken = core.placed.notified();
-        let rows = core.run(AFTER, &[last.into(), BLOCK.into()]).await?.rows()?;
+        let rows = core.run(AFTER, &[last.into(), BLOCK.into(), core.service()]).await?.rows()?;
         for row in &rows {
             let place: i64 = row.get(PLACE)?;
             let (name, tenant, data): (String, String, String) = (row.get(NAME)?, row.get(TENANT)?, row.get(DATA)?);
@@ -114,9 +114,11 @@ async fn backlog(core: &Core, asked: Asked) -> Result<Val, Error> {
         return Err(missing());
     }
     let (name, tenant) = (asked.name.as_str(), asked.tenant.as_str());
-    let found = core.run(PLACE_OF, &[asked.after.as_str().into(), name.into(), tenant.into()]).await?.rows()?;
+    let args = [asked.after.as_str().into(), name.into(), tenant.into(), core.service()];
+    let found = core.run(PLACE_OF, &args).await?.rows()?;
     let place: i64 = found.first().ok_or_else(missing)?.get(PLACE)?;
-    let rows = core.run(BACKLOG, &[name.into(), tenant.into(), place.into(), PAGE.into()]).await?.rows()?;
+    let args = [name.into(), tenant.into(), place.into(), PAGE.into(), core.service()];
+    let rows = core.run(BACKLOG, &args).await?.rows()?;
     let more = rows.len() as i64 == PAGE;
     let items = rows.iter().map(|row| {
         Ok(Val::list([Val::Text(row.get(ID)?), Val::Int(row.get(PLACE)?), Val::Text(row.get(DATA)?)]))

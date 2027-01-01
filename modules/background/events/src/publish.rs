@@ -63,10 +63,10 @@ async fn store(core: &Core, event: New) -> Result<String, Error> {
     let data = String::from_utf8(event.data).ok().filter(|text| !text.contains('\0'));
     let data = data.ok_or_else(|| refused("the data of an event is JSON text"))?;
     let transaction = event.transaction;
-    let tenant = [event.tenant.as_str().into()];
+    let tenant = || event.tenant.as_str().into();
     // Counted before the add, so adds at the same moment may pass it by a few.
-    let unplaced = core.run_in(transaction, UNPLACED_OF, &tenant).await?.count()?;
-    let mut pending = core.run_in(transaction, PENDING_OF, &tenant).await?.count()?;
+    let unplaced = core.run_in(transaction, UNPLACED_OF, &[tenant(), core.service()]).await?.count()?;
+    let mut pending = core.run_in(transaction, PENDING_OF, &[tenant()]).await?.count()?;
     // The second count only when the first one could refuse, so it costs nothing
     // while all is well.
     let least = core.settings.max_waiting.min(core.settings.max_forward);
@@ -109,6 +109,7 @@ async fn store(core: &Core, event: New) -> Result<String, Error> {
         event.key.into(),
         data.into(),
         event.depth.into(),
+        core.service(),
     ];
     core.run_in(transaction, ADD_EVENT, &values).await?;
     core.stored.notify_one();

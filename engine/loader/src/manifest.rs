@@ -37,6 +37,9 @@ pub struct Manifest {
     /// `caller = true`: the module wants the verified caller of each request, so
     /// the app keeps an asker for each one. Off by default; costs nothing when off.
     pub caller: bool,
+    /// `service = true`: in a split app the module gets the setting `service`, the
+    /// name of the service that runs here, because its tables may be shared.
+    pub service: bool,
     /// Services that other modules may use, but that the app may not call by name.
     pub private: Vec<String>,
     /// `library = false`: a module with Python declarations only. It has no library,
@@ -158,6 +161,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             ("gives", !gives.is_empty()),
             ("secrets", !list("secrets")?.is_empty()),
             ("caller", flag("caller", false)?),
+            ("service", flag("service", false)?),
             ("entries", flag("entries", false)?),
             ("app_file", flag("app_file", false)?),
             ("private", !private.is_empty()),
@@ -206,6 +210,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         entries: flag("entries", false)?,
         app_file: flag("app_file", false)?,
         caller: flag("caller", false)?,
+        service: flag("service", false)?,
         private,
         library,
         name,

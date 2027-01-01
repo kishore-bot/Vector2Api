@@ -55,6 +55,9 @@ pub struct Config {
     pub send_timeout: u64,
     /// Days that a received id is remembered.
     pub keep_days: i64,
+    /// The service of a split app that runs here. Services may share the database,
+    /// and each one is a reader of its own at the broker.
+    pub service: Option<String>,
     extra: HashMap<String, String>,
     flavor: String,
 }
@@ -64,6 +67,14 @@ impl Config {
     #[must_use]
     pub fn extra<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
         self.extra.get(key).map_or(default, String::as_str)
+    }
+
+    /// The name of the app at the broker, from the setting `key`: programs with one
+    /// name share the messages. Each service of a split app has its own.
+    #[must_use]
+    pub fn reader(&self, key: &str) -> String {
+        let name = self.extra(key, "vector2");
+        self.service.as_ref().map_or_else(|| name.to_owned(), |service| format!("{name}-{service}"))
     }
 
     /// The tenant that the map gives this source; the longest match counts.
@@ -124,6 +135,7 @@ impl Config {
             max_open: 16,
             send_timeout: 10,
             keep_days: 7,
+            service: None,
             extra: HashMap::new(),
             flavor: "dev".into(),
         }
@@ -146,6 +158,7 @@ impl Config {
             match key {
                 "folder" => folder = PathBuf::from(settings::text(name, key, value)?),
                 "flavor" => made.flavor = settings::text(name, key, value)?,
+                "service" => made.service = Some(settings::text(name, key, value)?),
                 // "" is `[db]`, as in `[events]`.
                 "database" => match value {
                     Val::Text(entry) => made.database = entry,
@@ -256,6 +269,13 @@ mod tests {
         assert_eq!(config.tenant_of("orders.us"), Some("a"));
         assert_eq!(config.tenant_of("news"), Some(""));
         assert_eq!(config.tenant_of("other"), None);
+    }
+
+    #[test]
+    fn each_service_of_a_split_app_reads_under_its_own_name() {
+        assert_eq!(read(&[("group", Val::from("shop"))]).expect("good").reader("group"), "shop");
+        let split = read(&[("service", Val::from("billing"))]).expect("good");
+        assert_eq!(split.reader("group"), "vector2-billing");
     }
 
     #[test]

@@ -70,17 +70,19 @@ async fn deliver(
 /// Places one block of new events. Gives how many.
 pub(crate) async fn place(core: &Core, registry: &Registry) -> Result<usize, Error> {
     // A cheap look first, so an idle process takes no lock.
-    if core.run(NEW, &[1.into()]).await?.rows()?.is_empty() {
+    if core.run(NEW, &[1.into(), core.service()]).await?.rows()?.is_empty() {
         return Ok(0);
     }
     // Before the connection: a process waits for the row with one at most.
     let _row = core.ends.row.lock().await;
     let transaction = core.begin().await?;
     let mut last = lock(&transaction).await?;
-    let events = transaction.run(NEW, None, &[BLOCK.into()]).await?.rows()?;
+    let events = transaction.run(NEW, None, &[BLOCK.into(), core.service()]).await?.rows()?;
     for event in &events {
         last += 1;
-        transaction.run(SET_PLACE, None, &[event.get::<String>(ID)?.into(), last.into()]).await?;
+        // Without a service, an event of a service stays one: the app was split before.
+        let owner = core.settings.service.clone().or(event.get(SERVICE)?);
+        transaction.run(SET_PLACE, None, &[event.get::<String>(ID)?.into(), last.into(), owner.into()]).await?;
         let name: String = event.get(NAME)?;
         for listener in registry.of_event(&name) {
             deliver(&transaction, event, last, &listener.name, listener.retries + 1).await?;

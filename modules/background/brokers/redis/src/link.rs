@@ -66,7 +66,7 @@ pub(crate) async fn connect(config: &Config) -> Result<RedisLink, Fault> {
         // The library's error text is left out: it may hold the address.
         let Ok(mut commands) = client.get_multiplexed_async_connection_with_config(&timing).await else { continue };
         let Ok(waiting) = client.get_multiplexed_async_connection_with_config(&timing).await else { continue };
-        let group = config.extra("group", "vector2").to_owned();
+        let group = config.reader("group");
         for stream in &config.receive {
             // From the start of the stream; a group that is there stays.
             let made: Result<(), RedisError> = commands.xgroup_create_mkstream(stream, &group, "0").await;

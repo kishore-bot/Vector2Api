@@ -297,7 +297,8 @@ async def test_a_stored_event_crosses_the_services_through_a_broker(tmp_path):
 
     @listen
     async def heard(self, event: Charged) -> None:
-        (Path(__file__).parents[2] / "heard.txt").write_text(str(event.order))
+        with (Path(__file__).parents[2] / "heard.txt").open("a") as file:
+            file.write(f"{event.order}\\n")
 """)
     change(tmp_path, "vector.toml", 'use = ["remote"]', f'use = ["remote", "{database}", "events", "{broker}"]')
     config = tmp_path / "vector.toml"
@@ -306,11 +307,20 @@ async def test_a_stored_event_crosses_the_services_through_a_broker(tmp_path):
         for name in ("payments", "orders"):
             shop.start(name)
             await shop.ready(name)
-        await pay(shop, 5)
-        until = asyncio.get_running_loop().time() + 30
-        while not (tmp_path / "heard.txt").exists():
-            assert asyncio.get_running_loop().time() < until, "the event did not arrive"
+        # Several, because the services share the tables: the wrong one could be slow once.
+        orders = list(range(5, 25))
+        heard = tmp_path / "heard.txt"
+
+        def arrived():
+            return sorted(int(line) for line in heard.read_text().split()) if heard.exists() else []
+
+        await pay(shop, *orders)
+        until = asyncio.get_running_loop().time() + 40
+        while len(arrived()) < len(orders):
+            assert asyncio.get_running_loop().time() < until, f"only {arrived()} arrived"
             await asyncio.sleep(0.1)
-        assert (tmp_path / "heard.txt").read_text() == "5"
+        # Each one exactly once: nothing comes later.
+        await asyncio.sleep(2)
+        assert arrived() == orders
     finally:
         shop.stop()
