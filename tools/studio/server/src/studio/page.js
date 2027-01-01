@@ -194,7 +194,9 @@ function append(list, html, limit) {
   if (follow) list.scrollTop = list.scrollHeight;
 }
 
-addEventListener("message", ({ data }) => {
+// VS Code hands its messages on from the same origin. From anywhere else nothing is taken.
+addEventListener("message", ({ data, origin }) => {
+  if (origin !== window.origin) return;
   if (data.again && sent?.route === data.again) api.postMessage(sent);
   if (data.tab) select(data.tab);
   if (data.view) {
