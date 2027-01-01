@@ -13,7 +13,7 @@ v2-dpop = { path = "../../../engine/dpop" }
 # Only for the time, which a test may move.
 v2-sdk = { path = "../../../engine/sdk" }
 aws-lc-rs = "1.20"
-base64 = "0.22"
+base64 = "0.23"
 serde = "1"
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time", "macros"] }

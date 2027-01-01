@@ -6215,7 +6215,7 @@ version = "2.0.0-beta.3"
 dependencies = [
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "v2-agent-journal",
@@ -6289,7 +6289,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "toml 1.2.3+spec-1.1.0",
  "v2-inject",
  "v2-studio-format",
@@ -6299,7 +6299,7 @@ dependencies = [
 name = "v2-dpop"
 version = "2.0.0-beta.3"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ring",
  "serde",
  "serde_json",
@@ -6582,7 +6582,7 @@ dependencies = [
 name = "v2-http"
 version = "2.0.0-beta.3"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "http",
  "serde_json",
@@ -6596,7 +6596,7 @@ name = "v2-identity"
 version = "2.0.0-beta.3"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde",
  "serde_json",
  "tokio",
@@ -6745,7 +6745,7 @@ version = "2.0.0-beta.3"
 dependencies = [
  "argon2",
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "scrypt 0.12.0",
  "serde",
  "serde_json",
@@ -6777,7 +6777,7 @@ dependencies = [
 name = "v2-mcp"
 version = "2.0.0-beta.3"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde",
  "serde_json",
  "tokio",
@@ -6789,7 +6789,7 @@ dependencies = [
 name = "v2-mcp-client"
 version = "2.0.0-beta.3"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde_json",
  "sha2 0.11.3",
  "v2-client",
@@ -6932,7 +6932,7 @@ name = "v2-oauth"
 version = "2.0.0-beta.3"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde_json",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
@@ -6954,7 +6954,7 @@ name = "v2-oidc"
 version = "2.0.0-beta.3"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "percent-encoding",
  "serde_json",
  "v2-client",
@@ -6967,7 +6967,7 @@ dependencies = [
 name = "v2-openapi"
 version = "2.0.0-beta.3"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
@@ -7002,7 +7002,7 @@ name = "v2-payments"
 version = "2.0.0-beta.3"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -7440,7 +7440,7 @@ dependencies = [
 name = "v2-uploads"
 version = "2.0.0-beta.3"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.4.4",
  "serde_json",
  "sha2 0.11.3",
@@ -7496,7 +7496,7 @@ name = "v2-webhooks"
 version = "2.0.0-beta.3"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde_json",
  "tokio",
  "v2-client",
