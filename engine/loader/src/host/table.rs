@@ -29,6 +29,11 @@ pub(crate) struct Table {
     inside: AtomicUsize,
 }
 
+// SAFETY: the table is only read but for its atomics, and `core` is reached only
+// through `Table::enter`, while the core is alive. A `Core` is made for any thread.
+unsafe impl Send for Table {}
+unsafe impl Sync for Table {}
+
 /// A call of a module that runs. The core lives at least this long.
 pub(super) struct Entered {
     table: &'static Table,
