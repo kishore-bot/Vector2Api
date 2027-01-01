@@ -11,7 +11,7 @@ from typing import Any
 
 from vector2.db import cells, steps as s
 from vector2.db.model import decl_of
-from vector2.db.schema import ModelSpec, spec_of
+from vector2.db.schema import SORTED, ModelSpec, spec_of
 from vector2.db.values import Arg, CallerValue, ColumnOf, Const, Counted, Item, Math, Now, Row
 from vector2.db.values import Value as Val
 
@@ -96,8 +96,11 @@ class Ids:
         beside = tuple(
             (name, "text", True, None, None, None, False, False, None, 0) for name in hashes
         )
+        # Then the sort column of each `Sorted()`, the same, and made by the engine.
+        orders = tuple(f"{found.name}{SORTED}" for found in spec.fields if found.sorted)
+        beside += tuple((name, "text", True, "sorted", None, None, False, False, None, 0) for name in orders)
         lead = () if spec.tenant is None else (self.field(spec.cls, spec.tenant),)
-        indexed = tuple((*lead, len(fields) + place) for place in range(len(hashes)))
+        indexed = tuple((*lead, len(fields) + place) for place in range(len(hashes) + len(orders)))
         return (
             spec.name,
             spec.table,

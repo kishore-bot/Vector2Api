@@ -10,12 +10,14 @@ from dataclasses import dataclass
 from typing import Any, Union
 
 from vector2.db.kinds import kind_and_nullable, shape_of, unwrap_hint
-from vector2.db.markers import Encrypted, Index, NotPersonal, Person, Personal, Ref, Searchable, SoftDelete, Unique
+from vector2.db.markers import Encrypted, Index, NotPersonal, Person, Personal, Ref, Searchable, SoftDelete, Sorted, Unique
 from vector2.db.model import ModelDecl, Model, decl_of
 from vector2.errors import StartupError
 from vector2.fields import MaxLen
 
-_OUR_RULES = (Ref, Unique, Index, Searchable, Encrypted, SoftDelete, Person, Personal, NotPersonal)
+_OUR_RULES = (Ref, Unique, Index, Searchable, Encrypted, Sorted, SoftDelete, Person, Personal, NotPersonal)
+# The end of the name of the hidden column of `Sorted()`, as `SORTED` of the core.
+SORTED = "_sorted1"
 # The most a `bytes` field may name, as `MAX_FIELD_BYTES` of the core.
 _MOST_BYTES = 8 << 20
 
@@ -33,6 +35,8 @@ class FieldSpec:
     # An encrypted field with a hash column for `==`.
     search: bool
     searchable: bool
+    # A hidden column holds its order.
+    sorted: bool
     unique: bool
     across_tenants: bool
     index: bool
@@ -92,6 +96,7 @@ def spec_of(cls: type) -> ModelSpec:
         index=_index(fields, decl),
     )
     _check_encrypted(spec)
+    _check_sorted(spec)
     return spec
 
 
@@ -127,6 +132,11 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
     indexed = any(isinstance(rule, Index) for rule in rules)
     encrypted = any(isinstance(rule, Encrypted) for rule in rules)
     search = any(isinstance(rule, Encrypted) and rule.search for rule in rules)
+    ordered = any(isinstance(rule, Sorted) for rule in rules)
+    if ordered and encrypted:
+        raise StartupError(f"{here} is Encrypted() and Sorted(): the order would give the text away. Remove one of them.")
+    if ordered and (kind != "text" or made is not None or refs):
+        raise StartupError(f"{here}: Sorted() suits a plain str: no key or Ref")
     if encrypted and found.default is not dataclasses.MISSING and found.default is not None:
         raise StartupError(f"{here}: an encrypted field has no default, which would stand open in a migration file")
     if encrypted and (kind != "text" or made is not None or refs or searchable or uniques or indexed):
@@ -143,6 +153,7 @@ def _field(cls: type, found: dataclasses.Field, hint: Any, decl: ModelDecl) -> F
         encrypted=encrypted,
         search=search,
         searchable=searchable,
+        sorted=ordered,
         unique=bool(uniques),
         across_tenants=bool(uniques) and uniques[-1].across_tenants,
         # The migration makes the index of a Ref by itself, without the tenant in front.
@@ -277,3 +288,15 @@ def _check_encrypted(spec: ModelSpec) -> None:
         raise StartupError(f"{spec.name}.{spec.tenant}: the tenant cannot be Encrypted()")
     if any(found.made == "key" and found.kind == "int" for found in spec.fields):
         raise StartupError(f"{spec.name}: a model with Encrypted() fields needs a UUID or str key, not an int")
+
+
+def _check_sorted(spec: ModelSpec) -> None:
+    names = {found.name for found in spec.fields}
+    for found in spec.fields:
+        if not found.sorted:
+            continue
+        if found.name == spec.tenant:
+            raise StartupError(f"{spec.name}.{found.name}: the tenant cannot be Sorted()")
+        hidden = f"{found.name}{SORTED}"
+        if hidden in names:
+            raise StartupError(f"{spec.name}.{hidden}: this name is the sort column of {found.name}. Rename the field")

@@ -66,6 +66,11 @@ pub struct Field {
 /// The end of the name of the hash column of `Encrypted(search=True)`.
 pub const BLIND: &str = "_blind";
 
+/// The end of the name of the hidden column of `Sorted()`. The 1 is the version
+/// of the order: when a new `icu_collator` orders otherwise, it goes up, and
+/// `migrate` makes a new column and fills it.
+pub const SORTED: &str = "_sorted1";
+
 /// The longest limit a `Bytes` field can name. MongoDB stops a row at 16 MiB.
 pub const MAX_FIELD_BYTES: u32 = 8 << 20;
 
@@ -98,6 +103,8 @@ pub enum Made {
     Key,
     Now,
     Version,
+    /// The sort key of the `Sorted()` field that the name says (see [`SORTED`]).
+    Sorted,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -136,6 +143,16 @@ impl Model {
         let field = self.fields.get(usize::from(id.0)).filter(|field| field.encrypted)?;
         let name = format!("{}{BLIND}", field.name);
         let found = self.fields.iter().position(|other| *other.name == name)?;
+        u16::try_from(found).ok().map(FieldId)
+    }
+
+    /// The hidden column that holds the order of a `Sorted()` field.
+    #[must_use]
+    pub fn sorted_of(&self, id: FieldId) -> Option<FieldId> {
+        let field = self.fields.get(usize::from(id.0))?;
+        let found = self.fields.iter().position(|other| {
+            other.made == Some(Made::Sorted) && other.name.strip_suffix(SORTED) == Some(&*field.name)
+        })?;
         u16::try_from(found).ok().map(FieldId)
     }
 

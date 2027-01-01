@@ -9,7 +9,7 @@ from vector2.db.cached import cached
 from vector2.db.decorator import db
 from vector2.db.load import prepare
 from vector2.db.markers import (
-    Deleted, Encrypted, Index, NotPersonal, Person, Personal, Ref, Searchable, Unique, key, now, version,
+    Deleted, Encrypted, Index, NotPersonal, Person, Personal, Ref, Searchable, Sorted, Unique, key, now, version,
 )
 from vector2.db.model import Model
 from vector2.db.results import Avg, CountRows, Max, Min, Page, Sum
@@ -37,6 +37,6 @@ _loop.around.append(context.around)
 
 __all__ = [
     "Avg", "Children", "Count", "CountRows", "Deleted", "Encrypted", "Index", "Max", "Min", "Model", "NotPersonal", "Page", "Person",
-    "Personal", "Ref", "Searchable", "Sum", "Through", "Unique", "add", "asc", "cached", "change", "check", "count", "db", "desc", "find", "get", "group", "key", "load",
+    "Personal", "Ref", "Searchable", "Sorted", "Sum", "Through", "Unique", "add", "asc", "cached", "change", "check", "count", "db", "desc", "find", "get", "group", "key", "load",
     "now", "optional", "page", "prepare", "remove", "save", "set_many", "version",
 ]
