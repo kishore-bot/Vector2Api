@@ -1,8 +1,12 @@
 """Values of a client that look like the language of a database, through real requests: each
-one is only a value. SQLite always, PostgreSQL with VECTOR2_TEST_DB. Needs the module of the
-database installed and VECTOR2_TEST_ONLY_DB set; otherwise it is skipped."""
+one is only a value. SQLite always, PostgreSQL with VECTOR2_TEST_DB, and each server whose `[db]`
+lines stand in VECTOR2_TEST_SERVERS (an empty line between two; the password of Neo4j in
+VECTOR2_TEST_NEO4J_PASSWORD). Needs VECTOR2_TEST_ONLY_DB set; otherwise it is skipped."""
 
 import os
+import re
+import subprocess
+import sys
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -14,7 +18,9 @@ from vector2 import _loop, command, query, unit
 if not os.environ.get("VECTOR2_TEST_ONLY_DB"):
     pytest.skip("VECTOR2_TEST_ONLY_DB is not set", allow_module_level=True)
 
-from vector2.db import Model, Page, Searchable, add, db, find, key, page  # noqa: E402
+from vector2.db import Model, Page, Searchable, add, db, find, key, page, remove  # noqa: E402
+
+SERVERS = [lines for lines in os.environ.get("VECTOR2_TEST_SERVERS", "").split("\n\n") if lines.strip()]
 
 
 class Word(Model, table="attack_word"):
@@ -28,6 +34,11 @@ class Words:
     @command(path="/put", public=True)
     def put(self, text: str) -> int:
         return add(Word(text=text)).id
+
+    @db
+    @command(path="/clear", public=True)
+    def clear(self) -> None:
+        remove(Word, where=[Word.id > 0])
 
     @db
     @query(path="/same", public=True)
@@ -74,22 +85,30 @@ class Migrate:
         assert code == 0, text
 
 
-@pytest.mark.parametrize("kind", ["sqlite", "postgres"])
+@pytest.mark.parametrize("kind", ["sqlite", "postgres", *range(len(SERVERS))])
 async def test_a_value_is_only_a_value(kind, serving, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     if kind == "sqlite":
         module, lines = "sqlite", f'[db]\nkind = "sqlite"\nname = "{tmp_path.as_posix()}/words.db"\n'
-    else:
+    elif kind == "postgres":
         _, lines = own_database("v2_injection_test")
         if lines is None:
             pytest.skip("VECTOR2_TEST_DB is not set")
         module, lines = "postgres", "[db]\n" + lines.removeprefix("[db]\n")
+    else:
+        module, lines = re.search(r'kind = "(\w+)"', SERVERS[kind])[1], "[db]\n" + SERVERS[kind]
+        if module == "neo4j":
+            secrets = [sys.executable, "-m", "vector2", "secrets"]
+            password = os.environ["VECTOR2_TEST_NEO4J_PASSWORD"]
+            for words, given in ((["init"], None), (["set", "db.password"], password)):
+                subprocess.run([*secrets, *words, "--flavor", "dev"], check=True, text=True, input=given, capture_output=True)
     app = file_app(tmp_path, f'{TCP}[modules]\nuse = ["db", "{module}"]\n{lines}\n', Words)
     await _loop._command(app, Migrate(), str(tmp_path), "dev")
     async with serving(app) as (client, _):
         async def get(path, **given):
             return await client.call("GET", f"/w/{path}?{urlencode(given)}")
 
+        assert (await client.call("POST", "/w/clear")).status in (200, 204)
         for text in PLAIN:
             assert (await client.call("POST", f"/w/put?{urlencode({'text': text})}")).status == 200
         everything = len(PLAIN)
