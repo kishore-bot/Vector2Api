@@ -149,8 +149,11 @@ fn many_rows_get_one_key_each_and_empty_places_are_filled() {
 
 #[test]
 fn a_counted_key_is_still_the_database_s_own() {
-    let given = Step::Add { model: ModelId(2), values: vec![(FieldId(0), arg(0))], each: None };
-    assert!(open(Fake::default(), &[quiet("own", vec![given])]).is_err());
+    // The other fields are there, so only the key is wrong.
+    let values = vec![(FieldId(0), arg(0)), (FieldId(1), arg(1)), (FieldId(2), arg(1))];
+    let given = Step::Add { model: ModelId(2), values, each: None };
+    let refused = open(Fake::default(), &[quiet("own", vec![given])]).err().expect("refused");
+    assert!(refused.message.contains("is a made key"), "{}", refused.message);
 }
 
 #[test]
