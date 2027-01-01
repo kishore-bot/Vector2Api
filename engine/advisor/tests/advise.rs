@@ -29,6 +29,10 @@ fn each_provider_is_asked_and_read() {
         assert!(head.to_ascii_lowercase().contains(&format!("{header}{KEY}")), "{head}");
         assert!(!body.contains(KEY) && !body.contains("row-value-4711"), "{body}");
         assert!(body.contains("KeyError"), "{body}");
+        if provider == "anthropic" {
+            let body: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(body["output_config"]["format"]["type"], "json_schema", "{body}");
+        }
         if provider == "openai" {
             let body: Value = serde_json::from_str(body).unwrap();
             assert!(body["max_tokens"].is_u64() && body["stream"] == false, "{body}");

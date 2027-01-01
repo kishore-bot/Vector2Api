@@ -17,7 +17,7 @@ h3-quinn = "=0.0.12"
 http = "1"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1", "http2"] }
-hyper-util = { version = "=0.1.22", features = ["tokio"] }
+hyper-util = { version = "=0.1.23", features = ["tokio"] }
 quinn = { version = "=0.11.12", default-features = false, features = ["ring", "runtime-tokio", "rustls-aws-lc-rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 serde_json = "1"

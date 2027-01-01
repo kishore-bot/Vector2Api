@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1"] }
-hyper-util = { version = "=0.1.22", features = ["tokio"] }
+hyper-util = { version = "=0.1.23", features = ["tokio"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"

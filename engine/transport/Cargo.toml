@@ -13,7 +13,7 @@ h3 = { version = "=0.0.9", features = ["i-implement-a-third-party-backend-and-op
 h3-quinn = { version = "=0.0.12" }
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["server", "http1", "http2"] }
-hyper-util = { version = "=0.1.22", features = ["tokio"] }
+hyper-util = { version = "=0.1.23", features = ["tokio"] }
 httparse = "=1.10.1"
 tracing = { version = "0.1", features = ["max_level_info"] }
 http = "1"

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin==1.16.0"]
+requires = ["maturin==1.17.3"]
 build-backend = "maturin"
 
 [project]
@@ -38,7 +38,7 @@ vector2 = "vector2._engine:main"
 vector = "vector2._engine:main"
 
 [dependency-groups]
-dev = ["maturin==1.16.0", "pytest==9.0.3"]
+dev = ["maturin==1.17.3", "pytest==9.2.0"]
 
 [tool.maturin]
 manifest-path = "engine/python/Cargo.toml"
