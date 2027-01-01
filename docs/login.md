@@ -266,7 +266,7 @@ token).
 - API keys and the fixed `tokens=` of dev stand for no login: they never pass.
 - `@command` and `@query` take `fresh=`; for a stream or a `@session` use the
   list in `[security]`. A session asks when it opens, and again at each later
-  check of its caller.
+  check of its caller; a stream asks only when it opens.
 - Work in the background and calls between services of a split app, which do not
   carry the token, never pass.
 - With `oidc`, the provider's `auth_time` claim counts; its website sessions

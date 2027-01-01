@@ -105,11 +105,14 @@ impl App {
 }
 
 impl App {
-    /// Whether the head has a token that was good and has only run out.
-    pub(crate) fn ran_out(&self, route: &Route, head: &Head<'_>) -> bool {
-        let Some(Bearer::Identity(auth)) = &route.auth else { return false };
-        token_of(route, head, self.dpop.is_some())
-            .is_ok_and(|(token, _)| matches!(auth.verify(token), Err(Refusal::RanOut)))
+    /// What is wrong with the token of a refused head. `None`: nothing, so something else
+    /// was asked for, such as a login that is not so old.
+    pub(crate) fn token_fault(&self, route: &Route, head: &Head<'_>) -> Option<Refusal> {
+        let Some(Bearer::Identity(auth)) = &route.auth else { return Some(Refusal::Unknown) };
+        match token_of(route, head, self.dpop.is_some()) {
+            Ok((token, _)) => auth.verify(token).err(),
+            Err(_) => Some(Refusal::Unknown),
+        }
     }
 }
 

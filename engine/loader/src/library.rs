@@ -39,9 +39,6 @@ pub struct Loaded {
 /// The folder, the manifest, the library or the table is not right.
 pub fn load(root: &Path, name: &str) -> Result<Loaded, LoadError> {
     let folder = root.join(name);
-    if !folder.is_dir() {
-        return Err(LoadError::NotInstalled { name: name.into() });
-    }
     let manifest = manifest::read(&folder)?;
     if !manifest.library {
         return Ok(Loaded {

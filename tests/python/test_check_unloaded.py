@@ -50,3 +50,8 @@ def test_a_good_app_has_no_problem_and_an_unused_section_is_one(tmp_path):
     assert code == 0 and "nothing uses it" not in said, said
     code, said = check(tmp_path, CONFIG + "[other]\nx = 1\n", GOOD)
     assert code != 0 and "[other], but nothing uses it" in said, said
+
+
+def test_a_module_that_is_not_installed_is_said_once_with_what_to_do(tmp_path):
+    code, said = check(tmp_path, CONFIG + '[modules]\nuse = ["nosuch"]\n', GOOD)
+    assert code != 0 and said == "the module nosuch is not installed. Run: vector2 install nosuch", said
