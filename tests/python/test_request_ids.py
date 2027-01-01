@@ -180,7 +180,7 @@ async def main():
         await asyncio.to_thread(ask, f"https://127.0.0.1:{server.port}/a/go/secret-path")
     log.warning("stopped")
 
-asyncio.run(main())
+asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
 '''
 
 

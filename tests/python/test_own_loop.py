@@ -1408,8 +1408,7 @@ def test_vector_toml_chooses_the_loop_and_says_which_names_there_are(monkeypatch
     from vector2 import App
     from vector2.errors import StartupError
 
-    default = "uvloop" if sys.platform == "darwin" else "vector2loop"
-    assert App(config="")._loop_name == default
+    assert App(config="")._loop_name == "vector2loop"
     for name in ("vector2loop", "uvloop", "asyncio"):
         assert App(config=f'[server]\nloop = "{name}"\n')._loop_name == name
     with pytest.raises(StartupError, match="loop: must be one of.*vector2loop"):

@@ -384,7 +384,7 @@ async def test_a_file_answer_keeps_the_cookie(serving, tmp_path):
             cart.save(Cart(items=[1]))
             return File.at("docs", name)
 
-    text = config(f'[answers]\nfolders = {{ docs = "{tmp_path}" }}\n')
+    text = config(f'[answers]\nfolders = {{ docs = "{tmp_path.as_posix()}" }}\n')
     async with serving(App(Files, config=text)) as (client, _):
         found = await client.call("POST", "/f/get/a.txt")
         assert found.body == b"hello" and CART in found.headers["set-cookie"], (found.status, found.text)
@@ -781,7 +781,10 @@ async def test_full_cookies_and_a_login_pass_over_every_protocol():
             assert done.returncode == 0, done.stderr
             return done.stdout
 
-        for version in ("--http1.1", "--http2", "--http3-only"):
+        # The curl of Windows speaks HTTP/1.1 only; elsewhere all three are asked for.
+        able = subprocess.run(["curl", "--version"], capture_output=True, text=True).stdout
+        needs = {"--http1.1": "http", "--http2": "HTTP2", "--http3-only": "HTTP3"}
+        for version in [way for way, word in needs.items() if os.name != "nt" or word in able]:
             filled = await asyncio.to_thread(curl, version, f"{url}/fill")
             lines = re.findall(r"(?im)^set-cookie: (.*?)\r?$", filled)
             assert len(lines) == 4 and all(1900 < len(line) <= 2048 for line in lines), [len(x) for x in lines]
