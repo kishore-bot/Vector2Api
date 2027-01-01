@@ -17,6 +17,11 @@ fn new_id() -> Result<String, Error> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// The finished uploads of one user that are still known, so that `finished` may
+/// be asked again. Each keeps two files until it expires, and storage lists
+/// 10,000 at most.
+const MOST_FINISHED: usize = 1000;
+
 /// The open uploads of the caller.
 struct Open {
     count: usize,
@@ -24,19 +29,27 @@ struct Open {
     waiting: u64,
 }
 
-/// Removes the uploads of the caller that are too old and counts the open ones.
+/// Removes the uploads of the caller that are too old, and the oldest finished
+/// ones past [`MOST_FINISHED`]. Counts the open ones.
 async fn open_uploads(files: &impl Files, who: &Caller, now: u64) -> Result<Open, Error> {
     let listed = files.list(&who.asker, &who.folder).await?;
     let mut open = Open { count: 0, waiting: 0 };
+    let mut finished = Vec::new();
     for found in layout::uploads(&who.folder, &listed).into_values() {
         match found.info {
+            Some((expires, _)) if expires > now && found.done => finished.push((expires, found)),
             Some((expires, length)) if expires > now => {
-                if !found.done {
-                    open.count += 1;
-                    open.waiting = open.waiting.saturating_add(length.saturating_sub(found.offset()));
-                }
+                open.count += 1;
+                open.waiting = open.waiting.saturating_add(length.saturating_sub(found.offset()));
             }
             _ => super::remove(files, who, &found).await?,
+        }
+    }
+    let past = finished.len().saturating_sub(MOST_FINISHED);
+    if past > 0 {
+        finished.sort_unstable_by_key(|(expires, _)| *expires);
+        for (_, found) in finished.iter().take(past) {
+            super::remove(files, who, found).await?;
         }
     }
     Ok(open)
