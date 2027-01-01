@@ -1,7 +1,8 @@
 //! Password hashes run on blocking threads, a few at once, with a bounded queue.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use tokio::sync::{OnceCell, Semaphore};
 
@@ -18,6 +19,15 @@ pub(crate) struct Hashing {
     limit: usize,
     /// A hash of a random password: an unknown name costs the same work.
     dummy: OnceCell<String>,
+    /// How long a hash of today's cost has lately taken here, in microseconds.
+    usual: Arc<AtomicU64>,
+}
+
+fn note(usual: &AtomicU64, took: Duration) {
+    let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+    let before = usual.load(Ordering::Relaxed);
+    // A value lost to another thread is one sample of many.
+    usual.store(if before == 0 { took } else { (before / 8 * 7).saturating_add(took / 8) }, Ordering::Relaxed);
 }
 
 /// Counts one hash that runs or waits, also when the request is cancelled.
@@ -36,6 +46,7 @@ impl Hashing {
             open: AtomicUsize::new(0),
             limit: at_once + WAITING,
             dummy: OnceCell::new(),
+            usual: Arc::default(),
         }
     }
 
@@ -63,7 +74,14 @@ impl Hashing {
 
     pub(crate) async fn hash(&self, password: &Secret, cost: Cost) -> Result<String, Fault> {
         let password = password.clone();
-        self.run(move || password::hash(password.expose(), cost)).await?
+        let usual = Arc::clone(&self.usual);
+        self.run(move || {
+            let started = Instant::now();
+            let made = password::hash(password.expose(), cost);
+            note(&usual, started.elapsed());
+            made
+        })
+        .await?
     }
 
     /// Made at the start, so the first unknown name costs one hash like any other.
@@ -83,8 +101,53 @@ impl Hashing {
             None => self.dummy(cost).await?.to_owned(),
         };
         let password = password.clone();
-        let mut checked = self.run(move || password::check(password.expose(), &stored, cost)).await?;
+        let usual = Arc::clone(&self.usual);
+        let mut checked = self
+            .run(move || {
+                let started = Instant::now();
+                let checked = password::check(password.expose(), &stored, cost);
+                // One that is too long is refused before any work, for every name.
+                if password.expose().len() <= password::MAX_BYTES {
+                    if password::of_today(&stored, cost) {
+                        note(&usual, started.elapsed());
+                    } else {
+                        // An older or cheaper hash answers sooner than an unknown
+                        // name would: the rest is waited here, in its seat.
+                        let usual = Duration::from_micros(usual.load(Ordering::Relaxed));
+                        std::thread::sleep(usual.saturating_sub(started.elapsed()));
+                    }
+                }
+                checked
+            })
+            .await?;
         checked.matches &= known;
         Ok(checked)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    async fn timed(hashing: &Hashing, password: &str, stored: Option<&str>, today: Cost) -> (Duration, bool) {
+        let started = Instant::now();
+        let checked = hashing.check(&Secret::new(password.to_owned()), stored, today).await.expect("checked");
+        (started.elapsed(), checked.matches)
+    }
+
+    #[tokio::test]
+    async fn an_older_cheaper_hash_answers_no_faster_than_an_unknown_name() {
+        let today = Cost { memory_kib: 4096, rounds: 4 };
+        let old = password::hash("the right one", Cost { memory_kib: 64, rounds: 1 }).expect("a hash");
+        let hashing = Hashing::new(2);
+        hashing.dummy(today).await.expect("made at the start");
+        let (unknown, _) = timed(&hashing, "a wrong one", None, today).await;
+        let (wrong, matched) = timed(&hashing, "a wrong one", Some(&old), today).await;
+        assert!(!matched && wrong > unknown * 2 / 3, "old {wrong:?}, unknown {unknown:?}");
+        let (right, matched) = timed(&hashing, "the right one", Some(&old), today).await;
+        assert!(matched && right > unknown * 2 / 3, "old {right:?}, unknown {unknown:?}");
+        println!("unknown {unknown:?}, an old hash wrong {wrong:?}, right {right:?}");
     }
 }
