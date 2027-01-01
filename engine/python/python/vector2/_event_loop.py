@@ -359,17 +359,17 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def chosen(wants_uvloop, uvloop):
-    """The factory for `asyncio.run`: what VECTOR_LOOP says, else what
-    `[server] loop` says. `uvloop` gives the factory of uvloop."""
-    wanted = os.environ.get("VECTOR_LOOP") or ("uvloop" if wants_uvloop else "asyncio")
+def chosen(named, uvloop):
+    """The factory for `asyncio.run`: what VECTOR_LOOP says, else `named`, which is
+    what `[server] loop` says. `uvloop` gives the factory of uvloop."""
+    wanted = os.environ.get("VECTOR_LOOP") or named
     # Its name is written vector2Loop: any case chooses it.
     if wanted.lower() == "vector2loop":
         if sys.platform not in ("linux", "darwin", "win32"):
-            raise StartupError("VECTOR_LOOP=vector2loop is not supported on this platform. Set it to asyncio.")
+            raise StartupError('vector2loop does not run on this system. Set loop = "asyncio" in [server].')
         return _build()
     if wanted not in ("uvloop", "asyncio"):
-        raise StartupError(f"Set VECTOR_LOOP to uvloop, asyncio or vector2loop, not {wanted!r}.")
+        raise StartupError(f"Set VECTOR_LOOP to vector2loop, uvloop or asyncio, not {wanted!r}.")
     if sys.platform == "win32":
         return asyncio.SelectorEventLoop
     return None if wanted == "asyncio" else uvloop()

@@ -676,4 +676,4 @@ def _uvloop():
 
 
 def loop_factory(app):
-    return chosen(app._wants_uvloop, _uvloop)
+    return chosen(app._loop_name, _uvloop)

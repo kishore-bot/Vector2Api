@@ -75,9 +75,9 @@ def test_the_loop_is_ours():
 
 
 async def test_the_tests_run_on_the_chosen_loop():
-    # With VECTOR_LOOP=vector2loop the whole of tests/python proves something only so.
+    # The tests of tests/python run on the loop that apps have, unless VECTOR_LOOP says another.
     ours = type(asyncio.get_running_loop()).__module__ == "vector2._event_loop"
-    assert ours == (os.environ.get("VECTOR_LOOP", "").lower() == "vector2loop")
+    assert ours == (os.environ.get("VECTOR_LOOP", "vector2loop").lower() == "vector2loop")
 
 
 # -- callbacks and timers
@@ -1349,7 +1349,7 @@ def test_the_variable_chooses_the_loop(monkeypatch):
     from vector2._loop import loop_factory
 
     class App:
-        _wants_uvloop = True
+        _loop_name = "uvloop"
 
     for said in ("vector2loop", "vector2Loop", "VECTOR2LOOP"):
         monkeypatch.setenv("VECTOR_LOOP", said)
@@ -1358,12 +1358,29 @@ def test_the_variable_chooses_the_loop(monkeypatch):
     monkeypatch.setenv("VECTOR_LOOP", "other")
     from vector2.errors import StartupError
 
-    with pytest.raises(StartupError, match="uvloop, asyncio or vector2loop"):
+    with pytest.raises(StartupError, match="vector2loop, uvloop or asyncio"):
         loop_factory(App())
     # The name it had before it was released is not known.
     monkeypatch.setenv("VECTOR_LOOP", "vector2")
     with pytest.raises(StartupError, match="vector2loop"):
         loop_factory(App())
+    monkeypatch.delenv("VECTOR_LOOP")
+    App._loop_name = "vector2loop"
+    assert loop_factory(App()) is Vector2Loop
+    App._loop_name = "asyncio"
+    assert loop_factory(App()) is (asyncio.SelectorEventLoop if os.name == "nt" else None)
+
+
+def test_vector_toml_chooses_the_loop_and_says_which_names_there_are(monkeypatch):
+    from vector2 import App
+    from vector2.errors import StartupError
+
+    default = "uvloop" if sys.platform == "darwin" else "vector2loop"
+    assert App(config="")._loop_name == default
+    for name in ("vector2loop", "uvloop", "asyncio"):
+        assert App(config=f'[server]\nloop = "{name}"\n')._loop_name == name
+    with pytest.raises(StartupError, match="loop: must be one of.*vector2loop"):
+        App(config='[server]\nloop = "fast"\n')
 
 
 @check

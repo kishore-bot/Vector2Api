@@ -1,4 +1,4 @@
-//! Rewritten `vector2Loop` for Linux (`VECTOR_LOOP=vector2loop`).
+//! `vector2Loop`, the event loop of the engine (`[server] loop`), for Linux, Windows and macOS.
 //!
 //! Runs `run_forever` and `_run_once` natively in Rust with lock-free local
 //! scheduling, pooled handles, direct transport dispatch, and per-turn `writev`
