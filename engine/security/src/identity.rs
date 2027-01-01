@@ -46,6 +46,8 @@ pub struct Identity {
     full: bool,
     /// Made from what was stored with background work, not from a token.
     work: bool,
+    /// A fixed token of `tokens=`, which only `dev` takes.
+    fixed: bool,
     /// When the person last proved who they are (`auth_time`), in seconds since
     /// 1970. `None`: not known, so never recent.
     authenticated: Option<i64>,
@@ -77,6 +79,7 @@ impl Identity {
             cap,
             full: false,
             work: false,
+            fixed: false,
             authenticated: None,
             binding: Binding::Free,
             counted,
@@ -123,6 +126,17 @@ impl Identity {
     pub fn of_full_account(mut self) -> Self {
         self.full = true;
         self
+    }
+
+    /// The caller of a fixed token: what it stores for itself would stay when the
+    /// token is gone.
+    pub fn of_fixed(mut self) -> Self {
+        self.fixed = true;
+        self
+    }
+
+    pub fn fixed(&self) -> bool {
+        self.fixed
     }
 
     /// The names were stored with background work. They may hold what a role

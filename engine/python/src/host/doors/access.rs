@@ -102,7 +102,8 @@ fn may_ask(asker: &str) -> bool {
     asker == "roles"
 }
 
-/// `[tenant, user, claims, cap or NULL, limited, work]` of a live handle.
+/// `[tenant, user, claims, cap or NULL, limited, work]` of a live handle, and
+/// `true` at the end for a fixed token.
 fn who(handle: &Cell<'_>) -> Option<Owned> {
     let Value::Int(handle) = handle.get() else {
         return None;
@@ -110,14 +111,19 @@ fn who(handle: &Cell<'_>) -> Option<Owned> {
     // The handle is a bit pattern of the number.
     let holder = v2_loader::handle_holder(handle as u64)?;
     let identity = &holder.who.identity;
-    Some(Owned::List(vec![
+    let mut found = vec![
         Owned::Text(identity.tenant.clone()),
         Owned::Text(identity.user_id.clone()),
         texts(identity.claims()),
         identity.cap().map_or(Owned::Null, texts),
         Owned::Bool(identity.limited()),
         Owned::Bool(identity.from_work()),
-    ]))
+    ];
+    // Only then, so a reader of six items still reads every other caller.
+    if identity.fixed() {
+        found.push(Owned::Bool(true));
+    }
+    Some(Owned::List(found))
 }
 
 impl Engine {

@@ -181,6 +181,7 @@ async fn apply(
             if until.is_some_and(|until| until <= now()) {
                 return Err(Fault::invalid("until: use a time that is still to come"));
             }
+            actor.not_itself(tenant, user)?;
             let member = member(code, tenant, user, role, *until);
             let gives = hands(code, session, &member).await?;
             within(mine, &gives)?;
@@ -254,6 +255,9 @@ pub(crate) async fn first_admin(
     person_name("tenant", tenant)?;
     person_name("user_id", user)?;
     role_name(role)?;
+    if let Some(actor) = actor {
+        actor.not_itself(tenant, user)?;
+    }
     if !code.admin_roles().iter().any(|name| name == role) {
         return Err(Fault::invalid("role: the first admin needs a role of the code with AccessCan.MANAGE"));
     }

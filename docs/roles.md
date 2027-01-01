@@ -177,6 +177,8 @@ await self.access.ends(user, Auditor)   # when, or None
   until Friday makes no admin until Saturday, and puts no such permission into a
   stored role.
 - An admin role that ends does not count as the admin that a tenant must keep.
+- A fixed token of `tokens=` (only `dev`) gives roles to others, never to its own
+  user, also not with `first_admin`: the role would stay when the token is gone.
 - Giving the role again moves the end; without `until` it has none any more.
 - The time needs a zone and must be still to come.
 

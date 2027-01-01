@@ -50,7 +50,8 @@ impl FixedTokens {
                 caller.user_id.clone(),
                 caller.permissions.clone(),
                 None,
-            );
+            )
+            .of_fixed();
             // Without a user name each token counts on its own.
             if caller.user_id.is_empty() {
                 identity = identity.with_account(key);
