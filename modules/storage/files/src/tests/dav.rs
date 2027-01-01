@@ -12,7 +12,7 @@ use crate::settings::Config;
 
 fn caller(permissions: &[&str]) -> Caller {
     let permissions = permissions.iter().map(|&name| name.to_owned()).collect();
-    Caller { asker: Val::Null, tenant: "acme".into(), permissions }
+    Caller { asker: Val::Null, tenant: "acme".into(), user: "ann".into(), permissions }
 }
 
 struct App {
@@ -394,4 +394,30 @@ async fn an_if_header_that_is_not_true_stops_the_request() {
     let folder = lock("e").await;
     assert_eq!(write("PUT", "e/new", format!("({folder})")).await, 201);
     assert_eq!(write("PUT", "f/new", format!("({folder})")).await, 412);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_lock_token_works_only_for_who_made_the_lock() {
+    let mut app = App::new(1000);
+    app.put("a", b"old").await;
+    let locked = app.send("LOCK", "a", |_| {}).await;
+    let token = locked.headers.iter().find(|(name, _)| *name == "lock-token").expect("token").1.clone();
+    app.who.user = "amy".into();
+    let with = |request: &mut Request| {
+        request.if_header = Some(format!("({token})"));
+        request.body = b"new".to_vec();
+    };
+    assert_eq!(app.send("PUT", "a", with).await.status, 412);
+    // A list that is true for another reason does not open the lock either.
+    let beside = |request: &mut Request| {
+        request.if_header = Some(format!("({token}) (Not <DAV:no-lock>)"));
+        request.body = b"new".to_vec();
+    };
+    assert_eq!(app.send("PUT", "a", beside).await.status, 423);
+    assert_eq!(app.send("LOCK", "a", with).await.status, 412);
+    assert_eq!(app.send("UNLOCK", "a", |request| request.lock_token = Some(token.clone())).await.status, 409);
+    assert_eq!(disk(&app), ["a=old"]);
+    app.who.user = "ann".into();
+    assert_eq!(app.send("PUT", "a", with).await.status, 204);
+    assert_eq!(app.send("UNLOCK", "a", |request| request.lock_token = Some(token.clone())).await.status, 204);
 }

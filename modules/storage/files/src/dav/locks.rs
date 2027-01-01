@@ -15,6 +15,8 @@ const MOST: usize = 10_000;
 const MOST_OF_TENANT: usize = 1000;
 
 struct Held {
+    /// Only who made the lock may use its token (RFC 4918, section 6.4).
+    user: String,
     token: String,
     ends: u64,
 }
@@ -23,8 +25,8 @@ struct Held {
 #[derive(Default)]
 pub(crate) struct Locks(Mutex<HashMap<(String, String), Held>>);
 
-fn holds(held: &Held, if_header: Option<&str>) -> bool {
-    if_header.is_some_and(|header| header.contains(&format!("<{}>", held.token)))
+fn holds(held: &Held, user: &str, if_header: Option<&str>) -> bool {
+    held.user == user && if_header.is_some_and(|header| header.contains(&format!("<{}>", held.token)))
 }
 
 /// Whether `name` is `key` or below it; every name is below the root "".
@@ -40,9 +42,9 @@ impl Locks {
     }
 
     /// Whether a lock on `key`, or with `tree` below it, keeps a write out.
-    pub(crate) fn blocks(&self, tenant: &str, key: &str, if_header: Option<&str>, now: u64, tree: bool) -> bool {
+    pub(crate) fn blocks(&self, (tenant, user): (&str, &str), key: &str, if_header: Option<&str>, now: u64, tree: bool) -> bool {
         self.map(now).iter().any(|((of, name), held)| {
-            of == tenant && (name == key || (tree && within(name, key))) && !holds(held, if_header)
+            of == tenant && (name == key || (tree && within(name, key))) && !holds(held, user, if_header)
         })
     }
 }
@@ -50,9 +52,9 @@ impl Locks {
 impl Locks {
     /// Whether `token` is a lock on `key`, or with `tree` on something below it or a
     /// folder above it: a client that locked a folder sends its token with the files in it.
-    pub(crate) fn has(&self, tenant: &str, key: &str, tree: bool, token: &str, now: u64) -> bool {
+    pub(crate) fn has(&self, (tenant, user): (&str, &str), key: &str, tree: bool, token: &str, now: u64) -> bool {
         self.map(now).iter().any(|((of, name), held)| {
-            of == tenant && held.token == token && (name == key || (tree && (within(name, key) || within(key, name))))
+            of == tenant && held.user == user && held.token == token && (name == key || (tree && (within(name, key) || within(key, name))))
         })
     }
 }
@@ -75,12 +77,12 @@ fn new_token() -> Option<String> {
 }
 
 /// A new lock, or a refresh when `If` holds the token of the lock that is there.
-pub(crate) fn lock(locks: &Locks, tenant: &str, request: &Request, key: &str, now: u64) -> Answer {
+pub(crate) fn lock(locks: &Locks, (tenant, user): (&str, &str), request: &Request, key: &str, now: u64) -> Answer {
     let time = seconds(request.timeout.as_deref());
     let mut map = locks.map(now);
     let place = (tenant.to_owned(), key.to_owned());
     let token = match map.get_mut(&place) {
-        Some(held) if holds(held, request.if_header.as_deref()) => {
+        Some(held) if holds(held, user, request.if_header.as_deref()) => {
             held.ends = now + time;
             held.token.clone()
         }
@@ -93,7 +95,7 @@ pub(crate) fn lock(locks: &Locks, tenant: &str, request: &Request, key: &str, no
             let Some(token) = new_token() else {
                 return Answer::text(503, "the system gave no random bytes");
             };
-            map.insert(place, Held { token: token.clone(), ends: now + time });
+            map.insert(place, Held { user: user.to_owned(), token: token.clone(), ends: now + time });
             token
         }
     };
@@ -101,11 +103,11 @@ pub(crate) fn lock(locks: &Locks, tenant: &str, request: &Request, key: &str, no
     answer.header("lock-token", format!("<{token}>"))
 }
 
-pub(crate) fn unlock(locks: &Locks, tenant: &str, request: &Request, key: &str, now: u64) -> Answer {
+pub(crate) fn unlock(locks: &Locks, (tenant, user): (&str, &str), request: &Request, key: &str, now: u64) -> Answer {
     let token = request.lock_token.as_deref().map(|token| token.trim().trim_start_matches('<').trim_end_matches('>'));
     let mut map = locks.map(now);
     let place = (tenant.to_owned(), key.to_owned());
-    if token.is_some() && map.get(&place).map(|held| &*held.token) == token {
+    if token.is_some() && map.get(&place).filter(|held| held.user == user).map(|held| &*held.token) == token {
         map.remove(&place);
         return Answer::new(204);
     }
@@ -122,26 +124,26 @@ mod tests {
         for tenant in 0..50 {
             let mine = format!("bad{tenant}");
             for number in 0..MOST_OF_TENANT {
-                if lock(&locks, &mine, &Request::default(), &number.to_string(), 0).status != 200 {
+                if lock(&locks, (&mine, "ann"), &Request::default(), &number.to_string(), 0).status != 200 {
                     break;
                 }
             }
         }
         assert!(locks.map(0).len() < MOST);
-        assert_eq!(lock(&locks, "good", &Request::default(), "a", 0).status, 200);
+        assert_eq!(lock(&locks, ("good", "ann"), &Request::default(), "a", 0).status, 200);
     }
 
     #[test]
     fn one_tenant_has_a_share_of_what_is_free() {
         let locks = Locks::default();
         for number in 0..900 {
-            let held = Held { token: String::new(), ends: 9 };
+            let held = Held { user: "ann".into(), token: String::new(), ends: 9 };
             locks.map(0).insert(("one".into(), number.to_string()), held);
         }
         // 9,100 places are free: a tenth of them is 910.
         for number in 900..910 {
-            assert_eq!(lock(&locks, "one", &Request::default(), &number.to_string(), 0).status, 200);
+            assert_eq!(lock(&locks, ("one", "ann"), &Request::default(), &number.to_string(), 0).status, 200);
         }
-        assert_eq!(lock(&locks, "one", &Request::default(), "over", 0).status, 503);
+        assert_eq!(lock(&locks, ("one", "ann"), &Request::default(), "over", 0).status, 503);
     }
 }

@@ -104,6 +104,12 @@ curl -sk -o /dev/null -w '%{http_code}\n' -X POST $B/auth/logout -H 'content-typ
 The key (`vk_...`) is shown only once. Send it as `authorization: Bearer vk_...`.
 It never does more than its owner may, and it cannot change the account.
 
+- `permissions` are names that the ACCOUNT has (`[login] permissions`, or given to this
+  user). What a [role](roles.md) gives its owner cannot be in a key: an app whose
+  permissions all come from roles has no use for keys.
+- With several workers a new key is known to all of them within 5 seconds: until then
+  another worker may answer 401. A removed key stops within 10 seconds.
+
 ## The routes
 
 | Route | Body | Needs |
@@ -268,7 +274,8 @@ token).
 
 Logout, "log out everywhere", a new password, switching an account off and
 deleting it also end its access tokens: every worker refuses them within about
-10 seconds. A password reset removes the API keys too; passkeys stay.
+10 seconds. The same holds for a removed API key. A password reset removes the API
+keys too; passkeys stay.
 
 ## A stolen token is worthless (DPoP)
 
@@ -455,7 +462,8 @@ login (`fresh=`) names `Bearer` in its challenge, also for a bound token.
 
 ## The signing key
 
-In `dev` without a key every start signs with a new key, so old tokens stop.
+In `dev` without a key every start signs with a new key, so old tokens stop. Each
+worker makes its own: to try several workers set the key in `dev` too.
 Every other flavor needs one. Make it and store it, sealed, in `secrets.toml`:
 
 ```sh

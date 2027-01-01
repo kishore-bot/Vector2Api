@@ -108,13 +108,10 @@ impl Plan {
             }
             // Every module gets the folder of the app and the flavor first, in every way
             // it is opened. The user cannot replace them.
-            for (key, instead) in [
-                ("folder", "A folder of your own has another key, such as dir: the guide of the module names it"),
-                ("flavor", "The flavor is chosen with --flavor"),
-            ] {
-                if section.has(key) {
-                    stop!("[{name}] has the key {key}, which the engine fills in by itself. Remove it. {instead}.");
-                }
+            if section.has("folder") {
+                stop!("[{name}] has the key folder, which the engine fills in by itself. The module has another key, such as dir.");
+            } else if section.has("flavor") {
+                stop!("[{name}] has the key flavor, which the engine fills in by itself. Choose it with --flavor.");
             }
             section.prepend("flavor", Value::Text(config.flavor.clone()));
             section.prepend("folder", Value::Text(app_folder.clone()));

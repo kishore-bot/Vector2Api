@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from vector2 import App, Call, Caller, Feature, MaxLen, MinLen, Range, command, on_error, on_success, query, service, unit
+from vector2 import App, Call, Caller, Feature, MaxLen, MinLen, Range, Upload, command, on_error, on_success, query, service, unit
 from vector2.errors import NotFound, StartupError, Unavailable, VectorError
 
 
@@ -171,6 +171,22 @@ def test_a_class_without_unit_is_told_so(wrap, said) -> None:
 
     with pytest.raises(StartupError, match=said):
         App(wrap(Hello))
+
+
+def test_a_file_in_a_body_that_is_no_form_says_form() -> None:
+    @dataclass
+    class New:
+        title: str
+        file: Upload
+
+    @unit(path="/notes")
+    class Notes:
+        @command(path="/", public=True)
+        async def add(self, new: New) -> int:
+            return 1
+
+    with pytest.raises(StartupError, match=r"New.file: a file comes in a form.*Annotated\[New, Form\(\)\]"):
+        App(Notes)
 
 
 def test_a_value_that_is_no_class_is_told_so() -> None:

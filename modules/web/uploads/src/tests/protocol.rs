@@ -39,6 +39,36 @@ async fn create(files: &Memory, config: &Config, who: &Caller, length: u64, now:
     serve(files, config, who, post, &mut body(b""), now).await.expect("answer")
 }
 
+/// A body that arrives slowly, so that requests run side by side.
+struct Slow(Option<Vec<u8>>, usize);
+
+impl crate::body::Body for Slow {
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, v2_sdk::Error> {
+        for _ in 0..self.1 {
+            tokio::task::yield_now().await;
+        }
+        Ok(self.0.take())
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn of_writers_at_one_offset_only_the_newest_is_told_that_it_is_stored() {
+    // The older one is slower, or faster: what is told must be what is kept.
+    for (first, second) in [(9, 3), (3, 9), (5, 5)] {
+        let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+        let made = create(&files, &config, &who, 3, 100).await;
+        let id = header(&made, "location").strip_prefix("/uploads?id=").expect("location").to_owned();
+        let (mut one, mut two) = (Slow(Some(b"aaa".to_vec()), first), Slow(Some(b"bbb".to_vec()), second));
+        let (one, two) = tokio::join!(
+            serve(&files, &config, &who, part(&id, 0), &mut one, 200),
+            serve(&files, &config, &who, part(&id, 0), &mut two, 200),
+        );
+        assert_eq!((one.expect("one").status, two.expect("two").status), (409, 204), "{first} {second}");
+        let done = finish(&files, &who, &id, 200).await.expect("whole");
+        assert_eq!(files.files.borrow()[&done.path], b"bbb");
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn parts_go_on_after_a_cut_and_become_one_file() {
     let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
@@ -226,6 +256,26 @@ async fn users_of_one_tenant_do_not_pass_the_quota_together() {
         answers.push(sent.status);
     }
     assert_eq!(answers, [204, 507]);
+}
+
+/// The parts of the same moment do not see each other in storage, only here.
+#[tokio::test(flavor = "current_thread")]
+async fn parts_of_the_same_moment_do_not_pass_the_quota_together() {
+    let (mut files, config) = (Memory::default(), Config::default());
+    let users = ["ann", "bob", "cat", "dan"].map(caller);
+    let mut ids = Vec::new();
+    for who in &users {
+        let made = create(&files, &config, who, 400, 100).await;
+        ids.push(header(&made, "location").strip_prefix("/uploads?id=").expect("location").to_owned());
+    }
+    files.quota = Some(1000);
+    let data = vec![b'x'; 400];
+    let send = async |at: usize| {
+        serve(&files, &config, &users[at], part(&ids[at], 0), &mut body(&data), 200).await.expect("answer").status
+    };
+    let (a, b, c, d) = tokio::join!(send(0), send(1), send(2), send(3));
+    let kept = [a, b, c, d].iter().filter(|status| **status == 204).count();
+    assert!((1..=2).contains(&kept), "{a} {b} {c} {d}");
 }
 
 /// An upload that fills the quota to the last byte gets all its parts.

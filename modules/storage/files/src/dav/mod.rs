@@ -135,7 +135,7 @@ pub(crate) async fn serve(
     }
     if let Some(header) = request.if_header.as_deref() {
         let about = condition::About {
-            tenant: &who.tenant,
+            who: who.name(),
             key: &key,
             destination: request.destination.as_deref(),
             prefix: config.prefix(),
@@ -156,8 +156,8 @@ pub(crate) async fn serve(
         "PUT" => write::put(files, config, dav, who, body, (&key, request.if_header.as_deref()), now).await,
         "DELETE" => write::delete(files, who, &key).await,
         "MKCOL" => write::mkcol(files, who, &request, &key).await,
-        "LOCK" => Ok(locks::lock(&dav.locks, &who.tenant, &request, &key, now)),
-        "UNLOCK" => Ok(locks::unlock(&dav.locks, &who.tenant, &request, &key, now)),
+        "LOCK" => Ok(locks::lock(&dav.locks, who.name(), &request, &key, now)),
+        "UNLOCK" => Ok(locks::unlock(&dav.locks, who.name(), &request, &key, now)),
         _ => write::copy_or_move(files, config, dav, who, &request, &key, now).await,
     }
 }
@@ -168,7 +168,7 @@ pub(crate) async fn serve(
 fn locked(config: &Config, dav: &Dav, who: &Caller, request: &Request, key: &str, now: u64) -> Result<bool, Error> {
     let header = request.if_header.as_deref();
     let tree = matches!(&*request.method, "DELETE" | "MOVE");
-    if dav.locks.blocks(&who.tenant, key, header, now, tree) {
+    if dav.locks.blocks(who.name(), key, header, now, tree) {
         return Ok(true);
     }
     if !matches!(&*request.method, "COPY" | "MOVE") {
@@ -176,5 +176,5 @@ fn locked(config: &Config, dav: &Dav, who: &Caller, request: &Request, key: &str
     }
     let Some(target) = request.destination.as_deref() else { return Ok(false) };
     let target = path::key_of(config.prefix(), target, request.host.as_deref())?;
-    Ok(dav.locks.blocks(&who.tenant, &target, header, now, true))
+    Ok(dav.locks.blocks(who.name(), &target, header, now, true))
 }

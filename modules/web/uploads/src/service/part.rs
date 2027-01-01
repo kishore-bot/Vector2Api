@@ -6,9 +6,11 @@ use v2_sdk::Error;
 use crate::body::Body;
 use crate::caller::Caller;
 use crate::date;
+use crate::flying::Flight;
 use crate::layout::{Found, MOST_PARTS};
 use crate::store::Files;
 use crate::tus::{self, Answer, Asked};
+use crate::writers::Writer;
 
 /// The bytes of one part in storage. With `MOST_PARTS` it holds 8 GiB.
 pub(crate) const SEGMENT: usize = 8 << 20;
@@ -40,16 +42,17 @@ struct Writing<'a, F> {
     /// The bytes that are stored.
     at: u64,
     parts: usize,
+    writer: &'a Writer,
     /// The info file, which the quota did not count at the start.
     info: String,
 }
 
-/// Whether `size` more bytes fit the quota of `[files]`. At the start every user
-/// of a tenant is told the same room, so it is asked again for each part.
-async fn fits(files: &impl Files, who: &Caller, info: &str, size: u64) -> Result<bool, Error> {
+/// Whether the bytes that fly now fit the quota of `[files]` beside what is stored. At the
+/// start every user of a tenant is told the same room, so it is asked again for each part.
+async fn fits(files: &impl Files, who: &Caller, info: &str, flying: u64) -> Result<bool, Error> {
     let Some(quota) = files.quota().await? else { return Ok(true) };
     let noted = files.size(&who.asker, info).await?.unwrap_or(0);
-    Ok(files.used(&who.asker).await?.saturating_sub(noted).saturating_add(size) <= quota)
+    Ok(files.used(&who.asker).await?.saturating_sub(noted).saturating_add(flying) <= quota)
 }
 
 impl<F: Files> Writing<'_, F> {
@@ -61,8 +64,12 @@ impl<F: Files> Writing<'_, F> {
         if self.parts >= MOST_PARTS {
             return Ok(Some(Answer::refuse(413, "too many parts. Send bigger ones")));
         }
+        let Some(_storing) = self.writer.store().await else {
+            return Ok(Some(Answer::refuse(409, "a newer request writes this upload. Ask with HEAD where it stands")));
+        };
         let size = data.len() as u64;
-        if !fits(self.files, self.who, &self.info, size).await? {
+        let (_flight, flying) = Flight::begin(self.files, &self.who.tenant, size);
+        if !fits(self.files, self.who, &self.info, flying).await? {
             return Ok(Some(super::create::no_room()));
         }
         let path = format!("{}/p{}.{size}", self.folder, self.at);
@@ -80,8 +87,8 @@ pub(super) async fn patch(
     found: &Found,
     asked: Asked,
     body: &mut impl Body,
-    expires: u64,
-    length: u64,
+    writer: &Writer,
+    (expires, length): (u64, u64),
 ) -> Result<Answer, Error> {
     if asked.content_type.as_deref() != Some(tus::PART_TYPE) {
         return Ok(Answer::refuse(415, "send Content-Type: application/offset+octet-stream"));
@@ -94,7 +101,7 @@ pub(super) async fn patch(
     let folder = found.files.first().and_then(|path| path.rsplit_once('/')).map(|(folder, _)| folder);
     let folder = folder.ok_or_else(|| Error::failed("storage", "an upload has no folder"))?;
     let info = format!("{folder}/i{expires}.{length}");
-    let mut writing = Writing { files, who, folder, at: offset, parts: found.parts.len(), info };
+    let mut writing = Writing { files, who, folder, at: offset, parts: found.parts.len(), writer, info };
     let mut held = Vec::new();
     loop {
         let piece = match body.next().await {

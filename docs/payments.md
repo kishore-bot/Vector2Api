@@ -89,7 +89,7 @@ method runs. It belongs to one method, caller and body. Send the same one again:
 | --- | --- |
 | settled | the same answer and `PAYMENT-RESPONSE` again (only with a token or the same `Idempotency-Key`, else 409) |
 | in use, or cut off by a crash | 409: do not pay again |
-| settlement not confirmed | 503: do not pay again, check it on the network |
+| settlement running at this moment, or not confirmed | 503 `E_PAYMENT_UNKNOWN`: do not pay again, send the same again in a moment or check it on the network |
 | method failed, or settlement refused | 402: sign a new payment |
 | used for another call, another body or another signature | 409: do not pay again |
 

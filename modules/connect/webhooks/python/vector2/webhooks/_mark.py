@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from vector2 import Caller, Rate, StartupError
 from vector2._hints import annotations_of
+from vector2.declare import starts_alone
 
 from vector2.webhooks._mail import MailGateway
 from vector2.webhooks._senders import HMAC_FIELDS, Delivery, GitHub, Hmac, Sender, Standard, Stored, Stripe
@@ -93,6 +94,6 @@ def webhook[F: Callable](
             **fields,
         )
         fn.__vector_work__ = ("webhooks", options)
-        return fn
+        return starts_alone("@webhook", fn)
 
     return leave

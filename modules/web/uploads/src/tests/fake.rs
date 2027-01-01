@@ -22,6 +22,10 @@ fn missing() -> Error {
 
 impl Files for Memory {
     async fn put(&self, _: &Val, path: &str, data: Vec<u8>) -> Result<(), Error> {
+        // Storage needs its time, and others go on meanwhile.
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
         self.files.borrow_mut().insert(path.into(), data);
         Ok(())
     }

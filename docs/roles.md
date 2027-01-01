@@ -164,6 +164,29 @@ class Team:
         await self.access.give(user, role)
 ```
 
+### The first admin of a tenant
+
+`give` needs somebody who already is an admin. For the first one there is `first_admin`. It
+asks for no permission and works only while the tenant has no admin, so only code that you
+trust may call it, such as the sign-up of a new company:
+
+```python
+@unit(path="/companies")
+class SignUp:
+    access: Access
+
+    @command(path="/claim", allow=SIGNED_IN)
+    async def claim(self, caller: Caller) -> None:
+        await self.access.first_admin(caller.tenant, caller.user_id, Admin)
+```
+
+- Take the tenant and the user from the verified `Caller`, never from the request: who
+  chooses these values is admin.
+- The first signed-in person of a tenant who calls this route becomes its admin. When the
+  tenants are made by you, call it from your own sign-up instead.
+- `Admin` is a role of the code that has `AccessCan.MANAGE`.
+- It does not work in `@on_start`, which runs before the stored roles are loaded.
+
 A role can end by itself:
 
 ```python

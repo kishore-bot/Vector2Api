@@ -84,6 +84,58 @@ openssl x509 -req -in certs/login.csr -CA certs/ca.pem -CAkey certs/ca.key -CAcr
   -days 30 -extfile certs/names -out certs/login.pem
 ```
 
+## Sign people in on your website (Google, Entra, Keycloak)
+
+The people have accounts at the provider, and your app has none. Register the app there
+as a "web application", with the address `https://YOUR-HOST/auth/oidc/callback`. It gives
+you a client id and a secret:
+
+```toml
+[modules]
+use = ["oidc"]
+
+[oidc]
+issuer = "https://accounts.google.com"
+client_id = "1234.apps.googleusercontent.com"
+redirect_uri = "https://shop.example/auth/oidc/callback"
+tenant = "main"                 # everybody is in this tenant
+after_login = "/home"           # a path of this app; "/" when left out
+session_seconds = 3600          # from 60 to 86400
+```
+
+```sh
+vector2 secrets set oidc.client_secret --flavor release    # from the provider
+openssl rand -base64 32 | vector2 secrets set oidc.cookie_key --flavor release
+```
+
+There is nothing to write in Python. The module brings three routes:
+
+| Route | What |
+| --- | --- |
+| `GET /auth/oidc/login` | a link to it on your page signs somebody in; `?return_to=/orders` brings them back to that page |
+| `GET /auth/oidc/callback` | where the provider sends them back to; it checks the answer and sets the cookie |
+| `POST /auth/oidc/logout` | ends the session in this browser; only a page of your app may ask |
+
+After that your routes get the `Caller` as with any token. The cookie is sealed and no
+script can read it. A command with the cookie needs the `Origin` of your app, so another
+website cannot write for a signed-in person ([sessions.md](sessions.md)).
+
+- **Who is it?** `user_id` is the claim `sub`, which never changes. `user_claim = "email"`
+  reads better, but an address can move to another person. An address that the provider
+  calls unproven is refused.
+- **What may they do?** `permissions_claim` names a claim of the provider. Most providers
+  send none: then give roles in your app ([roles.md](roles.md#the-first-admin-of-a-tenant)).
+- **Which company?** In place of `tenant` write `tenant_claim = "hd"` (Google) or `"tid"`
+  (Entra). Anybody with an account at the provider can sign in, so list who may:
+  `tenants = ["shop.example"]`.
+- **Several providers:** `[oidc.google]` and `[oidc.entra]`, each with `kind = "oidc"`. The link
+  is then `/auth/oidc/login?provider=google`, each `redirect_uri` ends with
+  `?provider=google`, and a user is `google:SUB`, so two providers never share one.
+- A session ends after `session_seconds`. Switching the account off at the provider stops
+  the next sign-in, not the running session.
+- With `audience` as well the same app also takes tokens of programs. It must differ from
+  `client_id`.
+
 ## Bound tokens (DPoP)
 
 With `dpop = "optional"` or `"required"` under `[oidc]` the app takes tokens that

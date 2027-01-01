@@ -1,0 +1,77 @@
+"""Work that nobody calls (a listener, a scheduled job, a webhook) in a class that no
+app makes would never run, and its events would be lost without a word. The start is
+refused, and `vector2 check` says so.
+
+Needs the modules `sqlite`, `events` and `jobs`."""
+
+import subprocess
+import sys
+
+import pytest
+
+pytest.importorskip("vector2.events")
+pytest.importorskip("vector2.jobs")
+
+CONFIG = ('[server]\nhttp_tcp = true\n[modules]\nuse = ["db", "sqlite", "events", "jobs"]\n'
+          '[db]\nkind = "sqlite"\nname = "never.db"\n')
+APP = '''from dataclasses import dataclass
+
+from vector2 import App, Feature, Send, command, event, service, unit
+from vector2.events import listen
+from vector2.jobs import job
+
+
+@event(durable=True, shared=True)
+@dataclass
+class Paid:
+    order: int
+
+
+@unit
+class Orders:
+    paid: Send[Paid]
+
+    @command(public=True)
+    async def pay(self, order: int) -> None:
+        await self.paid(Paid(order))
+
+
+@service
+class Receipts:
+%s
+
+
+%s
+'''
+LISTEN = "    @listen\n    async def receipt(self, paid: Paid) -> None: ..."
+SCHEDULE = '    @job(every="1h")\n    async def sweep(self) -> None: ...'
+PLAIN = "    @job\n    async def later(self, order: int) -> None: ..."
+
+
+def check(folder, work, app):
+    (folder / "vector.toml").write_text(CONFIG, encoding="utf-8")
+    (folder / "app.py").write_text(APP % (work, app), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-m", "vector2", "check"], cwd=folder, capture_output=True, text=True, timeout=60)
+    return done.returncode, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(("work", "mark"), [(LISTEN, "@listen"), (SCHEDULE, "@job with a schedule")])
+def test_work_of_a_class_that_no_app_makes_is_refused(tmp_path, work, mark):
+    code, said = check(tmp_path, work, "app = App(Orders)")
+    assert code == 1 and f"is marked {mark}, but the app never makes Receipts, so it never runs" in said, said
+    assert "provide=[Receipts]" in said, said
+
+
+@pytest.mark.parametrize("app", [
+    "app = App(Orders, provide=[Receipts])",
+    'app = App(Feature(Orders, Receipts, name="orders"))',
+])
+@pytest.mark.parametrize("work", [LISTEN, SCHEDULE])
+def test_a_class_that_the_app_names_is_fine(tmp_path, work, app):
+    code, said = check(tmp_path, work, app)
+    assert code == 0, said
+
+
+def test_a_job_without_a_schedule_waits_for_somebody_who_asks_for_it(tmp_path):
+    code, said = check(tmp_path, PLAIN, "app = App(Orders)")
+    assert code == 0, said

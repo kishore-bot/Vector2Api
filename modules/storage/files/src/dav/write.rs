@@ -105,7 +105,7 @@ async fn still_allowed(
     now: u64,
     flight: &mut Flight<'_>,
 ) -> Result<Option<Answer>, Error> {
-    if dav.locks.blocks(&who.tenant, key, if_header, now, false) {
+    if dav.locks.blocks(who.name(), key, if_header, now, false) {
         return Ok(Some(Answer::text(423, "this resource was locked while it was sent")));
     }
     // A new file is counted in full already.

@@ -57,7 +57,7 @@ fn signer(config: &Config) -> Result<(Signer, Option<&'static str>), String> {
         None if config.flavor == "dev" => {
             made = access::new_key().map_err(|_| "no random numbers".to_owned())?;
             warning = Some(
-                "login: no login.key is set, so this run signs with a key of its own. Its tokens stop working when the app stops",
+                "login: no login.key is set, so each worker signs with a key of its own. Its tokens stop working when the app stops, and with several workers the others refuse them: set login.key",
             );
             &made
         }

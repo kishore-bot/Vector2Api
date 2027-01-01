@@ -27,7 +27,7 @@ pub(crate) fn cap(wanted: &[String], owned: &[String]) -> Result<Vec<String>, Fa
     cap.sort();
     cap.dedup();
     if cap.len() > permission::MOST || !cap.iter().all(|name| owned.contains(name)) {
-        return Err(Fault::invalid("permissions: only those that you have yourself, at most 64"));
+        return Err(Fault::invalid("permissions: only those of your account, at most 64. What a role gives you cannot be in a key"));
     }
     Ok(cap)
 }

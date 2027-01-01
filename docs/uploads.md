@@ -77,7 +77,13 @@ goes on to its end.
   user's other open uploads count. It is asked again for each part that is
   stored, so users of one tenant do not pass it together: the later `PATCH` gets
   507.
+  What one worker writes at the same moment counts too. Parts that other workers or
+  WebDAV write in that moment are seen when they are stored, so the sum can pass the
+  quota by those.
 - One user may send 4 uploads at the same moment; another is refused with 429.
+- Two requests for the same upload at the same moment, as after a lost connection: the
+  newer one goes on, and the older one stores nothing more and gets 409. This counts in
+  one worker. Clients of tus ask with `HEAD` and go on by themselves.
 - `finished` makes one file of the parts. It happens inside the request of your
   handler, so a very large file must be joined within `request_deadline`
   (30 seconds): raise it for big files.
