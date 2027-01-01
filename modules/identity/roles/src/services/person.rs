@@ -7,8 +7,7 @@ use v2_sdk::{Call, Error, Work};
 use v2_userdata_contract::{Ask, Removed, erase_reply, export, export_reply, read_args};
 
 use super::State;
-use super::leaving::kept;
-use crate::leave;
+use super::leaving::{forget_now, kept};
 use crate::store::db::DbStore;
 use crate::store::person::SOURCES;
 
@@ -50,7 +49,7 @@ pub(crate) fn person_erase(call: Call<Arc<State>>) -> Work {
             return Ok(erase_reply(Vec::new(), None));
         };
         let count = memberships(store, &ask).await?;
-        leave::forget(store, &ask.tenant, &ask.user, None).await.map_err(|fault| state.said(&fault))?;
+        forget_now(&state, &ask.tenant, &ask.user, None).await.map_err(|fault| state.said(&fault))?;
         Ok(erase_reply(vec![Removed { table: "role memberships".into(), count }], None))
     })
 }
