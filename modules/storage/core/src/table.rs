@@ -13,7 +13,8 @@ use v2_sdk::Error;
 use crate::backend::Upload;
 use crate::error::{busy, failed, no_handle};
 use crate::limits::{
-    MAX_STREAMS, MAX_STREAMS_PER_TENANT, MAX_UPLOADS, MAX_UPLOADS_PER_TENANT, UPLOAD_IDLE_SECONDS,
+    MAX_ABORTS, MAX_STREAMS, MAX_STREAMS_PER_TENANT, MAX_UPLOADS, MAX_UPLOADS_PER_TENANT, SWEEP_SECONDS,
+    UPLOAD_IDLE_SECONDS,
 };
 use crate::owner::Owner;
 
@@ -52,8 +53,21 @@ pub struct Table {
     /// The open reads, and those of each tenant folder.
     streams: usize,
     tenant_streams: HashMap<String, usize>,
-    /// Uploads that a cut-short call left behind. The next sweep aborts them.
-    discarded: Vec<Box<dyn Upload>>,
+    /// Uploads that a cut-short call left behind, or whose abort failed. A sweep
+    /// aborts them.
+    discarded: Vec<Left>,
+    /// Where a line for the operator goes. None without a host.
+    warn: Option<Warn>,
+}
+
+pub type Warn = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// An upload that waits for its abort.
+pub struct Left {
+    pub body: Box<dyn Upload>,
+    /// The aborts that failed.
+    pub failed: u32,
+    after: Instant,
 }
 
 /// How many of `owners` belong to the tenant folder `folder`. A read link has no
@@ -139,18 +153,45 @@ impl Table {
 
     /// Keeps an upload that a cut-short call must not finish. Its abort runs at the next sweep.
     pub fn keep_discarded(&mut self, upload: Box<dyn Upload>) {
-        self.discarded.push(upload);
+        self.discarded.push(Left { body: upload, failed: 0, after: Instant::now() });
+    }
+
+    pub fn warn_with(&mut self, warn: Warn) {
+        self.warn = Some(warn);
+    }
+
+    pub fn warn(&self) -> Option<Warn> {
+        self.warn.clone()
+    }
+
+    /// Keeps an upload whose abort failed, `failed` times by now, to try again
+    /// later. Gives it back when it is given up: the caller drops it.
+    pub fn abort_failed(&mut self, body: Box<dyn Upload>, failed: u32, error: &Error) -> Option<Box<dyn Upload>> {
+        let again = failed < MAX_ABORTS && self.discarded.len() < MAX_UPLOADS;
+        if let Some(warn) = &self.warn {
+            let next = match again {
+                true => "it is tried again",
+                false => "it is given up: its parts may stay at the provider and cost money. Give the bucket a rule that removes unfinished uploads",
+            };
+            warn(&format!("an upload could not be cancelled at the storage provider ({failed} of {MAX_ABORTS}): {}; {next}", error.message()));
+        }
+        if !again {
+            return Some(body);
+        }
+        let after = Instant::now() + Duration::from_secs(SWEEP_SECONDS) * failed;
+        self.discarded.push(Left { body, failed, after });
+        None
     }
 
     /// Takes every upload that is open or left behind, when the module stops.
     pub fn drain_uploads(&mut self) -> Vec<Box<dyn Upload>> {
         let mut all: Vec<Box<dyn Upload>> = self.uploads.drain().map(|(_, slot)| slot.body).collect();
-        all.append(&mut self.discarded);
+        all.extend(self.discarded.drain(..).map(|left| left.body));
         all
     }
 
     /// Removes what has gone idle, and returns the uploads whose abort must run.
-    pub fn sweep(&mut self, now: Instant) -> Vec<Box<dyn Upload>> {
+    pub fn sweep(&mut self, now: Instant) -> Vec<(Box<dyn Upload>, u32)> {
         let upload_idle = Duration::from_secs(UPLOAD_IDLE_SECONDS);
         let stale: Vec<i64> = self
             .uploads
@@ -158,11 +199,13 @@ impl Table {
             .filter(|(_, slot)| now.duration_since(slot.last) >= upload_idle)
             .map(|(id, _)| *id)
             .collect();
-        let mut aborting: Vec<Box<dyn Upload>> = stale
+        let mut aborting: Vec<(Box<dyn Upload>, u32)> = stale
             .into_iter()
-            .filter_map(|id| self.uploads.remove(&id).map(|slot| slot.body))
+            .filter_map(|id| self.uploads.remove(&id).map(|slot| (slot.body, 0)))
             .collect();
-        aborting.append(&mut self.discarded);
+        let (due, later): (Vec<Left>, Vec<Left>) = std::mem::take(&mut self.discarded).into_iter().partition(|left| left.after <= now);
+        self.discarded = later;
+        aborting.extend(due.into_iter().map(|left| (left.body, left.failed)));
         aborting
     }
 }

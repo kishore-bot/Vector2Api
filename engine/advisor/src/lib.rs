@@ -2,6 +2,7 @@
 //! bad and the ways out, with no AI. `run` is `vector2 advise`, which may ask a
 //! model. The engine finds the facts; a model never decides them.
 
+mod address;
 mod advise;
 mod answer;
 mod ask;
@@ -119,6 +120,7 @@ fn talk(args: &Args) -> i32 {
 
 /// Prints the answer. 0: fine, 1: it could not be done.
 pub fn run(args: &Args) -> i32 {
+    address::from_command(args.json);
     if args.ask.is_some() || args.talk_stdin {
         return talk(args);
     }

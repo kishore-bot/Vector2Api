@@ -188,10 +188,27 @@ fn path_segment_escapes_slashes() {
 fn quota_refuses_the_second_request_over_a_per_minute_limit() {
     let ledger = Arc::new(Ledger::default());
     let limits = Limits { per_minute: 1, tokens: 1_000_000, parallel: 10, daily_cost: u64::MAX, monthly_cost: u64::MAX };
-    let first = ledger.admit(vec![Key::Job], limits, 10, 0);
+    let first = ledger.admit(vec![Key::Job], "", limits, 10, 0);
     assert!(first.is_ok());
-    let second = ledger.admit(vec![Key::Job], limits, 10, 0);
+    let second = ledger.admit(vec![Key::Job], "", limits, 10, 0);
     assert!(second.is_err());
+}
+
+#[test]
+fn heavy_use_of_one_profile_does_not_close_another_but_money_is_one_budget() {
+    let ledger = Arc::new(Ledger::default());
+    let big = Limits { per_minute: 5, tokens: 1000, parallel: 5, daily_cost: 100, monthly_cost: 1000 };
+    let small = Limits { per_minute: 1, tokens: 100, parallel: 1, ..big };
+    let held = ledger.admit(vec![Key::Job], "big", big, 900, 60).expect("the big one");
+    let other = ledger.admit(vec![Key::Job], "small", small, 100, 10).expect("the small one has its own numbers");
+    assert!(ledger.admit(vec![Key::Job], "small", small, 1, 0).is_err(), "its own limits hold");
+    assert!(ledger.admit(vec![Key::Job], "big", big, 101, 0).is_err(), "and those of the big one");
+    // 70 of 100 are held by both together.
+    assert!(ledger.admit(vec![Key::Job], "big", big, 1, 31).is_err());
+    assert!(ledger.admit(vec![Key::Job], "big", big, 1, 30).is_ok());
+    other.settle(100, 10);
+    held.settle(900, 60);
+    assert!(ledger.admit(vec![Key::Job], "third", big, 1, 31).is_err(), "what is spent counts for every profile");
 }
 
 #[test]

@@ -3,6 +3,7 @@
 
 mod collect;
 mod multipart;
+mod queue;
 mod save;
 mod sniff;
 mod urlencoded;
@@ -113,8 +114,13 @@ pub(crate) fn operation(takes: Takes) -> impl Fn(Call, Bytes) -> Reply + Send + 
             Err(refusal) => return Reply::Now(refusal),
         };
         let takes = takes.clone();
+        let arrived = call.body_arrived.take();
         Reply::Later(Box::pin(async move {
             let filled = read(kind, pieces, &takes).await;
+            // `read` is done only after the last piece: the clock of `adaptive=` starts here.
+            if let (Ok(_), Some(arrived)) = (&filled, &arrived) {
+                arrived.arrived();
+            }
             let next = match filled {
                 Ok(filled) => {
                     let form = Some(Box::new(filled));

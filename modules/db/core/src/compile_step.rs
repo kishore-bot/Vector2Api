@@ -70,7 +70,7 @@ fn get(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     // The read takes the lock itself, where nothing but the row decides it.
     let mut locking = false;
     if *lock {
-        if b.one_lock && crate::compile_lock::of_the_row(&filter) {
+        if b.habits.one_lock && crate::compile_lock::of_the_row(&filter) {
             locking = !crate::compile_lock::held(b, *model, &filter);
             b.locked(*model);
         } else {

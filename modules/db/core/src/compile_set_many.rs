@@ -52,7 +52,7 @@ pub(crate) fn set_many(b: &mut Build<'_>, step: &Step) -> Res<()> {
     // As for `get(lock=True)`: the read takes the lock itself where nothing but the
     // row decides it. A rule that looks into another table needs the lock first.
     let mut locking = false;
-    if b.one_lock && crate::compile_lock::of_the_row(&keyed) {
+    if b.habits.one_lock && crate::compile_lock::of_the_row(&keyed) {
         locking = !crate::compile_lock::held(b, *model, &keyed);
         b.locked(*model);
     } else {

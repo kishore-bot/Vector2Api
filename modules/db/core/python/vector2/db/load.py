@@ -9,12 +9,13 @@ from collections.abc import Iterable
 from typing import Any
 
 from vector2 import _engine, _rights
-from vector2.db import build, decorator, encode, rules, steps, trace
+from vector2.db import build, decorator, encode, promised, referring, rules, steps, trace
 from vector2.db.decorator import DIRECT_ATTR, Declared, hint_of
 from vector2.errors import StartupError
 
 
 def prepare(units: Iterable[type] = ()) -> None:
+    units = tuple(units)
     group = _declared_of(units)
     for item in group:
         if item.plan is None:
@@ -31,8 +32,9 @@ def prepare(units: Iterable[type] = ()) -> None:
         ):
             raise StartupError(f"vector2: {item.function.__qualname__}: replica=True needs an uncached read-only @db method")
     audited = False
+    routes = promised.pages(units, [item.hint for item in group])
     for entry in dict.fromkeys(item.database or "" for item in group):
-        audited |= _load_entry(entry, [item for item in group if (item.database or "") == entry])
+        audited |= _load_entry(entry, [item for item in group if (item.database or "") == entry], routes)
     # With it the engine says the caller of each request, for the audit log.
     _rights.audited[0] = audited
 
@@ -54,14 +56,15 @@ def _declared_of(units: Iterable[type]) -> list[Declared]:
     return list(found.values())
 
 
-def _load_entry(entry: str, group: list[Declared]) -> bool:
+def _load_entry(entry: str, group: list[Declared], routes: tuple[tuple[str, tuple[str, ...]], ...]) -> bool:
     """True when the database has audited models."""
     ids = encode.Ids()
     plans: list[Any] = []
     tenanted: list[bool] = []
     for item in group:
         ids.seen.clear()
-        plans.append(encode.plan(item.plan, ids))
+        # Named with its class, for the messages of the startup.
+        plans.append((item.function.__qualname__, *encode.plan(item.plan, ids)[1:]))
         tenanted.append(encode.uses_tenant(ids))
     try:
         # "" says that these are the models of the app; a module gives its own name.
@@ -75,7 +78,13 @@ def _load_entry(entry: str, group: list[Declared]) -> bool:
             item.function.__qualname__ for item, tenant in zip(group, tenanted, strict=True) if item.replica and tenant
         )
         rules_of = ruled[0] if ruled else None
-        arguments = (entry, catalog, tuple(plans), "", rules_of, kept, ids.marks(), audited, replicas)
+        arguments = (entry, catalog, tuple(plans), "", rules_of, kept, ids.marks(), audited, replicas, routes)
+        # Models that no function uses and that point to one that does: a database
+        # without links of its own looks there before a remove. No table is made.
+        if unused := referring.models(ids.classes()):
+            for cls in unused:
+                ids.of(cls)
+            arguments = (*arguments, ids.catalog())
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)

@@ -16,11 +16,11 @@ use crate::backend::{Backend, Upload};
 use crate::buffer::Budget;
 use crate::error::{busy, failed, uncertain};
 use crate::io::Jobs;
-use crate::limits::{DEFAULT_UPLOAD_MEMORY, JOBS, MAX_UPLOADS, STOP_SECONDS, SWEEP_SECONDS};
+use crate::limits::{DEFAULT_UPLOAD_MEMORY, JOBS, MAX_ABORTS, MAX_UPLOADS, STOP_SECONDS, SWEEP_SECONDS};
 use crate::owner::Owner;
 use crate::pending::Pending;
 use crate::settings::{Entries, Settings};
-use crate::table::{self, Shared, Slot};
+use crate::table::{self, Shared, Slot, Warn};
 
 /// One entry and its backend.
 pub(crate) struct Entry<B> {
@@ -43,11 +43,14 @@ pub(crate) struct Inner<B: Backend> {
 /// it uses a thread and a runtime of its own, and waits a few seconds at most.
 impl<B: Backend> Drop for Inner<B> {
     fn drop(&mut self) {
-        let left = table::lock(&self.shared).drain_uploads();
+        let (left, warn) = {
+            let mut table = table::lock(&self.shared);
+            (table.drain_uploads(), table.warn())
+        };
         if left.is_empty() {
             return;
         }
-        let worker = std::thread::Builder::new().name("v2-storage-stop".to_owned()).spawn(move || cancel_all(left));
+        let worker = std::thread::Builder::new().name("v2-storage-stop".to_owned()).spawn(move || cancel_all(left, warn));
         if let Ok(worker) = worker {
             // A panic in an abort must not stop the shutdown.
             let _ = worker.join();
@@ -55,16 +58,26 @@ impl<B: Backend> Drop for Inner<B> {
     }
 }
 
-fn cancel_all(uploads: Vec<Box<dyn Upload>>) {
+fn cancel_all(uploads: Vec<Box<dyn Upload>>, warn: Option<Warn>) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         return;
     };
     runtime.block_on(async move {
         let mut aborts = JoinSet::new();
         for mut upload in uploads {
+            let warn = warn.clone();
             aborts.spawn(async move {
-                // Best effort: nobody is left to tell.
-                let _ = upload.abort().await;
+                let mut done = upload.abort().await;
+                for _ in 1..MAX_ABORTS {
+                    if done.is_ok() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    done = upload.abort().await;
+                }
+                if let (Err(error), Some(warn)) = (done, warn) {
+                    warn(&format!("an upload could not be cancelled at the stop, its parts may stay at the provider: {}", error.message()));
+                }
             });
         }
         let limit = Duration::from_secs(STOP_SECONDS);
@@ -110,6 +123,11 @@ impl<B: Backend> Storage<B> {
             .ok_or_else(|| Error::failed("unknown_entry", format!("no storage entry named {name:?} of this kind")))
     }
 
+    /// Where a line for the operator goes, such as the log of the app.
+    pub fn warn_with(&self, warn: impl Fn(&str) + Send + Sync + 'static) {
+        table::lock(&self.0.shared).warn_with(Arc::new(warn));
+    }
+
     pub(crate) fn shared(&self) -> Shared {
         Arc::clone(&self.0.shared)
     }
@@ -136,15 +154,12 @@ impl<B: Backend> Storage<B> {
     /// Aborts the uploads that went idle, and those that cut-short calls left.
     fn clean(&self) {
         let gone = table::lock(&self.shared()).sweep(Instant::now());
-        for upload in gone {
-            let mut pending = Pending::new(self.shared(), Slot::new(Owner::Link, "", upload));
+        for (upload, failed) in gone {
+            let pending = Pending::new(self.shared(), Slot::new(Owner::Link, "", upload));
             // If the module stops while this runs, the upload goes back to the table.
             tokio::spawn(async move {
-                if let Ok(slot) = pending.slot() {
-                    // Nobody waits for the result.
-                    let _ = slot.body.abort().await;
-                }
-                drop(pending.finish());
+                // Nobody waits for the result.
+                let _ = pending.abort(failed).await;
             });
         }
     }
@@ -165,11 +180,11 @@ pub(crate) async fn commit(mut pending: Pending, place: OwnedSemaphorePermit) ->
         let _hold = hold;
         let _place = place;
         let done = pending.slot()?.body.commit().await;
-        if done.is_err() {
+        match done {
+            Ok(()) => drop(pending.finish()?),
             // The first error is the one the caller needs.
-            let _ = pending.slot()?.body.abort().await;
+            Err(_) => drop(pending.abort(0).await),
         }
-        drop(pending.finish()?);
         done
     });
     task.await.unwrap_or_else(|_| Err(uncertain()))

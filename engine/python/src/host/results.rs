@@ -2,7 +2,7 @@
 
 use http::header::{RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderName, HeaderValue, StatusCode};
-use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
+use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTypeMethods;
@@ -13,6 +13,7 @@ use v2_core::Response;
 use v2_runtime::Jar;
 use v2_security::Verified;
 
+use crate::bridge::cookie_session::CookieSession;
 use crate::bridge::encode::Encoder;
 use crate::declare::check_header;
 use super::server::By;
@@ -102,7 +103,7 @@ impl Server {
                     if let Some(jar) = jar {
                         jar.end(false);
                     }
-                    self.fail(py, handler, error, reply, by)
+                    self.fail(py, handler, given_back(&value, error), reply, by)
                 }
             },
             (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply, by),
@@ -249,6 +250,18 @@ impl Server {
         }
         sink.map_or(Ok(()), |sink| sink.get().has_room(py))
     }
+}
+
+/// Why a value is no answer. A `CookieSession` that came back is said as what it
+/// is: the words of the encoder would be about its missing fields.
+fn given_back(value: &Bound<'_, PyAny>, error: PyErr) -> PyErr {
+    if value.cast::<CookieSession>().is_err() {
+        return error;
+    }
+    PyTypeError::new_err(
+        "the method returned its CookieSession, which is what keeps the data, not an answer. Call .save(...) or \
+         .clear() on it, and return what the method is declared to return, such as its .data or None",
+    )
 }
 
 /// The answer that a `VectorError` describes, with its `fields`, `details` and

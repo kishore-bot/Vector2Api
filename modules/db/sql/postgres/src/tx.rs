@@ -9,7 +9,7 @@ use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Fault};
 use v2_db::long_tx::LongTransaction;
 
-use crate::conn::{Conn, exec, stale};
+use crate::conn::{Conn, exec, stale, STOP_TIMEOUT};
 use crate::error::AFTER_FAILED;
 use crate::pool::Lease;
 use crate::rows::PgRows;
@@ -297,8 +297,16 @@ fn take_lock(begin: &mut String, key: i64, early: bool) {
 
 /// Sends the end of the transaction. The connection goes back when the answer
 /// is clean; otherwise it is closed and the fault is the answer.
-async fn end(lease: &mut Lease, sql: &str) -> Result<(), Fault> {
-    match lease.conn().batch(sql).await {
+pub(crate) async fn end(lease: &mut Lease, sql: &str) -> Result<(), Fault> {
+    // A rollback has a limit: on a lost connection it would wait without end, and
+    // the sweep of the idle transactions with it. A COMMIT is never given up.
+    let done = match sql {
+        "ROLLBACK" => tokio::time::timeout(STOP_TIMEOUT, lease.conn().batch(sql))
+            .await
+            .unwrap_or(Err(Fault::TooSlow)),
+        _ => lease.conn().batch(sql).await,
+    };
+    match done {
         Ok(()) => {
             lease.release_ref().await;
             Ok(())

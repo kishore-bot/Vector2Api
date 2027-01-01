@@ -89,14 +89,6 @@ impl Dialect for Sqlite {
         null_safe(left, right, "IS")
     }
 
-    fn equal_or_empty(&self, column: &str, value: &str) -> String {
-        format!("({column} = {value} OR ({value} IS NULL AND {column} IS NULL))")
-    }
-
-    fn differs_or_filled(&self, column: &str, value: &str) -> String {
-        format!("({column} <> {value} OR ({value} IS NULL AND {column} IS NOT NULL))")
-    }
-
     fn count_when(&self, cond: &str) -> String {
         format!("count(CASE WHEN {cond} THEN 1 END)")
     }

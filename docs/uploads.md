@@ -88,6 +88,9 @@ goes on to its end.
   control character, which no login gives.
 - The parts lie in the folder `_uploads` of the tenant's storage. Your own
   `Storage.list_files("")` shows them.
+- The last 1000 finished uploads of a user are remembered, so `finished` may be
+  asked again for them. Older ones are forgotten before their `hours`; the files
+  stay.
 - `max_open` holds also for requests at the same moment: the uploads are counted
   again after each is written down.
 - A browser on another origin needs `[cors]` to expose `Location`,

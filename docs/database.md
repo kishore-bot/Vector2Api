@@ -69,6 +69,9 @@ class Seller(Model, tenant=True, unique=[("shop", "number")]):
   (the default: the customer stays, 409), `cascade` (they go too) or `set_null` (the field
   is emptied, so its type needs `| None`).
 - A model that comes later in the file is named as text: `Ref("Seller")`.
+- MongoDB has no links of its own, so the engine applies `on_delete` itself. It also
+  looks at a model of the app that no `@db` function uses. It cannot see the model of
+  another app that shares the database: rows there keep pointing to a removed one.
 - Two fields that are only together unique are `unique=[("shop", "number")]`. A primary
   key of two fields does not exist.
 - One to many: the rows that point here come with `Children`, their number with `Count`.
@@ -176,6 +179,30 @@ It is one `get`, then one read for each list and number. On PostgreSQL a
 function that writes and locks nothing sends them as ONE statement, without a
 transaction; `statement_timeout` then limits the whole load. MySQL, SQLite,
 MongoDB and Neo4j run the reads one after another.
+
+### The cursor of a page
+
+`next` holds the values of the `order=` fields and of the key, of the last row
+shown. It is plain text in base64: the client can read what it sorts by.
+
+When the answer leaves out one of these fields (also the key), the cursor is
+sealed with `db.encryption_key`, and without a key the app does not start:
+
+```
+Shop.list sorts by "score", but the answer leaves it out, so the cursor would show it.
+Add score to the answer, sort by another field, or set db.encryption_key.
+```
+
+A sealed cursor is another text each time, opens only on the same function and
+tenant, and old keys still open it. Any other text is refused with 422, as a
+made-up cursor is.
+
+A route that answers a `Page[Task]` as a `Page[Title]` leaves fields out too.
+That is only guessed from the promised types: with a key the cursor is sealed,
+without one the app starts with a warning. Read such a page with `into=`.
+
+A client that can write rows can still learn the order of a hidden field from
+where its own rows come.
 
 ## Functions that write
 
@@ -486,6 +513,18 @@ database yourself. Where "none" stands, every row of the tenant is compared.
 engine has an SQLite of its own, and two of them in one process break each
 other's locks: rows can get lost. Another program may read the file.
 
+## Where the databases differ
+
+The same `@db` function can give another answer on another database:
+
+| What | Which database does what |
+| --- | --- |
+| Spaces at the end of a text | `==`, `!=`, `in_` and links keep `"ann"` and `"ann "` apart everywhere. A key and a unique rule of MySQL and MariaDB do not: the second of the two is a conflict there, and `<`, `group` and the order take both as equal |
+| Order and `<` of text | PostgreSQL sorts by the locale of the database; SQLite, MySQL, MariaDB and MongoDB sort by bytes |
+| A `Decimal` in an answer | `1.50` comes back as `1.50` from PostgreSQL and as `1.5` from MySQL, MariaDB and SQLite. MySQL and MariaDB refuse more than 10 decimal places |
+| A long `str` | MySQL and MariaDB hold 255 characters in a column with a key, unique rule or index, and 64 KiB in another; a longer text is refused with 422 there |
+| A `datetime` | MongoDB keeps milliseconds and cuts the rest; the others keep microseconds |
+
 ## Rows a user may see: `only`
 
 A rule of a permission can say which rows of a model it sees. It counts for the
@@ -531,8 +570,33 @@ What happens to a table when you add or change a field of its class:
 A change that can lose data needs `--approve DIGEST`, which `inspect` shows.
 `--rename table.old=new` says that a column got a new name.
 
-`rollback` drops only tables and fields that are empty. On MySQL, MariaDB and
-MongoDB nothing holds the app between that look and the drop: stop the app first.
+`rollback` drops only tables and fields that are empty. Stop the app first on
+MySQL, MariaDB and MongoDB, which run a rollback in no transaction:
+
+- A table that goes is first renamed to `vector2_side_NAME_...` and looked at
+  there. When a row is in it, it gets its name back and the rollback is refused.
+- In that moment the app finds no such table: MySQL and MariaDB answer its calls
+  with an error. MongoDB reads nothing, and a write makes the collection again;
+  those documents stay, and the next `vector2 migrate` says what to do with them
+  when both hold some.
+- A run that stopped in between is repaired by the next `migrate` or `rollback`.
+- A migration that stopped half way can be finished by `migrate` or undone by
+  `rollback`, also there only where nothing is lost. The very first one and one that
+  renames something can only be finished.
+- A single field that goes cannot be guarded so: a value that the app writes
+  after the look is lost.
+
+On Neo4j a `Ref` is also a relationship. `vector2 migrate` and `apply` keep them
+with the models, and can be run again without harm:
+
+- A field that became a `Ref` gets the relationships of its old rows. Rows whose
+  value names nothing are listed and stay as they are. `migrate --plan` says how
+  many would be made.
+- A field that is no `Ref` any more, was renamed, or points to another model
+  keeps its old relationships, and a remove of their target fails. Removing them
+  needs `--approve DIGEST`, which the command shows.
+- It looks at every row of such a model. `vector2 run` does not do this, also not
+  with `--migrate`.
 
 A database that already has tables but no history is taken over. Nothing is
 deleted or converted then, also not with `--approve`. On PostgreSQL, MongoDB and

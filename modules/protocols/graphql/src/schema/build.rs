@@ -22,6 +22,7 @@ pub(crate) struct Route {
     pub method: String,
     pub read: bool,
     pub stream: bool,
+    pub public: bool,
     pub about: String,
     pub input: String,
     pub output: Option<String>,
@@ -100,7 +101,7 @@ pub(crate) fn build(routes: &[Route]) -> Result<(Schema, Vec<String>), String> {
             return Err(format!("the types of the app need more than {MAX_TYPES} GraphQL types"));
         }
         let operation = Some(schema.operations.len());
-        schema.operations.push(Operation { route: route.number, get: route.method == "GET" });
+        schema.operations.push(Operation { route: route.number, get: route.method == "GET", public: route.public });
         let field = Field { name, about: route.about.clone(), ty, args, operation };
         match (route.stream, route.read) {
             (true, _) => streams.push(field),

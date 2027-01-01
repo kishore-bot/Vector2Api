@@ -60,6 +60,7 @@ pub(super) async fn run(link: &Link<'_>, id: String, seq: u64, payload: Members)
 async fn perform(link: &Link<'_>, id: &str, payload: &Members) -> Result<Last, Refused> {
     let (state, ready) = (link.state, link.ready);
     let until = Instant::now() + Duration::from_secs(state.config.time_limit);
+    run::login(state, ready, &link.handle).await?;
     let asked = request::of_members(payload, &ready.known, &state.config, &state.cache)?;
     let name = asked.operation_name.as_deref();
     let plan = plan::plan(&ready.schema, &state.config, &asked.document, name, &asked.variables).map_err(run::unfit)?;

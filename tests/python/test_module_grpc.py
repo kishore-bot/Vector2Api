@@ -4,6 +4,7 @@ skipped. The test client speaks HTTP/1.1, so it sees the status of a refusal and
 the messages of an answer, but not the trailers."""
 
 import os
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import pytest
@@ -11,7 +12,7 @@ import pytest
 if not os.environ.get("VECTOR2_TEST_GRPC"):
     pytest.skip("VECTOR2_TEST_GRPC is not set", allow_module_level=True)
 
-from vector2 import App, Caller, CookieSession, Html, Rate, StartupError, command, query, unit  # noqa: E402
+from vector2 import App, Caller, CookieSession, Html, Rate, StartupError, command, query, stream, unit  # noqa: E402
 from conftest import TCP  # noqa: E402
 
 CONFIG = TCP + '[modules]\nuse = ["grpc"]\n'
@@ -138,3 +139,61 @@ async def test_what_only_an_http_client_can_use_has_no_path(serving, tmp_path, m
         assert answered.body == b"\0\0\0\0\x02\x08\x01", answered.headers
         for method in ("Page", "Keep"):
             assert (await client.call("POST", f"/app.Shown/{method}", EMPTY, headers)).status == 404, method
+
+
+@unit
+class Early:
+    @query(allow="orders.read")
+    def read(self, caller: Caller) -> str:
+        return caller.user_id
+
+    @stream(allow="orders.read")
+    async def watch(self, caller: Caller) -> AsyncIterator[str]:
+        yield caller.user_id
+
+    @query(public=True)
+    def open(self) -> int:
+        return 1
+
+
+EARLY = """syntax = "proto2";
+package app;
+service Early {
+  rpc Open(EarlyOpenRequest) returns (EarlyOpenResponse);
+  rpc Read(EarlyReadRequest) returns (EarlyReadResponse);
+  rpc Watch(EarlyWatchRequest) returns (stream EarlyWatchResponse);
+}
+message EarlyOpenRequest {
+}
+message EarlyOpenResponse {
+  optional int64 value = 1;
+}
+message EarlyReadRequest {
+}
+message EarlyReadResponse {
+  optional string value = 1;
+}
+message EarlyWatchRequest {
+}
+message EarlyWatchResponse {
+  optional bytes value = 1;
+}
+"""
+# Cut off in the middle of a number: no message.
+BROKEN = b"\0\0\0\0\x02\xff\xff"
+
+
+async def test_the_login_is_asked_before_the_message_is_read(serving, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "grpc.proto").write_text(EARLY)
+    async with serving(App(Early, tokens=TOKENS, config=CONFIG)) as (client, _):
+        for method in ("Read", "Watch"):
+            for token, status in [(None, "16"), ("forged", "16"), ("other", "7"), ("reader", "3")]:
+                headers = {"content-type": "application/grpc", "te": "trailers"}
+                if token:
+                    headers.update(client.bearer(token))
+                refused = await client.call("POST", f"/app.Early/{method}", BROKEN, headers)
+                assert refused.headers["grpc-status"] == status, (method, token)
+        headers = {"content-type": "application/grpc", "te": "trailers"}
+        refused = await client.call("POST", "/app.Early/Open", BROKEN, headers)
+        assert refused.headers["grpc-status"] == "3"

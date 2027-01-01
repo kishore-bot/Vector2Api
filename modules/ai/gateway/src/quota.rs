@@ -1,6 +1,8 @@
 //! Quotas per tenant and per user, in memory for this worker. A call reserves its
 //! worst case before it starts. The seat settles with the real usage; if it is
 //! dropped first (cancelled, timed out), it charges the reservation as spent.
+//! Requests, tokens and calls at once are counted for each profile, so heavy use of one
+//! does not close another. Money is one budget for all profiles.
 //! Each worker counts for itself; the durable ledger comes later.
 
 use std::collections::{HashMap, VecDeque};
@@ -36,13 +38,20 @@ impl Key {
     }
 }
 
+/// What one group does with one profile.
 #[derive(Default)]
-struct Group {
+struct Lane {
     requests: VecDeque<Instant>,
     /// (time, reservation id, tokens). The tokens are replaced when the call settles.
     tokens: VecDeque<(Instant, u64, u64)>,
     token_sum: u64,
     running: u64,
+}
+
+#[derive(Default)]
+struct Group {
+    /// By the name of the profile: at most as many as the settings name.
+    lanes: HashMap<String, Lane>,
     pending_cost: u64,
     day: u64,
     day_cost: u64,
@@ -50,7 +59,7 @@ struct Group {
     month_cost: u64,
 }
 
-impl Group {
+impl Lane {
     fn expire(&mut self, now: Instant) {
         while self.requests.front().is_some_and(|at| now.duration_since(*at) >= WINDOW) {
             self.requests.pop_front();
@@ -62,6 +71,12 @@ impl Group {
         }
     }
 
+    fn idle(&self) -> bool {
+        self.running == 0 && self.requests.is_empty() && self.tokens.is_empty()
+    }
+}
+
+impl Group {
     /// Rolls the day and the month over, so each cost starts at zero in a new period.
     fn roll(&mut self, day: u64, month: u64) {
         if self.day != day {
@@ -75,7 +90,7 @@ impl Group {
     }
 
     fn idle(&self) -> bool {
-        self.running == 0 && self.pending_cost == 0 && self.requests.is_empty() && self.tokens.is_empty() && self.day_cost == 0 && self.month_cost == 0
+        self.lanes.is_empty() && self.pending_cost == 0 && self.day_cost == 0 && self.month_cost == 0
     }
 }
 
@@ -92,8 +107,15 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    /// Reserves one call against every group. All groups pass or none is charged.
-    pub(crate) fn admit(self: &Arc<Self>, keys: Vec<Key>, limits: Limits, tokens: u64, cost: u64) -> Result<Seat, Error> {
+    /// Reserves one call of `profile` against every group. All groups pass or none is charged.
+    pub(crate) fn admit(
+        self: &Arc<Self>,
+        keys: Vec<Key>,
+        profile: &str,
+        limits: Limits,
+        tokens: u64,
+        cost: u64,
+    ) -> Result<Seat, Error> {
         let now = Instant::now();
         let (day, month) = periods();
         let mut books = self.lock();
@@ -110,10 +132,13 @@ impl Ledger {
         books.next_id = books.next_id.wrapping_add(1);
         for key in &keys {
             let group = books.groups.entry(key.clone()).or_default();
-            group.expire(now);
             group.roll(day, month);
-            let over_tokens = group.token_sum.saturating_add(tokens) > limits.tokens;
-            if group.requests.len() as u64 + 1 > limits.per_minute || over_tokens || group.running + 1 > limits.parallel {
+            if let Some(lane) = group.lanes.get_mut(profile) {
+                lane.expire(now);
+            }
+            let (calls, held, running) =
+                group.lanes.get(profile).map_or((0, 0, 0), |lane| (lane.requests.len() as u64, lane.token_sum, lane.running));
+            if calls + 1 > limits.per_minute || held.saturating_add(tokens) > limits.tokens || running + 1 > limits.parallel {
                 return Err(quota());
             }
             if group.day_cost.saturating_add(group.pending_cost).saturating_add(cost) > limits.daily_cost
@@ -124,14 +149,15 @@ impl Ledger {
         }
         for key in &keys {
             let group = books.groups.entry(key.clone()).or_default();
-            group.requests.push_back(now);
-            group.tokens.push_back((now, id, tokens));
-            group.token_sum += tokens;
-            group.running += 1;
             group.pending_cost += cost;
+            let lane = group.lanes.entry(profile.to_owned()).or_default();
+            lane.requests.push_back(now);
+            lane.tokens.push_back((now, id, tokens));
+            lane.token_sum += tokens;
+            lane.running += 1;
         }
         drop(books);
-        Ok(Seat { ledger: Arc::clone(self), keys, id, tokens, cost, settled: false })
+        Ok(Seat { ledger: Arc::clone(self), keys, profile: profile.to_owned(), id, tokens, cost, settled: false })
     }
 
     fn lock(&self) -> MutexGuard<'_, Books> {
@@ -140,19 +166,21 @@ impl Ledger {
     }
 
     /// Ends one reservation: the seat leaves the groups, and the real usage is charged.
-    fn settle(&self, keys: &[Key], id: u64, reserved: (u64, u64), actual: (u64, u64)) {
+    fn settle(&self, keys: &[Key], profile: &str, id: u64, reserved: (u64, u64), actual: (u64, u64)) {
         let now = Instant::now();
         let (day, month) = periods();
         let mut books = self.lock();
         for key in keys {
             let Some(group) = books.groups.get_mut(key) else { continue };
-            group.expire(now);
             group.roll(day, month);
-            if let Some(slot) = group.tokens.iter_mut().find(|(_, slot, _)| *slot == id) {
-                group.token_sum = group.token_sum.saturating_sub(slot.2).saturating_add(actual.0);
-                slot.2 = actual.0;
+            if let Some(lane) = group.lanes.get_mut(profile) {
+                lane.expire(now);
+                if let Some(slot) = lane.tokens.iter_mut().find(|(_, slot, _)| *slot == id) {
+                    lane.token_sum = lane.token_sum.saturating_sub(slot.2).saturating_add(actual.0);
+                    slot.2 = actual.0;
+                }
+                lane.running = lane.running.saturating_sub(1);
             }
-            group.running = group.running.saturating_sub(1);
             group.pending_cost = group.pending_cost.saturating_sub(reserved.1);
             group.day_cost = group.day_cost.saturating_add(actual.1);
             group.month_cost = group.month_cost.saturating_add(actual.1);
@@ -166,7 +194,10 @@ fn prune(groups: &mut HashMap<Key, Group>) {
     let now = Instant::now();
     let (day, month) = periods();
     groups.retain(|_, group| {
-        group.expire(now);
+        group.lanes.retain(|_, lane| {
+            lane.expire(now);
+            !lane.idle()
+        });
         group.roll(day, month);
         !group.idle()
     });
@@ -197,6 +228,7 @@ fn civil_month(days: u64) -> (u64, u32) {
 pub(crate) struct Seat {
     ledger: Arc<Ledger>,
     keys: Vec<Key>,
+    profile: String,
     id: u64,
     tokens: u64,
     cost: u64,
@@ -207,7 +239,7 @@ impl Seat {
     /// The call ended with this usage (tokens and cost in micro-units).
     pub(crate) fn settle(mut self, tokens: u64, cost: u64) {
         self.settled = true;
-        self.ledger.settle(&self.keys, self.id, (self.tokens, self.cost), (tokens, cost));
+        self.ledger.settle(&self.keys, &self.profile, self.id, (self.tokens, self.cost), (tokens, cost));
     }
 
     /// The call did nothing: the provider refused it before any work. Nothing is charged.
@@ -219,7 +251,7 @@ impl Seat {
 impl Drop for Seat {
     fn drop(&mut self) {
         if !self.settled {
-            self.ledger.settle(&self.keys, self.id, (self.tokens, self.cost), (self.tokens, self.cost));
+            self.ledger.settle(&self.keys, &self.profile, self.id, (self.tokens, self.cost), (self.tokens, self.cost));
         }
     }
 }

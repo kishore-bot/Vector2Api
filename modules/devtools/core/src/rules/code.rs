@@ -2,7 +2,7 @@
 
 use super::{
     ALLOW_CHANGED, ALLOW_REMOVED, GUARD_REMOVED, LOG_SECRET, PUBLIC, Python, RAISED, SQL_PARTS,
-    SQL_TEXT, TENANT, TLS, added,
+    SQL_TEXT, TENANT, TENANT_UNUSED, TLS, added,
 };
 use super::guards::names;
 use crate::credentials::secret_name;
@@ -170,8 +170,15 @@ fn compare(before: &Decl, decl: &Decl, push: &mut impl FnMut(crate::finding::Rul
         true => field(before) && !field(decl),
         false => before.tenant > 0 && decl.tenant == 0,
     };
+    // Its own mention as a parameter is no use of it.
+    let uses = |one: &Decl| {
+        let taken = one.fields.iter().filter(|f| *f == "tenant" || *f == "tenant_id").count();
+        one.tenant.saturating_sub(u32::try_from(taken).unwrap_or(u32::MAX))
+    };
     if lost {
         push(TENANT, format!("{name} no longer uses the tenant"));
+    } else if !decl.class && field(decl) && uses(before) > 0 && uses(decl) == 0 {
+        push(TENANT_UNUSED, format!("{name} takes the tenant and no longer uses it"));
     }
 }
 

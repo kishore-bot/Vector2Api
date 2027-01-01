@@ -38,18 +38,24 @@ impl<B: Backend> Glue<B> {
     /// # Errors
     /// The owner is loaded already, a table name is not allowed, or a plan is wrong.
     pub fn load(&self, items: &[Val]) -> Result<Reply, Error> {
-        let f = parts(items, items.len().clamp(4, 9), AT)?;
+        let f = parts(items, items.len().clamp(4, 11), AT)?;
         let name = text(&f[0], AT)?;
         let owner = text(&f[3], AT)?;
         if !owner.is_empty() {
             decode::tenant_said(&f[1])?;
         }
         let (catalog, plans) = decode::load(&f[1], &f[2])?;
-        let rules = match f.get(4).and_then(option) {
+        let mut rules = match f.get(4).and_then(option) {
             Some(raw) if owner.is_empty() => rules::decode(raw)?,
             Some(_) => return Err(Error::refused("E_VALIDATION", "only is for the models of the app: a table of a module has no rules")),
             None => Rules::default(),
         };
+        if let Some(raw) = f.get(9).filter(|_| owner.is_empty()) {
+            rules.views = list(raw, AT)?.iter().map(|one| view(one, AT)).collect::<Result<Vec<_>, _>>()?.into();
+        }
+        if let Some(raw) = f.get(10).filter(|_| owner.is_empty()) {
+            rules.referring = Some(Arc::new(crate::decode_model::catalog(raw)?));
+        }
         let ruled: Vec<Arc<str>> = rules
             .picked(rules.all())
             .filter_map(|rule| catalog.models.get(usize::from(rule.model.0)))
@@ -111,6 +117,9 @@ impl<B: Backend> Glue<B> {
             steps.extend(B::own_steps(&self.inner.settings, name, &catalog)?);
         }
         let mut db = self.open_or_join(name, shared, catalog, &plans, &rules, audit.as_ref())?;
+        for text in db.unsealed_guesses() {
+            self.inner.host.log(Level::Warn, &text);
+        }
         if let Some(raw) = f.get(8).filter(|_| db.driver.tenant_scoped()) {
             let names = list(raw, AT)?.iter().map(|name| text(name, AT)).collect::<Result<Vec<_>, _>>()?;
             self.say_unused_replica(&names);
@@ -165,6 +174,7 @@ impl<B: Backend> Glue<B> {
         let limits = Limits { statement: driver.statement(), ..Limits::default() };
         let mut db = Db::new_audited(driver, TokioPause, catalog, plans, rules, audit, limits)?;
         db.set_cache_bytes(bytes);
+        db.entry = name.into();
         let host = self.inner.host;
         db.set_log(Arc::new(move |level: Level, text: &str| host.log(level, text)));
         if let Some((current, old)) = B::encryption_keys(&self.inner.settings, name) {
@@ -296,6 +306,13 @@ pub(crate) fn unbound_names_no_tenant_table(
         }
     }
     Ok(())
+}
+
+/// `[name, fields]` of one class.
+fn view(raw: &Val, at: &str) -> crate::error::Res<crate::compile::View> {
+    let pair = fields(raw, 2, at)?;
+    let names = list(&pair[1], at)?.iter().map(|name| text(name, at).map(Box::from));
+    Ok(crate::compile::View { name: text(&pair[0], at)?.into(), fields: names.collect::<crate::error::Res<_>>()? })
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use v2_core::Response;
 use v2_core::limits::Permit;
 use v2_core::pulse::Trace;
 use v2_schema::{Data, Value};
-use v2_security::{Access, AdaptivePermit, Caller, Identity};
+use v2_security::{Access, AdaptivePermit, BodyArrival, Caller, Identity};
 
 use crate::idempotency::Keyed;
 use crate::jar::Jar;
@@ -85,6 +85,8 @@ pub struct Call {
     pub permits: [Option<Permit>; 3],
     /// Place in an adaptive route's gate, held until the response has been sent.
     pub adaptive_permit: Option<AdaptivePermit>,
+    /// For such a route with `body_flow`: says when the body has arrived.
+    pub body_arrived: Option<BodyArrival>,
     /// The count of the rate, when another computer has to say.
     pub(crate) rate_check: Option<Waiting>,
     /// The `Idempotency-Key` of a route that takes one, when it was sent.

@@ -35,6 +35,11 @@ pub struct Rule {
 pub struct Rules {
     pub list: Vec<Rule>,
     pub sets: Vec<u64>,
+    /// No rule of `only`, but as much a condition on every answer: the item
+    /// classes that routes written in Python promise for a page.
+    pub views: crate::compile::Views,
+    /// [`crate::driver::Driver::referring`], for the models of the app.
+    pub referring: Option<std::sync::Arc<Catalog>>,
 }
 
 /// Who a run is for. `Absent` is not the same as `Unruled`: a caller of `db.run/1`

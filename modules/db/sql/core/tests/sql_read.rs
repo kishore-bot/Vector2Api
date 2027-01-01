@@ -333,7 +333,7 @@ fn average_of_an_int_is_a_double() {
 fn equal_or_empty_names_the_parameter_twice() {
     use v2_sql::Dialect;
     assert_eq!(
-        v2_sql::Postgres.equal_or_empty("\"s1\".\"val\"", "$1"),
+        v2_sql::Postgres.equal_or_empty("\"s1\".\"val\"", "$1", Kind::Text),
         "(\"s1\".\"val\" = $1 OR ($1 IS NULL AND \"s1\".\"val\" IS NULL))"
     );
 }

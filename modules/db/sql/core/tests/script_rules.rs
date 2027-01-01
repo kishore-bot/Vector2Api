@@ -188,7 +188,8 @@ fn an_update_that_reads_its_own_table_locks_the_keys_first_on_mysql() {
         s.steps[0].sql,
         format!(
             "SELECT \"tasks\".\"id\" FROM \"tasks\" WHERE ({}) AND (\"tasks\".\"id\" IN \
-             (SELECT \"s1\".\"id\" FROM \"tasks\" AS \"s1\" WHERE \"s1\".\"k\" = ?)) \
+             (SELECT \"s1\".\"id\" FROM \"tasks\" AS \"s1\" WHERE \
+             (\"s1\".\"k\" = ? AND CAST(\"s1\".\"k\" AS BINARY) = CAST(? AS BINARY)))) \
              ORDER BY \"tasks\".\"id\" ASC FOR UPDATE",
             tenant("tasks")
         )
@@ -389,8 +390,26 @@ fn search_uses_the_full_text_index_with_every_long_word() {
     let op = search_of(eq(2, 0));
     assert_eq!(
         scripted(&catalog, &op, &MySql).steps[0].sql,
-        "SELECT \"s1\".\"id\" FROM \"tasks\" AS \"s1\" WHERE \"s1\".\"k\" COLLATE utf8mb4_bin = ? LIMIT ?"
+        "SELECT \"s1\".\"id\" FROM \"tasks\" AS \"s1\" WHERE (\"s1\".\"k\" COLLATE utf8mb4_bin = ? AND \
+         CAST(\"s1\".\"k\" COLLATE utf8mb4_bin AS BINARY) = CAST(? AS BINARY)) LIMIT ?"
     );
+}
+
+#[test]
+fn mysql_compares_text_with_its_last_spaces() {
+    use v2_sql::Dialect;
+    assert_eq!(
+        MySql.differs("c", "?", Kind::Text),
+        "CAST(c AS BINARY) <> CAST(? AS BINARY)"
+    );
+    assert_eq!(
+        MySql.in_rows("c", "t", "FROM x", Kind::Text),
+        "(c, CAST(c AS BINARY)) IN (SELECT t, CAST(t AS BINARY) FROM x)"
+    );
+    assert!(MySql.in_list("c", "?", Kind::Text).contains("AND CAST(c AS BINARY) IN (SELECT CAST("));
+    // Other kinds have no spaces.
+    assert_eq!(MySql.in_rows("c", "t", "FROM x", Kind::Int), "c IN (SELECT t FROM x)");
+    assert_eq!(MySql.differs("c", "?", Kind::Int), "c <> ?");
 }
 
 #[test]

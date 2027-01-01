@@ -15,7 +15,7 @@ use v2_core::{ErrorForm, Response, etag};
 use v2_router::Router;
 use v2_schema::Value;
 use v2_security::edge::Extra;
-use v2_security::{Adaptive, Cors, Proxies, WriteRule, valid_permission};
+use v2_security::{Adaptive, LatencySample, Cors, Proxies, WriteRule, valid_permission};
 
 use crate::dpop::Dpop;
 use crate::grant::seconds;
@@ -369,7 +369,10 @@ impl Service for App {
         }
         let route = &self.routes[call.route];
         let permit = call.adaptive_permit.take();
-        let sample = route.adaptive.as_ref().map(Adaptive::sample);
+        let mut sample = route.adaptive.as_ref().map(Adaptive::sample);
+        if route.body_flow {
+            call.body_arrived = sample.as_mut().map(LatencySample::after_body);
+        }
         let tag = call.if_none_match.take();
         // A module call gets the data alone, as the method gave it.
         let refusal = if call.depth == 0 { route.refusal } else { 0 };

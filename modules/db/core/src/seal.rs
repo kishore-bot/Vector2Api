@@ -13,6 +13,7 @@ use v2_schema::base64url;
 use crate::datum::Datum;
 use crate::driver::Fault;
 use crate::model::{Kind, Model, FieldId};
+use crate::program::Hidden;
 
 const PREFIX: &str = "v2e1.";
 const ID: usize = 4;
@@ -49,6 +50,7 @@ struct Key {
     id: [u8; ID],
     cipher: aead::LessSafeKey,
     search: hmac::Key,
+    cursor: aead::LessSafeKey,
 }
 
 /// `encryption_key` and `old_encryption_keys` among the settings of an entry.
@@ -64,6 +66,8 @@ pub fn from_pairs(pairs: &[(String, String)]) -> Option<(String, Option<String>)
 /// The keys of one database entry: the current one first, then the old ones.
 pub struct Keys {
     list: Vec<Key>,
+    /// The database entry, which a sealed cursor is bound to.
+    pub(crate) entry: Arc<str>,
 }
 
 impl std::fmt::Debug for Keys {
@@ -86,7 +90,7 @@ impl Keys {
         if list.len() > MOST_KEYS {
             return Err(format!("old_encryption_keys has too many keys; turn the key and keep at most {}", MOST_KEYS - 1));
         }
-        Ok(Self { list })
+        Ok(Self { list, entry: "".into() })
     }
 
     /// A value sealed for its place, with the current key.
@@ -155,6 +159,57 @@ impl Keys {
         std::str::from_utf8(plain).map(|text| Datum::Text(text.into())).map_err(|_| fails())
     }
 
+    /// The values of a page cursor, sealed for its page, with the current key.
+    ///
+    /// # Errors
+    /// The system gave no random bytes.
+    pub(crate) fn seal_cursor(&self, hidden: &Hidden, tenant: &Datum, values: &[u8]) -> Result<Vec<u8>, Fault> {
+        let broken = || Fault::Broken("the cursor could not be sealed".into());
+        let current = self.list.first().ok_or_else(broken)?;
+        let mut nonce = [0u8; NONCE];
+        getrandom::fill(&mut nonce).map_err(|_| Fault::Broken("the system gave no random bytes".into()))?;
+        let mut sealed = values.to_vec();
+        current
+            .cursor
+            .seal_in_place_append_tag(
+                aead::Nonce::assume_unique_for_key(nonce),
+                aead::Aad::from(self.page_of(hidden, tenant).ok_or_else(broken)?),
+                &mut sealed,
+            )
+            .map_err(|_| broken())?;
+        let mut all = Vec::with_capacity(ID + NONCE + sealed.len());
+        all.extend_from_slice(&current.id);
+        all.extend_from_slice(&nonce);
+        all.append(&mut sealed);
+        Ok(all)
+    }
+
+    /// The values of a sealed cursor. None for every text that is not a cursor of
+    /// this page: the client learns nothing from the reason.
+    pub(crate) fn open_cursor(&self, hidden: &Hidden, tenant: &Datum, mut all: Vec<u8>) -> Option<Vec<u8>> {
+        if all.len() < ID + NONCE {
+            return None;
+        }
+        let key = self.list.iter().find(|key| all.starts_with(&key.id))?;
+        let nonce = <[u8; NONCE]>::try_from(&all[ID..ID + NONCE]).ok()?;
+        let aad = aead::Aad::from(self.page_of(hidden, tenant)?);
+        let plain = key.cursor.open_in_place(aead::Nonce::assume_unique_for_key(nonce), aad, &mut all[ID + NONCE..]);
+        plain.ok().map(|plain| plain.to_vec())
+    }
+
+    fn page_of(&self, hidden: &Hidden, tenant: &Datum) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(128);
+        part(&mut out, self.entry.as_bytes());
+        part(&mut out, &hidden.page);
+        match tenant {
+            _ if !hidden.tenant => part(&mut out, b"-"),
+            Datum::Text(text) => part(&mut out, format!("t{text}").as_bytes()),
+            Datum::Int(number) => part(&mut out, format!("i{number}").as_bytes()),
+            _ => return None,
+        }
+        Some(out)
+    }
+
     /// Whether the value is sealed with the current key.
     #[must_use]
     pub fn is_current(&self, stored: &str) -> bool {
@@ -201,7 +256,7 @@ fn hash(key: &Key, column: &Column, tenant: &Datum, value: &Datum) -> Result<Dat
 }
 
 /// One part with its length before it, so no two lists of parts read alike.
-fn part(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn part(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_be_bytes());
     out.extend_from_slice(bytes);
 }
@@ -257,9 +312,11 @@ fn key(text: &str, setting: &str) -> Result<Key, String> {
     // One key for each use.
     let sealing = hmac::sign(&master, b"vector2 field sealing");
     let search = hmac::sign(&master, b"vector2 field search");
+    let cursor = hmac::sign(&master, b"vector2 page cursor");
+    let cursor = aead::UnboundKey::new(&aead::AES_256_GCM, cursor.as_ref()).map_err(|_| format!("{setting} cannot be used"))?;
     let unbound = aead::UnboundKey::new(&aead::AES_256_GCM, sealing.as_ref()).map_err(|_| format!("{setting} cannot be used"))?;
     let number = digest::digest(&digest::SHA256, hmac::sign(&master, b"vector2 key number").as_ref());
     let mut id = [0u8; ID];
     id.copy_from_slice(&number.as_ref()[..ID]);
-    Ok(Key { id, cipher: aead::LessSafeKey::new(unbound), search: hmac::Key::new(hmac::HMAC_SHA256, search.as_ref()) })
+    Ok(Key { id, cipher: aead::LessSafeKey::new(unbound), search: hmac::Key::new(hmac::HMAC_SHA256, search.as_ref()), cursor: aead::LessSafeKey::new(cursor) })
 }

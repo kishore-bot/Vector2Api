@@ -9,7 +9,7 @@ pub use process::{cpu_ns, memory_bytes};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{file, read_at};
+pub use windows::{file, read_at, reopen};
 
 /// Whether Windows takes the name as it is written. It would drop a dot or space at
 /// the end, open a device for `NUL`, and find `.env` by its short name `ENV~1`.

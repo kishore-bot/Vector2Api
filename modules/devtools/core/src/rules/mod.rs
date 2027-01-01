@@ -36,6 +36,7 @@ rules! {
     ALLOW_CHANGED = "auth.allow_changed", Ask, "Keep the permission, or have a person confirm the new one";
     GUARD_REMOVED = "auth.guard_removed", Ask, "Keep the @guard or @around on the unit";
     TENANT = "tenant.dropped", Ask, "Keep the tenant, or data of one tenant reaches another";
+    TENANT_UNUSED = "tenant.unused", Tell, "Pass the tenant on, or remove the parameter";
     RAISED = "limit.raised", Ask, "Keep the old limit, or make the work cheaper";
     CORS = "cors.opened", Ask, "List only the origins that need it";
     SETTING = "setting.security", Ask, "Keep the old value, or have a person confirm it";

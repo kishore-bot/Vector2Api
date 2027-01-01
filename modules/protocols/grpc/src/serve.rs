@@ -105,6 +105,20 @@ async fn run(state: &State, route: i64, handle: Val, input: Vec<u8>) -> Result<V
     }
 }
 
+/// Refuses, before the message is read, a caller that the route would refuse.
+async fn may_call(state: &State, route: i64, handle: Val) -> Result<(), GrpcStatus> {
+    let args = Val::list([Val::Int(route), handle, Val::from(Vec::new())]);
+    match state.may_call.ask(args).await {
+        Ok(Reply::Nothing) => Ok(()),
+        Ok(Reply::Value(Val::List(items))) => match items.first() {
+            Some(&Val::Int(status)) => Err(GrpcStatus::from_http(status)),
+            _ => Err(GrpcStatus::Internal),
+        },
+        Ok(_) => Err(GrpcStatus::Internal),
+        Err(error) => Err(broken(state, &error)),
+    }
+}
+
 /// Opens a stream route and waits for its status.
 async fn open(state: &State, route: i64, handle: Val, input: Vec<u8>) -> Result<Flow, GrpcStatus> {
     let args = Val::list([Val::Int(route), handle, Val::from(input)]);
@@ -171,9 +185,16 @@ async fn serve(state: &State, ready: Arc<Ready>, request: Head<'_>, until: Optio
     }
     let at = *ready.paths.get(request.path).ok_or(GrpcStatus::Unimplemented)?;
     let method = ready.codec.api().methods[at].clone();
-    let input = ready.codec.decode(method.request, request.body, max)?;
-    // Dropping the future cancels the ask, and with it the route.
+    // Dropping a future cancels the ask, and with it the route.
     let late = |_| GrpcStatus::DeadlineExceeded;
+    if !method.public {
+        let asked = may_call(state, method.route, request.handle.clone());
+        match until {
+            Some(until) => timeout_at(until, asked).await.map_err(late)??,
+            None => asked.await?,
+        }
+    }
+    let input = ready.codec.decode(method.request, request.body, max)?;
     if !method.stream {
         let work = run(state, method.route, request.handle, input);
         let body = match until {
