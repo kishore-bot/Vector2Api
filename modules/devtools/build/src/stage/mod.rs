@@ -100,6 +100,10 @@ pub fn files_below(folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {
 /// It is there and stays.
 pub fn remove(path: &Path) -> Result<(), String> {
     let Ok(about) = fs::symlink_metadata(path) else { return Ok(()) };
-    let done = if about.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    let done = match about.is_dir() {
+        true => fs::remove_dir_all(path),
+        // A link to a folder is taken away as a folder on Windows; what it points to stays.
+        false => fs::remove_file(path).or_else(|error| fs::remove_dir(path).map_err(|_| error)),
+    };
     done.map_err(|error| format!("cannot remove {}: {error}", path.display()))
 }

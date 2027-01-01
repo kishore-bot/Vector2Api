@@ -98,8 +98,8 @@ flavor. To every other word, add it: `bin/shop migrate --flavor release`.
 ## Is it really this package?
 
 Compare the SHA-256 that the build printed with the file on the server **before** you unpack
-it, and send the number on another way than the file. The same input gives the same bytes,
-so a second person can build it too. `about.json` has the hash of every file: it finds a
+it, and send the number on another way than the file. The same input gives the same bytes
+on the same kind of computer, so a second person can build it too. `about.json` has the hash of every file: it finds a
 damaged file, not an attacker, who can change both. `sbom.json` lists Python and the
 packages inside (CycloneDX 1.6), for programs that look for known faults.
 
