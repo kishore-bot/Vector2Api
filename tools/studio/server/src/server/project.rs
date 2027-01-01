@@ -42,6 +42,7 @@ impl Server {
         self.inspect.jobs.forget();
         self.inspect.slow.forget();
         self.inspect.database.forget();
+        self.ai.forget();
         self.explain = None;
         self.problems.clear();
         self.checked = Checked::default();

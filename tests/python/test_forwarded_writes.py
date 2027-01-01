@@ -311,6 +311,15 @@ async def test_both_ways_answer_the_same_and_store_the_same(serving, ran, tmp_pa
     assert {200, 401, 403, 404, 409, 422} <= statuses, statuses
     rows, log = seen["f"][1]
     assert "|ann|" in rows and "|ann|" in log and log, (rows, log)
+    # bob is of another tenant: what belongs to the first one does not exist for him. The
+    # same answer on both ways would not show a leak on both.
+    foreign = {answer[0]: answer[2] for answer in seen["f"][0] if answer[1] == "bob"}
+    # A `remove` that matches no row is no error, so the log must say that it was not his.
+    assert foreign == {"new/1/other": 404, "new/3/t": 200, "finish/1/1": 404, "drop/2": 200}, foreign
+    removed = [line.split("|") for line in log.splitlines() if "|remove|" in line]
+    assert [(tenant, actor) for tenant, _, _, _, _, actor, *_ in removed] == [("one", "ann")], log
+    tasks = [line.split("|") for line in rows.splitlines()]
+    assert {(tenant, project) for _, tenant, project, *_ in tasks} <= {("one", "1"), ("one", "2"), ("two", "3")}, rows
 
 
 async def test_two_writers_at_once_and_one_wins(serving, ran, tmp_path):

@@ -164,7 +164,7 @@ impl App {
         let app = slf.get();
         let runs = at_start_runs(py, &mut app.config.lock().unwrap_or_else(PoisonError::into_inner))?;
         if runs.is_empty() {
-            return super::checks::said(py, app._enforce(py)?)?.call_method1("serving", (slf, host, port));
+            return super::checks::said(py, app._enforce(py, false)?)?.call_method1("serving", (slf, host, port));
         }
         let (folder, flavor, _) = &app.unrun_in;
         let args = (slf, host, port, folder.display().to_string(), flavor, runs);
@@ -331,10 +331,12 @@ impl App {
         self.server.event_loop == EventLoop::Uvloop
     }
 
-    /// Refuses to start when a rule of the flavor is broken. Gives the warnings.
-    fn _enforce(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+    /// Refuses to start when a rule of the flavor is broken. Gives the warnings. `work`:
+    /// a real start, which a listener that nobody would ever run stops too.
+    #[pyo3(signature = (work = false))]
+    fn _enforce(&self, py: Python<'_>, work: bool) -> PyResult<Vec<String>> {
         // Here too, so `run --migrate` changes nothing before it is refused.
-        refuse_unrun(py, &self.unrun_in, false)?;
+        refuse_unrun(py, &self.unrun_in, work)?;
         let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
         let mut warnings = warnings;

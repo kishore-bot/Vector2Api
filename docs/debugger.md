@@ -81,6 +81,10 @@ the SQL instead: [database.md](database.md).
 
 A process that the app starts is not debugged.
 
+**The debugger does not attach any more:** when an editor crashed and another connects at
+once, `debugpy` can stop listening ([its issue 2104](https://github.com/microsoft/debugpy/issues/2104)).
+Save any file of the app: that starts a fresh process, and attaching works again.
+
 ## Who can reach it
 
 Whoever reaches the port can run any code in the app. So it is on 127.0.0.1 only,

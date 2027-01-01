@@ -501,7 +501,7 @@ async def _drain_work(server):
 def run(app, host=None, port=None, ready=None, shared=None):
     """Serves until a signal. `ready` gets the server when its port is open.
     `shared` is the seat of a worker: the supervisor prints the address then."""
-    for warning in app._enforce():
+    for warning in app._enforce(work=True):
         log.warning(warning)
 
     async def main():

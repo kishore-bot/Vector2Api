@@ -209,11 +209,12 @@ async def test_a_transaction_past_its_timeout_is_not_committed(served):
 
 
 async def test_a_long_transaction_is_logged(served, caplog):
+    # Far apart: on a busy computer a short transaction can take half a second.
     with caplog.at_level(logging.WARNING):
-        async with served('long_transaction = "0.3"') as post:
+        async with served('long_transaction = "1.5"') as post:
             assert (await post("slow/0")).status == 200
             assert not [r for r in caplog.records if "long_transaction" in r.getMessage()]
-            assert (await post("slow/500")).status == 200
+            assert (await post("slow/2000")).status == 200
             said = [r.getMessage() for r in caplog.records if "long_transaction" in r.getMessage()]
     assert len(said) == 1, said
 
