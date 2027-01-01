@@ -183,9 +183,10 @@ fn write_json<R: Rows>(reply: &Reply, done: &Done<R>, ctx: &Ctx<'_>, out: &mut V
 }
 
 /// The text of a cursor, from the JSON list of its values. A page that hides one
-/// of them seals the list, and is never written without a key.
+/// of them seals the list, and is never written without a key. Where only a route
+/// may leave it out, it is sealed when there is a key.
 fn cursor_into(sealed: Option<&Hidden>, ctx: &Ctx<'_>, values: &[u8], out: &mut Vec<u8>) -> Result<(), Failure> {
-    match sealed {
+    match sealed.filter(|hidden| hidden.route.is_none() || ctx.keys.is_some()) {
         None => cursor::encode_into(values, out),
         Some(hidden) => {
             let keys = ctx.keys.ok_or_else(|| fault(Fault::Broken("a sealed cursor needs encryption_key".into())))?;

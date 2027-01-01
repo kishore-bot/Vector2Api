@@ -67,10 +67,19 @@ class Shop:
         return await self.add(f"item {score}", score)
 
 
-def _app(folder, which=Shop):
+def _app(folder, *units):
     config = (f'{TCP}[modules]\nuse = ["db", "sqlite"]\n'
               f'[db]\nkind = "sqlite"\nname = "{folder.as_posix()}/cursor_test.db"\n')
-    return file_app(folder, config, which)
+    return file_app(folder, config, *(units or (Shop,)))
+
+
+async def _made(folder, *units):
+    await make_tables(_app(folder, *units), folder)
+    return _app(folder, *units)
+
+
+def _plain(cursor):
+    return base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
 
 
 def _store_key(folder):
@@ -140,13 +149,29 @@ class Narrow:
         return await self.add(f"item {score}", score)
 
 
-async def test_a_route_that_promises_less_than_its_page_needs_a_key(tmp_path):
-    with pytest.raises(StartupError) as stopped:
-        await make_tables(_app(tmp_path, Narrow), tmp_path)
+async def test_a_guess_from_a_route_class_warns_without_a_key_and_does_not_stop(tmp_path, serving, caplog):
+    await make_tables(_app(tmp_path, Narrow), tmp_path)
+    caplog.clear()
+    async with serving(_app(tmp_path, Narrow)) as (client, _):
+        for score in HIDDEN:
+            await client.call("POST", f"/narrow/put/{score}")
+        reply = await client.call("GET", "/narrow")
+        assert reply.status == 200 and _plain(reply.json["next"]).startswith(b"[777001"), reply.text
+        assert (await client.call("GET", f"/narrow?cursor={reply.json['next']}")).status == 200
     assert (
-        'Narrow.whole sorts by "score", but the answer leaves it out, so the cursor would show it.\n'
-        "Add score to the answer, sort by another field, or set db.encryption_key."
-    ) in str(stopped.value)
+        'Narrow.whole sorts by "score", and a route promises Title, which leaves it out, so the cursor may '
+        "show it. Read the page with into=Title, or set db.encryption_key."
+    ) in caplog.text
+
+
+async def test_a_class_that_a_db_function_answers_does_not_count(tmp_path, serving, caplog):
+    async with serving(await _made(tmp_path, Short, Whole)) as (client, _):
+        for score in HIDDEN:
+            await client.call("POST", f"/whole/put/{score}")
+        reply = await client.call("GET", "/whole")
+        assert reply.status == 200 and _plain(reply.json["next"]).startswith(b"[777001"), reply.text
+        assert (await client.call("GET", "/short")).status == 200
+    assert "leaves it out" not in caplog.text
 
 
 async def test_a_route_that_promises_less_than_its_page_seals_the_cursor(tmp_path, serving):
@@ -156,3 +181,36 @@ async def test_a_route_that_promises_less_than_its_page_seals_the_cursor(tmp_pat
         for score in HIDDEN:
             await client.call("POST", f"/narrow/put/{score}")
         await _read_all(client, "/narrow")
+
+
+@unit(path="/short")
+class Short:
+    """A page of a smaller class, read with `into=`."""
+
+    @db
+    @query(path="/", public=True)
+    def titles(self, cursor: str | None = None) -> Titles:
+        return page(Item, into=Titles, order=Item.title, size=1, cursor=cursor)
+
+    @query(path="/python", public=True)
+    async def python(self) -> Titles:
+        return await self.titles(None)
+
+
+@unit(path="/whole")
+class Whole:
+    @db
+    def add(self, title: str, score: int) -> int:
+        return add(Item(title=title, score=score)).id
+
+    @db
+    def all(self, cursor: str | None) -> Page[Item]:
+        return page(Item, order=Item.score, size=1, cursor=cursor)
+
+    @query(path="/", public=True)
+    async def rows(self, cursor: str | None = None) -> Page[Item]:
+        return await self.all(cursor)
+
+    @command(path="/put/{score}", public=True)
+    async def put(self, score: int) -> int:
+        return await self.add(f"item {score}", score)

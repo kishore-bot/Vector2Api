@@ -87,7 +87,7 @@ pub struct Build<'a> {
     /// The rules on the rows that the plan writes.
     pub after: &'a [After],
     /// [`Extras::views`].
-    pub(crate) views: &'a [Box<[Box<str>]>],
+    pub(crate) views: &'a [View],
     /// The rows that such a rule is asked about when every step has run. With the
     /// `change` that names its row: when it changed none, the row may be one that the
     /// caller cannot see, and nothing may say that it is there.
@@ -423,8 +423,14 @@ pub struct Extras {
     pub views: Views,
 }
 
-/// The field names of each such class.
-pub type Views = std::sync::Arc<[Box<[Box<str>]>]>;
+/// The name and the field names of each such class.
+pub type Views = std::sync::Arc<[View]>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct View {
+    pub name: Box<str>,
+    pub fields: Box<[Box<str>]>,
+}
 
 /// [`compile`] with the parts of the rules of `only`.
 pub fn compile_linked(

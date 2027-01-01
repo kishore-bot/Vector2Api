@@ -248,7 +248,8 @@ pub fn apply(
         if index >= out.len() {
             out.resize(index + 1, Datum::Null);
         }
-        let open = |text: &str| match &spec.sealed {
+        // As the cursor was written: a guess is plain without a key.
+        let open = |text: &str| match spec.sealed.as_ref().filter(|hidden| hidden.route.is_none() || keys.is_some()) {
             None => values(text, &spec.kinds),
             // Only a sealed text opens: a plain one would let a client choose the values.
             Some(hidden) => {

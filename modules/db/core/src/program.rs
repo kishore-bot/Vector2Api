@@ -43,6 +43,10 @@ pub struct Hidden {
     pub page: Box<[u8]>,
     /// The model has a tenant, which is bound in too.
     pub tenant: bool,
+    /// Set: the answer of the function has the field, and this class, which a
+    /// route promises, leaves it out. A guess: without a key the cursor is plain
+    /// and the start warns.
+    pub route: Option<Box<str>>,
 }
 
 /// One variant of a plan: the trips to run, in order.
@@ -318,14 +322,14 @@ pub enum Reply {
 }
 
 impl Reply {
-    /// The first page of the answer whose cursor is sealed.
+    /// The pages of the answer whose cursor is sealed.
     #[must_use]
-    pub fn hidden(&self) -> Option<&Hidden> {
+    pub fn hidden(&self) -> Vec<&Hidden> {
         match self {
-            Self::Page { sealed, .. } => sealed.as_deref(),
-            Self::Object(items) => items.iter().find_map(|(_, inner)| inner.hidden()),
-            Self::List(items) => items.iter().find_map(Self::hidden),
-            _ => None,
+            Self::Page { sealed, .. } => sealed.as_deref().into_iter().collect(),
+            Self::Object(items) => items.iter().flat_map(|(_, inner)| inner.hidden()).collect(),
+            Self::List(items) => items.iter().flat_map(Self::hidden).collect(),
+            _ => Vec::new(),
         }
     }
 }

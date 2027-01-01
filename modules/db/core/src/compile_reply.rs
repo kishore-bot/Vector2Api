@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::check_plan::MAX_PAGE;
-use crate::compile::{too_many, Build, Produced, Shape};
+use crate::compile::{too_many, Build, Produced, Shape, View};
 use crate::datum::Datum;
 use crate::op::Op;
 use crate::error::Res;
@@ -132,28 +132,43 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     Ok(())
 }
 
-/// The first order field of a page that an answer of the page leaves out.
-fn left_out(answer: &Answer, step: usize, order: &[Order], views: &[Box<[Box<str>]>]) -> Option<FieldId> {
+/// An order field that an answer of a page leaves out, with None; or that only a
+/// route may leave out, with the name of its class.
+type Left<'a> = (FieldId, Option<&'a str>);
+
+fn left_out<'a>(answer: &Answer, step: usize, order: &[Order], views: &'a [View]) -> Option<Left<'a>> {
+    // What is certain comes before a guess.
+    let first = |found: &mut dyn Iterator<Item = Left<'a>>| {
+        let mut guess = None;
+        for left in found {
+            if left.1.is_none() {
+                return Some(left);
+            }
+            guess = guess.or(Some(left));
+        }
+        guess
+    };
     match answer {
         Answer::Page { step: of, fields } | Answer::NamedPage { step: of, fields, .. } if usize::from(of.0) == step => {
-            order.iter().map(|item| item.field).find(|field| {
-                let shown = fields.iter().find(|(_, shown)| shown == field);
-                shown.is_none_or(|(name, _)| narrowed(fields, views, name))
-            })
+            first(&mut order.iter().filter_map(|item| match fields.iter().find(|(_, shown)| *shown == item.field) {
+                None => Some((item.field, None)),
+                Some((name, _)) => narrowed(fields, views, name).map(|class| (item.field, Some(class))),
+            }))
         }
-        Answer::Object(items) => items.iter().find_map(|(_, inner)| left_out(inner, step, order, views)),
-        Answer::List(items) => items.iter().find_map(|inner| left_out(inner, step, order, views)),
+        Answer::Object(items) => first(&mut items.iter().filter_map(|(_, inner)| left_out(inner, step, order, views))),
+        Answer::List(items) => first(&mut items.iter().filter_map(|inner| left_out(inner, step, order, views))),
         _ => None,
     }
 }
 
-/// Whether a route can make the answer smaller and lose `name`: a class with
+/// A class of a route that can make the answer smaller and lose `name`: one with
 /// fields of the answer only, without this one.
-fn narrowed(fields: &[(Box<str>, FieldId)], views: &[Box<[Box<str>]>], name: &str) -> bool {
-    views.iter().any(|view| {
-        let has = |wanted: &str| fields.iter().any(|(shown, _)| &**shown == wanted);
-        !view.iter().any(|field| &**field == name) && view.iter().all(|field| has(field))
-    })
+fn narrowed<'a>(fields: &[(Box<str>, FieldId)], views: &'a [View], name: &str) -> Option<&'a str> {
+    let has = |wanted: &str| fields.iter().any(|(shown, _)| &**shown == wanted);
+    let lost = views.iter().find(|view| {
+        !view.fields.iter().any(|field| &**field == name) && view.fields.iter().all(|field| has(field))
+    });
+    lost.map(|view| &*view.name)
 }
 
 /// Whether the cursor of a page must be sealed. Only for the models of the app: a
@@ -165,7 +180,7 @@ fn hidden(
     order: &[Order],
     cursor: Option<(u16, &[u16])>,
 ) -> Res<Option<Arc<Hidden>>> {
-    let Some(field) = left_out(&b.plan.answer, step, order, b.views).filter(|_| crate::owners::of_app(b.cat)) else {
+    let Some((field, route)) = left_out(&b.plan.answer, step, order, b.views).filter(|_| crate::owners::of_app(b.cat)) else {
         return Ok(None);
     };
     let owner = b.model(model)?;
@@ -183,7 +198,8 @@ fn hidden(
         }
     }
     let field = b.field(model, field)?.name.clone();
-    Ok(Some(Arc::new(Hidden { field, page: page.into(), tenant: owner.tenant.is_some() })))
+    let route = route.map(Box::from);
+    Ok(Some(Arc::new(Hidden { field, page: page.into(), tenant: owner.tenant.is_some(), route })))
 }
 
 /// The reply of the answer, from the results of the steps.

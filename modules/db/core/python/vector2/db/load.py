@@ -32,7 +32,7 @@ def prepare(units: Iterable[type] = ()) -> None:
         ):
             raise StartupError(f"vector2: {item.function.__qualname__}: replica=True needs an uncached read-only @db method")
     audited = False
-    routes = promised.pages(units)
+    routes = promised.pages(units, [item.hint for item in group])
     for entry in dict.fromkeys(item.database or "" for item in group):
         audited |= _load_entry(entry, [item for item in group if (item.database or "") == entry], routes)
     # With it the engine says the caller of each request, for the audit log.
@@ -56,7 +56,7 @@ def _declared_of(units: Iterable[type]) -> list[Declared]:
     return list(found.values())
 
 
-def _load_entry(entry: str, group: list[Declared], routes: tuple[tuple[str, ...], ...]) -> bool:
+def _load_entry(entry: str, group: list[Declared], routes: tuple[tuple[str, tuple[str, ...]], ...]) -> bool:
     """True when the database has audited models."""
     ids = encode.Ids()
     plans: list[Any] = []
