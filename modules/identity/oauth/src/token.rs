@@ -5,7 +5,7 @@ use v2_sdk::Error;
 
 use crate::ask::{For, Tokens};
 use crate::authorize::{openid, ours};
-use crate::rules::{hash, name, proves, public, scope_of};
+use crate::rules::{hash, name, proves, public, scope_of, still};
 use crate::settings::Client;
 use crate::state::{Fault, State, refresh_parts, refresh_token};
 use crate::store::{CODE, Code, DEVICE_KIND, Grant, REUSED};
@@ -134,7 +134,8 @@ async fn first(state: &State, row: &Code, jkt: Option<&str>, now: i64) -> Result
     let who = (row.user.as_str(), row.tenant.as_str(), row.epoch);
     let (grant, refresh) =
         state.new_grant(id, &row.client, who, row.scope.clone(), jkt.map(str::to_owned), row.signed_in, now)?;
-    let tokens = tokens_of(state, &grant, None, row.nonce.as_deref(), now).await?.ok_or(OVER)?;
+    let scope: Vec<String> = grant.scope.split(' ').map(str::to_owned).collect();
+    let tokens = tokens_of(state, &grant, &scope, row.nonce.as_deref(), now).await?.ok_or(OVER)?;
     if !state.store.add_grant(&grant, now).await? {
         return Err(Refusal("invalid_grant", "this person gave access to too many programs").into());
     }
@@ -147,16 +148,14 @@ async fn first(state: &State, row: &Code, jkt: Option<&str>, now: i64) -> Result
     Ok(answer(&tokens, &grant.scope, Some(&refresh), jkt.is_some()))
 }
 
-/// The tokens of a grant as it is now. `scope`: less than the grant has.
+/// The tokens of a grant as it is now, for this scope.
 async fn tokens_of(
     state: &State,
     grant: &Grant,
-    scope: Option<&[String]>,
+    scope: &[String],
     nonce: Option<&str>,
     now: i64,
 ) -> Result<Option<Tokens>, Error> {
-    let whole: Vec<String> = grant.scope.split(' ').map(str::to_owned).collect();
-    let scope = scope.unwrap_or(&whole);
     let sid = public(&grant.id);
     let what = For {
         tenant: &grant.tenant,
@@ -187,9 +186,13 @@ async fn by_refresh(
     if grant.client != client.name || (grant.jkt.is_some() && grant.jkt.as_deref() != jkt) {
         return Err(OVER.into());
     }
-    let whole: Vec<&str> = grant.scope.split(' ').collect();
+    let whole = still(client, &grant.scope);
+    if whole.is_empty() {
+        state.end_grant(id).await?;
+        return Err(OVER.into());
+    }
     let less: Option<Vec<String>> = scope.map(|asked| asked.split(' ').filter(|name| !name.is_empty()).map(str::to_owned).collect());
-    if less.as_ref().is_some_and(|less| less.is_empty() || !less.iter().all(|name| whole.contains(&name.as_str()))) {
+    if less.as_ref().is_some_and(|less| less.is_empty() || !less.iter().all(|name| whole.contains(name))) {
         return Err(Refusal("invalid_scope", "the person did not allow that").into());
     }
     let now = state.now();
@@ -201,11 +204,11 @@ async fn by_refresh(
         return Err(OVER.into());
     }
     let grant = Grant { expires, ..grant };
-    let Some(tokens) = tokens_of(state, &grant, less.as_deref(), None, now).await? else {
+    let Some(tokens) = tokens_of(state, &grant, less.as_ref().unwrap_or(&whole), None, now).await? else {
         state.end_grant(id).await?;
         return Err(OVER.into());
     };
-    let scope = less.map_or_else(|| grant.scope.clone(), |less| less.join(" "));
+    let scope = less.unwrap_or(whole).join(" ");
     Ok(answer(&tokens, &scope, Some(&next), grant.jkt.is_some()))
 }
 

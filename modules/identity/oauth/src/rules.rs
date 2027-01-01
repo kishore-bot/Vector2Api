@@ -129,6 +129,13 @@ pub(crate) fn scope_of(client: &Client, asked: Option<&str>) -> Option<Vec<Strin
     (!scope.is_empty()).then_some(scope)
 }
 
+/// What of an allowed scope the settings still give the client. The person allowed it
+/// then; the developer may have taken it away since.
+pub(crate) fn still(client: &Client, scope: &str) -> Vec<String> {
+    let has = |name: &str| name == OPENID || client.permissions.iter().any(|have| have == name);
+    scope.split(' ').filter(|name| has(name)).map(str::to_owned).collect()
+}
+
 /// A challenge of S256: 32 bytes in base64url.
 pub(crate) fn challenge(text: &str) -> bool {
     text.len() == 43 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')

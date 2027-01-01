@@ -99,7 +99,7 @@ fn a_wrong_client_says_what_to_write() {
         (program(""), "needs redirect"),
         (program(r#", tenant = "acme""#), "secret = true"),
         (program(r#", tenant = "acme", secret = true"#), "vector2 secrets set oauth.nightly.secret"),
-        (program(r#", tenant = "acme", secret = true, vault = "short""#), "at least 32"),
+        (program(r#", tenant = "acme", secret = true, vault = "short""#), "32 to 1024"),
         (program(&format!(r#", tenant = "acme", vault = "{SECRET}""#)), "does not say secret = true"),
         (program(&format!(r#", tenant = "acme", redirect = ["https://a.example/"]{secret}"#)), "Make two clients"),
         (program(r#", tenant = "acme", secret = "abc""#), "true or false"),
@@ -133,6 +133,13 @@ fn a_scope_is_only_what_the_client_has() {
     let nightly = client(&["orders:read"], Some("acme"));
     assert_eq!(scope_of(&nightly, Some("openid")), None, "there is no person");
     assert_eq!(scope_of(&client(&[], None), None), None);
+}
+
+#[test]
+fn what_the_settings_took_away_is_gone_also_from_what_was_allowed() {
+    let phone = client(&["orders:read"], None);
+    assert_eq!(rules::still(&phone, "orders:read orders:write openid"), ["orders:read", "openid"]);
+    assert!(rules::still(&phone, "orders:write").is_empty());
 }
 
 #[test]

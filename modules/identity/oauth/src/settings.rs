@@ -174,9 +174,10 @@ fn client(name: &str, value: &Value) -> Result<Client, Error> {
         Some(Value::Boolean(true)) => true,
         Some(_) => return Err(wrong(format!("{place} secret is true or false. The secret itself goes into the vault"))),
     };
-    let secret = match (wants, text("vault")?) {
-        (true, Some(secret)) if secret.len() >= 32 => Some(Secret(secret)),
-        (true, Some(_)) => return Err(wrong(format!("{place}: the secret has at least 32 characters. Make one with `openssl rand -base64 32`"))),
+    let vault = table.get("vault").and_then(Value::as_str).map(str::to_owned);
+    let secret = match (wants, vault) {
+        (true, Some(secret)) if (32..=1024).contains(&secret.len()) => Some(Secret(secret)),
+        (true, Some(_)) => return Err(wrong(format!("{place}: the secret has 32 to 1024 characters. Make one with `openssl rand -base64 32`"))),
         (true, None) => {
             let make = format!("openssl rand -base64 32 | vector2 secrets set oauth.{name}.secret");
             return Err(wrong(format!("{place} has secret = true, but the vault has none. Run: {make}")));

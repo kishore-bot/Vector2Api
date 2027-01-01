@@ -153,6 +153,11 @@ impl Store {
         self.done(MARK, &[id.into(), kind.into()]).await
     }
 
+    /// How many devices of a client have a code that still lives.
+    pub(crate) async fn devices(&self, client: &str, now: i64) -> Result<i64, Error> {
+        self.run(WAITING_ALL, &[client.into(), now.into()]).await?.value()
+    }
+
     /// The device that waits for this code. Two at once: none, so nobody allows a wrong one.
     pub(crate) async fn waiting(&self, user_code: &str, now: i64) -> Result<Option<Code>, Error> {
         let mut found = self.codes(WAITING, &[user_code.into(), now.into()]).await?;

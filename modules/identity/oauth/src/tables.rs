@@ -72,6 +72,7 @@ pub(super) const ADD_CODE: Fun = Fun("add code");
 pub(super) const TAKE: Fun = Fun("take code");
 pub(super) const SPENT: Fun = Fun("spent code");
 pub(super) const MARK: Fun = Fun("mark reused code");
+pub(super) const WAITING_ALL: Fun = Fun("waiting devices of client");
 pub(super) const WAITING: Fun = Fun("waiting device");
 pub(super) const CLAIM: Fun = Fun("claim device");
 pub(super) const DECIDE: Fun = Fun("decide device");
@@ -207,6 +208,15 @@ pub(crate) fn functions() -> Vec<Function> {
                     .limit(2),
             )
             .gives(&CODE_ROW),
+        Function::new(WAITING_ALL, &[A_CLIENT, A_NOW])
+            .then(
+                count(CODES)
+                    .when(CLIENT.eq(A_CLIENT))
+                    .when(KIND.eq(DEVICE_KIND))
+                    .when(EXPIRES.gt(A_NOW))
+                    .named("waiting"),
+            )
+            .gives_value(counted("waiting")),
         // The first person who opens the code has it: nobody else can answer for it.
         Function::new(CLAIM, &[A_ID, A_USER, A_TENANT, A_NOW])
             .then(

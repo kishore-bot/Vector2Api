@@ -527,6 +527,24 @@ async def test_a_setting_that_opens_a_door_stops_the_start(serving, tmp_path, ol
         assert word is not None and word in str(error), str(error)
 
 
+async def test_a_permission_taken_from_a_client_is_gone_for_old_grants_too(serving, tmp_path):
+    before = settings(tmp_path)
+    cut = before.replace('permissions = ["orders:read", "orders:write"]', 'permissions = ["orders:read"]', 1)
+    assert cut != before
+    async with serving(await made(tmp_path, before)) as (client, _):
+        ann = await sign_up(client, "ann")
+        both = (await redeem(client, await ann.code(scope="orders:read orders:write"))).json
+        write = (await redeem(client, await ann.code(scope="orders:write"))).json
+        assert await may(client, both["access_token"]) == (200, 200)
+    app = file_app(tmp_path, cut, Orders, provide=[Access(roles=[Member])])
+    async with serving(app) as (client, _):
+        wide = await refresh(client, both["refresh_token"], scope="orders:write")
+        assert wide.json["error"] == "invalid_scope"
+        now = await refresh(client, both["refresh_token"])
+        assert now.json["scope"] == "orders:read" and await may(client, now.json["access_token"]) == (200, 403), now.text
+        assert (await refresh(client, write["refresh_token"])).json["error"] == "invalid_grant", "nothing is left of it"
+
+
 async def test_the_guide_starts_as_it_is_written(serving, tmp_path):
     page = (Path(__file__).resolve().parents[2] / "docs" / "oauth.md").read_text(encoding="utf-8")
     config = re.search(r"```toml\n(\[server\].*?)```", page, re.DOTALL)[1]

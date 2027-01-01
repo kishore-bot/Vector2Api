@@ -66,10 +66,11 @@ impl State {
         self.config.clients.get(name)
     }
 
-    /// A grant and every token of it end.
+    /// A grant and every token of it end. The access tokens first: when that fails, the
+    /// grant is still there and the next try ends both.
     pub(crate) async fn end_grant(&self, id: &str) -> Result<(), Error> {
-        self.store.end(id).await?;
-        self.login.end(&public(id)).await
+        self.login.end(&public(id)).await?;
+        self.store.end(id).await
     }
 
     /// A new grant for a person, which is not stored yet, and its refresh token.

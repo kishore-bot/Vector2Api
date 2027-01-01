@@ -15,6 +15,8 @@ use crate::web::{Params, Refusal, Request, Web};
 
 /// Seconds that a device waits, and between two of its questions.
 const LIFE: i64 = 600;
+/// Devices of one client that wait at the same time. About: a few at once may pass it.
+const MOST_WAITING: i64 = 10_000;
 pub(crate) const GAP: i64 = 5;
 
 /// `POST /oauth/device_authorization`.
@@ -30,6 +32,10 @@ pub(crate) async fn start(state: &State, request: &Request) -> Result<Web, Fault
     let scope = scope_of(client, asked).ok_or(Refusal("invalid_scope", "this client may not ask for that"))?;
     let (secret, shown) = (token::<32>()?, user_code()?);
     let now = state.now();
+    // Anybody can ask for codes, so the table has an end.
+    if state.store.devices(&client.name, now).await? >= MOST_WAITING {
+        return Err(Refusal("temporarily_unavailable", "too many devices wait. Try again in some minutes").into());
+    }
     let row = Code {
         id: hash(&secret),
         kind: DEVICE_KIND.into(),

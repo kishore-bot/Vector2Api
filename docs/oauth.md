@@ -135,8 +135,11 @@ will be able to do. The person is asked each time.
 - It is not the person. It cannot change the password, make API keys, sign the person out
   or allow another program.
 - A program without a person is the caller `client:NAME` in its tenant.
+- Take a permission out of the settings of a client, and it is gone at its next refresh,
+  also where people had allowed it.
 - An access token works for `[login] access` (15 minutes). The refresh token works once
-  and gives the next pair. One that is used twice ends the access of that program.
+  and gives the next pair. One that is used twice ends the access of that program, so a
+  program that does several things at once refreshes in one place.
 - "Log out everywhere", a new password, and an account that is switched off or deleted end
   the access of every program. Other workers learn it within about 10 seconds.
 - A program gives its access back with `POST /oauth/revoke` and its refresh token.
