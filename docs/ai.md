@@ -112,6 +112,10 @@ input (a byte as a token) plus `max_output`, also for cost.
 | `user_tokens`, `tenant_tokens` | 200000, 2000000 | tokens in a day (UTC) |
 | `user_calls`, `max_result` | 500, 8192 | model calls in a day (a tenant: ten times); 256 to 32768 bytes of a tool result |
 
+When the results of the tools are larger than what is left of `max_input`, the
+model gets them shorter, the older ones first, each with a mark such as
+`[cut: 5120 of 8192 bytes left out]`. The stored run keeps them whole.
+
 Without a database a command must be in `auto` and `seconds` at most 60. See
 [memory](agent-memory.md) (by meaning it needs `embedding_model`),
 [sandbox](sandbox.md), [evals](evals.md),

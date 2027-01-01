@@ -3,7 +3,7 @@
 //! (`vector2.ai`); all the work is here.
 //!
 //! Services: `ai.chat/1`, `ai.stream/1` (a flow of texts), `ai.embed/1`, and for
-//! modules at their start `ai.embedding/1`. The asker is
+//! modules at their start `ai.embedding/1` and `ai.input/1`. The asker is
 //! the engine's caller cell (`[handle, tenant, user, permissions]` or NULL for a job).
 //!
 //! Limits in this worker are counted in memory: each worker counts for itself. The
@@ -58,6 +58,7 @@ impl Module for Ai {
         Service::flow("ai.stream/1", service::stream),
         Service::later("ai.embed/1", service::embed),
         Service::now("ai.embedding/1", service::embedding),
+        Service::now("ai.input/1", service::input),
     ];
 
     fn open(settings: GatewaySettings, _host: &Host) -> Result<Gateway, Error> {

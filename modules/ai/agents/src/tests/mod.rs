@@ -4,6 +4,7 @@ mod approvals;
 mod declarations;
 mod memory;
 mod old;
+mod results;
 mod limits;
 mod meaning;
 mod shown;
@@ -123,6 +124,7 @@ pub(super) fn agent() -> Agent {
         max_output: 100,
         memory: 0,
         by_meaning: false,
+        input: None,
     }
 }
 

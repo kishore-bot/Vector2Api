@@ -38,6 +38,7 @@ const SANDBOX_RUN: usize = 14;
 const SANDBOX_PERMISSION: usize = 15;
 const EMBED: usize = 16;
 const EMBEDDING: usize = 17;
+const INPUT: usize = 18;
 
 /// The database when the app has one, else the memory of this worker.
 pub(crate) enum Books {
@@ -131,6 +132,7 @@ pub struct Core {
     pub(crate) sandbox_permission: Option<Ask>,
     pub(crate) embed: Option<Ask>,
     pub(crate) embedding: Option<Ask>,
+    pub(crate) input: Option<Ask>,
     /// Set at the start when an agent recalls by meaning; else no note is embedded.
     pub(crate) embedder: OnceCell<Embedder>,
     /// Set at the start when `[pulse]` records; None costs one look.
@@ -172,6 +174,7 @@ impl Core {
             sandbox_permission: uses.maybe_ask(SANDBOX_PERMISSION)?,
             embed: uses.maybe_ask(EMBED)?,
             embedding: uses.maybe_ask(EMBEDDING)?,
+            input: uses.maybe_ask(INPUT)?,
             embedder: OnceCell::new(),
             journal: OnceCell::new(),
             cleaning: OnceCell::new(),

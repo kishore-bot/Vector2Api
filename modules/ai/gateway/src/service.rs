@@ -77,3 +77,13 @@ pub(crate) fn embedding(gateway: &Gateway, args: Args<'_>) -> Result<Reply, Erro
         Val::list([Val::from(route.model.as_str()), Val::Int(most)])
     })))
 }
+
+/// `[profile]` -> `[max_input, redacts]` of its chat model, NULL when no profile
+/// has this name.
+pub(crate) fn input(gateway: &Gateway, args: Args<'_>) -> Result<Reply, Error> {
+    let profile = gateway.inner().settings.profile(args.text(0)?);
+    Ok(Reply::Value(profile.map_or(Val::Null, |profile| {
+        let most = i64::try_from(profile.chat.max_input).unwrap_or(i64::MAX);
+        Val::list([Val::Int(most), Val::Bool(profile.redact_email || profile.redact_phone)])
+    })))
+}

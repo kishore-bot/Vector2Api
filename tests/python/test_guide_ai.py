@@ -182,3 +182,18 @@ def test_the_settings_of_the_page_are_those_of_the_code():
     # The keys of memory are on docs/agent-memory.md.
     assert named | {"memory_notes", "memory_days", "memory_profile"} == known
     assert tomllib.loads(blocks("toml")[0])["modules"]["use"] == ["db", "sqlite", "ai", "agents"]
+
+
+async def test_a_full_tool_result_does_not_end_the_run(tmp_path, monkeypatch, serving):
+    # With the defaults one result may be as large as the whole input of a model call.
+    code = changed(blocks("python")[0], 'return Order(order, "cancelled")', 'return Order(order, "x" * 9000)')
+    with model() as (seen, url), app_of_the_page(tmp_path, monkeypatch, url, code=code) as app:
+        async with serving(app) as (client, _):
+            ann = client.bearer("ann-token")
+            run = (await client.call("POST", "/help/ask", {"question": "Cancel order 7"}, ann)).json
+            path = f"/help/approve?run={run['run']}&approval={run['waiting']['approval']}"
+            done = (await client.call("POST", path, headers=ann)).json
+            assert done["state"] == "done", done
+            given = next(one["content"] for one in seen.asked[-1]["messages"] if one["role"] == "tool")
+            assert re.search(r"\[cut: \d+ of \d+ bytes left out\]", given), given[-200:]
+            assert len(given) < 8192
