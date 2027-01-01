@@ -138,3 +138,11 @@ async def test_paths_tenants_rights_and_cut_uploads(serving):
         # The client above does send a file, when the body ends.
         await asyncio.to_thread(h2_send, port, "PUT", "/dav/two.txt", token, b"whole", end="whole")
         assert (await ask("ann", "GET", "/dav/two.txt")).body == b"whole"
+
+        # Over HTTP/2 the host is in `:authority`: another host is refused there too.
+        away = [*token, ("destination", "https://evil.example/dav/moved.txt")]
+        await asyncio.to_thread(h2_send, port, "MOVE", "/dav/two.txt", away, end="whole")
+        assert (await ask("ann", "GET", "/dav/two.txt")).body == b"whole"
+        home = [*token, ("destination", f"https://127.0.0.1:{port}/dav/moved.txt")]
+        await asyncio.to_thread(h2_send, port, "MOVE", "/dav/two.txt", home, end="whole")
+        assert (await ask("ann", "GET", "/dav/moved.txt")).body == b"whole"
