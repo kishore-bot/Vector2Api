@@ -10,33 +10,81 @@ const FRESH: u64 = 5;
 const MOST_TENANTS: usize = 10_000;
 
 #[derive(Default)]
-pub(crate) struct Usage(Mutex<HashMap<String, (u64, u64)>>);
+struct Kept {
+    /// The sum, and when it was counted.
+    sums: HashMap<String, (u64, u64)>,
+    /// Tenants whose storage is listed now: how many lists run, and the bytes that
+    /// were stored since the first of them began.
+    listing: HashMap<String, (usize, u64)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Usage(Mutex<Kept>);
 
 impl Usage {
-    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, (u64, u64)>> {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn get(&self, tenant: &str, now: u64) -> Option<u64> {
-        self.map().get(tenant).filter(|(_, at)| now < at.saturating_add(FRESH)).map(|(used, _)| *used)
+        self.kept().sums.get(tenant).filter(|(_, at)| now < at.saturating_add(FRESH)).map(|(used, _)| *used)
     }
 
-    pub(crate) fn counted(&self, tenant: &str, used: u64, now: u64) {
-        let mut map = self.map();
-        if map.len() >= MOST_TENANTS {
-            map.clear();
-        }
-        map.insert(tenant.to_owned(), (used, now));
+    /// Call it before the storage is listed: a list may miss a file that is stored
+    /// while it runs.
+    pub(crate) fn list<'a>(&'a self, tenant: &'a str) -> Listing<'a> {
+        let mut kept = self.kept();
+        let (lists, stored) = kept.listing.entry(tenant.to_owned()).or_default();
+        *lists += 1;
+        Listing { usage: self, tenant, before: *stored }
     }
 
     pub(crate) fn add(&self, tenant: &str, bytes: u64) {
-        if let Some((used, _)) = self.map().get_mut(tenant) {
+        let mut kept = self.kept();
+        if let Some((used, _)) = kept.sums.get_mut(tenant) {
             *used = used.saturating_add(bytes);
+        }
+        if let Some((_, stored)) = kept.listing.get_mut(tenant) {
+            *stored = stored.saturating_add(bytes);
         }
     }
 
     pub(crate) fn forget(&self, tenant: &str) {
-        self.map().remove(tenant);
+        self.kept().sums.remove(tenant);
+    }
+}
+
+/// A list of the storage that runs. Dropped, it no longer counts.
+pub(crate) struct Listing<'a> {
+    usage: &'a Usage,
+    tenant: &'a str,
+    before: u64,
+}
+
+impl Listing<'_> {
+    /// Keeps the sum that the list gave, with what was stored while it ran. The list
+    /// may have seen that too: then it is too much for a few seconds, never too little.
+    pub(crate) fn counted(self, listed: u64, now: u64) -> u64 {
+        let mut kept = self.usage.kept();
+        let stored = kept.listing.get(self.tenant).map_or(0, |(_, stored)| stored.saturating_sub(self.before));
+        let used = listed.saturating_add(stored);
+        if kept.sums.len() >= MOST_TENANTS {
+            kept.sums.clear();
+        }
+        kept.sums.insert(self.tenant.to_owned(), (used, now));
+        used
+    }
+}
+
+impl Drop for Listing<'_> {
+    fn drop(&mut self) {
+        let mut kept = self.usage.kept();
+        if let Some((lists, _)) = kept.listing.get_mut(self.tenant) {
+            *lists -= 1;
+            if *lists == 0 {
+                kept.listing.remove(self.tenant);
+            }
+        }
     }
 }
 

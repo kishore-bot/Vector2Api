@@ -257,6 +257,22 @@ async fn uploads_at_once_do_not_each_take_the_rest_of_the_quota() {
     assert_eq!(app.put("c", b"123").await, 201);
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_file_that_is_stored_while_the_storage_is_listed_counts() {
+    let app = App::new(10);
+    app.files.5.set(true);
+    let listing = app.put("a", b"1234567");
+    let meanwhile = async {
+        tokio::task::yield_now().await;
+        // Kept by another write after the listing began: it is in no list yet.
+        app.files.0.borrow_mut().insert("b".into(), b"1234567".to_vec());
+        app.dav.usage.add("acme", 7);
+        app.files.5.set(false);
+    };
+    assert_eq!(tokio::join!(listing, meanwhile).0, 507);
+    assert_eq!(app.put("c", b"12345").await, 507, "the kept sum has it too");
+}
+
 /// A body that stops half way until `go` is set, so that other requests run in between.
 struct Held<'a>(Option<Vec<u8>>, &'a Cell<bool>);
 

@@ -36,7 +36,8 @@ vector2 secrets set otel.headers --flavor release
 | `ca_file` | none | a certificate of your own authority |
 
 - Each request is a span with its route, status and time. The id of the trace comes
-  from the header `traceparent` of the caller when there is one, and goes on to the
+  from the header `traceparent` when the caller's address is in `[pulse] trust`
+  ([logs](logs.md)), else it is a new one. It goes on to the
   services that you call with [http](http.md).
 - A collector that is away never holds up a request. What does not fit in the
   queue is dropped.
