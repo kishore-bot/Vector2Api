@@ -145,6 +145,10 @@ fn without_namespaces_nothing_runs() {
     let refusal = std::thread::spawn(|| {
         let mut filter = [libc::sock_filter { code: 0, jt: 0, jf: 0, k: 0 }; seccomp::MOST];
         let len = seccomp::program(&mut filter);
+        // The file of the code can be made here, so that the clone is what is refused.
+        for one in filter.iter_mut().filter(|one| one.k == libc::SYS_memfd_create as u32) {
+            one.k = u32::MAX;
+        }
         let program = libc::sock_fprog { len: len as u16, filter: filter.as_mut_ptr() };
         // SAFETY: both calls change only this thread; the program lives for the call.
         unsafe {
@@ -158,7 +162,7 @@ fn without_namespaces_nothing_runs() {
     .expect("the thread");
     let error = refusal.expect_err("refused");
     assert_eq!(error.code(), "E_UNAVAILABLE");
-    assert!(error.message().contains("no code was run"), "{}", error.message());
+    assert!(error.message().contains("new namespaces were refused"), "{}", error.message());
 }
 
 #[test]

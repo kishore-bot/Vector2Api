@@ -344,7 +344,12 @@ async fn finishing_leaves_no_part_also_when_asked_again() {
     let parts = || files.files.borrow().keys().filter(|path| path.contains("/p0.")).count();
     finish(&files, &who, &id, 200).await.expect("finished");
     assert_eq!(parts(), 0);
-    files.files.borrow_mut().insert(short, b"he".to_vec());
+    files.files.borrow_mut().insert(short.clone(), b"he".to_vec());
     finish(&files, &who, &id, 200).await.expect("again");
     assert_eq!(parts(), 0);
+    // A part that cannot be removed does not hold a finished file back.
+    files.files.borrow_mut().insert(short.clone(), b"he".to_vec());
+    let mut stuck = files;
+    stuck.broken = Some(short);
+    finish(&stuck, &who, &id, 200).await.expect("still done");
 }
