@@ -41,6 +41,7 @@ uses = [
     "sandbox.permission/1?",
     "ai.embed/1?",
     "ai.embedding/1?",
+    "ai.input/1?",
 ]
 
 # The class that an app may ask for by type.

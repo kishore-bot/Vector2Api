@@ -1,10 +1,13 @@
 //! One call of the model over `ai.chat/1`, and what it answered.
 
+use std::borrow::Cow;
+
 use v2_sdk::{Error, Val};
 
 use crate::declare::Agent;
 use crate::errors::odd;
-use crate::memo::{Body, Proposed};
+use crate::fit;
+use crate::memo::{Answered, Body, Proposed};
 use crate::memory;
 use crate::quote::RULE;
 use crate::tool::Tool;
@@ -19,6 +22,8 @@ pub(crate) struct Request {
     pub(crate) options: Val,
     /// An upper bound of the input tokens: no token is shorter than a byte.
     pub(crate) input_bound: i64,
+    /// The tools whose results are sent shorter than they are stored.
+    pub(crate) cut: Vec<String>,
 }
 
 pub(crate) struct Said {
@@ -59,18 +64,41 @@ pub(crate) fn request(agent: &Agent, offered: &[&Tool], body: &Body, notes: Opti
         let tools = offered.iter().map(|tool| three(&tool.model_name, &tool.about, &tool.schema));
         options.push(pair("tools", Val::list(tools)));
     }
+    // "null" marks arguments that were refused; a provider takes an object only.
+    let replayed = |call: &Proposed| if call.arguments == "null" { "{}" } else { call.arguments.as_str() }.to_owned();
+    let stored: Vec<&Answered> = body.turns.iter().flat_map(|turn| &turn.results).collect();
+    let texts: Vec<&str> = stored.iter().map(|one| one.text.as_str()).collect();
+    let sent = match agent.input {
+        Some(input) => {
+            // As the gateway counts: every text, argument and description, and 16 each.
+            let said = [Some(system.as_str()), notes, Some(body.question.as_str())];
+            let calls = body.turns.iter().flat_map(|turn| &turn.calls);
+            let fixed = 32
+                + said.into_iter().flatten().map(|text| text.len() + 16).sum::<usize>()
+                + offered.iter().map(|tool| tool.about.len() + tool.schema.len() + 16).sum::<usize>()
+                + calls.map(|call| replayed(call).len() + 16).sum::<usize>();
+            fit::results(&texts, input.room().saturating_sub(fixed), input.redacts)
+        }
+        None => texts.iter().map(|text| Cow::Borrowed(*text)).collect(),
+    };
+    let mut cut = Vec::new();
+    let mut sent = stored.iter().zip(&sent);
     for turn in &body.turns {
-        // "null" marks arguments that were refused; a provider takes an object only.
-        let replayed = |call: &Proposed| if call.arguments == "null" { "{}" } else { call.arguments.as_str() }.to_owned();
         let calls = turn.calls.iter().map(|call| three(&call.id, &call.name, &replayed(call)));
         messages.push(pair("calls", Val::list(calls)));
-        let results = turn.results.iter().map(|one| three(&one.id, &one.name, &one.text));
+        let mut results = Vec::with_capacity(turn.results.len());
+        for (one, text) in sent.by_ref().take(turn.results.len()) {
+            if text.as_ref() != one.text {
+                cut.push(one.name.clone());
+            }
+            results.push(three(&one.id, &one.name, text));
+        }
         messages.push(pair("results", Val::list(results)));
     }
     let messages = Val::list(messages);
     let options = Val::list(options);
     let input_bound = i64::try_from(size(&messages) + size(&options)).unwrap_or(i64::MAX);
-    Request { profile: agent.profile.clone(), messages, options, input_bound }
+    Request { profile: agent.profile.clone(), messages, options, input_bound, cut }
 }
 
 fn text(value: &Val) -> Option<&str> {

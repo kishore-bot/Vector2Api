@@ -91,6 +91,13 @@ impl<'a> Trace<'a> {
         }
     }
 
+    /// A result that the next model call gets shorter than it is stored.
+    pub(crate) fn cut(&self, tool: &str) {
+        if let Some(journal) = self.journal {
+            journal.step(&self.id, "result", tool, "cut", None);
+        }
+    }
+
     /// A call that the guard did not let through.
     pub(crate) fn guard(&self, tool: &str, status: &str) {
         if let Some(journal) = self.journal {

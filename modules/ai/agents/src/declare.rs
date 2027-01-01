@@ -3,6 +3,7 @@
 
 use v2_sdk::Val;
 
+use crate::fit::Input;
 use crate::memory;
 use crate::python::{self, Sandbox};
 use crate::tool::{Target, Tool, model_name};
@@ -28,6 +29,8 @@ pub(crate) struct Agent {
     pub(crate) memory: i64,
     /// The notes closest to the question, not only the newest.
     pub(crate) by_meaning: bool,
+    /// What one call of its model takes; set at the start. None: not known.
+    pub(crate) input: Option<Input>,
 }
 
 /// What a declaration says, before its tools are looked up.
@@ -236,6 +239,7 @@ pub(crate) fn agents(all: Vec<Declared>, has: &Has<'_>) -> Result<Vec<Agent>, St
             max_output: one.max_output,
             memory: one.memory,
             by_meaning: one.memory > 0 && one.memory_by == "meaning",
+            input: None,
         });
     }
     if wrong.is_empty() { Ok(made) } else { Err(wrong.join(" ")) }

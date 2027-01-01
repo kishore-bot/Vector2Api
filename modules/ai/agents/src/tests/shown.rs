@@ -7,6 +7,8 @@ use v2_agent_journal::{Journal, read};
 use v2_studio_format::AgentRun;
 
 use super::{World, agent, ann, answer, block_on, calls};
+use crate::declare::Agent;
+use crate::fit::Input;
 
 fn recorded(says: impl IntoIterator<Item = crate::model::Said>, app: &Path, texts: bool) -> World {
     let mut world = World::new(says);
@@ -54,6 +56,18 @@ fn a_tool_call_an_approval_and_the_answer_are_steps_in_order() {
     ];
     assert_eq!(steps(&found[0]), expected);
     assert!(found[0].steps.iter().all(|one| one.ms.is_some()));
+}
+
+#[test]
+fn a_result_that_is_sent_shorter_is_a_step() {
+    let app = tempfile::tempdir().expect("app");
+    let world = recorded([calls(&[("Orders__get", "{}")]), answer("done")], app.path(), false);
+    "x".repeat(3000).clone_into(&mut world.fake.data.borrow_mut());
+    let small = Agent { input: Some(Input { most: 2000, redacts: false }), ..agent() };
+    block_on(world.run().start(&ann(), &small, "show", "t1")).expect("runs");
+    let expected =
+        [("model", "model", "done"), ("tool", "Orders.get", "done"), ("result", "Orders.get", "cut"), ("model", "model", "done")];
+    assert_eq!(steps(&runs(app.path())[0]), expected);
 }
 
 #[test]

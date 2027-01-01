@@ -92,7 +92,8 @@ for `[ai]`, else the name of `[ai.NAME]`. A proposed tool call runs nothing.
 | `redact`, `redact_key` | off | `["email", "phone"]` hidden from the provider; needs the secret `ai.redact_key`, 32 characters |
 
 `vector2 secrets set ai.api_key --flavor release` stores a key. Limits are per
-tenant and per user, in each worker. A call first reserves `max_input +
+tenant and per user, in each worker, and all profiles count in the same numbers:
+they are one budget of a user. A call first reserves `max_input +
 max_output`, so with the defaults three calls at once fit, not four.
 When a provider's answer names no usage, the call counts as the estimate of its
 input (a byte as a token) plus `max_output`, also for cost.
@@ -111,6 +112,10 @@ input (a byte as a token) plus `max_output`, also for cost.
 | `approval_minutes`, `keep` | 10, `"30d"` | 1 to 1440; `"1h"` to `"3650d"` after the last change |
 | `user_tokens`, `tenant_tokens` | 200000, 2000000 | tokens in a day (UTC) |
 | `user_calls`, `max_result` | 500, 8192 | model calls in a day (a tenant: ten times); 256 to 32768 bytes of a tool result |
+
+When the results of the tools are larger than what is left of `max_input`, the
+model gets them shorter, the older ones first, each with a mark such as
+`[cut: 5120 of 8192 bytes left out]`. The stored run keeps them whole.
 
 Without a database a command must be in `auto` and `seconds` at most 60. See
 [memory](agent-memory.md) (by meaning it needs `embedding_model`),

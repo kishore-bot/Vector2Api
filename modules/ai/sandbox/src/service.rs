@@ -1,30 +1,32 @@
 //! `sandbox.run/1` and `sandbox.permission/1`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::outcome::{Limits, MOST_CODE, Outcome};
+use crate::places::Places;
 use crate::settings::SandboxSettings;
 
 pub struct State {
     settings: SandboxSettings,
-    running: AtomicUsize,
+    places: Places,
 }
 
 impl State {
     pub(crate) fn new(settings: SandboxSettings) -> Self {
-        Self { settings, running: AtomicUsize::new(0) }
+        Self { settings, places: Places::default() }
     }
 }
 
 /// One of the `runs` places, given back when the process is gone.
-struct Place(Arc<State>);
+struct Place(Arc<State>, String);
 
 impl Drop for Place {
     fn drop(&mut self) {
-        self.0.running.fetch_sub(1, Ordering::AcqRel);
+        self.0.places.give_back(&self.1);
     }
 }
 
@@ -53,8 +55,9 @@ fn isolated(_: &SandboxSettings, _: &str, _: &Limits, _: &AtomicBool) -> Result<
 /// The text, and a shorter time than `[sandbox] seconds` if the caller asks.
 fn asked(args: &Args<'_>, limits: &Limits) -> Result<(String, Limits), Error> {
     let invalid = |message| Error::refused("E_INVALID", message);
-    if args.len() != 2 {
-        return Err(invalid("the call takes the code and the seconds"));
+    // Two: a caller from before the sandbox knew tenants.
+    if !(2..=3).contains(&args.len()) {
+        return Err(invalid("the call takes the code, the seconds and the caller"));
     }
     let code = args.text(0)?;
     if code.len() > MOST_CODE || code.contains('\0') {
@@ -71,6 +74,15 @@ fn asked(args: &Args<'_>, limits: &Limits) -> Result<(String, Limits), Error> {
     Ok((code.to_owned(), limits))
 }
 
+/// The tenant of the caller cell `[handle, tenant, user, permissions]`; "" for
+/// a job or an app without tenants.
+fn tenant(args: &Args<'_>) -> Result<String, Error> {
+    if args.len() < 3 || args.is_null(2) {
+        return Ok(String::new());
+    }
+    Ok(args.list(2)?.text(1)?.to_owned())
+}
+
 /// `[code, stdout, stderr, timed out, truncated]`.
 fn cell(done: Outcome) -> Val {
     Val::list([
@@ -82,17 +94,17 @@ fn cell(done: Outcome) -> Val {
     ])
 }
 
-/// `[code, seconds or NULL]` -> the outcome.
+/// `[code, seconds or NULL, caller or NULL]` -> the outcome.
 pub(crate) fn run(call: Call<Arc<State>>) -> Work {
     let state = call.instance().clone();
     let asked = call.args().and_then(|args| asked(&args, &state.settings.limits));
+    let tenant = call.args().and_then(|args| tenant(&args));
     Box::pin(async move {
-        let (code, limits) = asked?;
-        if state.running.fetch_add(1, Ordering::AcqRel) >= state.settings.runs {
-            drop(Place(state));
+        let ((code, limits), tenant) = (asked?, tenant?);
+        if !state.places.take(&tenant, state.settings.runs, Instant::now()) {
             return Err(Error::refused("E_BUSY", "too many sandbox runs at once ([sandbox] runs). Try again"));
         }
-        let place = Place(state);
+        let place = Place(state, tenant);
         let cancel = Cancel(Arc::new(AtomicBool::new(false)));
         let flag = cancel.0.clone();
         let (tell, told) = tokio::sync::oneshot::channel();

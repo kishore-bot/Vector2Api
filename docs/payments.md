@@ -106,9 +106,23 @@ Rows in `v2_payments` with state `unknown` or `settling` (older than some
 minutes) need a look on the network. There are no automatic refunds. Do not
 delete rows: they are what stops a second use, and your record of charges.
 
+A crash can leave a row `claimed` (the method may have run), `ran` (it ran,
+nothing was asked to settle) or `settling` (the money may have moved). Nothing
+settles or frees it by itself. The log names such rows (id, state and age, at most
+20) after the start and then once an hour. For each one:
+
+1. Find the row by its `id`, and look on the network whether its `payer` paid its
+   `amount` at about the time `made`: the same payer may pay the same price often.
+2. Paid: set `state` to `settled`. Not paid: set it to `failed`, but only once the
+   authorization can no longer be settled (its `validBefore`, which the client
+   chose, has passed), because `failed` asks the client to sign a new payment.
+3. With `claimed`, check also what the method changed. Where it changed something
+   that was not paid, undo it or charge in your own way.
+
 ## Forgetting who paid
 
-A payment is a record of charges: an erase of `userdata` removes nothing. Set how
+A payment is a record of charges: an export of `userdata` shows it, with the stored
+answer of a settled payment, and an erase removes nothing. Set how
 long the names must be kept:
 
 ```toml

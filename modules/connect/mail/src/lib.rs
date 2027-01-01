@@ -72,6 +72,7 @@ impl Module for Mail {
             tls: config,
             host: Some(*host),
             kept: kept::Kept::default(),
+            places: Default::default(),
         })
     }
 }

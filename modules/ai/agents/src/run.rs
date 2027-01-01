@@ -220,6 +220,9 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
             self.book.settle(&who.tenant, day, "t", -estimate).await?;
             return Ok(Some(self.taken(who, run).await?));
         }
+        for name in &request.cut {
+            trace.cut(&written(name));
+        }
         let step = trace.model();
         let said = match timeout(left, self.doors.chat(who, request)).await {
             Ok(Ok(said)) => said,

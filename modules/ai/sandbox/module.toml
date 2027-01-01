@@ -11,6 +11,8 @@ gives = ["sandbox.run/1", "sandbox.permission/1"]
 app_file = true
 # For the module agents only.
 private = ["sandbox.permission/1"]
+# The tenant shares the places of [sandbox] runs.
+caller = true
 
 # The class that an app may ask for by type.
 [[provides]]
