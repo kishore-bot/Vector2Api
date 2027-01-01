@@ -66,7 +66,7 @@ with db:
 """
 
 
-async def test_cut_off_payments_are_named_in_the_log(tmp_path, monkeypatch, serving, caplog):
+async def test_payments_that_wait_for_a_person_are_named_in_the_log(tmp_path, monkeypatch, serving, caplog):
     monkeypatch.setenv("VECTOR_FLAVOR", "dev")
     monkeypatch.chdir(tmp_path)
     (tmp_path / "vector.toml").write_text(PAID, encoding="utf-8")
@@ -76,7 +76,7 @@ async def test_cut_off_payments_are_named_in_the_log(tmp_path, monkeypatch, serv
         assert done.returncode == 0, (done.stdout, done.stderr)
 
     app = loaded(tmp_path, "paid_app", APP, monkeypatch)
-    said = lambda: [one.getMessage() for one in caplog.records if "cut off" in one.getMessage()]
+    said = lambda: [one.getMessage() for one in caplog.records if "wait for a person" in one.getMessage()]
     async with serving(app):
         for _ in range(100):
             if said():
@@ -84,8 +84,9 @@ async def test_cut_off_payments_are_named_in_the_log(tmp_path, monkeypatch, serv
             await asyncio.sleep(0.05)
     assert len(said()) == 1, caplog.text
     text = said()[0]
-    assert all(f"row{number} ({state}, 3 h)" in text for number, state in enumerate(["claimed", "ran", "settling"]))
-    assert "row3" not in text and "row4" not in text, text
+    for row in ["row0 (claimed, 3 h)", "row1 (ran, 3 h)", "row2 (settling, 3 h)", "row4 (unknown, 3 h)"]:
+        assert row in text, text
+    assert "row3" not in text, text  # settled: nobody has to look
 
 
 BOXED = """[server]
