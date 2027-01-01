@@ -1,0 +1,15 @@
+# `vector2 build`: one package of the app for a server, with its own Python, the
+# modules in use and the libraries. Settings: [build] of vector.toml, if any.
+[module]
+name = "build"
+about = "Makes one package of your app for a server"
+state = "trial"
+needs = []
+gives = []
+# Programs only: nothing to load or open in an app.
+library = false
+
+[[programs]]
+name = "build"
+about = "One package for a server: build [release|uat|dev] [--platform NAME] [--out DIR] [--json]"
+program = "v2-build"

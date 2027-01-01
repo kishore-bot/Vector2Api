@@ -52,6 +52,7 @@ members = [
     "modules/connect/userdata/contract",
     "modules/connect/payments",
     "modules/db/core",
+    "modules/devtools/build",
     "modules/devtools/context",
     "modules/devtools/core",
     "modules/devtools/format",
