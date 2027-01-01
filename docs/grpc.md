@@ -21,7 +21,8 @@ file that still lists them stays good.
 
 A call runs the route itself, as a request from outside would: the token or
 cookie, permission, tenant, rate limits, types and `@paid` are the same. Send the
-token in the metadata `authorization`.
+token in the metadata `authorization`. The login and `allow=` are checked before the
+message is read, so a caller who may not call gets that status, not `INVALID_ARGUMENT`.
 
 A refused call gets a gRPC status and a short class such as `permission denied`.
 It gets no detail of what was wrong. `grpc-timeout` ends the route.

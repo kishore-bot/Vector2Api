@@ -76,7 +76,7 @@ fn parse(args: &Cell<'_>) -> Result<Ask, &'static str> {
 }
 
 /// The answer for a response of the app: `[status, body]`, in the error form of the app.
-fn answer_of(app: &Routes, response: Response) -> Answer {
+pub(super) fn answer_of(app: &Routes, response: Response) -> Answer {
     answer_with(app, response, false)
 }
 

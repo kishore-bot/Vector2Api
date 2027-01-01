@@ -20,6 +20,14 @@ pub(crate) enum TypeRef {
     NonNull(Box<TypeRef>),
 }
 
+impl Schema {
+    /// When no field is public, the route to ask about a caller without a login.
+    pub(crate) fn login_route(&self) -> Option<i64> {
+        let closed = !self.operations.iter().any(|one| one.public);
+        self.operations.first().filter(|_| closed).map(|one| one.route)
+    }
+}
+
 impl TypeRef {
     pub(crate) fn named(&self) -> TypeId {
         match self {
@@ -148,6 +156,8 @@ pub(crate) struct Operation {
     pub route: i64,
     /// The route is served with GET, so a GET document may run it.
     pub get: bool,
+    /// No login is needed.
+    pub public: bool,
 }
 
 #[derive(Debug, Default)]

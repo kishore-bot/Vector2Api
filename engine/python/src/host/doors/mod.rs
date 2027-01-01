@@ -1,5 +1,5 @@
 //! The engine's own services for modules: `engine.routes/1`, `engine.call/1`,
-//! `engine.open/1`, `engine.events/1` and
+//! `engine.open/1`, `engine.may_call/1`, `engine.events/1` and
 //! `engine.works/1`, `engine.work/1`. One `Engine` per open set. The app binds its
 //! routes and work when its server is made, and the network thread attaches its
 //! runtime when it starts. Until then a call fails.
@@ -11,6 +11,7 @@ mod asker;
 mod body;
 mod call;
 mod info;
+mod may_call;
 mod open;
 mod paths;
 mod pulse;
@@ -168,6 +169,9 @@ impl Doors for Engine {
             "engine.work/1" => return self.work(asker, args, switch, done),
             "engine.access/1" => return self.access(asker, args, done),
             _ => {}
+        }
+        if service == "engine.may_call/1" {
+            return self.may_call(args, done);
         }
         if service == "engine.events/1" {
             done.answer(cell_answer(OK, Owned::List(read(&self.events).clone())));

@@ -15,6 +15,7 @@ use crate::{health, wire};
 const ROUTES: usize = 0;
 const CALL: usize = 1;
 const OPEN: usize = 2;
+const MAY_CALL: usize = 3;
 
 /// The plan of the app.
 pub(crate) struct Ready {
@@ -29,6 +30,8 @@ pub struct State {
     routes: Ask,
     pub(crate) call: Ask,
     pub(crate) open: Reader,
+    /// `engine.may_call/1`: the login, asked before a message is read.
+    pub(crate) may_call: Ask,
     /// Set by `prepare`. `Err` says why gRPC cannot be served.
     pub(crate) ready: OnceLock<Result<Arc<Ready>, String>>,
 }
@@ -42,6 +45,7 @@ impl State {
             routes: uses.ask(ROUTES)?,
             call: uses.ask(CALL)?,
             open: uses.reader(OPEN)?,
+            may_call: uses.ask(MAY_CALL)?,
             ready: OnceLock::new(),
         })
     }
@@ -90,15 +94,15 @@ impl State {
 fn route(row: Val) -> Option<Route> {
     let Val::List(cells) = row else { return None };
     let cells: [Val; 11] = cells.try_into().ok()?;
-    let [number, name, _, _, _, stream, _, _, _, input, output] = cells;
-    match (number, name, stream, input, output) {
-        (Val::Int(number), Val::Text(name), Val::Bool(stream), Val::Text(input), output) => {
+    let [number, name, _, _, _, stream, public, _, _, input, output] = cells;
+    match (number, name, stream, public, input, output) {
+        (Val::Int(number), Val::Text(name), Val::Bool(stream), Val::Bool(public), Val::Text(input), output) => {
             let output = match output {
                 Val::Text(text) => Some(text),
                 Val::Null => None,
                 _ => return None,
             };
-            Some(Route { number, name, stream, input, output })
+            Some(Route { number, name, stream, public, input, output })
         }
         _ => None,
     }
