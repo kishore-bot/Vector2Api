@@ -55,7 +55,8 @@ fn isolated(_: &SandboxSettings, _: &str, _: &Limits, _: &AtomicBool) -> Result<
 /// The text, and a shorter time than `[sandbox] seconds` if the caller asks.
 fn asked(args: &Args<'_>, limits: &Limits) -> Result<(String, Limits), Error> {
     let invalid = |message| Error::refused("E_INVALID", message);
-    if args.len() != 3 {
+    // Two: a caller from before the sandbox knew tenants.
+    if !(2..=3).contains(&args.len()) {
         return Err(invalid("the call takes the code, the seconds and the caller"));
     }
     let code = args.text(0)?;
@@ -76,7 +77,7 @@ fn asked(args: &Args<'_>, limits: &Limits) -> Result<(String, Limits), Error> {
 /// The tenant of the caller cell `[handle, tenant, user, permissions]`; "" for
 /// a job or an app without tenants.
 fn tenant(args: &Args<'_>) -> Result<String, Error> {
-    if args.is_null(2) {
+    if args.len() < 3 || args.is_null(2) {
         return Ok(String::new());
     }
     Ok(args.list(2)?.text(1)?.to_owned())

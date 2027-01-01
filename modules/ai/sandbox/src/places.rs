@@ -1,5 +1,6 @@
 //! The places of `runs`, shared between tenants: while another tenant used the
-//! sandbox in the last hour, one tenant cannot hold all of them.
+//! sandbox in the last hour, one tenant that holds a place does not get the last
+//! free one.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -29,8 +30,8 @@ impl Places {
         taken.last[0] = Some((tenant.to_owned(), now));
         let mine = taken.held.get(tenant).copied().unwrap_or(0);
         let shared = taken.last[1].as_ref().is_some_and(|(_, at)| now.duration_since(*at) < LATELY);
-        // The last place is not for one that holds all the others.
-        if taken.running >= runs || (shared && runs >= 2 && mine + 1 == runs) {
+        // The last free place is not for one that holds a place already.
+        if taken.running >= runs || (shared && runs >= 2 && mine > 0 && taken.running + 1 == runs) {
             return false;
         }
         taken.running += 1;
@@ -68,6 +69,14 @@ mod tests {
         assert!(!places.take("a", 3, start));
         assert!(places.take("b", 3, start));
         places.give_back("b");
+        (0..2).for_each(|_| places.give_back("a"));
+        // Two tenants hold the others: one of them does not get the last free place, a third does.
+        assert!(places.take("a", 4, start) && places.take("a", 4, start) && places.take("b", 4, start));
+        assert!(!places.take("a", 4, start), "the last free place");
+        assert!(places.take("c", 4, start));
+        (0..2).for_each(|_| places.give_back("a"));
+        places.give_back("b");
+        places.give_back("c");
         // An hour later it is alone again.
         assert!(places.take("a", 3, start + LATELY));
     }
