@@ -10,7 +10,7 @@ use super::super::LoopCore;
 use super::super::gil::drop_py;
 use super::StreamCache;
 use super::stream_cache::{
-    ReaderTable, check_reader_overrides, dict_gen, set_watched_item, wake_waiter, watch_dict,
+    ReaderTable, check_reader_overrides, dict_gen, set_watched_item, wake_waiter, watch_dict, watchers_available,
 };
 
 /// Borrows or materializes an object's `__dict__` once so hot reads/writes avoid
@@ -108,6 +108,7 @@ fn get_cached_weak(protocol: &Bound<'_, PyAny>, cache: &StreamCache, pdict: Opti
     let p_ver = type_version(protocol);
     if let Some(pdict) = pdict
         && p_ver != 0
+        && watchers_available()
     {
         let hit = cache.meta.with(py, |meta| {
             if let Some(cached_dict) = &meta.pdict
@@ -137,8 +138,8 @@ fn get_cached_weak(protocol: &Bound<'_, PyAny>, cache: &StreamCache, pdict: Opti
     let next_ver = type_version(protocol);
     if let Some(pdict) = pdict
         && next_ver != 0
+        && watch_dict(pdict)
     {
-        watch_dict(pdict);
         let p_gen = dict_gen(pdict.as_ptr());
         let weak_unbind = weak.clone().unbind();
         let old = cache.meta.with(py, |meta| {
@@ -152,6 +153,14 @@ fn get_cached_weak(protocol: &Bound<'_, PyAny>, cache: &StreamCache, pdict: Opti
             drop_py(py, d);
         }
         if let Some(w) = old.1 {
+            drop_py(py, w);
+        }
+    } else {
+        let old = cache.meta.with(py, std::mem::take);
+        if let Some(d) = old.pdict {
+            drop_py(py, d);
+        }
+        if let Some(w) = old.weak {
             drop_py(py, w);
         }
     }
@@ -229,7 +238,12 @@ pub(super) fn feed(core_bound: &Bound<'_, LoopCore>, protocol: &Bound<'_, PyAny>
     let Some(rdict) = rdict_opt.as_ref() else {
         return feed_uncached(protocol, cache, &reader, None, data);
     };
-    let cached = match core.local.with(py, |state| state.readers.get(py, &reader, rdict)) {
+    let cached = if watchers_available() {
+        core.local.with(py, |state| state.readers.get(py, &reader, rdict))
+    } else {
+        None
+    };
+    let cached = match cached {
         Some(c) => c,
         None => {
             if !check_reader_overrides(&reader, rdict, originals)? {

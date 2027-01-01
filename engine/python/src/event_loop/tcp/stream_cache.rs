@@ -55,16 +55,29 @@ pub(super) fn dict_gen(dict: *mut ffi::PyObject) -> u64 {
 }
 
 #[inline]
-pub(super) fn watch_dict(dict: &Bound<'_, PyDict>) {
-    let wid = *WATCHER_ID.get_or_init(|| unsafe { PyDict_AddWatcher(on_dict_event) });
-    if wid >= 0 {
-        // SAFETY: `wid` is registered and `dict` is a valid `PyDict`.
-        unsafe {
-            if PyDict_Watch(wid, dict.as_ptr()) != 0 {
-                ffi::PyErr_Clear();
-            }
+pub(super) fn watchers_available() -> bool {
+    WATCHER_ID.get().is_none_or(|&wid| wid >= 0)
+}
+
+#[inline]
+pub(super) fn watch_dict(dict: &Bound<'_, PyDict>) -> bool {
+    let wid = *WATCHER_ID.get_or_init(|| {
+        // SAFETY: GIL is held when registering the dict watcher.
+        let id = unsafe { PyDict_AddWatcher(on_dict_event) };
+        if id < 0 {
+            unsafe { ffi::PyErr_Clear() };
         }
+        id
+    });
+    if wid < 0 {
+        return false;
     }
+    // SAFETY: `wid` is registered and `dict` is a valid `PyDict`.
+    if unsafe { PyDict_Watch(wid, dict.as_ptr()) } != 0 {
+        unsafe { ffi::PyErr_Clear() };
+        return false;
+    }
+    true
 }
 
 /// Writes `dict[key] = value` while suppressing invalidation of `dict`'s watcher slot.
@@ -303,6 +316,9 @@ impl ReaderTable {
         core_ptr: usize,
         overrides: Option<(bool, bool)>,
     ) -> PyResult<Option<CachedReader>> {
+        if !watchers_available() {
+            return Ok(None);
+        }
         if let Some(cached) = core.local.with(py, |state| state.readers.get(py, reader, rdict)) {
             return Ok(Some(cached));
         }
@@ -347,6 +363,9 @@ pub(super) fn populate_slot(
     core_ptr: usize,
     overrides: Option<(bool, bool)>,
 ) -> PyResult<Option<ReaderSlot>> {
+    if !watchers_available() {
+        return Ok(None);
+    }
     let held = dict_get(Some(rdict), reader, intern!(py, "_buffer"))?;
     let Ok(buffer) = held.cast_exact::<PyByteArray>() else {
         drop_py(py, held.unbind());
@@ -410,7 +429,13 @@ pub(super) fn populate_slot(
 
     let (overrides_checked, overrides_ok) = overrides.unwrap_or((false, false));
 
-    watch_dict(rdict);
+    if !watch_dict(rdict) {
+        drop_py(py, buffer.unbind());
+        if let Some(w) = waiter {
+            drop_py(py, w);
+        }
+        return Ok(None);
+    }
     let rdict_gen = dict_gen(rdict.as_ptr());
 
     Ok(Some(ReaderSlot {

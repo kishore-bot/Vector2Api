@@ -1641,3 +1641,63 @@ assert not errors, errors
         for name in ("asyncio", "vector2loop"):
             res = subprocess.run([sys.executable, "-c", script, name], capture_output=True, text=True, timeout=20)
             assert res.returncode == 0, f"{name} failed (rc={res.returncode}): {res.stderr}"
+
+
+def test_works_without_free_dict_watcher():
+    script = """
+import asyncio, ctypes, sys
+name = sys.argv[1]
+if name == "vector2loop":
+    from vector2._event_loop import Vector2Loop as make
+else:
+    make = asyncio.SelectorEventLoop
+CB = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.py_object, ctypes.c_void_p, ctypes.c_void_p)
+keep = CB(lambda *a: 0)
+ctypes.pythonapi.PyDict_AddWatcher.argtypes = [CB]
+try:
+    while ctypes.pythonapi.PyDict_AddWatcher(keep) >= 0:
+        pass
+except RuntimeError:
+    pass
+
+async def serve(r, w):
+    w.write(b"one\\n")
+    await r.readline()
+    w.write(b"two\\nrest")
+    w.close()
+
+async def main():
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    said = [await r.readline()]
+    w.write(b"x\\n")
+    said.append(await r.readline())
+    said.append(await asyncio.wait_for(r.read(), 3))
+    r2, w2 = await asyncio.open_connection("127.0.0.1", port)
+    said.append(await r2.readline())
+    waiting = asyncio.create_task(r2.readline())
+    await asyncio.sleep(0.05)
+    r2.feed_eof()
+    said.append(await asyncio.wait_for(waiting, 3))
+    r2.set_exception(ValueError("set"))
+    try:
+        await asyncio.wait_for(r2.readline(), 3)
+        said.append("NO ERROR")
+    except ValueError:
+        said.append("error seen")
+    w.close()
+    w2.close()
+    server.close()
+    return said
+
+with asyncio.Runner(loop_factory=make) as runner:
+    print(repr(runner.run(asyncio.wait_for(main(), 5))))
+"""
+    outputs = {}
+    for name in ("asyncio", "vector2loop"):
+        res = subprocess.run([sys.executable, "-c", script, name], capture_output=True, text=True, timeout=15)
+        assert res.returncode == 0, f"{name} failed (rc={res.returncode}): {res.stderr}"
+        assert res.stderr == "", f"{name} wrote to stderr: {res.stderr}"
+        outputs[name] = res.stdout.strip()
+    assert outputs["vector2loop"] == outputs["asyncio"]
