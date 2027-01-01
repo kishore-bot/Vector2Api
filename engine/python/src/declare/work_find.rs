@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 use v2_inject::{Kind, Provider};
 
-use super::marks::{DOOR, ON_ERROR, OPERATION, UNIT, WORK};
+use super::marks::{CONTRACT, DOOR, ON_ERROR, OPERATION, UNIT, WORK};
 use super::tools::own;
 use super::units::Wiring;
 use crate::errors::stop;
@@ -55,6 +55,18 @@ pub(super) fn marked<'py>(class: &Bound<'py, PyAny>) -> PyResult<Vec<Marked<'py>
                     "{}.{name} is marked for a step around a route, but it is no route of a unit. \
                      Add @query or @command in a @unit, or remove the mark.",
                     class.getattr("__name__")?
+                );
+            }
+            // Only a unit has routes, and a contract says with the marks how its
+            // methods travel. Anywhere else nobody could ever call this one.
+            if plain.getattr_opt(OPERATION)?.is_some()
+                && own(class, UNIT)?.is_none()
+                && own(&one, CONTRACT)?.is_none()
+            {
+                let class = class.getattr("__name__")?;
+                stop!(
+                    "{class}.{name} is a route, but {class} is no @unit, so nobody could call it. Move the \
+                     method to a @unit that calls this class, or remove the mark."
                 );
             }
             let read = |mark: &str| -> PyResult<Option<Bound<'py, PyAny>>> {

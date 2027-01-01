@@ -5,6 +5,7 @@ use pyo3::prelude::*;
 use v2_config::Config;
 use v2_inject::Provider;
 
+use crate::errors::stop;
 use crate::declare::{Chain, Features, Naming, PyWorld, Tools, UNIT, UnitMark, own, type_name};
 use super::described;
 use super::givers::Listed;
@@ -86,8 +87,14 @@ pub(super) fn describe<'t, 'py>(
         hooked = hooked.then(chain);
     }
     for unit in &units {
-        let mark: UnitMark<'py> = own(unit, UNIT)?.expect("a unit has its mark").extract()?;
         let name = type_name(unit);
+        let Some(mark) = own(unit, UNIT)? else {
+            stop!(
+                "{name} stands where the app names its units, but it is no unit. Write @unit above the class, or \
+                 name a service or another value in provide=[...]."
+            );
+        };
+        let mark: UnitMark<'py> = mark.extract()?;
         let chain = Chain::read(tools, &name, Some(&mark.guards), Some(&mark.around))?;
         hooked = hooked.then(&chain);
     }
