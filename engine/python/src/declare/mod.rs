@@ -73,7 +73,7 @@ pub(crate) use marks::{UNIT, UnitMark};
 pub(crate) use naming::{Naming, Renames};
 pub(crate) use place::place_of;
 pub(crate) use guards::Chain;
-pub(crate) use hooks::{Hook, hooks_of_start, unlisted, unrun};
+pub(crate) use hooks::{Hook, hooks_of_start, refuse_unrun, unlisted, unrun};
 pub(crate) use out::{Out, media_type, reply_header};
 pub(crate) use provided::Provided;
 pub(crate) use raised::Raised;

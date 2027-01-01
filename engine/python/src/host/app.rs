@@ -27,7 +27,7 @@ use super::dpop;
 use super::late::{LatePlan, LateSet};
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
-use crate::declare::{Hook, Operation, unlisted, unrun};
+use crate::declare::{Hook, Operation, refuse_unrun, unlisted, unrun};
 use crate::errors::{from_core, stop};
 use crate::flows::Events;
 use crate::values::Caller;
@@ -194,6 +194,8 @@ impl App {
                 one.rate.is_some() || one.door.as_ref().is_some_and(|gated| step_rate(&gated.module))
             });
         let server = app.settings(host.map(str::to_owned), port);
+        // Also a listener that nobody would ever run, which `serve` of a test lets pass.
+        refuse_unrun(py, &app.unrun_in, true)?;
         // Before a worker starts, so the supervisor says it.
         if let Some(events) = &app.flows
             && let Some(why) = events.refused_with(app.server.workers.into())
@@ -332,9 +334,7 @@ impl App {
     /// Refuses to start when a rule of the flavor is broken. Gives the warnings.
     fn _enforce(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         // Here too, so `run --migrate` changes nothing before it is refused.
-        if let Some(first) = self.unrun(py)?.into_iter().next() {
-            stop!("{first}");
-        }
+        refuse_unrun(py, &self.unrun_in, false)?;
         let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
         let mut warnings = warnings;
@@ -377,9 +377,7 @@ impl App {
         py: Python<'py>,
         steps: &Bound<'py, Steps>,
     ) -> PyResult<Vec<(usize, &str, bool, f64, Bound<'py, PyAny>)>> {
-        if let Some(first) = self.unrun(py)?.into_iter().next() {
-            stop!("{first}");
-        }
+        refuse_unrun(py, &self.unrun_in, false)?;
         let hooks = self.hooks.iter();
         let hooks = hooks.map(|hook| {
             let made = steps.get().made()[hook.step].clone_ref(py);
@@ -423,9 +421,9 @@ impl App {
         }
     }
 
-    pub(crate) fn unrun(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+    pub(crate) fn unrun(&self, py: Python<'_>, work: bool) -> PyResult<Vec<String>> {
         let (folder, flavor, classes) = &self.unrun_in;
-        unrun(py, folder, flavor, *classes)
+        unrun(py, folder, flavor, *classes, work)
     }
 
     /// What `engine.routes/1`, `engine.works/1` and `engine.events/1` answer.

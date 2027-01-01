@@ -1,6 +1,7 @@
 """Work that nobody calls (a listener, a scheduled job, a webhook) in a class that no
-app makes would never run, and its events would be lost without a word. The start is
-refused, and `vector2 check` says so.
+app makes would never run, and its events would be lost without a word. `vector2 run` and
+`dev` refuse to start, and `vector2 check` says so. A process of tests may hold a class that
+only the app of another test makes: `App.serve` and the test client let it pass.
 
 Needs the modules `sqlite`, `events` and `jobs`."""
 
@@ -75,3 +76,43 @@ def test_a_class_that_the_app_names_is_fine(tmp_path, work, app):
 def test_a_job_without_a_schedule_waits_for_somebody_who_asks_for_it(tmp_path):
     code, said = check(tmp_path, PLAIN, "app = App(Orders)")
     assert code == 0, said
+
+
+def test_a_real_start_is_refused_too(tmp_path):
+    check(tmp_path, LISTEN, "app = App(Orders)")
+    run = [sys.executable, "-m", "vector2", "run", "--flavor", "dev", "--port", "0"]
+    done = subprocess.run(run, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    said = done.stdout + done.stderr
+    assert done.returncode == 1 and "is marked @listen, but the app never makes Receipts" in said, said
+
+
+SERVED = """
+
+async def main():
+    from vector2 import _loop
+    await _loop._command(app, Migrate(), ".", "dev")
+    async with app.serve(port=0):
+        print("served")
+
+
+class Migrate:
+    left = ["migrate"]
+
+    def next(self):
+        return ("db.command/1", "", [self.left.pop()]) if self.left else None
+
+    def done(self, code, text):
+        assert code == 0, text
+
+
+if __name__ == "__main__":
+    import asyncio
+    import uvloop
+    uvloop.run(main())
+"""
+
+
+def test_the_app_of_a_test_is_served_beside_a_listener_of_another(tmp_path):
+    check(tmp_path, LISTEN, "app = App(Orders)" + SERVED)
+    done = subprocess.run([sys.executable, "app.py"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert "served" in done.stdout, done.stdout + done.stderr
