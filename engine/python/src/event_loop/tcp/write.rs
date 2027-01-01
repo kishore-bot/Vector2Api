@@ -71,6 +71,14 @@ impl Outgoing {
         self.clear();
         Ok(())
     }
+
+    /// Best-effort single non-blocking send before discarding buffered data on `abort`.
+    #[inline]
+    pub(super) fn try_send_once(&self, fd: i32) {
+        if self.sent < self.buf.len() && fd >= 0 {
+            let _ = os::sock_write(fd, &self.buf[self.sent..]);
+        }
+    }
 }
 
 pub(super) fn os_error(py: Python<'_>, code: i32) -> Py<PyAny> {

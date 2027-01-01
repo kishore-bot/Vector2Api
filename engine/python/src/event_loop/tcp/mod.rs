@@ -113,6 +113,9 @@ impl TcpTransport {
             if inner.lost > 0 {
                 return (false, false);
             }
+            if inner.pending && error.is_none(py) {
+                inner.out.try_send_once(inner.fd);
+            }
             let writing = inner.writing || !inner.out.is_empty();
             inner.out.clear();
             inner.pending = false;

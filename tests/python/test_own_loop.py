@@ -1496,3 +1496,29 @@ def test_connection_lost_runs_after_close_returns():
         return log, data
 
     assert _run("vector2loop", after_close) == _run("asyncio", after_close)
+
+
+def test_abort_right_after_small_write_still_sends():
+    async def abort_after_write():
+        log = []
+
+        class LogProto(asyncio.Protocol):
+            def connection_lost(self, exc):
+                log.append(("lost", type(exc).__name__))
+
+        srv = socket.create_server(("127.0.0.1", 0))
+        a = socket.create_connection(srv.getsockname())
+        b, _ = srv.accept()
+        srv.close()
+        a.setblocking(False)
+        b.setblocking(False)
+        t, _ = await asyncio.get_running_loop().create_connection(LogProto, sock=a)
+        t.write(b"hello")
+        t.abort()
+        log.append("abort returned")
+        data = await asyncio.wait_for(asyncio.get_running_loop().sock_recv(b, 64), 2)
+        await asyncio.sleep(0.02)
+        b.close()
+        return log, data
+
+    assert _run("vector2loop", abort_after_write) == _run("asyncio", abort_after_write)
