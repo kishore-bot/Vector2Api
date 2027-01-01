@@ -1323,25 +1323,37 @@ def test_a_loop_that_is_not_closed_is_collected_and_says_so():
     right.close()
 
 
+# In a process of its own: the test run has threads by now, and Python calls a fork
+# of such a process deprecated. Here a warning says that our loop left a thread.
+FORKED = """
+import asyncio, os
+from vector2._event_loop import Vector2Loop
+
+async def work():
+    await asyncio.sleep(0.01)
+    return 7
+
+loop = Vector2Loop()
+assert loop.run_until_complete(work()) == 7
+child = os.fork()
+if child == 0:
+    code = 1
+    try:
+        with asyncio.Runner(loop_factory=Vector2Loop) as runner:
+            code = 0 if runner.run(work()) == 7 else 1
+    finally:
+        os._exit(code)
+assert os.waitpid(child, 0)[1] == 0
+assert loop.run_until_complete(work()) == 7
+loop.close()
+"""
+
+
 @unix_only
 def test_a_forked_child_has_a_loop_of_its_own():
-    async def work():
-        await asyncio.sleep(0.01)
-        return 7
-
-    loop = _factory("vector2loop")()
-    assert loop.run_until_complete(work()) == 7
-    child = os.fork()
-    if child == 0:
-        code = 1
-        try:
-            with asyncio.Runner(loop_factory=_factory("vector2loop")) as runner:
-                code = 0 if runner.run(work()) == 7 else 1
-        finally:
-            os._exit(code)
-    assert os.waitpid(child, 0)[1] == 0
-    assert loop.run_until_complete(work()) == 7
-    loop.close()
+    command = [sys.executable, "-W", "error::DeprecationWarning", "-c", FORKED]
+    ran = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert ran.returncode == 0 and "DeprecationWarning" not in ran.stderr, ran.stderr
 
 
 def test_the_variable_chooses_the_loop(monkeypatch):
