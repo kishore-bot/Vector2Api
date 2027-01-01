@@ -1701,3 +1701,204 @@ with asyncio.Runner(loop_factory=make) as runner:
         assert res.stderr == "", f"{name} wrote to stderr: {res.stderr}"
         outputs[name] = res.stdout.strip()
     assert outputs["vector2loop"] == outputs["asyncio"]
+
+
+def test_pooled_handle_weakref_does_not_alias():
+    async def check():
+        loop = asyncio.get_running_loop()
+        seen = []
+        h1 = loop.call_soon(seen.append, "first")
+        ref = weakref.ref(h1)
+        del h1
+        await asyncio.sleep(0)
+        h2 = loop.call_soon(seen.append, "second")
+        await asyncio.sleep(0)
+        return ref() is None, seen, h2.cancelled()
+
+    assert _run("vector2loop", check)[0] == (True, ["first", "second"], False)
+    assert _run("asyncio", check)[0] == (True, ["first", "second"], False)
+
+
+def test_non_native_handle_reentrant_cancelled():
+    async def check():
+        loop = asyncio.get_running_loop()
+        seen = []
+
+        class CustomHandle:
+            def __init__(self, target):
+                self._target = target
+                self._ran = False
+
+            @property
+            def _cancelled(self):
+                if not self._ran:
+                    self._ran = True
+                    loop.call_soon(seen.append, "reentered")
+                return True
+
+            def _run(self):
+                seen.append("bad")
+
+            def cancel(self):
+                pass
+
+        for _ in range(120):
+            loop.call_later(0.01, seen.append, "timer").cancel()
+        loop._push_timer(loop.time() - 1.0, CustomHandle(seen))
+        loop._push(CustomHandle(seen))
+        await asyncio.sleep(0.02)
+        return "bad" not in seen and "reentered" in seen
+
+    assert _run("vector2loop", check)[0] is True
+
+
+def test_nan_timer_does_not_busy_spin():
+    async def check():
+        loop = asyncio.get_running_loop()
+        fired = []
+        loop.call_later(float("nan"), fired.append, "nan")
+        start = time.monotonic()
+        await asyncio.sleep(0.05)
+        elapsed = time.monotonic() - start
+        return fired, elapsed >= 0.04
+
+    fired, waited = _run("vector2loop", check)[0]
+    assert fired == []
+    assert waited
+
+
+def test_cancelled_expired_timers_and_compact():
+    async def check():
+        loop = asyncio.get_running_loop()
+        seen = []
+        handles = [loop.call_later(0.005, seen.append, i) for i in range(150)]
+        for h in handles[::2]:
+            h.cancel()
+        await asyncio.sleep(0.03)
+        more = [loop.call_later(0.005, seen.append, f"b{i}") for i in range(40)]
+        for h in more[:25]:
+            h.cancel()
+        await asyncio.sleep(0.03)
+        return len(seen)
+
+    assert _run("vector2loop", check)[0] == _run("asyncio", check)[0] == 90
+
+
+def test_stream_read_all_large_and_take_bytes():
+    payload = b"x" * (300 * 1024) + b"\n"
+
+    async def check():
+        async def serve(r, w):
+            w.write(payload)
+            await w.drain()
+            w.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0, limit=4096)
+        port = server.sockets[0].getsockname()[1]
+        r, w = await asyncio.open_connection("127.0.0.1", port, limit=4096)
+        got = await r.read()
+        w.close()
+        server.close()
+        return got
+
+    assert _run("vector2loop", check)[0] == payload
+    assert _run("asyncio", check)[0] == payload
+
+
+def test_transport_large_write_direct_and_writelines():
+    payload = bytes(range(256)) * 1024  # 256 KiB
+
+    async def check():
+        async def serve(r, w):
+            data = await r.readexactly(len(payload) + 10)
+            w.write(data[:10])
+            w.writelines([b"", data[10:], b""])
+            await w.drain()
+            w.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(b"0123456789")
+        w.write(payload)
+        await w.drain()
+        got = await r.readexactly(len(payload) + 10)
+        w.close()
+        server.close()
+        return len(got), got == b"0123456789" + payload
+
+    assert _run("vector2loop", check)[0] == _run("asyncio", check)[0] == (len(payload) + 10, True)
+
+
+def test_closed_transport_keeps_sockname_and_drops_socket():
+    async def check():
+        loop = asyncio.get_running_loop()
+        done = loop.create_future()
+
+        class P(asyncio.Protocol):
+            def connection_made(self, t):
+                self.t = t
+                loop.call_later(0.02, t.close)
+
+            def connection_lost(self, exc):
+                now = self.t.get_extra_info("peername")
+                loop.call_later(
+                    0.02,
+                    lambda: done.set_result((
+                        now is not None,
+                        self.t.get_extra_info("peername") == now,
+                        self.t.get_extra_info("sockname") is not None,
+                        self.t.get_extra_info("socket") is None,
+                    )),
+                )
+
+        server = await loop.create_server(P, "127.0.0.1", 0)
+        c = socket.create_connection(server.sockets[0].getsockname())
+        res = await asyncio.wait_for(done, 3)
+        c.close()
+        server.close()
+        return res
+
+    assert _run("vector2loop", check)[0] == (True, True, True, True)
+
+
+def test_set_watched_item_del_reentrancy():
+    async def check():
+        async def serve(r, w):
+            await asyncio.sleep(0.05)
+            w.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        r, w = await asyncio.open_connection("127.0.0.1", port, limit=64)
+
+        class FlipEof:
+            def __bool__(self):
+                return True
+
+            def __del__(self):
+                r._eof = True
+
+        r._paused = FlipEof()
+        r._buffer.extend(b"hi\n")
+        data = await r.readline()
+        after = await asyncio.wait_for(r.readline(), 1)
+        w.close()
+        server.close()
+        return data, after
+
+    assert _run("vector2loop", check)[0] == (b"hi\n", b"")
+
+
+def test_lazy_self_pipe_works_with_signals():
+    async def check():
+        loop = asyncio.get_running_loop()
+        got = []
+        loop.add_signal_handler(signal.SIGUSR1, got.append, "sig")
+        os.kill(os.getpid(), signal.SIGUSR1)
+        await asyncio.sleep(0.02)
+        loop.remove_signal_handler(signal.SIGUSR1)
+        return got
+
+    assert _run("vector2loop", check)[0] == ["sig"]
+    assert _run("asyncio", check)[0] == ["sig"]
