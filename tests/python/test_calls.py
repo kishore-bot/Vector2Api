@@ -193,6 +193,10 @@ async def test_client_that_leaves_cancels_the_handler(serving):
         await asyncio.wait_for(started.wait(), 5)
         await asyncio.to_thread(conn.close)
         await asyncio.wait_for(stopped.wait(), 5)
+        # Counted when the handler has ended, which is a moment after it noticed.
+        async with asyncio.timeout(5):
+            while not server.stats().cancelled:
+                await asyncio.sleep(0.01)
         assert server.stats().cancelled == 1
 
 

@@ -155,7 +155,10 @@ Most libraries need only the issuer, `https://login.example.com`. They read the 
 | `POST /oauth/token` | `authorization_code`, `refresh_token`, `client_credentials`, device code |
 | `POST /oauth/revoke` | ends the access of a refresh token |
 | `POST /oauth/device_authorization`, `GET /oauth/device` | sign in on a device; only with `device = true` |
-| `/.well-known/jwks.json` | the public keys, `ES256` |
+| `/.well-known/jwks.json` | the public keys |
+
+Tokens are signed with `ES256`. An OpenID Connect library that takes only `RS256` must be
+told. Tried with Authlib 1.10.
 
 With the scope `openid` the answer has an `id_token` too: `sub`, `preferred_username`,
 `tenant`, and `auth_time`. Another Vector2 app signs people in with it like this:
@@ -171,9 +174,28 @@ A program without a person is the easiest with the [module `http`](http.md#your-
 
 ## AI agents (MCP)
 
-An MCP client that lets you enter a client id can sign in here: make a client for it, and
-name this server in [`[mcp] authorization_servers`](mcp.md). A client that wants to
-register itself, or to name itself with a web address, is not served yet.
+An agent signs in like any other program, and the person sees what it will be able to do.
+Make a client for it, and say in [`[mcp]`](mcp.md) that this app is the login server:
+
+```toml
+[oauth.clients.agent]
+redirect = ["http://127.0.0.1/callback"]
+permissions = ["orders:read"]
+
+[mcp]
+tools = ["Orders.mine"]
+resource = "https://login.example.com/mcp"
+authorization_servers = ["https://login.example.com"]
+```
+
+Give the agent the address of `/mcp` and the client id `agent`. Tried with the official
+Python client (`mcp` 2.4.1).
+
+- The endpoint and the login server must be the same app: a token for the address of
+  another server is refused (`invalid_target`).
+- The client must take its answer at `127.0.0.1` and not at the name `localhost`, and you
+  must be able to enter a client id. A client that wants to register itself, or to name
+  itself with a web address, is not served yet.
 
 ## Sign in on a device
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tokio::sync::OnceCell;
 use v2_jsonrpc::{INTERNAL_ERROR, Id};
-use v2_sdk::{Args, Ask, Call, Error, Host, Level, Reply, Val, Work};
+use v2_sdk::{Ask, Call, Error, Host, Level, Reply, Val, Work};
 
 use crate::catalogue::{Catalogue, rows};
 use crate::http::{self, Auth, Request, Web};
@@ -131,14 +131,19 @@ pub(crate) fn http(call: Call<State>) -> Work {
 }
 
 /// `mcp.metadata/1`: the protected resource metadata.
-pub(crate) fn metadata(state: &State, args: Args<'_>) -> Result<Reply, Error> {
-    let request = Request::read(args)?;
-    if !http::origin_allowed(&state.config, &request) {
-        return Ok(Web::empty(403).into_reply());
-    }
-    Ok(match &state.auth.metadata {
-        Some(document) => Web::Json(document.clone()),
-        None => Web::empty(404),
-    }
-    .into_reply())
+pub(crate) fn metadata(call: Call<State>) -> Work {
+    Box::pin(async move {
+        let state = call.instance();
+        let request = Request::read(call.args()?)?;
+        if !http::origin_allowed(&state.config, &request) {
+            return Ok(Web::empty(403).into_reply());
+        }
+        if !state.auth.metadata {
+            return Ok(Web::empty(404).into_reply());
+        }
+        // Without the tools the rest is still true: a client can sign in.
+        let catalogue = state.catalogue().await;
+        let scopes = catalogue.as_ref().map(|all| all.scopes()).unwrap_or_default();
+        Ok(Web::Json(http::metadata(&state.config, &scopes)).into_reply())
+    })
 }
