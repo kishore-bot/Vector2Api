@@ -92,6 +92,7 @@ def spec_of(cls: type) -> ModelSpec:
         index=_index(fields, decl),
     )
     _check_encrypted(spec)
+    _check_personal(spec)
     return spec
 
 
@@ -264,6 +265,16 @@ def _unique(fields: tuple[FieldSpec, ...], decl: ModelDecl) -> tuple[tuple[tuple
 def _index(fields: tuple[FieldSpec, ...], decl: ModelDecl) -> tuple[tuple[str, ...], ...]:
     columns = [(found.name,) for found in fields if found.index]
     return (*columns, *(tuple(group) for group in decl.index))
+
+
+def _check_personal(spec: ModelSpec) -> None:
+    """The database module refuses this too, but only when it opens: here `vector2 check` sees it."""
+    blank = any(mark[:2] == ("person", "blank") for found in spec.fields for mark in found.marks)
+    for found in spec.fields:
+        if blank or not any(mark[0] == "personal" for mark in found.marks):
+            continue
+        raise StartupError(f'{spec.name}.{found.name}: Personal() fields are emptied by erase="blank"; '
+                           f"{spec.name} has no Person() of that kind")
 
 
 def _check_encrypted(spec: ModelSpec) -> None:

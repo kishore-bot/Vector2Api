@@ -62,6 +62,8 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
             if let Err(error) = py.import("vector2._loop").and_then(|run| run.call_method1("check_locks", (&app,))) {
                 found.push(plain(problem("lock.database", redacted(&error.value(py).to_string()))));
             }
+            let said: Vec<String> = py.import("vector2._costs")?.call_method1("of_modules", (&app,))?.extract()?;
+            found.extend(said.into_iter().map(|text| plain(problem("startup.app", redacted(&text)))));
             if let Some(atlas) = &app.get().atlas {
                 found.extend(entries::of(atlas));
             }

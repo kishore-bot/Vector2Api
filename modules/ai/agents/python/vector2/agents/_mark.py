@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import get_type_hints
 
-from vector2 import Inject, StartupError, _engine, _loop, command
+from vector2 import Inject, StartupError, _costs, _engine, _loop, command
 from vector2.agents._types import Agent, AgentQuestion, Memory, Step, Usage, Waiting
 
 
@@ -130,3 +130,16 @@ def agent[F: Callable](
         return _Declared(command(path=path, allow=allow)(handler), options)
 
     return decorate
+
+
+def _unknown_tools(units: Sequence[type], routes: set[str]) -> list[str]:
+    """For `vector2 check`, in the words of the start: a tool that names no route. What
+    another module gives, such as `rag:manuals`, is known only when that is open."""
+    marks = (getattr(member, "__vector_work__", ("", None)) for unit in units for cls in unit.__mro__
+             for member in vars(cls).values())
+    return [f"agents: {options.name}: the app has no route {tool}. Write Class.method of a route, or rag:source."
+            for module, options in marks if module == "agents"
+            for tool in options.tools if ":" not in tool and tool not in routes]
+
+
+_costs.on_check.append(_unknown_tools)
