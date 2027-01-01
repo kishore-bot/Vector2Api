@@ -99,9 +99,12 @@ macro_rules! export_storage {
 
             fn open(
                 settings: Self::Settings,
-                _host: &$crate::sdk::Host,
+                host: &$crate::sdk::Host,
             ) -> Result<Self::Instance, $crate::sdk::Error> {
-                $crate::Storage::<$backend>::new(settings)
+                let storage = $crate::Storage::<$backend>::new(settings)?;
+                let host = *host;
+                storage.warn_with(move |line| host.log($crate::sdk::Level::Warn, line));
+                Ok(storage)
             }
         }
 

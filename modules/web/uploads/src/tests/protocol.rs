@@ -245,3 +245,27 @@ fn a_user_of_one_tenant_takes_no_place_of_the_same_user_of_another() {
     one.tenant = "other".into();
     assert_ne!(one.sender(), other.sender());
 }
+
+/// Storage lists 10,000 files at most, and a finished upload keeps two until it
+/// expires: without a bound a busy user could not start another one.
+#[tokio::test(flavor = "current_thread")]
+async fn the_records_of_finished_uploads_are_bounded_and_open_ones_stay() {
+    let (files, config, who) = (Memory::default(), Config::default(), caller("ann"));
+    let id = |n: u32| format!("{n:032x}");
+    let put = |path: String| files.files.borrow_mut().insert(path, Vec::new());
+    for n in 0..1005 {
+        put(format!("{}/{}/i{}.3", who.folder, id(n), 5000 + u64::from(n)));
+        put(format!("{}/{}/done", who.folder, id(n)));
+        put(format!("uploads/{}.txt", id(n)));
+    }
+    // An open one that is older than all of them.
+    put(format!("{}/{}/i4000.3", who.folder, id(9999)));
+    assert_eq!(create(&files, &config, &who, 3, 0).await.status, 201);
+    let kept = files.files.borrow();
+    let done: Vec<&String> = kept.keys().filter(|path| path.ends_with("/done")).collect();
+    assert_eq!(done.len(), 1000);
+    let there = |n: u32| kept.keys().any(|path| path.starts_with(&format!("{}/{}/", who.folder, id(n))));
+    assert!(!there(0) && !there(4) && there(5) && there(1004) && there(9999), "the oldest finished ones went");
+    // The finished files belong to the app.
+    assert_eq!(kept.keys().filter(|path| path.starts_with("uploads/")).count(), 1005);
+}

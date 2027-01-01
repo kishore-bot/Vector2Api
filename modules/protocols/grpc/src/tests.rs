@@ -15,6 +15,7 @@ fn route(number: i64, name: &str, input: serde_json::Value, output: Option<serde
         number,
         name: name.into(),
         stream: false,
+        public: false,
         input: input.to_string(),
         output: output.map(|schema| schema.to_string()),
     }

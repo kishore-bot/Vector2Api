@@ -461,6 +461,7 @@ pub(crate) fn assemble(
         essential: route.essential,
         permits: holds.permits,
         adaptive_permit: holds.adaptive_permit,
+        body_arrived: None,
         rate_check: holds.rate_check.map(Waiting),
         key: values.key,
         trace: trace.cloned(),

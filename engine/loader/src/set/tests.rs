@@ -15,10 +15,16 @@ use crate::registry::{Provider, Registry};
 
 static FREED: AtomicUsize = AtomicUsize::new(0);
 
+thread_local! {
+    /// The table of the last instance, as a module keeps it for a thread of its own.
+    static KEPT: std::cell::Cell<*const Host> = const { std::cell::Cell::new(ptr::null()) };
+}
+
 /// The instance is the table of the engine.
 unsafe extern "C" fn open(host: *const Host, _: *const Cell<'_>, ticket: u64, _: *mut Answer) -> *mut c_void {
     // SAFETY: the table lives until the instance is freed.
     unsafe { answer(host, ticket) };
+    KEPT.set(host);
     host.cast_mut().cast()
 }
 
@@ -100,4 +106,43 @@ fn what_a_stuck_module_may_still_call_is_not_freed() {
     assert!(set.stopped().done());
     assert!(set.stopped().done());
     set.close();
+    // Here, as it frees a module and the count is shared.
+    the_table_of_a_freed_instance_stays_readable_and_refuses();
+}
+
+/// What a thread of a module may do with a table that it kept after `free`.
+fn use_table(host: &'static Host) -> (u32, u32, u8) {
+    let mut out = Answer::EMPTY;
+    // SAFETY: the table lives as long as the program; the texts live for the calls.
+    unsafe {
+        let found = (host.find)(host.this, Text::new("engine.call/1"), Text::new(""));
+        let status = (host.start)(host.this, crate::doors::BASE + 1, &Cell::NULL, 1, &raw mut out);
+        (host.cancel)(host.this, 1);
+        (host.log)(host.this, v2_abi::level::INFO, Text::new("late"));
+        answer(host, 99);
+        (found, status, out.status as u8)
+    }
+}
+
+fn the_table_of_a_freed_instance_stays_readable_and_refuses() {
+    let mut set = set_of(&["keeper"]);
+    // SAFETY: the table was given to `open` and is never freed.
+    let host: &'static Host = unsafe { &*KEPT.get() };
+    assert_ne!(use_table(host).0, v2_abi::NOT_FOUND, "while it is open");
+    let address = std::ptr::from_ref(host) as usize;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = stop.clone();
+    // A thread of the module that goes on while the instance is freed.
+    let thread = std::thread::spawn(move || {
+        // SAFETY: as above.
+        let host: &'static Host = unsafe { &*(address as *const Host) };
+        while !seen.load(Relaxed) {
+            use_table(host);
+        }
+    });
+    set.close();
+    drop(set);
+    assert_eq!(use_table(host), (v2_abi::NOT_FOUND, v2_abi::NOW, v2_abi::FAILED as u8));
+    stop.store(true, Relaxed);
+    thread.join().expect("no fault in the thread");
 }

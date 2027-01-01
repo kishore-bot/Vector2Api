@@ -793,3 +793,32 @@ async def test_full_cookies_and_a_login_pass_over_every_protocol():
             body = said.split("\r\n\r\n")[-1] if "\r\n\r\n" in said else said.split("\n\n")[-1]
             text, status = body.rsplit("\n", 1)
             assert status == "200" and min(json.loads(text)) > 1000, (version, said[-300:])
+
+
+@unit(path="/back")
+class Back:
+    """Methods that give back what keeps the data, not what they promise."""
+
+    @command(path="/shape", public=True)
+    async def shape(self, cart: CookieSession[Cart]) -> Seen:
+        return cart
+
+    @command(path="/text", public=True)
+    async def text(self, cart: CookieSession[Cart]) -> str:
+        return cart
+
+    @command(path="/nothing", public=True)
+    async def nothing(self, cart: CookieSession[Cart]) -> None:
+        cart.save(Cart(items=[1]))
+        return cart
+
+
+async def test_a_session_given_back_as_the_answer_is_said_to_the_developer(serving, caplog):
+    async with serving(App(Back, config=config())) as (client, _):
+        for name in ("shape", "text", "nothing"):
+            caplog.clear()
+            found = await client.call("POST", f"/back/{name}")
+            assert found.status == 500 and "set-cookie" not in found.headers, (name, found.text)
+            assert "CookieSession" not in found.text, found.text
+            said = "".join(f"{one.getMessage()} {one.exc_info[1] if one.exc_info else ''}" for one in caplog.records)
+            assert f"Back.{name} failed" in said and "returned its CookieSession" in said, said

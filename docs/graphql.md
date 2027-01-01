@@ -50,7 +50,8 @@ Each field runs its route, with the caller of the request. Permissions, guards,
 tenant, row rules, rate limits and payment checks are those of a normal request.
 Send the token as always: `Authorization: Bearer ...`, or the session cookie.
 There is no separate rule for GraphQL: a route without `public=True` needs a
-caller, also here.
+caller, also here. When no field of the app is public, a request without a login
+is answered 401 before its document is read, also `__typename` and introspection.
 
 - A `POST` must have `content-type: application/json`. With the session cookie
   it also needs an allowed `Origin`, like every write.

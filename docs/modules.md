@@ -73,5 +73,8 @@ In `module.toml`:
 - `engine.open/1` in `uses`: `[route, asker handle or NULL, input]` gives a `@stream`
   route as a flow, after the checks of the route. First the status, then one JSON
   item (BYTES) each; after a refusal its body. Ending the flow ends the handler.
+- `engine.may_call/1` in `uses`: the arguments of `engine.call/1`, without reading the input and without
+  running anything. NULL when the caller may call the route (login, `allow=`, the age of the login; not
+  guards), else the `[status, body]` of the refusal. Ask it before you read a large or costly message.
 
 Back to [start.md](start.md).

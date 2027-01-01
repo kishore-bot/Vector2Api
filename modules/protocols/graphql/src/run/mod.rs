@@ -82,6 +82,22 @@ fn allowed_over_get(ready: &Ready, plan: &Plan) -> Result<(), Refused> {
 
 pub(crate) use exec::not_run;
 
+/// Refuses a caller without a login before its document is read, when no field
+/// is public. The engine decides, with the words that a field would give.
+pub(crate) async fn login(state: &State, ready: &Ready, handle: &Val) -> Result<(), Refused> {
+    let Some(route) = ready.schema.login_route().filter(|_| matches!(handle, Val::Null)) else {
+        return Ok(());
+    };
+    let args = Val::list([Val::Int(route), Val::Null, Val::from(Vec::new())]);
+    if let Ok(Reply::Value(Val::List(items))) = state.may_call.ask(args).await
+        && let Ok([Val::Int(401), Val::Bytes(body)]) = <[Val; 2]>::try_from(items)
+    {
+        // Any other answer leaves it to the fields, which each ask the engine again.
+        return Err(Refused::new(401, "E_UNAUTHORIZED", problem::of_route(401, &body).message));
+    }
+    Ok(())
+}
+
 /// Runs a query or a mutation that is planned, and cuts its answer. The same for
 /// HTTP and for a socket.
 pub(crate) async fn execute(
@@ -97,6 +113,7 @@ pub(crate) async fn execute(
 
 async fn serve(state: &State, ready: Arc<Ready>, incoming: Incoming<'_>) -> Result<Vec<u8>, Refused> {
     let until = Instant::now() + Duration::from_secs(state.config.time_limit);
+    login(state, &ready, &incoming.handle).await?;
     let asked = request::read(&incoming, &ready.known, &state.config, &state.cache)?;
     let name = asked.operation_name.as_deref();
     // A document that was read but does not fit the schema is a 422.

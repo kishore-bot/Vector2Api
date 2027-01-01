@@ -389,6 +389,34 @@ async def test_an_upload_goes_to_storage(serving, tmp_path, monkeypatch):
         assert reply.json == {"text": f"photos/1.png:{len(large)}"}, reply.text
 
 
+async def test_more_saves_than_run_at_once_all_end_while_the_file_is_read(serving, tmp_path, monkeypatch):
+    from vector2 import Caller
+    from vector2.storage import Storage
+
+    @unit(path="/s")
+    class Keeps:
+        files: Storage
+
+        @command(path="/keep", allow="x")
+        async def keep(self, new: Annotated[NewPhoto, Form()]) -> Seen:
+            # A save that is given up leaves: it takes no place from the others.
+            left = asyncio.ensure_future(new.photo.save(self.files, "photos/left.png"))
+            saves = [new.photo.save(self.files, f"photos/{n}.png") for n in range(40)]
+            left.cancel()
+            read, *refs = await asyncio.gather(new.photo.read(), *saves)
+            sizes = {await self.files.size(ref) for ref in refs}
+            return Seen(f"{len(read)}:{len(refs)}:{sizes}")
+
+    monkeypatch.chdir(tmp_path)
+    config = TCP + '[modules]\nuse = ["local"]\n[storage]\nkind = "local"\n'
+    app = App(Keeps, config=config, tokens={"a": Caller("one", "ann", ["x"])})
+    large = PNG + b"a" * 600_000
+    async with serving(app) as (client, _):
+        body = form(part("title", "t"), part("photo", large, "a.png"))
+        reply = await client.call("POST", "/s/keep", body, {**MULTI, **client.bearer("a")})
+        assert (reply.status, reply.json) == (200, {"text": f"{len(large)}:40:{{{len(large)}}}"}), reply.text
+
+
 @pytest.mark.skipif(not os.environ.get("VECTOR2_TEST_WHO"), reason="needs the fixture module who")
 async def test_another_website_cannot_send_a_form_with_the_login_cookie(serving):
     from vector2 import Caller

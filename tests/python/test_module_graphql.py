@@ -144,6 +144,25 @@ async def test_a_field_passes_the_checks_of_its_route(serving):
         assert unknown.status == 422 and "secureRead " not in unknown.text
 
 
+async def test_without_a_login_nothing_is_planned_when_no_field_is_public(serving):
+    async with serving(App(Vault, tokens=TOKENS, config=CONFIG)) as (client, _):
+        for text in ("{vaultGold", "{nothing}", "{__typename}"):
+            for token in (None, "forged"):
+                refused = await ask(client, text, token)
+                assert (refused.status, codes(refused)) == (401, ["E_UNAUTHORIZED"]), (text, token)
+        early = (await ask(client, "{vaultGold")).json["errors"][0]
+        assert (await ask(client, "{vaultGold", "reader")).status == 400
+        async with line(client) as one:
+            one.start("1", "{vaultGold")
+            heard = await one.hear()
+            assert (heard["type"], heard["payload"][0]["extensions"]["code"]) == ("error", "E_UNAUTHORIZED")
+    async with serving(app()) as (client, _):
+        # One field is public, so a document is still read, and the field says the same words.
+        assert (await ask(client, "{secureRead")).status == 400
+        field = (await ask(client, "{secureRead}")).json["errors"][0]
+        assert (field["message"], field["extensions"]["code"]) == (early["message"], early["extensions"]["code"])
+
+
 async def test_guards_hold_and_a_session_never_shows(serving):
     async with serving(app()) as (client, _):
         assert (await ask(client, "{vaultGold}", "reader")).json == {"data": {"vaultGold": "gold"}}
