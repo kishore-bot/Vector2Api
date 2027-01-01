@@ -223,3 +223,16 @@ fn a_wrong_signature_is_refused_before_the_json_is_read() {
     bad.body = b"{not json".to_vec();
     assert_eq!(tenant(method, &bad), Err("the signature is wrong"));
 }
+
+/// Messages without acknowledgement leave room for those with one, which the
+/// broker may send up to its limit.
+#[tokio::test]
+async fn a_flood_without_acknowledgement_does_not_cut_the_link_for_one_with() {
+    let mut sent = publish(b"a/b", None).repeat(2_000);
+    sent.extend(publish(b"a/b", Some(1)));
+    let (link, broker, open) = linked(sent).await;
+    let (held, ended) = drained(&link).await;
+    assert!(!ended && held.len() <= open * 2 + 16, "{ended} {}", held.len());
+    assert_eq!(held.iter().filter(|one| one.token.qos == QoS::AtLeastOnce).count(), 1);
+    broker.abort();
+}

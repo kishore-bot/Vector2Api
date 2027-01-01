@@ -9,7 +9,7 @@ use rumqttc::{
     AsyncClient, Event, EventLoop, Incoming, Publish, PublishNoticeError, PublishOptions, PublishProperties, QoS,
     RetainForwardRule, SubscribeFilter, SubscribeReasonCode,
 };
-use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::mpsc;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -63,15 +63,19 @@ pub struct MqttLink {
 }
 
 /// Ends at the first fault: the core makes a new connection.
-async fn drive(mut events: EventLoop, found: mpsc::Sender<Publish>, down: watch::Sender<bool>) {
+/// `kept` places stay free for messages with an acknowledgement, of which the
+/// broker sends at most so many.
+async fn drive(mut events: EventLoop, found: mpsc::Sender<Publish>, kept: usize, down: watch::Sender<bool>) {
     loop {
         match events.poll().await {
-            Ok(Event::Incoming(Incoming::Publish(publish))) => match found.try_send(publish) {
-                Ok(()) => {}
-                // QoS 0 has no acknowledgement and no limit of the broker.
-                Err(TrySendError::Full(publish)) if publish.qos == QoS::AtMostOnce => {}
-                Err(_) => break,
-            },
+            // QoS 0 has no acknowledgement and no limit of the broker.
+            Ok(Event::Incoming(Incoming::Publish(publish)))
+                if publish.qos == QoS::AtMostOnce && found.capacity() <= kept => {}
+            Ok(Event::Incoming(Incoming::Publish(publish))) => {
+                if found.try_send(publish).is_err() {
+                    break;
+                }
+            }
             Ok(Event::Incoming(Incoming::Disconnect(_))) | Err(_) => break,
             Ok(_) => {}
         }
@@ -88,7 +92,7 @@ impl MqttLink {
             incoming: tokio::sync::Mutex::new(incoming),
             again: Mutex::default(),
             down: watched,
-            events: tokio::spawn(drive(events, found, down)),
+            events: tokio::spawn(drive(events, found, config.max_open, down)),
             group: config.reader("group"),
             receive: config.receive.clone(),
             largest,
