@@ -46,6 +46,15 @@ impl Locks {
     }
 }
 
+impl Locks {
+    /// Whether `token` is a lock on `key`, or with `tree` on something below it.
+    pub(crate) fn has(&self, tenant: &str, key: &str, tree: bool, token: &str, now: u64) -> bool {
+        self.map(now).iter().any(|((of, name), held)| {
+            of == tenant && held.token == token && (name == key || (tree && within(name, key)))
+        })
+    }
+}
+
 /// The first value of `Timeout`, in seconds.
 fn seconds(header: Option<&str>) -> u64 {
     let first = header.and_then(|header| header.split(',').next()).map_or("", str::trim);
