@@ -46,6 +46,7 @@ pub(crate) const DROP_OLD_SPEND: Fun = Fun("drop_old_spend");
 pub(crate) const DAY_ROW: Fun = Fun("day_row");
 pub(crate) const RESERVE: Fun = Fun("reserve");
 pub(crate) const SETTLE: Fun = Fun("settle");
+pub(crate) const RELEASE: Fun = Fun("release");
 
 const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const BEFORE_DAY: Arg = Arg::int("before");
@@ -254,6 +255,16 @@ pub(crate) fn functions() -> Vec<Function> {
                     .when(WHO.eq(A_WHO))
                     .when(DAY.eq(A_DAY))
                     .set(TOKENS.set(TOKENS.plus(AMOUNT))),
+            )
+            .gives_count(),
+        Function::new(RELEASE, &[A_TENANT, A_WHO, A_DAY, AMOUNT])
+            .then(
+                change(SPEND)
+                    .when(TENANT.eq(A_TENANT))
+                    .when(WHO.eq(A_WHO))
+                    .when(DAY.eq(A_DAY))
+                    .set(TOKENS.set(TOKENS.plus(AMOUNT)))
+                    .set(CALLS.set(CALLS.plus(-1_i64))),
             )
             .gives_count(),
         Function::new(FORGET, &[A_TENANT, A_ID, A_USER])

@@ -210,7 +210,7 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         let calls = limits.user_calls.saturating_mul(10);
         let of_tenant = Allowance { who: "t", tokens: limits.tenant_tokens, calls };
         if !self.book.reserve(&who.tenant, day, &of_tenant, estimate).await? {
-            self.book.settle(&who.tenant, day, &user, -estimate).await?;
+            self.book.release(&who.tenant, day, &user, estimate).await?;
             return Ok(Some(End::Limit("tenant_day", "The agent limit of your tenant for today is used up ([agents] tenant_tokens).")));
         }
         run.body.asked += 1;
@@ -218,8 +218,8 @@ impl<B: Book, D: Doors> Loop<'_, B, D> {
         // unknown. The run is stored with it first, which also sees a stop.
         run.body.input += estimate;
         if !self.book.save(&who.tenant, run, token, agent.seconds + 30).await? {
-            self.book.settle(&who.tenant, day, &user, -estimate).await?;
-            self.book.settle(&who.tenant, day, "t", -estimate).await?;
+            self.book.release(&who.tenant, day, &user, estimate).await?;
+            self.book.release(&who.tenant, day, "t", estimate).await?;
             return Ok(Some(self.taken(who, run).await?));
         }
         for name in &request.cut {

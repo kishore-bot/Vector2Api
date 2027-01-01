@@ -125,3 +125,16 @@ fn a_question_is_up_to_16384_bytes_and_this_is_the_one_rule() {
         }
     });
 }
+
+/// No model was asked, so the call of the day of the user is given back.
+#[test]
+fn a_call_that_the_tenant_limit_refused_is_none_of_the_users_calls() {
+    block_on(async {
+        let mut world = World::new([]);
+        world.settings.tenant_tokens = 1;
+        let run = world.run().start(&ann(), &agent(), "hello", "t").await.expect("a run");
+        assert!(run.body.answer.contains("tenant_tokens"), "{}", run.body.answer);
+        let user = Allowance { who: "u:ann", tokens: 1000, calls: 1 };
+        assert!(world.book.reserve("acme", today(), &user, 900).await.expect("book"));
+    });
+}
