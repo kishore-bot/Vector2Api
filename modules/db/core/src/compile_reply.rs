@@ -17,6 +17,7 @@ pub(crate) fn group(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let Step::Group { model, wheres, by, sums, order, limit } = step else {
         return Err(b.fail("internal: group expected"));
     };
+    b.group_order(*model, by, sums, order)?;
     let filter = b.scope(*model, wheres)?;
     let (limit_slot, cap) = row_limit(b, limit.as_ref())?;
     let op = b.push_op(
@@ -61,11 +62,14 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     if !order.iter().any(|item| item.field == key) {
         order.push(Order { field: key, down: false });
     }
-    let kinds = order
+    // The database orders and the cursor goes by the stored columns; what the
+    // developer reads names the fields of the class.
+    let stored = b.stored_order(*model, &order)?;
+    let kinds = stored
         .iter()
         .map(|item| b.field(*model, item.field).map(|found| found.kind))
         .collect::<Res<Vec<Kind>>>()?;
-    let sealed = hidden(b, index, *model, &order, cursor.map(|(arg, path)| (arg, path.as_slice())))?;
+    let sealed = hidden(b, index, *model, (&order, &stored), cursor.map(|(arg, path)| (arg, path.as_slice())))?;
     if let Some(found) = &sealed {
         b.sealed.push((u16::try_from(index).unwrap_or(u16::MAX), Arc::clone(found)));
     }
@@ -78,7 +82,7 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     }
     let filter = b.scope(*model, wheres)?;
     let mut cols = b.needed[index].clone();
-    for item in &order {
+    for item in &stored {
         if !cols.contains(&item.field) {
             cols.push(item.field);
         }
@@ -106,7 +110,7 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         }));
     }
     let mut cursor_cols = Vec::with_capacity(order.len());
-    for item in &order {
+    for item in &stored {
         let column = crate::program::column_of(&cols, item.field)
             .ok_or_else(|| b.fail("an order field is missing from the page"))?;
         cursor_cols.push(column);
@@ -116,7 +120,7 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
             model: *model,
             fields: cols.clone(),
             filter,
-            order: order.clone(),
+            order: stored,
             after,
             limit,
         },
@@ -177,7 +181,7 @@ fn hidden(
     b: &Build<'_>,
     step: usize,
     model: ModelId,
-    order: &[Order],
+    (order, stored): (&[Order], &[Order]),
     cursor: Option<(u16, &[u16])>,
 ) -> Res<Option<Arc<Hidden>>> {
     let Some((field, route)) = left_out(&b.plan.answer, step, order, b.views).filter(|_| crate::owners::of_app(b.cat)) else {
@@ -187,7 +191,9 @@ fn hidden(
     let mut page = Vec::new();
     part(&mut page, b.plan.name.as_bytes());
     part(&mut page, owner.table.as_bytes());
-    for item in order {
+    // Bound to the stored names: a cursor from before `Sorted()`, or from another
+    // version of the order, does not open.
+    for item in stored {
         part(&mut page, b.field(model, item.field)?.name.as_bytes());
         part(&mut page, &[u8::from(item.down)]);
     }

@@ -23,7 +23,7 @@ pub(crate) fn take(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
             model: *model,
             fields: cols.clone(),
             filter,
-            order: order.clone(),
+            order: b.stored_order(*model, order)?,
             limit,
             set: puts,
         },

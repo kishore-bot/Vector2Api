@@ -1,10 +1,12 @@
 //! `Sorted()` in a compiled program: every write of such a text writes its sort
-//! key into the hidden column, in the same statement.
+//! key into the hidden column, in the same statement, and `order=` on the text
+//! goes by that column. Conditions stay on the text itself.
 
 use crate::compile::Build;
 use crate::error::Res;
 use crate::model::{FieldId, Kind, ModelId};
 use crate::op::{Put, Slot};
+use crate::plan::{Order, Sum};
 use crate::program::Source;
 
 impl Build<'_> {
@@ -39,6 +41,36 @@ impl Build<'_> {
         for (hidden, value) in keys {
             let slot = self.sort_key(value, false);
             puts.push((hidden, Put::Slot(slot)));
+        }
+        Ok(())
+    }
+
+    /// The order as the database reads it: the hidden column for a sorted text.
+    pub(crate) fn stored_order(&self, model: ModelId, order: &[Order]) -> Res<Vec<Order>> {
+        let owner = self.model(model)?;
+        let stored = |item: &Order| Order { field: owner.sorted_of(item.field).unwrap_or(item.field), down: item.down };
+        Ok(order.iter().map(stored).collect())
+    }
+
+    /// A group orders by its own columns, which hold the text and not its key.
+    pub(crate) fn group_order(
+        &self,
+        model: ModelId,
+        by: &[FieldId],
+        sums: &[(Sum, Option<FieldId>)],
+        order: &[(u16, bool)],
+    ) -> Res<()> {
+        let owner = self.model(model)?;
+        for (place, _) in order {
+            let place = usize::from(*place);
+            let field = by.get(place).copied().or_else(|| match sums.get(place - by.len()) {
+                Some((Sum::Least | Sum::Most, field)) => *field,
+                _ => None,
+            });
+            if let Some(field) = field.filter(|field| owner.sorted_of(*field).is_some()) {
+                let name = &self.field(model, field)?.name;
+                return Err(self.fail(format!("{name} is Sorted(): a group cannot be ordered by it")));
+            }
         }
         Ok(())
     }

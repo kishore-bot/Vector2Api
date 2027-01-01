@@ -8,7 +8,7 @@ use v2_db::datum::Datum;
 use v2_db::db::{Db, Limits};
 use v2_db::model::{Catalog, Field, FieldId, Kind, Made, Model, ModelId};
 use v2_db::op::{Op, Put, Slot};
-use v2_db::plan::{Cond, Math, Sign, Step, Value};
+use v2_db::plan::{Answer, Cond, Math, Order, Sign, Step, StepId, Sum, Value};
 use v2_db::retry::NoPause;
 
 const TASK: ModelId = ModelId(0);
@@ -141,4 +141,78 @@ fn a_value_that_is_not_the_whole_text_is_refused_at_the_start() {
         let why = opened(&Fake::default(), change).err().unwrap_or_default();
         assert!(why.contains("title is Sorted(): it takes a whole new value"), "{why}");
     }
+}
+
+fn ordered() -> Vec<Order> {
+    vec![Order { field: TITLE, down: true }]
+}
+
+#[test]
+fn find_take_and_page_order_by_the_hidden_column() {
+    let find = Step::Find { model: TASK, wheres: Vec::new(), order: ordered(), limit: None, lock: false };
+    let take = Step::Take {
+        model: TASK,
+        wheres: Vec::new(),
+        order: ordered(),
+        limit: Value::Const(Datum::Int(1)),
+        set: vec![(TITLE, arg(0))],
+    };
+    let page = Step::Page {
+        model: TASK,
+        wheres: Vec::new(),
+        order: ordered(),
+        size: Value::Const(Datum::Int(2)),
+        cursor: Value::Const(Datum::Null),
+    };
+    for step in [find, take, page] {
+        let fake = Fake::default();
+        let db = opened(&fake, step).expect("compiles");
+        block_on(db.run(0, None, None, 0, &[text("x")], true)).expect("runs");
+        let order = fake.statements().into_iter().find_map(|op| match op {
+            Op::Select { order, .. } | Op::Take { order, .. } | Op::Page { order, .. } if !order.is_empty() => Some(order),
+            _ => None,
+        });
+        let order = order.expect("an ordered statement");
+        assert_eq!((order[0].field, order[0].down), (HIDDEN, true), "{order:?}");
+    }
+}
+
+#[test]
+fn a_page_whose_answer_leaves_the_text_out_is_named_by_the_text() {
+    let page = Step::Page {
+        model: TASK,
+        wheres: Vec::new(),
+        order: ordered(),
+        size: Value::Const(Datum::Int(2)),
+        cursor: arg(0),
+    };
+    let answer = Answer::Page { step: StepId(0), fields: vec![("id".into(), ID)] };
+    let plan = plan("list", vec![page], answer);
+    let needed = v2_db::needed::fields(&plan);
+    let habits = v2_db::driver::Habits { one_lock: false, loose_links: false };
+    let (program, _) = v2_db::compile::compile_linked(
+        &tasks(), &plan, &needed, 0, &v2_db::compile::Extras::default(), None, habits,
+    )
+    .expect("compiles");
+    // The cursor is sealed, and what the start says about it names the field of the class.
+    let reply = format!("{:?}", program.reply);
+    assert!(reply.contains("field: \"title\""), "{reply}");
+}
+
+#[test]
+fn a_group_cannot_be_ordered_by_a_sorted_text() {
+    let grouped = |by: Vec<FieldId>, sums: Vec<(Sum, Option<FieldId>)>| Step::Group {
+        model: TASK,
+        wheres: Vec::new(),
+        by,
+        sums,
+        order: vec![(0, false)],
+        limit: None,
+    };
+    let least = grouped(Vec::new(), vec![(Sum::Least, Some(TITLE))]);
+    for step in [grouped(vec![TITLE], vec![(Sum::Count, None)]), least] {
+        let why = opened(&Fake::default(), step).err().unwrap_or_default();
+        assert!(why.contains("title is Sorted(): a group cannot be ordered by it"), "{why}");
+    }
+    assert!(opened(&Fake::default(), grouped(vec![ID], vec![(Sum::Count, None)])).is_ok());
 }
