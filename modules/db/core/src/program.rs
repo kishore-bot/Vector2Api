@@ -29,6 +29,20 @@ pub struct CursorSpec {
     /// Where the text is inside the argument: empty when the argument is it.
     pub path: Box<[u16]>,
     pub kinds: Vec<Kind>,
+    /// Set: the cursor is sealed.
+    pub sealed: Option<Arc<Hidden>>,
+}
+
+/// A page that sorts by a field which its answer leaves out. Its cursor holds the
+/// value of that field, so it is sealed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hidden {
+    /// The first such field, for the message of the startup.
+    pub field: Box<str>,
+    /// The function, its table, its order and its cursor argument.
+    pub page: Box<[u8]>,
+    /// The model has a tenant, which is bound in too.
+    pub tenant: bool,
 }
 
 /// One variant of a plan: the trips to run, in order.
@@ -289,6 +303,7 @@ pub enum Reply {
         size: Slot,
         /// The columns of the order fields, for the cursor.
         cursor: Box<[u16]>,
+        sealed: Option<Arc<Hidden>>,
         /// The names of the two fields, when they are not `items` and `next`.
         names: Option<Box<[Name; 2]>>,
     },
@@ -300,6 +315,19 @@ pub enum Reply {
     Object(Box<[(Name, Reply)]>),
     /// A list of a fixed length, as the plan wrote it out.
     List(Box<[Reply]>),
+}
+
+impl Reply {
+    /// The first page of the answer whose cursor is sealed.
+    #[must_use]
+    pub fn hidden(&self) -> Option<&Hidden> {
+        match self {
+            Self::Page { sealed, .. } => sealed.as_deref(),
+            Self::Object(items) => items.iter().find_map(|(_, inner)| inner.hidden()),
+            Self::List(items) => items.iter().find_map(Self::hidden),
+            _ => None,
+        }
+    }
 }
 
 /// The column of a field: its place among the fields that a statement gives.

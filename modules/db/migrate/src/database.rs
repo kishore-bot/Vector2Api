@@ -104,6 +104,13 @@ pub trait Database: Send + Sync {
         async { Ok(()) }
     }
 
+    /// Gives a table that a stopped rollback set aside its name again
+    /// ([`crate::aside`]). The caller holds the lock.
+    fn repair<S: Sql>(&self, sql: &mut S, names: &BTreeSet<String>) -> impl Future<Output = Result<(), Error>> {
+        let _ = (sql, names);
+        async { Ok(()) }
+    }
+
     /// Lets only one migration run. Waits up to `wait`.
     fn lock<S: Sql>(&self, sql: &mut S, wait: Duration) -> impl Future<Output = Result<(), Error>>;
 

@@ -83,16 +83,16 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let number = ready.pick(args, &self.rule_sets, rights, &tenant)?;
         let variant = ready.variant(&self.catalog, number)?;
         let program = &variant.program;
-        // A page's cursor text is read back into its values before anything runs.
-        let decoded = cursor::apply(&program.cursors, args)?;
-        let asked = args;
-        let args = decoded.as_deref().unwrap_or(args);
         if program.tenant && tenant.is_null() {
             return Err(Failure::refused(
                 "E_FORBIDDEN",
                 "this request has no tenant, so the database cannot be used for it",
             ));
         }
+        // A page's cursor text is read back into its values before anything runs.
+        let decoded = cursor::apply(&program.cursors, args, self.keys.as_deref(), &tenant)?;
+        let asked = args;
+        let args = decoded.as_deref().unwrap_or(args);
         let ctx = Ctx {
             args,
             tenant: &tenant,

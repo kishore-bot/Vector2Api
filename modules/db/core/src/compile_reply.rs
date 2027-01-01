@@ -1,13 +1,16 @@
 //! Grouped and paged reads, and the reply made from the results of the steps.
 
+use std::sync::Arc;
+
 use crate::check_plan::MAX_PAGE;
 use crate::compile::{too_many, Build, Produced, Shape};
 use crate::datum::Datum;
 use crate::op::Op;
 use crate::error::Res;
-use crate::model::{FieldId, Kind};
+use crate::model::{FieldId, Kind, ModelId};
+use crate::seal::part;
 use crate::plan::{Answer, Math, Order, Step, Sum, Value};
-use crate::program::{Col, Name, Need, Reply, Source};
+use crate::program::{Col, Hidden, Name, Need, Reply, Source};
 use crate::compile_step::{model_of, row_limit};
 
 pub(crate) fn group(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
@@ -62,11 +65,16 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
         .iter()
         .map(|item| b.field(*model, item.field).map(|found| found.kind))
         .collect::<Res<Vec<Kind>>>()?;
+    let sealed = hidden(b, index, *model, &order, cursor.map(|(arg, path)| (arg, path.as_slice())))?;
+    if let Some(found) = &sealed {
+        b.sealed.push((u16::try_from(index).unwrap_or(u16::MAX), Arc::clone(found)));
+    }
     if let Some((arg, path)) = cursor {
         if b.cursors.iter().any(|known| known.arg == arg && *known.path == path[..]) {
             return Err(b.fail("two pages read one cursor argument; give each page its own"));
         }
-        b.cursors.push(crate::program::CursorSpec { arg, path: path.clone().into_boxed_slice(), kinds });
+        let path = path.clone().into_boxed_slice();
+        b.cursors.push(crate::program::CursorSpec { arg, path, kinds, sealed: sealed.clone() });
     }
     let filter = b.scope(*model, wheres)?;
     let mut cols = b.needed[index].clone();
@@ -124,6 +132,60 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     Ok(())
 }
 
+/// The first order field of a page that an answer of the page leaves out.
+fn left_out(answer: &Answer, step: usize, order: &[Order], views: &[Box<[Box<str>]>]) -> Option<FieldId> {
+    match answer {
+        Answer::Page { step: of, fields } | Answer::NamedPage { step: of, fields, .. } if usize::from(of.0) == step => {
+            order.iter().map(|item| item.field).find(|field| {
+                let shown = fields.iter().find(|(_, shown)| shown == field);
+                shown.is_none_or(|(name, _)| narrowed(fields, views, name))
+            })
+        }
+        Answer::Object(items) => items.iter().find_map(|(_, inner)| left_out(inner, step, order, views)),
+        Answer::List(items) => items.iter().find_map(|inner| left_out(inner, step, order, views)),
+        _ => None,
+    }
+}
+
+/// Whether a route can make the answer smaller and lose `name`: a class with
+/// fields of the answer only, without this one.
+fn narrowed(fields: &[(Box<str>, FieldId)], views: &[Box<[Box<str>]>], name: &str) -> bool {
+    views.iter().any(|view| {
+        let has = |wanted: &str| fields.iter().any(|(shown, _)| &**shown == wanted);
+        !view.iter().any(|field| &**field == name) && view.iter().all(|field| has(field))
+    })
+}
+
+/// Whether the cursor of a page must be sealed. Only for the models of the app: a
+/// module pages for itself.
+fn hidden(
+    b: &Build<'_>,
+    step: usize,
+    model: ModelId,
+    order: &[Order],
+    cursor: Option<(u16, &[u16])>,
+) -> Res<Option<Arc<Hidden>>> {
+    let Some(field) = left_out(&b.plan.answer, step, order, b.views).filter(|_| crate::owners::of_app(b.cat)) else {
+        return Ok(None);
+    };
+    let owner = b.model(model)?;
+    let mut page = Vec::new();
+    part(&mut page, b.plan.name.as_bytes());
+    part(&mut page, owner.table.as_bytes());
+    for item in order {
+        part(&mut page, b.field(model, item.field)?.name.as_bytes());
+        part(&mut page, &[u8::from(item.down)]);
+    }
+    if let Some((arg, path)) = cursor {
+        part(&mut page, &arg.to_be_bytes());
+        for place in path {
+            part(&mut page, &place.to_be_bytes());
+        }
+    }
+    let field = b.field(model, field)?.name.clone();
+    Ok(Some(Arc::new(Hidden { field, page: page.into(), tenant: owner.tenant.is_some() })))
+}
+
 /// The reply of the answer, from the results of the steps.
 pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
     Ok(match answer {
@@ -164,6 +226,7 @@ pub fn reply(b: &mut Build<'_>, answer: &Answer) -> Res<Reply> {
                     cols,
                     size,
                     cursor: produced.cursor.into_boxed_slice(),
+                    sealed: b.sealed.iter().find(|(of, _)| *of == step.0).map(|(_, found)| Arc::clone(found)),
                     names: None,
                 },
                 _ => return Err(b.fail("the page answer needs a page step")),

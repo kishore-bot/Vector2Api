@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::apply::{Report, as_pairs, changes, gate, named_as, review, token};
+use crate::aside;
 use crate::database::{Database, Work};
 use crate::error::Error;
 use crate::history::Revision;
@@ -41,6 +42,40 @@ pub(crate) trait Stepped: Database {
         names: &BTreeSet<String>,
     ) -> impl Future<Output = Result<(), Error>>;
 
+    /// A database without one transaction over a rollback sets the tables that it
+    /// drops aside first ([`crate::aside`]), and says here how.
+    const ASIDE: bool = false;
+
+    /// True when the table is there.
+    fn exists<S: Sql>(&self, _sql: &mut S, _table: &str) -> impl Future<Output = Result<bool, Error>> {
+        std::future::ready(Ok(false))
+    }
+
+    /// The side names that are there.
+    fn sides<S: Sql>(&self, _sql: &mut S) -> impl Future<Output = Result<Vec<String>, Error>> {
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Renames a table to a name that no table has.
+    fn rename<S: Sql>(&self, _sql: &mut S, _from: &str, _to: &str) -> impl Future<Output = Result<(), Error>> {
+        std::future::ready(Ok(()))
+    }
+
+    /// The steps that drop these tables.
+    fn drop_steps(&self, _tables: &[String]) -> Vec<Step> {
+        Vec::new()
+    }
+
+    /// Drops a side name that holds nothing.
+    fn drop_empty<S: Sql>(&self, _sql: &mut S, _steps: &[Step]) -> impl Future<Output = Result<(), Error>> {
+        std::future::ready(Ok(()))
+    }
+
+    /// Whether the step takes a link of `table` itself away.
+    fn own_link(&self, _step: &Step, _table: &str) -> bool {
+        false
+    }
+
     /// True when the table, or the column of it, holds a value.
     fn occupied<S: Sql>(
         &self,
@@ -55,6 +90,7 @@ pub(crate) async fn apply<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>
     let Work { revisions, target, approve, options } = work;
     let count = recorded(d, sql, revisions).await?;
     let names = names_of(revisions, target);
+    aside::repair(d, sql, &names).await?;
     let live = d.live(sql, &names).await?;
     let (live, kept) = kept::hide(d, sql, revisions, target, count, live).await?;
     let unfinished = d.unfinished(sql).await?;
@@ -101,6 +137,11 @@ pub(crate) async fn apply<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>
 pub(crate) async fn rollback<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<'_>) -> Result<Report, Error> {
     let Work { revisions, approve, options, .. } = work;
     let count = recorded(d, sql, revisions).await?;
+    // First: with one revision recorded, a second one that stopped would else be
+    // told to write a forward migration.
+    if d.unfinished(sql).await? {
+        return Err(Error::Rollback("the last migration is not finished: run vector2 migrate first".into()));
+    }
     if count == 0 {
         return Err(Error::Rollback("no applied migration to roll back".into()));
     }
@@ -108,9 +149,6 @@ pub(crate) async fn rollback<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<
         return Err(Error::Rollback(
             "the first revision creates every table: write a forward migration instead".into(),
         ));
-    }
-    if d.unfinished(sql).await? {
-        return Err(Error::Rollback("the last migration is not finished: run vector2 migrate first".into()));
     }
     let last = &revisions[count - 1];
     let current = &last.body.schema;
@@ -137,6 +175,11 @@ pub(crate) async fn rollback<D: Stepped, S: Sql>(d: &D, sql: &mut S, work: Work<
     let text = review(&pairs, options);
     gate(approve, &token("rollback", &pairs), true, &text)?;
     ensure_empty(d, sql, current, previous, &last.reverse()).await?;
+    // A table that goes is looked at again where nothing writes, before anything
+    // else changes: a refusal leaves the database as it was.
+    let gone = if D::ASIDE { aside::gone(&back) } else { Vec::new() };
+    aside::set_aside(d, sql, &gone).await?;
+    let back = aside::steps_without(d, back, &gone);
     d.undo(sql, last, previous, &back, &names).await?;
     let version = last.body.version;
     Ok(Report { applied: vec![version], adopted: 0, built: Vec::new(), steps: Vec::new(), review: text })
@@ -151,11 +194,7 @@ async fn ensure_empty<D: Stepped, S: Sql>(
     previous: &Snapshot,
     renames: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), Error> {
-    let refused = |what: String| {
-        Err(Error::Rollback(format!(
-            "rollback would delete stored data in {what}, preserve it in a forward migration"
-        )))
-    };
+    let refused = |what: String| Err(aside::refused(&what));
     for (table, spec) in current {
         let was = renames.get(table).unwrap_or(table);
         let Some(old) = previous.get(was) else {

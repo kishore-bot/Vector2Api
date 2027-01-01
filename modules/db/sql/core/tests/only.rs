@@ -16,7 +16,7 @@ fn the_rule_is_in_the_text_of_each_database() {
     // `owner` is field 5 of `tasks`.
     assert_eq!(catalog().models[0].fields[5].kind, Kind::Uuid);
     let cond = Cond::Compare { field: FieldId(5), sign: Sign::Equal, value: Value::Caller(CallerPart::User) };
-    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: task(), cond, after: None }], sets: vec![1] };
+    let rules = Rules { list: vec![Rule { name: "Mine".into(), model: task(), cond, after: None }], sets: vec![1], ..Rules::default() };
     let step = Step::Find { model: task(), wheres: vec![], order: vec![], limit: None, lock: false };
     let plan = Plan { name: "p".into(), steps: vec![step], answer: Answer::Nothing };
     let ruled = restrict(&catalog(), &plan, &rules, 1, false).unwrap();

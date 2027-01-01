@@ -67,6 +67,8 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) statement: Duration,
     /// The keys of the encrypted fields. None when the entry has no key.
     pub(crate) keys: Option<Arc<Keys>>,
+    /// The name of the entry, "" for `[db]`.
+    pub(crate) entry: Arc<str>,
     /// Plans over tables of the app. Only they have a policy of row security: many
     /// modules work for all tenants. It follows from the names of the tables.
     pub(crate) own: bool,
@@ -115,6 +117,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: limits.statement,
             keys: None,
+            entry: "".into(),
             own,
         })
     }
@@ -163,6 +166,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: self.statement,
             keys: self.keys.clone(),
+            entry: Arc::clone(&self.entry),
             own,
         })
     }
@@ -216,11 +220,12 @@ impl<D: Driver, P: Pause> Db<D, P> {
     }
 
     /// The keys of the entry, for its encrypted fields.
-    pub fn set_keys(&mut self, keys: Keys) {
+    pub fn set_keys(&mut self, mut keys: Keys) {
+        keys.entry = Arc::clone(&self.entry);
         self.keys = Some(Arc::new(keys));
     }
 
-    /// Refuses a database with encrypted fields and no key.
+    /// Refuses a database with encrypted fields, or a sealed cursor, and no key.
     ///
     /// # Errors
     /// The text says which secret to set.
@@ -231,8 +236,26 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 "{} has Encrypted() fields: store a key with `vector2 secrets set db.encryption_key` (db.NAME.encryption_key for another entry)",
                 model.name
             )),
-            _ => Ok(()),
+            _ => self.cursors_have_keys(),
         }
+    }
+
+    /// A page whose cursor would show a field that its answer leaves out needs a key.
+    fn cursors_have_keys(&self) -> Result<(), String> {
+        if self.keys.is_some() {
+            return Ok(());
+        }
+        let found = self.plans.iter().find_map(|ready| {
+            let hidden = ready.variants.made().find_map(|variant| variant.program.reply.hidden())?;
+            Some((&ready.name, &hidden.field))
+        });
+        let Some((name, field)) = found else { return Ok(()) };
+        let dot = if self.entry.is_empty() { "" } else { "." };
+        Err(format!(
+            "{name} sorts by \"{field}\", but the answer leaves it out, so the cursor would show it.\n\
+             Add {field} to the answer, sort by another field, or set db.{}{dot}encryption_key.",
+            self.entry
+        ))
     }
 
     /// `[db] cache_bytes`: the room for the answers of `@cached`. Call it before

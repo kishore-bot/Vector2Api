@@ -9,11 +9,13 @@ use v2_migrate::Sql;
 
 pub(super) struct CommandSql {
     db: Database,
+    /// The database `admin`, which alone takes `renameCollection`.
+    admin: Database,
 }
 
 impl CommandSql {
-    pub(super) fn new(db: Database) -> Self {
-        Self { db }
+    pub(super) fn new(db: Database, admin: Database) -> Self {
+        Self { db, admin }
     }
 
     async fn documents(&self, command: Document) -> Result<Vec<Document>, String> {
@@ -80,6 +82,15 @@ impl Sql for CommandSql {
             return Err("an empty command".into());
         };
         match first.as_str() {
+            // Never over a collection that is there: MongoDB refuses that by itself.
+            "vector2Rename" => {
+                let from = command.get_str("vector2Rename").map_err(|error| error.to_string())?;
+                let to = command.get_str("to").map_err(|error| error.to_string())?;
+                let name = self.db.name();
+                let command = doc! { "renameCollection": format!("{name}.{from}"), "to": format!("{name}.{to}") };
+                self.admin.run_command(command).await.map_err(|error| error.to_string())?;
+                Ok(Vec::new())
+            }
             "vector2Marked" => {
                 let running = command.get_str("vector2Marked").map_err(|error| error.to_string())?;
                 let history = command.get_str("history").map_err(|error| error.to_string())?;

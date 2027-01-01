@@ -137,8 +137,9 @@ pub fn build<D: Driver>(
     let mut variants: Variants<D> = Variants::new(given_count);
     let mut givens = Vec::new();
     let mut block = |mask: u64, nobody: bool, variants: &mut Variants<D>| -> Res<usize> {
-        let Restricted { plan: ruled, extras, .. } =
+        let Restricted { plan: ruled, mut extras, .. } =
             restrict(cat, plan, rules, mask, nobody).map_err(|why| fail("only", why))?;
+        extras.views = rules.views.clone();
         let needed = crate::needed::fields(&ruled);
         let start = variants.next();
         let all = (1_usize << given_count) - 1;

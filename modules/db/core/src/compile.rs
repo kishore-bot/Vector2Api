@@ -86,6 +86,8 @@ pub struct Build<'a> {
     pub links: &'a [(ModelId, Cond)],
     /// The rules on the rows that the plan writes.
     pub after: &'a [After],
+    /// [`Extras::views`].
+    pub(crate) views: &'a [Box<[Box<str>]>],
     /// The rows that such a rule is asked about when every step has run. With the
     /// `change` that names its row: when it changed none, the row may be one that the
     /// caller cannot see, and nothing may say that it is there.
@@ -99,6 +101,8 @@ pub struct Build<'a> {
     pub model_now: Option<ModelId>,
     /// The cursor arguments of the pages, one for each page.
     pub cursors: Vec<crate::program::CursorSpec>,
+    /// The pages with a sealed cursor, by the number of their step.
+    pub(crate) sealed: Vec<(u16, std::sync::Arc<crate::program::Hidden>)>,
     /// `one_lock` is for [`crate::compile_lock`].
     pub habits: Habits,
 }
@@ -124,12 +128,14 @@ impl<'a> Build<'a> {
             counts: vec![None; cat.models.len()],
             links: &[],
             after: &[],
+            views: &[],
             written: Vec::new(),
             item: None,
             tenant_used: false,
             odd_not: false,
             model_now: None,
             cursors: Vec::new(),
+            sealed: Vec::new(),
             habits: Habits::default(),
         }
     }
@@ -413,7 +419,12 @@ pub struct Extras {
     pub links: Vec<(ModelId, Cond)>,
     /// At most one for each model.
     pub after: Vec<After>,
+    /// The item classes that routes written in Python promise for a page.
+    pub views: Views,
 }
+
+/// The field names of each such class.
+pub type Views = std::sync::Arc<[Box<[Box<str>]>]>;
 
 /// [`compile`] with the parts of the rules of `only`.
 pub fn compile_linked(
@@ -431,6 +442,7 @@ pub fn compile_linked(
     let mut build = Build::new(cat, plan, needed, mask);
     build.links = &extras.links;
     build.after = &extras.after;
+    build.views = &extras.views;
     build.habits = habits;
     if let Some(sql) = opens {
         // In the first trip, so it costs a statement and no trip.
