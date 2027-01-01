@@ -281,9 +281,10 @@ deleting it also end its access tokens: every worker refuses them within about
 keys too; passkeys stay.
 
 What is open ends too, within about 15 seconds: a `@stream` or a long download is broken
-off, a `@session` closes. So does it when the caller loses the permission of the route. A
-token that only ran out is no such end for a stream: the answer may go on for 15 minutes
-more, so a long answer of an AI is not cut in the middle.
+off, a `@session` closes. So does it when the caller loses the permission of the route. An
+access token that only ran out is no such end for a stream or a download: it may go on for
+15 minutes more, so a long answer of an AI is not cut in the middle. An API key and a
+website session of `oidc` that run out end it at once.
 
 ## A stolen token is worthless (DPoP)
 
