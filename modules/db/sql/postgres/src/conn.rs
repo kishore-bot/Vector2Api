@@ -134,6 +134,12 @@ impl Conn {
             .await
     }
 
+    /// A close that waits for the whole of its time limit, as on a lost network.
+    #[cfg(test)]
+    pub(crate) fn never_ends(&mut self) {
+        self.driver = tokio::spawn(std::future::pending());
+    }
+
     /// Stops what still runs and closes the connection. It is never used again,
     /// so a late cancel request cannot hit the query of somebody else.
     pub(crate) async fn stop(self) {
