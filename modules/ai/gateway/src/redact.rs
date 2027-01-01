@@ -22,7 +22,7 @@ const MAX_PLACEHOLDER: usize = 24;
 const PLACEHOLDER: &str = r"\[(?:EMAIL|PHONE|TEXT)_(?:[0-9]{1,6}|[0-9a-f]{16})\]";
 const EMAIL: &str = r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}";
 /// Digits with one separator between them, and an area code in brackets whole.
-const PHONE: &str = r"\+?(?:\([0-9]{1,5}\)[ .-]?)?[0-9](?:(?:\)[ .-]?|[ .-]?\(|[ .-])?[0-9]){6,14}";
+const PHONE: &str = r"\+?(?:\([0-9]{1,5}\)[ ./-]?)?[0-9](?:(?:\)[ ./-]?|[ ./-]?\(|[ ./-])?[0-9]){6,14}";
 
 type HmacSha256 = Hmac<Sha256>;
 

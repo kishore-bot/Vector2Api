@@ -112,3 +112,17 @@ fn a_refusal_is_never_cut_and_too_much_ends_the_run_as_before() {
         assert_eq!(results, ["Refused: you were not given this tool."]);
     });
 }
+
+#[test]
+fn a_cut_for_a_profile_that_redacts_leaves_no_half_of_a_number_with_a_slash() {
+    let data = "call 030/123456 now. ".repeat(40);
+    let whole = quote::result("Orders.get", 200, &data, 100_000);
+    for most in 300..400 {
+        let made = quote::shorter(&whole, most, true).expect("cut");
+        let line = made.strip_prefix(HEADING).expect("heading").trim_end();
+        let read: serde_json::Value = serde_json::from_str(line).expect("json");
+        let kept = read["data"].as_str().expect("data");
+        let next = &data[kept.len()..];
+        assert!(!["30/", "0/1", "/12", "123456", "23456"].iter().any(|part| next.starts_with(part)), "{kept:?}");
+    }
+}
