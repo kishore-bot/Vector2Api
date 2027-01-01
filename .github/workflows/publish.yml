@@ -77,6 +77,8 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_INCREMENTAL: "0"
         run: |
+          # Ubuntu lets no program make a user namespace, which the tests of the sandbox need.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           rustup toolchain install "$RUST" --profile minimal --component clippy --component rustfmt
           export PYO3_PYTHON=$(command -v python) LD_LIBRARY_PATH=$pythonLocation/lib
           cargo +"$RUST" clippy --workspace --exclude v2-kafka --all-targets --locked -- -D warnings
