@@ -288,8 +288,8 @@ async def test_a_stored_event_crosses_the_services_through_a_broker(tmp_path):
     change(tmp_path, api, "@contract\n", "@event(durable=True)\n@dataclass\nclass Charged:\n    order: int\n\n\n@contract\n")
     change(tmp_path, service, "import Paid,", "import Charged, Paid,")
     change(tmp_path, service, "send: Send[Paid]\n", "send: Send[Paid]\n    charged: Send[Charged]\n")
-    change(tmp_path, service, "await self.send(Paid(order))\n",
-           "await self.send(Paid(order))\n        await self.charged(Charged(order))\n")
+    change(tmp_path, service, 'await self.send(Paid(order, "x" * size))\n',
+           'await self.send(Paid(order, "x" * size))\n        await self.charged(Charged(order))\n')
     change(tmp_path, unit, "from vector2 import ", "from pathlib import Path\n\nfrom vector2 import listen, ")
     change(tmp_path, unit, "import Paid, Payments", "import Charged, Paid, Payments")
     change(tmp_path, unit, "    payments: Payments\n", """    payments: Payments

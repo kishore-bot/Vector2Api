@@ -258,8 +258,8 @@ async def test_429_500_422_and_the_routes_of_modules(tmp_path, serving):
         rule = await client.call("POST", "/tasks", {"title": "x" * 30})
         health = await client.call("GET", "/healthz")
         document = await client.call("GET", "/openapi.json")
-        graphql = await client.call("POST", "/graphql", {"query": "{ trouble_broken }"})
-        graphql_get = await client.call("POST", "/graphql", {"query": "{ tasks_plain(id: 1) { title } }"})
+        graphql = await client.call("POST", "/graphql", {"query": "{ troubleBroken }"})
+        graphql_get = await client.call("POST", "/graphql", {"query": "{ tasksPlain(id: 1) { title } }"})
     _refused(limited, 429, "E_RATE_LIMIT")
     assert "retry-after" in limited.headers
     _refused(broken, 500, "E_INTERNAL")
