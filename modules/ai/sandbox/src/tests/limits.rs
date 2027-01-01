@@ -89,20 +89,27 @@ fn wait_for(seen: impl Fn() -> bool, what: &str) {
     }
 }
 
+/// Also when the server dies while the process is still shutting itself in: each round
+/// kills it at the first sight of the code, before python starts, or a little later.
 #[test]
 fn a_killed_server_leaves_no_process() {
-    // The argument of python holds the mark; the server's command line does not.
     let mark = "v2-of-a-killed-server";
-    let mut server = std::process::Command::new(std::env::current_exe().expect("this program"))
-        .args(["--exact", "tests::limits::a_server_to_be_killed"])
-        .env("V2_SANDBOX_SERVER", "1")
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .expect("started");
-    wait_for(|| running(mark) == 1, "the code never ran");
-    server.kill().expect("killed");
-    server.wait().expect("gone");
-    wait_for(|| running(mark) == 0, "the code outlived its server");
+    for round in 0..20 {
+        let mut server = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "tests::limits::a_server_to_be_killed"])
+            .env("V2_SANDBOX_SERVER", "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("started");
+        let began = Instant::now();
+        while running(mark) == 0 {
+            assert!(began.elapsed() < Duration::from_secs(8), "the code never ran");
+        }
+        std::thread::sleep(Duration::from_millis(round % 4 * 15));
+        server.kill().expect("killed");
+        server.wait().expect("gone");
+        wait_for(|| running(mark) == 0, "the code outlived its server");
+    }
 }
 
 #[test]
