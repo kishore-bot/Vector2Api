@@ -77,7 +77,11 @@ pub(crate) fn server(name: &str, pairs: Vec<(String, Val)>) -> Result<Server, Er
 fn this_computer(url: &str) -> bool {
     let authority = url.strip_prefix("http://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
     let host = match authority.strip_prefix('[') {
-        Some(inside) => inside.split(']').next().unwrap_or_default(),
+        // Only a port may follow the bracket: `[::1]evil.com` is not this computer.
+        Some(inside) => match inside.split_once(']') {
+            Some((host, after)) if after.is_empty() || after.starts_with(':') => host,
+            _ => "",
+        },
         None => authority.split(':').next().unwrap_or_default(),
     };
     host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
@@ -115,7 +119,7 @@ mod plain_http {
         for good in ["http://localhost:8080/x", "http://127.0.0.1", "http://[::1]:9/", "http://LOCALHOST"] {
             assert!(this_computer(good), "{good}");
         }
-        for bad in ["http://10.0.0.5/", "http://tools.internal", "http://[fd00::1]:9", "http://localhost.example.com"] {
+        for bad in ["http://10.0.0.5/", "http://tools.internal", "http://[fd00::1]:9", "http://localhost.example.com", "http://[::1]evil.com"] {
             assert!(!this_computer(bad), "{bad}");
         }
     }
