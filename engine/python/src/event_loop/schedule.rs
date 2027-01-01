@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 
 use super::args::Given;
 use super::fds::Watcher;
+use super::gil;
 use super::handle::{Call, Handle};
 use super::os::{self, READ, WRITE};
 use super::tcp::TcpTransport;
@@ -24,7 +25,7 @@ pub(super) fn now() -> f64 {
 
 #[inline]
 fn check_open(core: &LoopCore) -> PyResult<()> {
-    if core.closed.load(Ordering::Acquire) { Err(closed()) } else { Ok(()) }
+    if core.closed.load(Ordering::Relaxed) { Err(closed()) } else { Ok(()) }
 }
 
 #[inline]
@@ -41,14 +42,21 @@ fn push_local_new(core: &LoopCore, py: Python<'_>, call: Call, context: Py<PyAny
 
 #[inline]
 pub(super) fn push_local(core: &LoopCore, py: Python<'_>, call: Call, context: Py<PyAny>) -> PyResult<Py<PyAny>> {
-    let pooled = core.local.with(py, |state| state.handle_pool.pop());
-    let Some(handle) = pooled else {
-        return push_local_new(core, py, call, context);
-    };
-    handle.get().reuse(py, call, context);
-    let obj = handle.into_any();
-    core.local.with(py, |state| state.ready.push_back(Ready::Callback(obj.clone_ref(py))));
-    Ok(obj)
+    let mut call_slot = Some(call);
+    let mut ctx_slot = Some(context);
+    let made = core.local.with(py, |state| {
+        let handle = state.handle_pool.pop()?;
+        let call = call_slot.take().expect("filled");
+        let context = ctx_slot.take().expect("filled");
+        handle.get().reuse(py, call, context);
+        let obj = handle.into_any();
+        state.ready.push_back(Ready::Callback(obj.clone_ref(py)));
+        Some(obj)
+    });
+    if let Some(obj) = made {
+        return Ok(obj);
+    }
+    push_local_new(core, py, call_slot.expect("filled"), ctx_slot.expect("filled"))
 }
 
 #[inline]
@@ -115,8 +123,8 @@ pub(super) fn call_at<'py>(core: &Bound<'py, LoopCore>, given: &Given<'_, 'py>) 
 
 /// The fd of a number or of an object with `fileno()`; -1 when it is closed.
 fn fd_of(core: &LoopCore, py: Python<'_>, file: &Bound<'_, PyAny>) -> PyResult<i32> {
-    if let Ok(fd) = file.extract::<i32>() {
-        return Ok(fd);
+    if file.is_instance_of::<pyo3::types::PyInt>() {
+        return file.extract::<i32>();
     }
     let invalid = || PyValueError::new_err(format!("Invalid file object: {file}"));
     let fd: i32 = file.call_method0("fileno").and_then(|fd| fd.extract()).map_err(|_| invalid())?;
@@ -153,8 +161,8 @@ fn native_watcher(py: Python<'_>, given: &Given<'_, '_>, handle: &Py<PyAny>) -> 
         return None;
     }
     let owner = unsafe { Bound::from_borrowed_ptr(py, self_ptr) };
-    let name = cb.getattr(pyo3::intern!(py, "__name__")).ok()?;
     if let Ok(server) = owner.cast_exact::<crate::host::Server>() {
+        let name = cb.getattr(pyo3::intern!(py, "__name__")).ok()?;
         if name.eq("drain").unwrap_or(false) {
             return Some(Watcher::ServerDrain(Box::new((
                 server.clone().unbind(),
@@ -163,9 +171,11 @@ fn native_watcher(py: Python<'_>, given: &Given<'_, '_>, handle: &Py<PyAny>) -> 
         }
     } else if let Ok(module) = owner.cast_exact::<pyo3::types::PyModule>()
         && module.name().ok().is_some_and(|n| n == "vector2._engine")
-        && name.eq("module_drain").unwrap_or(false)
     {
-        return Some(Watcher::ModuleDrain(handle.clone_ref(py)));
+        let name = cb.getattr(pyo3::intern!(py, "__name__")).ok()?;
+        if name.eq("module_drain").unwrap_or(false) {
+            return Some(Watcher::ModuleDrain(handle.clone_ref(py)));
+        }
     }
     None
 }
@@ -205,7 +215,9 @@ fn watch_watcher(
         let old = state.fds.watch(poller, fd, side, watcher)?;
         Ok((old, state.fds.set_source(fd, source)))
     })?;
-    drop(before);
+    if let Some(before) = before {
+        gil::drop_py(py, before);
+    }
     match old {
         Some(old) => cancel_watcher(py, old),
         None => Ok(()),
@@ -232,7 +244,7 @@ pub(super) fn add_writer<'py>(core: &Bound<'py, LoopCore>, given: &Given<'_, 'py
 }
 
 pub(super) fn remove(core: &LoopCore, file: &Bound<'_, PyAny>, side: u32) -> PyResult<bool> {
-    if core.closed.load(Ordering::Acquire) {
+    if core.closed.load(Ordering::Relaxed) {
         return Ok(false);
     }
     let py = file.py();
@@ -250,7 +262,9 @@ pub(super) fn unwatch(core: &LoopCore, py: Python<'_>, fd: i32, side: u32) -> Py
         };
         state.fds.unwatch(poller, fd, side)
     });
-    drop(source);
+    if let Some(source) = source {
+        gil::drop_py(py, source);
+    }
     match old {
         Some(old) => cancel_watcher(py, old).map(|()| true),
         None => Ok(false),

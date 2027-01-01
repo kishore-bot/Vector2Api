@@ -97,6 +97,38 @@ def _stream_originals():
     return (protocol, functions[0], reader, functions[1], functions[2], _FastStreamReader)
 
 
+def _extra_value(sock, name, trsock):
+    if name == "socket":
+        return trsock.TransportSocket(sock)
+    if name == "sockname":
+        try:
+            return sock.getsockname()
+        except OSError:
+            return None
+    if name == "peername":
+        try:
+            return sock.getpeername()
+        except OSError:
+            return None
+    return _MISSING
+
+
+_MISSING = object()
+
+
+def _preserve_close_extra(transport, sock):
+    extra = transport._extra
+    if extra is None or "sockname" not in extra:
+        transport.get_extra_info("sockname")
+        extra = transport._extra
+    if extra is None or "peername" not in extra:
+        transport.get_extra_info("peername")
+        extra = transport._extra
+    sock.close()
+    if extra is not None:
+        extra.pop("socket", None)
+
+
 def _transport_class():
     from asyncio import base_events, constants, futures, log, protocols, trsock
 
@@ -159,19 +191,8 @@ def _transport_class():
             sock = self._sock
             if sock is None:
                 return default
-            if name == "socket":
-                value = trsock.TransportSocket(sock)
-            elif name == "sockname":
-                try:
-                    value = sock.getsockname()
-                except OSError:
-                    value = None
-            elif name == "peername":
-                try:
-                    value = sock.getpeername()
-                except OSError:
-                    value = None
-            else:
+            value = _extra_value(sock, name, trsock)
+            if value is _MISSING:
                 return default
             if extra is None:
                 extra = {}
@@ -216,7 +237,7 @@ def _transport_class():
                     protocol.connection_lost(exc)
             finally:
                 if sock is not None:
-                    sock.close()
+                    _preserve_close_extra(self, sock)
                 if self._empty_waiter is not None and not self._empty_waiter.done():
                     self._empty_waiter.set_exception(ConnectionError("Connection is closed by peer"))
                 self._release()
@@ -238,8 +259,11 @@ def _transport_class():
             if sock is not None:
                 _warn(f"unclosed transport {self!r}", ResourceWarning, source=self)
                 sock.close()
-                if self._server is not None:
-                    self._server._detach(self)
+                self._release()
+                server = self._server
+                if server is not None:
+                    self._server = None
+                    server._detach(self)
 
     return _Transport
 
@@ -256,6 +280,21 @@ def _build():
         def __init__(self):
             super().__init__(_Selector(self))
             self._ready = _Ready(self)
+
+        def _make_self_pipe(self):
+            self._ssock = None
+            self._csock = None
+
+        def _close_self_pipe(self):
+            if getattr(self, "_ssock", None) is not None:
+                super()._close_self_pipe()
+
+        if sys.platform != "win32":
+            def add_signal_handler(self, sig, callback, *args):
+                self._check_closed()
+                if self._ssock is None:
+                    super()._make_self_pipe()
+                return super().add_signal_handler(sig, callback, *args)
 
         def _make_socket_transport(self, sock, protocol, waiter=None, *, extra=None, server=None, context=None):
             # TLS builds asyncio's own transport and does not come here.

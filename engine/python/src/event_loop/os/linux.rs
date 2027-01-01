@@ -21,12 +21,16 @@ pub(in crate::event_loop) struct Event(epoll::Event);
 // SAFETY: `epoll::Event` user data stores only our encoded fd+generation.
 unsafe impl Send for Event {}
 
-#[repr(C, packed)]
+#[cfg_attr(target_arch = "x86_64", repr(C, packed))]
+#[cfg_attr(not(target_arch = "x86_64"), repr(C))]
 #[derive(Clone, Copy)]
 struct RawEpollEvent {
-    events: u32,
-    data: u64,
+    _events: u32,
+    _data: u64,
 }
+
+const _: () = assert!(std::mem::size_of::<RawEpollEvent>() == std::mem::size_of::<epoll::Event>());
+const _: () = assert!(std::mem::align_of::<RawEpollEvent>() <= std::mem::align_of::<Event>());
 
 unsafe extern "C" {
     fn epoll_wait(epfd: i32, events: *mut RawEpollEvent, maxevents: i32, timeout: i32) -> i32;
@@ -72,7 +76,7 @@ impl Poller {
 
     #[inline]
     pub(in crate::event_loop) fn wait(&self, events: &mut Vec<Event>, timeout: Option<f64>) -> io::Result<()> {
-        events.clear();
+        debug_assert!(events.is_empty());
         let ms: Option<i32> = match timeout {
             None => Some(-1),
             Some(0.0) => Some(0),

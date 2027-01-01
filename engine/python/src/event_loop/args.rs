@@ -4,7 +4,8 @@
 use pyo3::exceptions::PyTypeError;
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyString, PyTuple};
 
 use super::LoopCore;
 use super::handle::{Args, Call};
@@ -74,6 +75,15 @@ impl<'py> Given<'_, 'py> {
     }
 }
 
+#[inline]
+unsafe fn is_context_kw(py: Python<'_>, kw_name: *mut ffi::PyObject) -> bool {
+    static CONTEXT_KW: PyOnceLock<Py<PyString>> = PyOnceLock::new();
+    let interned = CONTEXT_KW.get_or_init(py, || PyString::intern(py, "context").unbind());
+    kw_name == interned.as_ptr()
+        // SAFETY: `kw_name` is a keyword name string from CPython.
+        || unsafe { ffi::PyUnicode_CompareWithASCIIString(kw_name, c"context".as_ptr()) } == 0
+}
+
 unsafe fn read<'a, 'py>(
     py: Python<'py>,
     method: &str,
@@ -94,7 +104,7 @@ unsafe fn read<'a, 'py>(
             // The C `Task` and `Future` name it on every step, with a string object
             // of their own: compared by its text, and no String is made for it.
             // SAFETY: a keyword name is a string.
-            if unsafe { ffi::PyUnicode_CompareWithASCIIString(name.as_ptr(), c"context".as_ptr()) } == 0 {
+            if unsafe { is_context_kw(py, name.as_ptr()) } {
                 context = value;
                 continue;
             }
@@ -160,7 +170,7 @@ unsafe fn try_fast_call_soon(
     }
     let core = unsafe { Bound::from_borrowed_ptr(py, slf).cast_into_unchecked::<LoopCore>() };
     let inner = core.get();
-    if inner.closed.load(std::sync::atomic::Ordering::Acquire) || inner.debug.load(std::sync::atomic::Ordering::Relaxed) {
+    if inner.closed.load(std::sync::atomic::Ordering::Relaxed) || inner.debug.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
     let context_ptr = if keywords.is_null() {
@@ -170,7 +180,7 @@ unsafe fn try_fast_call_soon(
             return None;
         }
         let kw_name = unsafe { ffi::PyTuple_GET_ITEM(keywords, 0) };
-        if unsafe { ffi::PyUnicode_CompareWithASCIIString(kw_name, c"context".as_ptr()) } != 0 {
+        if !unsafe { is_context_kw(py, kw_name) } {
             return None;
         }
         unsafe { *args.add(positional) }

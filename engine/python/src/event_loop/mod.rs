@@ -5,7 +5,7 @@
 //! coalescing. Cold parts stay on `asyncio.SelectorEventLoop`.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pyo3::ffi;
@@ -22,6 +22,7 @@ mod gil;
 mod handle;
 mod os;
 mod run;
+mod run_cb;
 mod schedule;
 mod tcp;
 mod timers;
@@ -75,7 +76,7 @@ enum Ready {
     Callback(Py<PyAny>),
     TransportRead(Py<TcpTransport>),
     TransportWrite(Py<TcpTransport>),
-    ServerDrain(Py<crate::host::Server>, Py<PyAny>),
+    ServerDrain(Box<(Py<crate::host::Server>, Py<PyAny>)>),
     ModuleDrain(Py<PyAny>),
 }
 
@@ -121,7 +122,6 @@ pub(crate) struct LoopCore {
 
 impl LoopCore {
     pub(super) fn wake(&self) {
-        fence(Ordering::SeqCst);
         if self.cross.parked.0.swap(false, Ordering::SeqCst)
             && let Some(poller) = &*handle::lock(&self.cross.poller)
         {
@@ -270,7 +270,6 @@ impl LoopCore {
     fn _push(&self, py: Python<'_>, handle: Py<PyAny>) {
         if self.is_loop_thread() {
             self.local.with(py, |state| state.ready.push_back(Ready::Callback(handle)));
-            self.wake();
         } else {
             self.push_cross(handle);
         }
@@ -338,9 +337,9 @@ impl LoopCore {
                     match item {
                         Ready::Callback(handle) | Ready::ModuleDrain(handle) => visit.call(handle)?,
                         Ready::TransportRead(transport) | Ready::TransportWrite(transport) => visit.call(transport)?,
-                        Ready::ServerDrain(server, handle) => {
-                            visit.call(server)?;
-                            visit.call(handle)?;
+                        Ready::ServerDrain(pair) => {
+                            visit.call(&pair.0)?;
+                            visit.call(&pair.1)?;
                         }
                     }
                 }
@@ -362,11 +361,12 @@ impl LoopCore {
     }
 
     fn __clear__(&self, py: Python<'_>) {
+        self.closed.store(true, Ordering::Release);
+        *handle::lock(&self.cross.poller) = None;
         let cross = std::mem::take(&mut *handle::lock(&self.cross.ready.0));
-        let held = self.local.with(py, |state| {
-            let poller = state.poller.clone();
-            std::mem::replace(state, LocalState { poller, ..LocalState::default() })
-        });
+        let mut held = self.local.with(py, std::mem::take);
+        let readers = std::mem::take(&mut held.readers);
+        readers.dispose(py);
         drop(cross);
         drop(held);
     }

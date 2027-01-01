@@ -16,6 +16,16 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Returns `true` when `obj` currently has at least one live weak reference.
+///
+/// # Safety
+/// `obj` must be a valid live Python object supporting weakrefs, and the GIL must be held.
+#[inline]
+pub(super) unsafe fn has_weakrefs(obj: *mut ffi::PyObject) -> bool {
+    let listptr = unsafe { ffi::PyObject_GET_WEAKREFS_LISTPTR(obj) };
+    !listptr.is_null() && unsafe { !(*listptr).is_null() }
+}
+
 /// No tuple for none or one argument.
 pub(super) enum Args {
     None,
@@ -150,8 +160,8 @@ impl Handle {
     /// Re-initializes a pooled non-timer handle with a new call and context.
     #[inline]
     pub(super) fn reuse(&self, py: Python<'_>, call: Call, context: Py<PyAny>) {
-        self.cancelled.store(false, Ordering::Relaxed);
-        self.scheduled.store(false, Ordering::Relaxed);
+        debug_assert!(!self.cancelled.load(Ordering::Relaxed));
+        debug_assert!(!self.scheduled.load(Ordering::Relaxed));
         let (old_call, old_ctx) = self.body.with(py, |body| {
             debug_assert!(body.call.is_none() && body.context.is_none());
             (body.call.replace(call), body.context.replace(context))
@@ -185,19 +195,19 @@ impl Handle {
 
     #[inline]
     pub(super) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.cancelled.load(Ordering::Relaxed)
     }
 
     #[inline]
     pub(super) fn unscheduled(&self) {
-        self.scheduled.store(false, Ordering::Release);
+        self.scheduled.store(false, Ordering::Relaxed);
     }
 
     pub(super) fn cancel_now(&self, py: Python<'_>) {
-        if self.cancelled.swap(true, Ordering::AcqRel) {
+        if self.cancelled.swap(true, Ordering::Relaxed) {
             return;
         }
-        if self.scheduled.load(Ordering::Acquire)
+        if self.scheduled.load(Ordering::Relaxed)
             && let Some(count) = &self.cancelled_timers
         {
             count.fetch_add(1, Ordering::Relaxed);

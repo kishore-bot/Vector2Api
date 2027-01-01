@@ -2,7 +2,7 @@
 //! `GetCurrentThreadId`, `recv`/`send`, and scatter-gather `WSASend`.
 
 use std::io;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use pyo3::prelude::*;
 
@@ -59,79 +59,141 @@ struct WatchEntry {
     interest: u32,
 }
 
+struct PollState {
+    entries: Vec<WatchEntry>,
+    snapshot: Vec<WatchEntry>,
+    pollfds: Vec<WsaPollFd>,
+}
+
 pub(in crate::event_loop) struct Poller {
     wake: Wake,
-    entries: Mutex<Vec<WatchEntry>>,
+    state: Mutex<PollState>,
 }
 
 impl Poller {
     pub(in crate::event_loop) fn new() -> io::Result<Self> {
-        Ok(Self { wake: Wake::new()?, entries: Mutex::new(Vec::with_capacity(64)) })
+        Ok(Self {
+            wake: Wake::new()?,
+            state: Mutex::new(PollState {
+                entries: Vec::with_capacity(64),
+                snapshot: Vec::with_capacity(64),
+                pollfds: Vec::with_capacity(65),
+            }),
+        })
     }
 
     pub(in crate::event_loop) fn change(&self, change: Change, fd: i32, generation: u32, interest: u32) -> io::Result<()> {
-        if fd < 0 {
-            return Err(io::Error::from_raw_os_error(WSAEBADF));
-        }
+        let sock = usize::try_from(fd).map_err(|_| io::Error::from_raw_os_error(WSAEBADF))?;
         if matches!(change, Change::Add) {
             let mut ty: i32 = 0;
             let mut len: i32 = std::mem::size_of::<i32>() as i32;
-            if unsafe { getsockopt(fd as u32 as usize, SOL_SOCKET, SO_TYPE, (&raw mut ty).cast(), &raw mut len) } != 0 {
+            if unsafe { getsockopt(sock, SOL_SOCKET, SO_TYPE, (&raw mut ty).cast(), &raw mut len) } != 0 {
                 let err = unsafe { WSAGetLastError() };
                 return Err(io::Error::from_raw_os_error(if err == 0 { WSAENOTSOCK } else { err }));
             }
         }
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         match change {
-            Change::Add => entries.push(WatchEntry { fd, generation, interest }),
+            Change::Add => state.entries.push(WatchEntry { fd, generation, interest }),
             Change::Modify => {
-                if let Some(entry) = entries.iter_mut().find(|e| e.fd == fd) {
+                if let Some(entry) = state.entries.iter_mut().find(|e| e.fd == fd) {
                     entry.generation = generation;
                     entry.interest = interest;
                 } else {
-                    entries.push(WatchEntry { fd, generation, interest });
+                    state.entries.push(WatchEntry { fd, generation, interest });
                 }
             }
-            Change::Delete => entries.retain(|e| e.fd != fd),
+            Change::Delete => {
+                if let Some(pos) = state.entries.iter().position(|e| e.fd == fd) {
+                    state.entries.swap_remove(pos);
+                }
+            }
         }
         Ok(())
     }
 
     pub(in crate::event_loop) fn wait(&self, events: &mut Vec<Event>, timeout: Option<f64>) -> io::Result<()> {
-        events.clear();
-        let snapshot = self.entries.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let mut pollfds = Vec::with_capacity(snapshot.len() + 1);
-        pollfds.push(WsaPollFd { fd: self.wake.fd() as u32 as usize, events: POLLRDNORM, revents: 0 });
-        for entry in &snapshot {
-            let mut ev = 0i16;
-            if entry.interest & READ != 0 {
-                ev |= POLLRDNORM;
+        debug_assert!(events.is_empty());
+        let (mut snapshot, mut pollfds) = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.entries.is_empty() && timeout == Some(0.0) {
+                return Ok(());
             }
-            if entry.interest & WRITE != 0 {
-                ev |= POLLWRNORM;
+            let mut snapshot = std::mem::take(&mut state.snapshot);
+            let mut pollfds = std::mem::take(&mut state.pollfds);
+            snapshot.clear();
+            snapshot.extend_from_slice(&state.entries);
+            drop(state);
+            pollfds.clear();
+            pollfds.reserve(snapshot.len() + 1);
+            pollfds.push(WsaPollFd { fd: self.wake.fd() as u32 as usize, events: POLLRDNORM, revents: 0 });
+            for entry in &snapshot {
+                let mut ev = 0i16;
+                if entry.interest & READ != 0 {
+                    ev |= POLLRDNORM;
+                }
+                if entry.interest & WRITE != 0 {
+                    ev |= POLLWRNORM;
+                }
+                pollfds.push(WsaPollFd { fd: entry.fd as usize, events: ev, revents: 0 });
             }
-            pollfds.push(WsaPollFd { fd: entry.fd as u32 as usize, events: ev, revents: 0 });
-        }
+            (snapshot, pollfds)
+        };
         let ms: i32 = match timeout {
             None => -1,
             Some(0.0) => 0,
             Some(secs) => (secs * 1000.0).ceil().min(i32::MAX as f64) as i32,
         };
-        let n = unsafe { WSAPoll(pollfds.as_mut_ptr(), pollfds.len() as u32, ms) };
-        if n < 0 {
-            return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+        let res = match u32::try_from(pollfds.len()) {
+            Err(_) => Err(io::Error::from_raw_os_error(WSAEBADF)),
+            Ok(nfds) => {
+                let n = unsafe { WSAPoll(pollfds.as_mut_ptr(), nfds, ms) };
+                if n < 0 {
+                    Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }))
+                } else if n == 0 {
+                    Ok(())
+                } else {
+                    self.collect_events(n, &pollfds, &snapshot, events)
+                }
+            }
+        };
+        snapshot.clear();
+        pollfds.clear();
+        if snapshot.capacity() > 1024 {
+            snapshot.shrink_to(256);
         }
-        if n == 0 {
-            return Ok(());
+        if pollfds.capacity() > 1024 {
+            pollfds.shrink_to(256);
         }
-        if pollfds[0].revents != 0 {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.snapshot.capacity() < snapshot.capacity() {
+            state.snapshot = snapshot;
+        }
+        if state.pollfds.capacity() < pollfds.capacity() {
+            state.pollfds = pollfds;
+        }
+        res
+    }
+
+    fn collect_events(&self, n: i32, pollfds: &[WsaPollFd], snapshot: &[WatchEntry], events: &mut Vec<Event>) -> io::Result<()> {
+        let mut seen = 0i32;
+        let wake_rev = pollfds[0].revents;
+        if wake_rev != 0 {
+            seen += 1;
+            if (wake_rev & (POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "wake socket closed"));
+            }
             self.wake.clear();
         }
-        for (pfd, entry) in pollfds[1..].iter().zip(&snapshot) {
+        if seen == n {
+            return Ok(());
+        }
+        for (pfd, entry) in pollfds[1..].iter().zip(snapshot) {
             let rev = pfd.revents;
             if rev == 0 {
                 continue;
             }
+            seen += 1;
             let mut ready = 0;
             if (rev & (POLLRDNORM | POLLERR | POLLHUP | POLLNVAL)) != 0 {
                 ready |= READ;
@@ -141,6 +203,9 @@ impl Poller {
             }
             if ready != 0 {
                 events.push(Event { fd: entry.fd, generation: entry.generation, ready });
+            }
+            if seen == n {
+                break;
             }
         }
         Ok(())
@@ -172,14 +237,16 @@ pub(in crate::event_loop) fn thread_id() -> usize {
 }
 
 pub(in crate::event_loop) fn sock_read(fd: i32, buf: &mut [u8]) -> Result<usize, i32> {
-    let n = unsafe { recv(fd as u32 as usize, buf.as_mut_ptr(), buf.len().min(i32::MAX as usize) as i32, 0) };
+    let sock = usize::try_from(fd).map_err(|_| WSAEBADF)?;
+    let n = unsafe { recv(sock, buf.as_mut_ptr(), buf.len().min(i32::MAX as usize) as i32, 0) };
     if n < 0 { Err(unsafe { WSAGetLastError() }) } else { Ok(n as usize) }
 }
 
 pub(in crate::event_loop) fn sock_read_buf(fd: i32, buf: &mut Vec<u8>) -> Result<usize, i32> {
+    let sock = usize::try_from(fd).map_err(|_| WSAEBADF)?;
     buf.clear();
     let cap = buf.capacity().min(i32::MAX as usize) as i32;
-    let n = unsafe { recv(fd as u32 as usize, buf.as_mut_ptr(), cap, 0) };
+    let n = unsafe { recv(sock, buf.as_mut_ptr(), cap, 0) };
     if n < 0 {
         Err(unsafe { WSAGetLastError() })
     } else {
@@ -191,7 +258,8 @@ pub(in crate::event_loop) fn sock_read_buf(fd: i32, buf: &mut Vec<u8>) -> Result
 }
 
 pub(in crate::event_loop) fn sock_write(fd: i32, buf: &[u8]) -> Result<usize, i32> {
-    let n = unsafe { send(fd as u32 as usize, buf.as_ptr(), buf.len().min(i32::MAX as usize) as i32, 0) };
+    let sock = usize::try_from(fd).map_err(|_| WSAEBADF)?;
+    let n = unsafe { send(sock, buf.as_ptr(), buf.len().min(i32::MAX as usize) as i32, 0) };
     if n < 0 { Err(unsafe { WSAGetLastError() }) } else { Ok(n as usize) }
 }
 
