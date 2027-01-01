@@ -448,8 +448,9 @@ fn flush_one_mode(slf: &Bound<'_, TcpTransport>, defer_lost: bool) -> PyResult<(
             } else {
                 slf.call_method1(intern!(py, "_call_connection_lost"), (py.None(),))?;
             }
-        } else if eof {
-            this.shut(py)?;
+        } else if eof && let Err(error) = this.shut(py) {
+            // This runs for the loop and not for a caller: only this connection ends.
+            slf.call_method1(intern!(py, "_fatal_error"), (error.into_value(py), "Fatal write error on socket transport"))?;
         }
     }
     Ok(())

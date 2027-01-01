@@ -366,7 +366,8 @@ async def a_file_cannot_be_watched():
             assert os.name == "nt"
         else:
             loop.remove_reader(file.fileno())
-            assert os.name == "nt"
+            # kqueue watches a file, and so does select() of Windows until it runs.
+            assert sys.platform != "linux"
     return "refused"
 
 
@@ -605,6 +606,38 @@ async def a_half_closed_connection_still_answers():
     server.close()
     await server.wait_closed()
     return seen
+
+
+class _Counted(socket.socket):
+    """Counts how often the writing side is ended."""
+
+    ends = 0
+
+    def shutdown(self, how):
+        self.ends += 1
+        super().shutdown(how)
+
+
+@check
+async def the_writing_side_is_ended_once():
+    server = socket.create_server(("127.0.0.1", 0))
+    sock = _Counted()
+    sock.connect(server.getsockname())
+    sock.setblocking(False)
+    peer, _ = server.accept()
+    reader, writer = await asyncio.open_connection(sock=sock)
+    writer.write(b"all of it")
+    writer.write_eof()
+    await asyncio.sleep(0.02)
+    got = peer.recv(100), peer.recv(100)
+    # A second end after the other side is gone is an error on macOS, and it stopped the loop.
+    peer.close()
+    await asyncio.sleep(0.02)
+    ends = sock.ends
+    writer.close()
+    await writer.wait_closed()
+    server.close()
+    return got, ends, await reader.read()
 
 
 @check
