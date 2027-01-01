@@ -335,3 +335,21 @@ async fn a_name_longer_than_storage_takes_holds_no_lock() {
     let refused = serve(&app.files, &app.config, &app.dav, &app.who, request, &mut Sent(None), 100).await;
     assert_eq!(refused.expect_err("too long").code(), "E_VALIDATION");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_put_that_is_dropped_half_way_gives_its_upload_back() {
+    let app = App::new(1 << 20);
+    let go = Cell::new(false);
+    let request = Request { method: "PUT".into(), rest: "a".into(), ..Request::default() };
+    let mut body = Held(Some(vec![0; 10]), &go);
+    let put = serve(&app.files, &app.config, &app.dav, &app.who, request, &mut body, 100);
+    tokio::select! {
+        biased;
+        _ = put => panic!("the body has not ended"),
+        () = tokio::task::yield_now() => {}
+    }
+    assert_eq!(*app.files.4.borrow(), [0]);
+    // One that ends is not abandoned.
+    app.put("b", b"x").await;
+    assert_eq!(*app.files.4.borrow(), [0]);
+}

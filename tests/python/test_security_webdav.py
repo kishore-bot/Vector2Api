@@ -125,9 +125,9 @@ async def test_paths_tenants_rights_and_cut_uploads(serving):
         # A PUT that does not end leaves the old file.
         port = client.port
         token = [("authorization", "Bearer ann")]
-        # Fewer than the 8 uploads that storage keeps open for a tenant: an abandoned one
-        # holds its place until storage drops it.
-        for _ in range(3):
+        # More than the 8 uploads that storage keeps open for a tenant: each one that is
+        # given up must give its place back at once.
+        for _ in range(8):
             for end in ["cancel", "close"]:
                 await asyncio.to_thread(h2_send, port, "PUT", "/dav/keep.txt", token, b"half", end=end)
         start = ["PUT /dav/keep.txt HTTP/1.1", "Host: a", "Authorization: Bearer ann"]

@@ -11,7 +11,7 @@ use super::{Answer, Dav, Request, case, path};
 use crate::body::Body;
 use crate::caller::Caller;
 use crate::settings::Config;
-use crate::store::Files;
+use crate::store::{Files, Open};
 
 /// Holds the lock of the tenant while its quota is checked and the file written.
 /// It holds for one process, as in 1.0.0.
@@ -141,7 +141,8 @@ pub(super) async fn put(
     let Some(_slot) = dav.sending.take(&who.tenant) else {
         return Ok(Answer::text(429, "too many files are sent at once. Try again"));
     };
-    let upload = files.begin(&who.asker, key).await?;
+    let open = Open::begin(files, &who.asker, key).await?;
+    let upload = open.number();
     // No lock of the tenant is held while the client sends: each upload says what
     // it adds, so that uploads at the same moment do not each take the whole rest.
     // One process, as the lock of the tenant.
@@ -152,7 +153,7 @@ pub(super) async fn put(
         received = late.map(|refused| (size, refused));
     }
     let keep = matches!(received, Ok((_, None)));
-    let ended = files.end(&who.asker, upload, keep).await;
+    let ended = open.end(keep).await;
     let (size, refused) = received?;
     if let Some(refused) = refused {
         return Ok(refused);
