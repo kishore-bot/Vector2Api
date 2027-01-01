@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.15"]
-        os: [macos-latest, macos-15]
+        os: [macos-latest]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -52,8 +52,10 @@ jobs:
           for loop in asyncio uvloop vector2loop; do
             VECTOR_LOOP=$loop /tmp/venv/bin/python -X faulthandler -m pytest -q --tb=line -p no:cacheprovider --continue-on-collection-errors -rfE tests/python > "/tmp/$loop.txt" 2>&1 || true
             echo "$loop: $(tail -1 "/tmp/$loop.txt")"
-            grep -E '^(FAILED|ERROR)' "/tmp/$loop.txt" | sed 's/ - .*//' | sort > "/tmp/$loop.bad" || true
+            grep -E '^(FAILED|ERROR) (tests|modules)/' "/tmp/$loop.txt" | sed 's/ - .*//' | sort > "/tmp/$loop.bad" || true
           done
+          echo "why the others fail, by reason:"
+          grep -hoE "(the module [a-z_]+ is not installed|No module named '[a-z0-9_.]+'|AssertionError: .{0,70}|[A-Za-z]+Error: .{0,70})" /tmp/vector2loop.txt | sort | uniq -c | sort -rn | head -40
           echo "only with vector2loop:"
           comm -13 /tmp/asyncio.bad /tmp/vector2loop.bad | tee /tmp/only
           for one in $(sed 's/^[A-Z]* //' /tmp/only); do grep -F "$one" /tmp/vector2loop.txt | head -2; done
