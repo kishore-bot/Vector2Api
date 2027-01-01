@@ -47,10 +47,11 @@ impl Locks {
 }
 
 impl Locks {
-    /// Whether `token` is a lock on `key`, or with `tree` on something below it.
+    /// Whether `token` is a lock on `key`, or with `tree` on something below it or a
+    /// folder above it: a client that locked a folder sends its token with the files in it.
     pub(crate) fn has(&self, tenant: &str, key: &str, tree: bool, token: &str, now: u64) -> bool {
         self.map(now).iter().any(|((of, name), held)| {
-            of == tenant && held.token == token && (name == key || (tree && within(name, key)))
+            of == tenant && held.token == token && (name == key || (tree && (within(name, key) || within(key, name))))
         })
     }
 }

@@ -18,13 +18,15 @@ use super::queue::{Queue, Refused};
 use crate::host::{Asker, delivery, modules, with_asker_args};
 
 const PIECE: usize = 64 * 1024;
-/// The saves of one worker that run at once, each with a thread. No more than
-/// `storage` takes of one tenant at once, so a save that waits is not refused.
-const AT_ONCE: usize = 8;
+/// The saves of one worker that run at once, each with a thread.
+const AT_ONCE: usize = 32;
+/// Those of one tenant: no more than `storage` takes of one tenant at once, so a
+/// save that waits is not refused.
+const OF_TENANT: usize = 8;
 /// The saves that wait for a place. Each is awaited by a handler.
 const WAITING: usize = 4096;
 
-static SAVES: Queue = Queue::new(AT_ONCE, WAITING);
+static SAVES: Queue = Queue::new(AT_ONCE, OF_TENANT, WAITING);
 
 /// The bytes of one `Upload`.
 #[pyclass(frozen, module = "vector2._engine")]
@@ -209,7 +211,7 @@ pub(crate) fn upload_save<'py>(
         });
         delivery::ready(waiting, answer, None);
     };
-    SAVES.run(stop, job).map_err(|refused| {
+    SAVES.run(asker.tenant(), stop, job).map_err(|refused| {
         PyRuntimeError::new_err(match refused {
             Refused::Full => "too many saves wait. Save fewer files at once".to_owned(),
             Refused::NoThread(error) => format!("no thread for the upload: {error}"),

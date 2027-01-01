@@ -82,9 +82,13 @@ def _load_entry(entry: str, group: list[Declared], routes: tuple[tuple[str, tupl
         # Models that no function uses and that point to one that does: a database
         # without links of its own looks there before a remove. No table is made.
         if unused := referring.models(ids.classes()):
-            for cls in unused:
-                ids.of(cls)
-            arguments = (*arguments, ids.catalog())
+            try:
+                for cls in unused:
+                    ids.of(cls)
+                arguments = (*arguments, ids.catalog())
+            except Exception as error:
+                # Only a database that looks at these models refuses the start for it.
+                arguments = (*arguments, str(error))
         numbers = _engine.module_call("db.load/1", arguments, None, entry)
     except Exception as error:
         names = ", ".join(item.function.__qualname__ for item in group)

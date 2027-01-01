@@ -21,6 +21,10 @@ fn new_id() -> Result<String, Error> {
 /// be asked again. Each keeps two files until it expires, and storage lists
 /// 10,000 at most.
 const MOST_FINISHED: usize = 1000;
+/// The most that one look forgets (a start looks twice), so that a request does
+/// not run into its deadline.
+/// Each start adds one at most, so the number still comes down.
+const FORGOTTEN_AT_ONCE: usize = 20;
 
 /// The open uploads of the caller.
 struct Open {
@@ -48,7 +52,12 @@ async fn open_uploads(files: &impl Files, who: &Caller, now: u64) -> Result<Open
     let past = finished.len().saturating_sub(MOST_FINISHED);
     if past > 0 {
         finished.sort_unstable_by_key(|(expires, _)| *expires);
-        for (_, found) in finished.iter().take(past) {
+        for (_, found) in finished.iter().take(past.min(FORGOTTEN_AT_ONCE)) {
+            // The info file first here: what is left when this is cut short is
+            // no upload, not an open one, and the next start removes it.
+            for path in found.files.iter().filter(|path| path.rsplit('/').next().is_some_and(|name| name.starts_with('i'))) {
+                crate::sweep::gone_is_fine(files.delete(&who.asker, path).await)?;
+            }
             super::remove(files, who, found).await?;
         }
     }

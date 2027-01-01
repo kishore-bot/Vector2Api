@@ -174,7 +174,7 @@ impl Stepped for MySql {
     async fn rename<S: Sql>(&self, sql: &mut S, from: &str, to: &str) -> Result<(), Error> {
         // The links that point to the table follow its name.
         let statement = format!("RENAME TABLE {} TO {}", MySql.quote(from), MySql.quote(to));
-        exec(sql, &statement, &[]).await.map(drop)
+        run::patient(sql, &statement).await
     }
 
     fn drop_steps(&self, tables: &[String]) -> Vec<Step> {

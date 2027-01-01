@@ -390,4 +390,8 @@ async fn an_if_header_that_is_not_true_stops_the_request() {
     // A lock below a folder that is deleted, named with its address or without.
     let below = lock("d/in").await;
     assert_eq!(write("DELETE", "d", format!("</dav/d/in> ({below})")).await, 204);
+    // A client that locked a folder sends its token with what it writes in it.
+    let folder = lock("e").await;
+    assert_eq!(write("PUT", "e/new", format!("({folder})")).await, 201);
+    assert_eq!(write("PUT", "f/new", format!("({folder})")).await, 412);
 }
