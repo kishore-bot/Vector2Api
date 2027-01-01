@@ -11,6 +11,12 @@ For the people who look after Vector2API. Users find the plan in [SECURITY.md](S
 | Feature release | April and October, on that Tuesday | `2.2.0` |
 | Test version | four weeks before a feature release | `2.2.0b1` |
 
+## Where
+
+In [`kishore-bot/Vector2Api`](https://github.com/kishore-bot/Vector2Api), and only there: PyPI
+trusts its workflow, and its environment `pypi` asks for an approval. The workflow refuses to
+upload from another repository.
+
 ## Steps
 
 1. **Collect.** All changes are on `pre-release` and the checks of GitHub are green. Merge the
@@ -25,7 +31,8 @@ For the people who look after Vector2API. Users find the plan in [SECURITY.md](S
 3. **Change notes.** Add `## 2.0.0b4` at the top of [CHANGELOG.md](CHANGELOG.md): first what
    people must do before they update, then what is new, then what was repaired. A hole that
    was closed is named with the version that had it. The release on GitHub shows this text.
-4. **Check** that nothing was forgotten, then commit and push to `pre-release`:
+4. **Check** that nothing was forgotten, then commit and push to
+   `pre-release` of that repository:
 
    ```sh
    python -I bench/release/tool.py version .

@@ -34,6 +34,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      # The approval of the environment `pypi` and the trust of PyPI are set for this one.
+      - name: Upload only from the repository that PyPI knows
+        if: inputs.upload && github.repository != 'kishore-bot/Vector2Api'
+        run: |
+          echo "::error::releases are made in kishore-bot/Vector2Api; here only without upload"
+          exit 1
       - name: Tests of the release tool
         run: python3 -I bench/release/tool_test.py
       - name: Every place names the same version, and the change notes are there
