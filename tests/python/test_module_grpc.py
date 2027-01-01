@@ -68,7 +68,7 @@ async def test_a_call_passes_the_checks_of_the_route(serving, tmp_path, monkeypa
             assert (refused.status, refused.headers["grpc-status"], refused.body) == (200, status, b""), token
             # The class only, never a word of the inside.
             assert refused.headers["grpc-message"] in ("unauthenticated", "permission denied")
-        await call(client, "Limited", "reader")
+        assert (await call(client, "Limited", "reader")).body == b"\0\0\0\0\x04\x0a\x02u1"
         assert (await call(client, "Limited", "reader")).headers["grpc-status"] == "8"
         # A method that the app does not have has no path.
         assert (await call(client, "Hidden", "reader")).status == 404

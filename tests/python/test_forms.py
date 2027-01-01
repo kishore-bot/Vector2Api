@@ -400,11 +400,15 @@ async def test_more_saves_than_run_at_once_all_end_while_the_file_is_read(servin
         @command(path="/keep", allow="x")
         async def keep(self, new: Annotated[NewPhoto, Form()]) -> Seen:
             # A save that is given up leaves: it takes no place from the others.
+            saves = [asyncio.ensure_future(new.photo.save(self.files, f"photos/{n}.png")) for n in range(40)]
             left = asyncio.ensure_future(new.photo.save(self.files, "photos/left.png"))
-            saves = [new.photo.save(self.files, f"photos/{n}.png") for n in range(40)]
+            # They all start: 8 run, the rest waits, and the last one is given up there.
+            await asyncio.sleep(0)
             left.cancel()
             read, *refs = await asyncio.gather(new.photo.read(), *saves)
             sizes = {await self.files.size(ref) for ref in refs}
+            there = [one.path for one in await self.files.list_files("photos")]
+            assert "photos/left.png" not in there, there
             return Seen(f"{len(read)}:{len(refs)}:{sizes}")
 
     monkeypatch.chdir(tmp_path)

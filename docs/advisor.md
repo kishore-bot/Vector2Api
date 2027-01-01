@@ -66,10 +66,10 @@ is sent and you are told the new host. Connect again if you trust it. A key stor
 an older version has no address: connect once more. This holds for the key in VS Code,
 not for one stored with `vector2 secrets set`.
 
-A key stored with `vector2 secrets set` goes to the address that it went to first
-on this computer, kept in `.vector/advisor/`. When `base_url` differs, for example
-after a `git pull`, `vector2 advise` in a terminal says the old and the new address
-and asks; without a terminal nothing is sent.
+A key stored with `vector2 secrets set` goes only to an address that was allowed on
+this computer, kept in `.vector/advisor/`. The first time, and when `base_url`
+differs, for example after a `git pull`, `vector2 advise` in a terminal names the
+address and asks; without a terminal nothing is sent.
 
 By hand, in `vector.toml`:
 

@@ -67,7 +67,7 @@ and `@on_error(Invalid)` work.
 | `await read()` | All of it. A file on disk is read on another thread |
 | `open()` | A file object from the start |
 | `pieces()` | Pieces of 64 KiB, `async for` |
-| `await save(storage, path)` | Stores it in a [`Storage`](files.md). The engine sends it itself, in pieces of 64 KiB, on a thread of its own: no byte passes through Python. 8 saves of a worker run at once, the others wait. A cancelled request throws the file away |
+| `await save(storage, path)` | Stores it in a [`Storage`](files.md). The engine sends it itself, in pieces of 64 KiB, on a thread of its own: no byte passes through Python. 8 saves of a tenant and 32 of a worker run at once, the others wait. A cancelled request throws the file away |
 
 `MaxSize("5 MB")` bounds one file (`B`, `KB`, `MB`, `GB` of 1024). Without it
 the bound is `[limits] max_body_bytes`. A list holds 10 files unless `MaxLen`
