@@ -37,7 +37,7 @@ version that the file does not hold is "not checked".
 vector2 doctor [--flavor uat] [--app shop/app.py] [--json]
 ```
 
-It looks at Python, the engine, uvloop, every module library and its contract,
+It looks at Python, the engine, the event loop, every module library and its contract,
 `vector.toml`, the port, the certificate dates, each database (a connection
 within 3 seconds, no login), free disk and the open file limit. It changes
 nothing and does not import the app; `vector2 check` does that. One line each:

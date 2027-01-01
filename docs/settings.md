@@ -129,9 +129,21 @@ workers = 1                  # 1 to 64 processes on one port
 # key = "certs/server.key"
 http_tcp = false             # also serve HTTP/1.1 and HTTP/2 over TCP
 errors = "vector"            # or "problem" (RFC 9457)
-loop = "uvloop"              # or "asyncio"
+loop = "vector2loop"         # or "uvloop", "asyncio", see below
 log = "text"                 # or "json": one object per line, see logs.md
 ```
+
+**`loop`** says what runs your `async` code. You need not set it:
+
+| Value | What it is | Default on |
+| --- | --- | --- |
+| `vector2loop` | Our own, part of the engine: asyncio's loop with its hot parts in Rust | Linux, Windows |
+| `uvloop` | The package uvloop; on Windows Python's own runs instead | macOS |
+| `asyncio` | The one of Python, the slowest | - |
+
+The same code runs on all three. Choose another one when a library has trouble with
+the default, and [tell us](report.md). `VECTOR_LOOP=uvloop` tries it once without a
+change of the file. On macOS `vector2loop` is a trial.
 
 ```toml
 [limits]

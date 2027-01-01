@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-use v2_config::{Config, EventLoop, LimitSettings, PoolSettings, ServerSettings, Shape};
+use v2_config::{Config, LimitSettings, PoolSettings, ServerSettings, Shape};
 use v2_security::AccessTable;
 
 use crate::bridge::pools;
@@ -325,10 +325,10 @@ impl App {
         modules::late();
     }
 
-    /// Whether `[server] loop` asks for uvloop.
+    /// What `[server] loop` says, or the default of this system.
     #[getter]
-    fn _wants_uvloop(&self) -> bool {
-        self.server.event_loop == EventLoop::Uvloop
+    fn _loop_name(&self) -> &'static str {
+        self.server.event_loop.name()
     }
 
     /// Refuses to start when a rule of the flavor is broken. Gives the warnings. `work`:

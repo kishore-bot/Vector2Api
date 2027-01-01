@@ -20,6 +20,9 @@ first and then a public notice, with your name if you want it.
 | The newest 2.0 test version | yes |
 | 1.0.0 and older | no |
 
+From the stable 2.0.0 on: the newest feature release and the one before it. An urgent
+correction comes as soon as it is tested, the others on the second Tuesday of each month.
+
 ## What belongs here
 
 The engine, its modules, `vector2`, the VS Code extension and the release files. For

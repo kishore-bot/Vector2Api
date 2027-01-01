@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use v2_config::EventLoop;
+
 use super::Facts;
 use super::report::Report;
 use crate::pythons;
@@ -29,15 +31,18 @@ pub(super) fn engine_version(package: &Path) -> Option<String> {
     })
 }
 
-pub(super) fn event_loop(report: &mut Report, facts: &Facts, wanted: bool) {
+pub(super) fn event_loop(report: &mut Report, facts: &Facts, wanted: EventLoop) {
     match (&facts.uvloop, wanted) {
-        (_, false) => report.ok("uvloop", "not asked for: vector.toml says loop = \"asyncio\""),
-        (Ok(()), true) => report.ok("uvloop", "can be imported"),
-        (Err(_), true) if !cfg!(unix) => report.ok("uvloop", "does not run on this system, asyncio is used"),
-        (Err(error), true) => report.warning(
-            "uvloop",
-            format!("cannot be imported ({error}), asyncio is used, which is slower"),
-            "Run: uv sync, or set loop = \"asyncio\" in [server]",
+        (_, EventLoop::Vector2loop) => report.ok("event loop", "vector2loop, part of the engine"),
+        (_, EventLoop::Asyncio) => report.ok("event loop", "asyncio: vector.toml says so"),
+        (Ok(()), EventLoop::Uvloop) => report.ok("event loop", "uvloop, can be imported"),
+        (Err(_), EventLoop::Uvloop) if !cfg!(unix) => {
+            report.ok("event loop", "uvloop does not run on this system, asyncio is used");
+        }
+        (Err(error), EventLoop::Uvloop) => report.warning(
+            "event loop",
+            format!("uvloop cannot be imported ({error}), asyncio is used, which is slower"),
+            "Run: uv sync, or take out loop in [server]",
         ),
     }
 }

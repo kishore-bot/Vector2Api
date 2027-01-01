@@ -8,7 +8,7 @@ commands are the same: `vector2 new`, `check`, `dev`, `run`, `test`, `migrate`.
 | | On Windows |
 | --- | --- |
 | Workers | One. `[server] workers` above 1 needs Linux |
-| Event loop | The one of Python; uvloop is for Linux and macOS |
+| Event loop | `vector2loop`, as on Linux. uvloop is for Linux and macOS: with `loop = "uvloop"` Python's own runs |
 | `vector2 dev` | Starts the app again after an edit; the quick way needs Linux |
 | `[static]`, `File`, local storage | A link below the folder is not followed. Names that Windows reads in another way, such as `NUL`, `a.txt.` or `ENV~1`, are refused |
 | Local storage | `A.txt` and `a.txt` are one file, as everywhere on Windows |

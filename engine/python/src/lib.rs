@@ -12,6 +12,8 @@ mod circles;
 mod cli;
 mod declare;
 mod errors;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod event_loop;
 mod flows;
 mod host;
 mod imports;
@@ -20,6 +22,12 @@ mod values;
 /// What `import vector2` finds.
 #[pyo3::pymodule]
 mod _engine {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[pymodule_init]
+    fn init(module: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> {
+        crate::event_loop::register(module)
+    }
+
     #[pymodule_export]
     use crate::cli::main;
     #[pymodule_export]

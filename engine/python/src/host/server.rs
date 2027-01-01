@@ -370,7 +370,7 @@ impl Server {
     }
 
     /// Runs what has arrived. Called by the asyncio loop.
-    fn drain(slf: &Bound<'_, Self>) -> PyResult<()> {
+    pub(crate) fn drain(slf: &Bound<'_, Self>) -> PyResult<()> {
         let (py, this) = (slf.py(), slf.get());
         this.check_owner()?;
         let mut result = Ok(());

@@ -13,7 +13,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use v2_config::{Config, EntryKind, EventLoop, ServerSettings};
+use v2_config::{Config, EntryKind, ServerSettings};
 
 use crate::args_checks::Doctor;
 use certs::Use;
@@ -67,7 +67,7 @@ fn examine(asked: &Doctor, facts: &Facts) -> Report {
             return report;
         }
     };
-    system::event_loop(&mut report, facts, server.event_loop == EventLoop::Uvloop);
+    system::event_loop(&mut report, facts, server.event_loop);
     modules::check(&mut report, facts, &folder, &used);
     network::port(&mut report, &server);
     certificates(&mut report, &folder, &asked.flavor, &server);
