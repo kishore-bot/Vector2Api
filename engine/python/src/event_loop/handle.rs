@@ -298,7 +298,9 @@ fn enter(py: Python<'_>, context: &Py<PyAny>, call: &Call) -> PyResult<()> {
     }
     let result = call.run(py);
     let left = unsafe { ffi::PyContext_Exit(context.as_ptr()) };
-    result.and_then(|()| if left == 0 { Ok(()) } else { Err(PyErr::fetch(py)) })
+    // Taken in every case: an error that stays behind would come up in code that follows.
+    let leaving = if left == 0 { Ok(()) } else { Err(PyErr::fetch(py)) };
+    result.and(leaving)
 }
 
 #[pymethods]

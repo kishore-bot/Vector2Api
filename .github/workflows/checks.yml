@@ -1,9 +1,11 @@
 name: checks
 
-# What every pull request must pass. It reads only: no secret, no upload, no right to write,
-# so the code of a stranger can run here.
+# What every pull request must pass, and what is on the branch. It reads only: no secret, no
+# upload, no right to write, so the code of a stranger can run here.
 on:
   pull_request:
+    branches: [pre-release]
+  push:
     branches: [pre-release]
   workflow_dispatch:
 
@@ -53,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.13", "3.15"]
+        python: ["3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,6 +63,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      # Ubuntu lets no program make a user namespace, which the sandbox and `v2-test --fuzz`
+      # need. The tests of RAG and geo need the two extensions, newer than those of Ubuntu.
+      - name: What the tests need
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo apt-get install -y -q postgresql-common > /dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y > /dev/null
+          sudo apt-get install -y -q postgresql-18 postgresql-18-pgvector postgresql-18-postgis-3 > /dev/null
+          echo "V2_PG_BIN=/usr/lib/postgresql/18/bin" >> "$GITHUB_ENV"
       - name: Tests with the modules and a throwaway PostgreSQL
         env:
           V2_VERSION: ${{ matrix.python }}

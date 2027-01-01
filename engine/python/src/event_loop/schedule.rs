@@ -90,6 +90,9 @@ pub(super) fn call_soon_threadsafe<'py>(core: &Bound<'py, LoopCore>, given: &Giv
 fn timer<'py>(core: &Bound<'py, LoopCore>, given: &Given<'_, 'py>, when: f64) -> PyResult<Py<PyAny>> {
     let py = given.py;
     let inner = core.get();
+    // No number never comes. By its sign it could stand before every time, and no timer
+    // behind it would run.
+    let when = if when.is_nan() { f64::INFINITY } else { when };
     if debugging(inner) {
         let context = given.context();
         let made = core.call_method1("_call_at_debug", (when, given.fixed(1), given.args_tuple()?, context))?;

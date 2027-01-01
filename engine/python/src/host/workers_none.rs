@@ -46,6 +46,7 @@ pub(super) fn run_seat(
     _: &ServerSettings,
     _rates: bool,
     _replay: bool,
+    _drain: std::time::Duration,
 ) -> PyResult<Option<Py<Shared>>> {
     if count < 2 {
         return Ok(None);

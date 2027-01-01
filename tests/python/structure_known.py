@@ -4,12 +4,12 @@ FILES = {
     "engine/python/python/vector2/_loop.py": 673,
     "engine/python/src/host/modules.rs": 528,
     "modules/db/core/src/check_plan.rs": 525,
-    "engine/transport/src/tcp/requests.rs": 512,
+    "engine/transport/src/tcp/requests.rs": 507,
     "engine/python/src/declare/contract.rs": 508,
 }
 
 FUNCTIONS = {
-    "engine/transport/src/http3/request.rs::request": 307,
+    "engine/transport/src/http3/request.rs::request": 303,
     "engine/python/src/host/start.rs::server": 268,
     "modules/ai/agents/src/book/tables.rs::functions": 193,
     "modules/db/core/src/compile_value.rs::filter": 157,

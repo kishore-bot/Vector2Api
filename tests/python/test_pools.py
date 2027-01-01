@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -169,6 +170,8 @@ async def test_an_error_keeps_its_class(serving):
 
 
 async def test_a_full_pool_answers_503_and_who_left_frees_a_place(serving):
+    # Each call of the client takes a thread; a small computer has too few of them.
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(32))
     async with serving(app()) as (client, _):
         # 2 run, 16 wait: of 19 calls exactly one is refused, in whatever order they come in.
         tasks = {asyncio.create_task(client.call("GET", f"/work/wait?number={n}")) for n in range(19)}

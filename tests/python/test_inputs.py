@@ -16,7 +16,7 @@ from vector2 import (
 )
 from vector2.errors import Invalid, StartupError
 
-from conftest import TCP, file_app, make_tables
+from conftest import TCP, curl_ways, file_app, make_tables
 
 TOKENS = {"a": Caller("one", "ann")}
 ANN = {"authorization": "Bearer a"}
@@ -142,12 +142,12 @@ async def test_headers_over_each_protocol(tmp_path):
     served = App(Ways, config="[server]\nhttp_tcp = true\n")
     async with served.serve(port=0) as server:
         url = f"https://localhost:{server.port}/in/seen"
-        for version in ("--http1.1", "--http2", "--http3-only"):
+        for version, number in curl_ways().items():
             words = (version, "-H", "X-Shop: tea", "-H", "X-Trace: a", "-H", "X-Trace: b", "--cookie", "theme=dark", url)
             out = await asyncio.to_thread(raw, server.port, *words)
             body, said = out.rsplit("\n", 1)
             assert said.split()[0] == "200", out
-            assert said.split()[1] == {"--http1.1": "1.1", "--http2": "2", "--http3-only": "3"}[version]
+            assert said.split()[1] == number
             assert (json.loads(body)["trace"], json.loads(body)["theme"]) == (["a", "b"], "dark")
             # The same header twice where one value is taken.
             out = await asyncio.to_thread(raw, server.port, version, "-H", "X-Shop: a", "-H", "X-Shop: b", url)

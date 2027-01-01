@@ -56,7 +56,7 @@ fn only_utf_8_is_read() {
 #[test]
 fn environments_and_made_files_are_left_out() {
     let root = folder("walk");
-    for path in [".venv/a.py", "env/pyvenv.cfg", "env/b.py", "features/c.py"] {
+    for path in [".venv/a.py", "env/pyvenv.cfg", "env/b.py", "other/.git", "other/d.py", "features/c.py"] {
         let path = root.join(path);
         fs::create_dir_all(path.parent().expect("folder")).expect("folder");
         fs::write(path, "").expect("write");

@@ -2,6 +2,7 @@
 //! thread, and serves on a thread of its own.
 
 mod after;
+mod one_process;
 mod app;
 mod auth_facts;
 mod asker;
@@ -70,6 +71,7 @@ mod workers;
 #[path = "workers_none.rs"]
 mod workers;
 
+pub(crate) use one_process::alone;
 pub(crate) use debug::{routes as debugged_routes, switch_on as switch_debug_on};
 pub(crate) use log_line::{json_line, printable};
 pub(crate) use tag::Tag;

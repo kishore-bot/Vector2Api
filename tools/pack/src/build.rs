@@ -30,7 +30,7 @@ fn dist_build(repo_root: &Path, package: &str, what: &[&str]) -> Command {
     let mut cargo = Command::new("cargo");
     // Named, so that a `target-dir` of a cargo config cannot send the output
     // elsewhere and leave an old library where it is read.
-    cargo.args(["build", "--profile", "dist", "-p", package]).args(what).current_dir(repo_root);
+    cargo.args(["build", "--locked", "--profile", "dist", "-p", package]).args(what).current_dir(repo_root);
     cargo.arg("--target-dir").arg(target_dir(repo_root));
     cargo
 }

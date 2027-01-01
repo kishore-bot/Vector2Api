@@ -80,7 +80,9 @@ jobs:
           rustup toolchain install "$RUST" --profile minimal --component clippy --component rustfmt
           export PYO3_PYTHON=$(command -v python) LD_LIBRARY_PATH=$pythonLocation/lib
           cargo +"$RUST" clippy --workspace --exclude v2-kafka --all-targets --locked -- -D warnings
-          cargo +"$RUST" test --workspace --exclude v2-kafka --locked
+          # Some tests load the libraries of modules, which `cargo test` alone does not make.
+          cargo +"$RUST" build --workspace --exclude v2-kafka --locked
+          cargo +"$RUST" test --workspace --exclude v2-kafka --locked --no-fail-fast
 
   # The engine and the modules that most requests meet: built, measured with an app under
   # load, and built again with what was learned.

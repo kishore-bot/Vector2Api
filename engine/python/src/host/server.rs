@@ -221,7 +221,7 @@ pub(crate) struct Server {
     states: Option<Arc<States>>,
     /// Set when the app has lazy objects that wait.
     pub(super) late: Option<Arc<LateSet>>,
-    drain: Duration,
+    pub(super) drain: Duration,
     /// Kept only, for `engine.call` without a port.
     _routes: Option<Arc<Routes>>,
     running: Mutex<HashMap<u64, Running>>,
@@ -357,7 +357,7 @@ impl Server {
     }
 
     #[getter]
-    fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         match self.host.contains(':') {
             true => format!("https://[{}]:{}", self.host, self.port()),
             false => format!("https://{}:{}", self.host, self.port()),

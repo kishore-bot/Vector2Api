@@ -26,7 +26,7 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
         .write(true)
         .create_new(true)
         .open(temp)
-        .and_then(|mut file| file.write_all(text.as_bytes()));
+        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()));
     if let Err(error) = made {
         let _ = fs::remove_file(temp);
         return Err(format!("cannot write {}: {error}", path.display()));

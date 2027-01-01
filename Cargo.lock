@@ -7252,6 +7252,7 @@ dependencies = [
  "libc",
  "rcgen",
  "rustix",
+ "signal-hook-registry",
  "tokio",
  "v2-config",
  "v2-core",

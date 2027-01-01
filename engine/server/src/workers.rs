@@ -19,6 +19,7 @@ use tokio::net::unix::pipe::Receiver;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::last_end::{CLEAN, SECOND};
 use crate::seats::{self, RATE_FDS, REPLAY_FDS, SEAT};
 
 /// A worker that lived this long was healthy: it is replaced at once.
@@ -49,6 +50,8 @@ pub struct Plan {
     pub rates: bool,
     /// Whether the app takes DPoP proofs. Then the workers share what was used.
     pub replay: bool,
+    /// `[limits] drain`: what the workers have to end their requests.
+    pub drain: Duration,
     pub program: PathBuf,
     /// The arguments of each worker. The same as this process got.
     pub args: Vec<OsString>,
@@ -93,6 +96,9 @@ struct Supervisor {
     workers: Vec<Worker>,
     ready: UnboundedSender<(usize, u64)>,
     stops: usize,
+    /// When the next stop comes by itself. A worker whose event loop is held hears only
+    /// the last one.
+    next_stop: Option<Instant>,
     announced: bool,
     exit_code: i32,
 }
@@ -120,6 +126,7 @@ impl Supervisor {
             workers,
             ready,
             stops: 0,
+            next_stop: None,
             announced: false,
             exit_code: 0,
         }
@@ -137,12 +144,17 @@ impl Supervisor {
                 break;
             }
             let wake = self.next_start();
+            let give_up = self.next_stop;
             tokio::select! {
                 _ = terminate.recv() => self.stop(),
                 _ = interrupt.recv() => self.stop(),
                 _ = child_ended.recv() => self.reap(),
                 Some((index, generation)) = reports.recv() => self.ready(index, generation),
                 () = wait_until(wake) => {}
+                () = wait_until(give_up) => {
+                    eprintln!("{} workers did not end in time and are cut off", self.running());
+                    self.stop();
+                }
             }
         }
         println!("stopped");
@@ -318,6 +330,8 @@ impl Supervisor {
             1 => Signal::QUIT,
             _ => Signal::KILL,
         };
+        let patience = if self.stops == 0 { self.plan.drain + CLEAN } else { SECOND };
+        self.next_stop = Some(Instant::now() + patience);
         self.stops += 1;
         for tcp in &mut self.tcp {
             *tcp = None;

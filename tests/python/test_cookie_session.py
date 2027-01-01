@@ -14,7 +14,7 @@ from typing import Annotated, Protocol
 
 import pytest
 
-from conftest import _TLS, TCP, Reply as Answer, file_app, make_tables
+from conftest import _TLS, TCP, Reply as Answer, curl_ways, file_app, make_tables
 from vector2 import (
     App, Caller, Cookie, CookieSession, Created, File, Forbidden, Form, MaxLen, NoContent, Redirect, Reply, Request,
     Secret, SetCookie, StartupError, Wrapped, command, contract, on_error, on_success, query, raw, service, session,
@@ -797,10 +797,7 @@ async def test_full_cookies_and_a_login_pass_over_every_protocol():
             assert done.returncode == 0, done.stderr
             return done.stdout
 
-        # The curl of Windows speaks HTTP/1.1 only; elsewhere all three are asked for.
-        able = subprocess.run(["curl", "--version"], capture_output=True, text=True).stdout
-        needs = {"--http1.1": "http", "--http2": "HTTP2", "--http3-only": "HTTP3"}
-        for version in [way for way, word in needs.items() if os.name != "nt" or word in able]:
+        for version in curl_ways():
             filled = await asyncio.to_thread(curl, version, f"{url}/fill")
             lines = re.findall(r"(?im)^set-cookie: (.*?)\r?$", filled)
             assert len(lines) == 4 and all(1900 < len(line) <= 2048 for line in lines), [len(x) for x in lines]

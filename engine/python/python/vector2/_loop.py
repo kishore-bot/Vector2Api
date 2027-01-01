@@ -11,7 +11,7 @@ import signal
 import sys
 
 from vector2 import _logs, _rights
-from vector2._engine import Flow, FlowReading, ModuleFlow
+from vector2._engine import Flow, FlowReading, ModuleFlow, alone
 from vector2._event_loop import chosen
 from vector2._flows import scope as sending
 from vector2._late import hooks as start_hooks
@@ -500,7 +500,7 @@ def run(app, host=None, port=None, ready=None, shared=None, turn=None):
         async with serving(app, host, port, shared, turn=turn) as server:
             _on_signals(asyncio.get_running_loop(), server.stop, worker=shared is not None)
             if ready is None and shared is None:
-                print(f"listening on {server.url}", flush=True)
+                alone(server)
             elif ready is not None:
                 ready(server)
             cut_off = await server.finished()

@@ -1988,3 +1988,17 @@ def test_lazy_self_pipe_works_with_signals():
 
     assert _run("vector2loop", check)[0] == ["sig"]
     assert _run("asyncio", check)[0] == ["sig"]
+
+
+
+def test_a_time_that_is_no_number_stops_no_other_timer():
+    """`inf - inf` has a sign that would put it before every other time."""
+    async def look():
+        loop = asyncio.get_running_loop()
+        for when in (float("nan"), -float("nan"), float("inf") - float("inf")):
+            loop.call_later(when, print)
+            loop.call_at(when, print)
+        await asyncio.wait_for(asyncio.sleep(0.01), 2)
+        return True
+
+    assert _run("vector2loop", look)[0]

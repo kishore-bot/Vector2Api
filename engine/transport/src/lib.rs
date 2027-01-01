@@ -2,6 +2,11 @@
 //!
 //! Every queue and count has a limit, and every wait has a deadline.
 
+// Printing does not panic when the reader is gone or the disk of the log is full.
+#[path = "../../cli/src/quiet.rs"]
+#[macro_use]
+mod quiet;
+
 mod addresses;
 mod both;
 mod client;

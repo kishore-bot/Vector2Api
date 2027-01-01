@@ -20,7 +20,8 @@ mod imports;
 mod values;
 
 /// What `import vector2` finds.
-#[pyo3::pymodule]
+// The event loop counts on the lock of Python. A Python without it takes the lock back.
+#[pyo3::pymodule(gil_used = true)]
 mod _engine {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     #[pymodule_init]
@@ -43,7 +44,7 @@ mod _engine {
     #[pymodule_export]
     use crate::errors::StartupError;
     #[pymodule_export]
-    use crate::host::{module_ask, module_call, module_drain, module_flow};
+    use crate::host::{alone, module_ask, module_call, module_drain, module_flow};
     #[pymodule_export]
     use crate::host::{test_clock, test_clock_offset, test_run, time_micros};
     #[pymodule_export]

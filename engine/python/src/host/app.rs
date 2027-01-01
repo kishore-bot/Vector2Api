@@ -207,7 +207,7 @@ impl App {
             stop!("say which service to run: vector2 run --service NAME");
         }
         // With several workers this process is either a worker or the supervisor.
-        let shared = run_seat(py, app.server.workers, &server, rates, app.dpop.is_some())?;
+        let shared = run_seat(py, app.server.workers, &server, rates, app.dpop.is_some(), app.limits.drain)?;
         let glue = py.import("vector2._loop")?;
         // `ready` is not used here: the fifth argument is the seat.
         glue.call_method1("run", (slf, host, port, None::<()>, shared))

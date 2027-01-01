@@ -65,7 +65,11 @@ fn walk_folder(root: &Path, folder: &Path, depth: usize, tree: &mut Tree) {
         };
         let python = name.ends_with(".py");
         if kind.is_dir() {
-            let others = name.starts_with('.') || OTHERS.contains(&&*name) || full.join("pyvenv.cfg").is_file();
+            // A folder with a `.git` of its own is a submodule: code of somebody else.
+            let others = name.starts_with('.')
+                || OTHERS.contains(&&*name)
+                || full.join("pyvenv.cfg").is_file()
+                || full.join(".git").exists();
             if !others && depth < MOST_DEPTH {
                 walk_folder(root, &full, depth + 1, tree);
             } else if !others {

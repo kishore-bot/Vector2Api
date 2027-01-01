@@ -15,6 +15,8 @@ use pyo3::prelude::*;
 
 /// How often the loop is asked.
 const EVERY: Duration = Duration::from_millis(250);
+/// After this long a call is written down although it has not ended.
+const STUCK: Duration = Duration::from_secs(5);
 /// The same place is reported at most this often.
 const REPORT_EVERY: Duration = Duration::from_secs(60);
 /// Bounds the memory of the reports. Reached only by a program with many places.
@@ -204,12 +206,16 @@ impl Watch {
                 Wait::Stopped => return,
                 Wait::Late => {
                     let place = Python::attach(|py| self.place(py));
-                    if self.flag.wait_for(ask, None) == Wait::Stopped {
+                    let mut heard = self.flag.wait_for(ask, Some(STUCK));
+                    if heard == Wait::Late {
+                        // It may never end, and then no later line would say where it is.
+                        self.report(place.as_deref(), began.elapsed(), "has held up all requests for");
+                        heard = self.flag.wait_for(ask, None);
+                    }
+                    if heard == Wait::Stopped {
                         return;
                     }
-                    if let Some(place) = place {
-                        self.report(&place, began.elapsed());
-                    }
+                    self.report(place.as_deref(), began.elapsed(), "held up all requests for at least");
                 }
             }
         }
@@ -245,12 +251,13 @@ impl Watch {
         None
     }
 
-    fn report(&mut self, place: &str, held: Duration) {
+    fn report(&mut self, place: Option<&str>, held: Duration, what: &str) {
+        let Some(place) = place else { return };
         if !self.reports.allow(place, Instant::now()) {
             return;
         }
         let message = format!(
-            "{place} held up all requests for at least {} ms. Put the slow call into a method \
+            "{place} {what} {} ms. Put the slow call into a method \
              with @on(blocking), or @on(cpu) for a calculation, and await it.",
             held.as_millis()
         );
