@@ -98,7 +98,7 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     if let Err(error) = commands_in_use(py, &folder, &check.flavor) {
         let text = redacted(&error.value(py).to_string());
         // The load says the same when it failed at the modules.
-        if !found.iter().any(|(_, one)| one.text == text) {
+        if !found.iter().chain(&unprinted).any(|(_, one)| one.text == text) {
             found.push(plain(problem("module.command", text)));
         }
     }
