@@ -69,8 +69,12 @@ async def test_another_tenants_document_is_never_found():
         assert (await call("upload", upload(mine, f"The secret is {word}.")))[1] == "stored"
         assert mine in await documents(call, word)
         assert mine not in await documents(call, word, "globex")
-        assert word not in (await call("whole", {"question": "x"}, "globex"))[1]
-        await call("ask", {"question": word}, "globex")
+        # An error would hide the word too, so the answers must be good ones.
+        status, whole = await call("whole", {"question": "x"}, "globex")
+        assert status == 200 and word not in whole, (status, whole)
+        # Without a document of its own this tenant's question would never reach the model.
+        assert (await call("upload", upload(name(), f"Nobody here knows {word[:8]}."), "globex"))[1] == "stored"
+        assert (await call("ask", {"question": word}, "globex"))[0] == 200 and seen.chats
         assert all(word not in message["content"] for chat in seen.chats for message in chat[:-1])
 
 

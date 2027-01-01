@@ -99,7 +99,7 @@ def test_who_may_enter_is_checked_as_for_a_request(tmp_path):
             assert len(await client.call(app.Notes.read, caller=writer)) == 1
             other = caller("bob", tenant="other")
             assert await client.call(app.Notes.read, caller=other) == []
-            assert (await client.post("/notes", json={"text": 1}, caller=writer)).status >= 400
+            assert (await client.post("/notes", json={"text": 1}, caller=writer)).status == 422
 
     run(main())
 
