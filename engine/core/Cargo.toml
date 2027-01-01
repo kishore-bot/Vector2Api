@@ -9,5 +9,6 @@ publish.workspace = true
 bytes = "1"
 http = "1"
 ring = "0.17"
-serde_json = "1"
+# Below 1.0.157 request JSON could overflow the stack (RUSTSEC-2026-0650).
+serde_json = "1.0.157"
 v2-schema = { path = "../schema" }
