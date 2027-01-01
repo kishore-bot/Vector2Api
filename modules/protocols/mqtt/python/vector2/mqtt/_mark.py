@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from vector2 import Caller, StartupError
 from vector2._hints import annotations_of
+from vector2.declare import starts_alone
 
 from vector2.mqtt._senders import Delivery, Sender, Signed
 
@@ -73,6 +74,6 @@ def on_message[F: Callable](
             raise StartupError(f"{place} takes one delivery: Delivery")
         options = MessageOptions(topic=topic, sender=name, delivery=delivery[0] if delivery else "")
         fn.__vector_work__ = ("mqtt", options)
-        return fn
+        return starts_alone("@on_message", fn)
 
     return leave

@@ -31,6 +31,7 @@ from dataclasses import dataclass
 
 from vector2 import StartupError, _loop
 from vector2._engine import module_ask, module_call
+from vector2.declare import starts_alone
 
 __all__ = [
     "Block",
@@ -112,7 +113,7 @@ def _mark[F: Callable](kind: str, name: str, keep: str) -> Callable[[F], F]:
         if getattr(fn, "__vector_work__", None) is not None:
             raise StartupError(f"{fn.__qualname__} has two marks for work. Keep one, and call a shared method")
         fn.__vector_work__ = ("userdata", _Mark(kind, name, keep))
-        return fn
+        return starts_alone(f"@person_{kind}", fn)
 
     return leave
 

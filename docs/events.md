@@ -38,6 +38,10 @@ class Receipts:
     async def send_receipt(self, paid: Paid) -> None: ...
 ```
 
+Nobody calls `Receipts`, so the app names it: `App(Orders, provide=[Receipts])`, or the
+`Feature` of its folder does. Without that the listener would never run, and the start
+is refused.
+
 ## Sending
 
 `await self.paid(...)` in a `@command` writes the event in the transaction of the

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any, overload
 
 from vector2 import _loop
+from vector2.declare import starts_alone
 from vector2.events import _live, _send
 
 __all__ = ["event_id", "listen"]
@@ -66,7 +67,7 @@ def listen(fn=None, /, **options):
 
     def leave(fn):
         fn.__vector_work__ = ("events", declared)
-        return fn
+        return starts_alone("@listen", fn)
 
     return leave if fn is None else leave(fn)
 

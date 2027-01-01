@@ -415,6 +415,15 @@ _hooked: "weakref.WeakSet" = weakref.WeakSet()
 _made: "weakref.WeakSet" = weakref.WeakSet()
 
 
+def starts_alone[F: Callable](mark: str, fn: F) -> F:
+    """For modules: `fn` is work that nobody calls, such as a listener. When no app
+    makes its class it never runs, so the start is refused, as for `@on_start`.
+    `mark` is how the app writes it: `@listen`."""
+    fn.__vector_alone__ = mark
+    _hooked.add(fn)
+    return fn
+
+
 def _hook(mark: HookMark, fn):
     def leave(target):
         # The function of a `staticmethod` carries the mark too.

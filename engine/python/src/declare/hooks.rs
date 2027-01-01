@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
 use v2_inject::{Kind, Provider, Step};
 
-use super::marks::{Flavors, HOOK, HookMark, PROVIDER, ProviderMark, ROLE, RoleMark, UNIT};
+use super::marks::{ALONE, Flavors, HOOK, HookMark, PROVIDER, ProviderMark, ROLE, RoleMark, UNIT};
 use super::tools::{Tools, own, type_name};
 use super::world::PyWorld;
 use crate::errors::stop;
@@ -171,12 +171,13 @@ fn excused(class: &Bound<'_, PyAny>, made: &Bound<'_, PyAny>, flavor: &str) -> P
     Ok(false)
 }
 
-/// A method of a class of the app with a start or stop mark, or a marked function
-/// outside a class.
+/// A method of a class of the app that runs by itself: with a start or stop mark,
+/// or with work of a module that nobody calls. Or such a function outside a class.
 struct Marked<'py> {
     /// `Orders.warm_up`
     name: String,
-    when: String,
+    /// As the app writes it: `@on_start`, `@listen`.
+    mark: String,
     /// `Orders` and the class; None outside a class.
     owner: Option<(String, Bound<'py, PyAny>)>,
 }
@@ -201,10 +202,13 @@ fn marked_in<'py>(py: Python<'py>, folder: &Path) -> PyResult<Vec<Marked<'py>>> 
         if !ours {
             continue;
         }
-        let Some(mark) = function.getattr_opt(HOOK)? else { continue };
-        let when = mark.extract::<HookMark>()?.when;
+        let mark = match (function.getattr_opt(HOOK)?, function.getattr_opt(ALONE)?) {
+            (Some(hook), _) => format!("@on_{}", hook.extract::<HookMark>()?.when),
+            (None, Some(alone)) => alone.extract()?,
+            (None, None) => continue,
+        };
         let Some((owners, _)) = name.rsplit_once('.') else {
-            found.push(Marked { name, when, owner: None });
+            found.push(Marked { name, mark, owner: None });
             continue;
         };
         let mut owner = Some(module);
@@ -216,7 +220,7 @@ fn marked_in<'py>(py: Python<'py>, folder: &Path) -> PyResult<Vec<Marked<'py>>> 
         }
         let Some(class) = owner.filter(|one| one.is_instance_of::<PyType>()) else { continue };
         let owners = owners.to_owned();
-        found.push(Marked { name, when, owner: Some((owners, class)) });
+        found.push(Marked { name, mark, owner: Some((owners, class)) });
     }
     Ok(found)
 }
@@ -229,17 +233,17 @@ fn marked_in<'py>(py: Python<'py>, folder: &Path) -> PyResult<Vec<Marked<'py>>> 
 pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) -> PyResult<Vec<String>> {
     let made = py.import("vector2.declare")?.getattr("_made")?;
     let mut found = Vec::new();
-    for Marked { name, when, owner } in marked_in(py, folder)? {
+    for Marked { name, mark, owner } in marked_in(py, folder)? {
         let Some((owners, class)) = owner else {
             found.push(format!(
-                "{name} is marked @on_{when}, but is not a method of a class, so it never runs. \
+                "{name} is marked {mark}, but is not a method of a class, so it never runs. \
                  Move it into a @unit or a @service."
             ));
             continue;
         };
         if classes && !excused(&class, &made, flavor)? {
             found.push(format!(
-                "{name} is marked @on_{when}, but the app never makes {owners}, so it never runs. \
+                "{name} is marked {mark}, but the app never makes {owners}, so it never runs. \
                  Ask for {owners} in a unit or a service, list it in App(..., provide=[{owners}]) \
                  or in its Feature, or remove the mark. If a @provider function makes it, write \
                  {owners} as its return type."
@@ -256,11 +260,11 @@ pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) 
 pub(crate) fn unlisted(py: Python<'_>, folder: &Path) -> PyResult<Vec<String>> {
     let made = py.import("vector2.declare")?.getattr("_made")?;
     let mut found = Vec::new();
-    for Marked { name, when, owner } in marked_in(py, folder)? {
+    for Marked { name, mark, owner } in marked_in(py, folder)? {
         let Some((owners, class)) = owner else { continue };
         if own(&class, UNIT)?.is_some() && !made_or_below(&class, &made)? {
             found.push(format!(
-                "{name} is marked @on_{when}, but no App(...) lists the unit {owners}, so it never runs. \
+                "{name} is marked {mark}, but no App(...) lists the unit {owners}, so it never runs. \
                  List {owners} in App(...) or in its Feature, or remove the mark."
             ));
         }

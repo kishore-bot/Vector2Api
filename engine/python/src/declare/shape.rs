@@ -272,6 +272,11 @@ impl<'py> Tools<'py> {
             }
             return self.object(class, &bound, here, inside);
         }
+        let upload = self.py.import("vector2.forms")?.getattr("Upload")?;
+        if hint.is(&upload) {
+            let class = here.split('.').next().unwrap_or("New");
+            stop!("{here}: a file comes in a form, and this class is read as JSON. Write Annotated[{class}, Form()] where the handler takes it.");
+        }
         stop!(
             "{here}: {} is not supported yet. Use {SUPPORTED}.",
             type_name(hint)

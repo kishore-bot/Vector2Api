@@ -6,6 +6,8 @@ pub(crate) const UNIT: &str = "__vector_unit__";
 pub(crate) const PROVIDER: &str = "__vector_provider__";
 pub(crate) const OPERATION: &str = "__vector_operation__";
 pub(crate) const HOOK: &str = "__vector_hook__";
+/// Left by `vector2.declare.starts_alone`: how the app writes the mark.
+pub(crate) const ALONE: &str = "__vector_alone__";
 pub(crate) const SECTION: &str = "__vector_section__";
 pub(crate) const VERSION: &str = "__vector_version__";
 pub(crate) const ROLE: &str = "__vector_role__";
