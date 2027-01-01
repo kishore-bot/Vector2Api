@@ -508,6 +508,18 @@ database yourself. Where "none" stands, every row of the tenant is compared.
 engine has an SQLite of its own, and two of them in one process break each
 other's locks: rows can get lost. Another program may read the file.
 
+## Where the databases differ
+
+The same `@db` function can give another answer on another database:
+
+| What | Which database does what |
+| --- | --- |
+| Spaces at the end of a text | MySQL and MariaDB do not count them in `==`, `in_`, unique rules and keys (`"ann"` is `"ann "`). The others keep them apart. The tenant is compared exactly everywhere |
+| Order and `<` of text | PostgreSQL sorts by the locale of the database; SQLite, MySQL, MariaDB and MongoDB sort by bytes |
+| A `Decimal` in an answer | MySQL and MariaDB write 10 decimal places (`1.5000000000`); PostgreSQL writes the places that were stored |
+| A long `str` | MySQL and MariaDB hold 255 characters in a column with a key, unique rule or index, and 64 KiB in another; a longer text fails there |
+| A `datetime` | MongoDB keeps milliseconds and cuts the rest; the others keep microseconds |
+
 ## Rows a user may see: `only`
 
 A rule of a permission can say which rows of a model it sees. It counts for the
