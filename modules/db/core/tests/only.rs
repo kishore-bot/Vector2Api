@@ -47,7 +47,7 @@ fn mine(part: CallerPart) -> Cond {
 }
 
 fn rules_on(model: ModelId) -> Rules {
-    Rules { list: vec![Rule { name: "Mine".into(), model, cond: mine(CallerPart::User), after: None }], sets: vec![1] }
+    Rules { list: vec![Rule { name: "Mine".into(), model, cond: mine(CallerPart::User), after: None }], sets: vec![1], ..Rules::default() }
 }
 
 fn plan(steps: Vec<Step>) -> Plan {

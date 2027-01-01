@@ -194,10 +194,15 @@ A sealed cursor is another text each time, opens only on the same function and
 tenant, and old keys still open it. Any other text is refused with 422, as a
 made-up cursor is.
 
-This looks at the answer of the `@db` function. When a route takes a
-`Page[Task]` and answers a class with fewer fields, the engine does not know it:
-read the page with `into=` instead. A client that can write rows can still learn
-the order of a hidden field from where its own rows come.
+The same holds when a route promises less than its page: a route `-> Page[Title]`
+that answers with `await self.all()`, a `Page[Task]`, leaves the field out. Only
+the promised type says so. Every `Page[View]`, or class with `items` and `next`,
+that a route promises counts for each page whose answer has all fields of `View`,
+also when that route takes another function. A class that the code fills by hand
+under another type is not seen.
+
+A client that can write rows can still learn the order of a hidden field from
+where its own rows come.
 
 ## Functions that write
 

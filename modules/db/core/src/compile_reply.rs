@@ -133,15 +133,27 @@ pub(crate) fn page(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
 }
 
 /// The first order field of a page that an answer of the page leaves out.
-fn left_out(answer: &Answer, step: usize, order: &[Order]) -> Option<FieldId> {
+fn left_out(answer: &Answer, step: usize, order: &[Order], views: &[Box<[Box<str>]>]) -> Option<FieldId> {
     match answer {
         Answer::Page { step: of, fields } | Answer::NamedPage { step: of, fields, .. } if usize::from(of.0) == step => {
-            order.iter().map(|item| item.field).find(|field| !fields.iter().any(|(_, shown)| shown == field))
+            order.iter().map(|item| item.field).find(|field| {
+                let shown = fields.iter().find(|(_, shown)| shown == field);
+                shown.is_none_or(|(name, _)| narrowed(fields, views, name))
+            })
         }
-        Answer::Object(items) => items.iter().find_map(|(_, inner)| left_out(inner, step, order)),
-        Answer::List(items) => items.iter().find_map(|inner| left_out(inner, step, order)),
+        Answer::Object(items) => items.iter().find_map(|(_, inner)| left_out(inner, step, order, views)),
+        Answer::List(items) => items.iter().find_map(|inner| left_out(inner, step, order, views)),
         _ => None,
     }
+}
+
+/// Whether a route can make the answer smaller and lose `name`: a class with
+/// fields of the answer only, without this one.
+fn narrowed(fields: &[(Box<str>, FieldId)], views: &[Box<[Box<str>]>], name: &str) -> bool {
+    views.iter().any(|view| {
+        let has = |wanted: &str| fields.iter().any(|(shown, _)| &**shown == wanted);
+        !view.iter().any(|field| &**field == name) && view.iter().all(|field| has(field))
+    })
 }
 
 /// Whether the cursor of a page must be sealed. Only for the models of the app: a
@@ -153,7 +165,7 @@ fn hidden(
     order: &[Order],
     cursor: Option<(u16, &[u16])>,
 ) -> Res<Option<Arc<Hidden>>> {
-    let Some(field) = left_out(&b.plan.answer, step, order).filter(|_| crate::owners::of_app(b.cat)) else {
+    let Some(field) = left_out(&b.plan.answer, step, order, b.views).filter(|_| crate::owners::of_app(b.cat)) else {
         return Ok(None);
     };
     let owner = b.model(model)?;
