@@ -6580,6 +6580,7 @@ dependencies = [
 name = "v2-http"
 version = "2.0.0-beta.2"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "http",
  "serde_json",

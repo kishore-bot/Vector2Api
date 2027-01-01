@@ -227,7 +227,7 @@ impl Call<'_> {
     }
 }
 
-fn read_method(method: &Method) -> bool {
+pub(crate) fn read_method(method: &Method) -> bool {
     matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS" | "QUERY")
 }
 
@@ -245,7 +245,7 @@ fn unavailable(message: impl Into<String>) -> Error {
     Error::refused("E_UNAVAILABLE", message)
 }
 
-fn timeout() -> Error {
+pub(crate) fn timeout() -> Error {
     unavailable("the HTTP call took longer than its time limit")
 }
 
