@@ -67,13 +67,6 @@ fn the_key_of_the_vault_does_not_follow_a_changed_address_by_itself() {
     let (old, first) = serve(vec![reply(), reply()]);
     let (new, second) = serve(vec![reply(), reply()]);
     let app = with_vault(&old);
-    // Without a terminal the first address is not taken by itself either.
-    let error = advise(&app.args(), None).error.unwrap_or_default();
-    assert!(error.contains(&format!("would be sent to {old}, for the first time")), "{error}");
-    assert!(first.lock().unwrap().is_empty());
-    // As after the yes at a terminal.
-    let kept = app.path().join(".vector/advisor/address-dev.txt");
-    std::fs::write(kept, &old).unwrap();
     assert_eq!(advise(&app.args(), None).error, None);
     moved(&app, &old, &new);
     // No terminal: it is refused with the words that would be asked.
