@@ -1,24 +1,25 @@
-//! The engine side of one instance. One `Core` per instance; its address is the
-//! `this` of its host table, and it lives as long as the instance is not freed.
+//! The engine side of one instance. One `Core` per instance; it lives as long as
+//! the instance is not freed, its host table ([`table`]) as long as the process.
 //!
 //! - [`callbacks`]: what a module calls through the table.
 //! - [`answers`]: the answers of a batch, to whoever waits for each.
 //! - [`links`]: the asks of the instance that are open, so they can be cancelled.
+//! - [`table`]: what the module keeps, and what it refuses after `free`.
 
 mod answers;
 mod callbacks;
 mod links;
+mod table;
 
 pub(crate) use answers::forward;
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use v2_abi::{DoneFn, Head, Host, Use};
+use v2_abi::{DoneFn, Host, Use};
 
 use crate::log;
 use crate::registry::Registry;
@@ -37,9 +38,7 @@ pub(crate) struct Core {
     name: String,
     /// The place of the module in the providers of the registry.
     index: u32,
-    host: Host,
-    /// What `host.uses` points at. Never changed, so the pointer stays right.
-    _uses: Box<[Use]>,
+    table: &'static table::Table,
     tickets: Mutex<Slab<Pending>>,
     pub(crate) registry: Arc<Registry>,
     owner: OnceLock<Owner>,
@@ -55,23 +54,10 @@ impl Core {
     /// `calls` is the most calls of this instance that run at once. `uses` are
     /// the services of its module.toml, as found at startup.
     pub(crate) fn new(name: &str, index: usize, registry: Arc<Registry>, calls: usize, uses: Vec<Use>) -> Arc<Self> {
-        let uses = uses.into_boxed_slice();
         Arc::new_cyclic(|weak: &Weak<Self>| Self {
             name: name.into(),
             index: index as u32,
-            host: Host {
-                head: Head::of::<Host>(),
-                this: weak.as_ptr().cast_mut().cast::<c_void>(),
-                done: callbacks::done,
-                log: callbacks::log,
-                find: callbacks::find,
-                start: callbacks::start,
-                cancel: callbacks::cancel,
-                uses: uses.as_ptr(),
-                uses_len: uses.len(),
-                test: if crate::test::testing() { &raw const crate::test::SHARED } else { std::ptr::null() },
-            },
-            _uses: uses,
+            table: table::Table::new(weak.as_ptr(), uses),
             tickets: Mutex::new(Slab::new(calls)),
             registry,
             owner: OnceLock::new(),
@@ -90,7 +76,19 @@ impl Core {
     }
 
     pub(crate) fn host(&self) -> *const Host {
-        &raw const self.host
+        self.table.host()
+    }
+
+    /// Before `free`: the module asks for nothing new from here on. False when a
+    /// call of it did not end within `limit`.
+    pub(crate) fn freeing(&self, limit: Duration) -> bool {
+        self.table.freeing(limit)
+    }
+
+    /// After `free`: the table only refuses. False when a call of the module is
+    /// still inside the engine after `limit`, so the core has to stay.
+    pub(crate) fn gone(&self, limit: Duration) -> bool {
+        self.table.gone(Some(limit))
     }
 
     fn lock(&self) -> MutexGuard<'_, Slab<Pending>> {
@@ -167,5 +165,12 @@ impl Core {
             thread::sleep(Duration::from_millis(1));
         }
         true
+    }
+}
+
+/// Also an instance that `open` never gave: a thread of it may hold the table.
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.table.gone(None);
     }
 }
