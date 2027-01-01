@@ -6969,6 +6969,7 @@ dependencies = [
  "memchr",
  "percent-encoding",
  "pyo3",
+ "pyo3-build-config",
  "ring",
  "rustix",
  "ryu",

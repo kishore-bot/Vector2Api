@@ -20,7 +20,20 @@ import weakref
 
 import pytest
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="our loop is for Linux")
+# What a system without fork, SIGUSR1 and pthread_kill cannot run.
+unix_only = pytest.mark.skipif(os.name == "nt", reason="needs fork or the signals of Unix")
+UNIX_CHECKS = {"signals", "udp_and_unix_sockets_and_programs"}
+
+
+def _open_files():
+    """How many files, sockets and other handles this process holds."""
+    if os.name != "nt":
+        return len(os.listdir("/proc/self/fd" if sys.platform == "linux" else "/dev/fd"))
+    import ctypes
+
+    count = ctypes.c_ulong()
+    assert ctypes.windll.kernel32.GetProcessHandleCount(ctypes.c_void_p(-1), ctypes.byref(count))
+    return count.value
 
 
 def _factory(name):
@@ -159,9 +172,9 @@ def _stop_runs_what_was_ready(kind):
 
 
 def _new(kind):
-    import uvloop
-
-    return uvloop.new_event_loop() if kind is uvloop.Loop else kind()
+    if kind.__module__.startswith("uvloop"):
+        return _factory("uvloop")()
+    return kind()
 
 
 # -- threads
@@ -348,7 +361,13 @@ async def a_file_cannot_be_watched():
             loop.add_reader(file.fileno(), print)
         except PermissionError:
             return "PermissionError"
-    return "watched"
+        except OSError:
+            # Windows, ours: said at once. asyncio takes it there, and the loop fails later.
+            assert os.name == "nt"
+        else:
+            loop.remove_reader(file.fileno())
+            assert os.name == "nt"
+    return "refused"
 
 
 @check
@@ -1050,9 +1069,9 @@ async def nothing_stays_behind():
         return refs
 
     await many(100)
-    files, objects = len(os.listdir("/proc/self/fd")), len(gc.get_objects())
+    files, objects = _open_files(), len(gc.get_objects())
     refs = await many(600)
-    files_after, objects_after = len(os.listdir("/proc/self/fd")), len(gc.get_objects())
+    files_after, objects_after = _open_files(), len(gc.get_objects())
     server.close()
     await server.wait_closed()
     return files_after - files, objects_after - objects < 300, sum(ref() is not None for ref in refs)
@@ -1106,7 +1125,10 @@ async def a_float_limit_still_pauses():
     return paused, got
 
 
-@pytest.mark.parametrize("name", sorted(CHECKS))
+RUN_HERE = sorted(name for name in CHECKS if os.name != "nt" or name not in UNIX_CHECKS)
+
+
+@pytest.mark.parametrize("name", RUN_HERE)
 @pytest.mark.parametrize("loop", ["uvloop", "vector2loop"])
 def test_as_asyncio(name, loop):
     if loop == "uvloop":
@@ -1123,7 +1145,7 @@ def test_as_asyncio(name, loop):
     assert got == expected
 
 
-@pytest.mark.parametrize("name", sorted(CHECKS))
+@pytest.mark.parametrize("name", RUN_HERE)
 def test_as_asyncio_in_debug_mode(name):
     assert _run("vector2loop", CHECKS[name], debug=True) == _run("asyncio", CHECKS[name], debug=True)
 
@@ -1228,6 +1250,7 @@ def ctrl_c():
     signal.signal(signal.SIGINT, old)
 
 
+@unix_only
 def test_ctrl_c_reaches_a_sleeping_loop(ctrl_c):
     loop = _factory("vector2loop")()
     timer = threading.Timer(0.1, signal.pthread_kill, (threading.get_ident(), signal.SIGINT))
@@ -1277,10 +1300,10 @@ def test_loops_one_after_the_other_leave_nothing():
 
     once()
     gc.collect()
-    files = len(os.listdir("/proc/self/fd"))
+    files = _open_files()
     refs = [once() for _ in range(20)]
     gc.collect()
-    assert len(os.listdir("/proc/self/fd")) == files
+    assert _open_files() == files
     assert not [ref for ref in refs if ref() is not None]
 
 
@@ -1300,6 +1323,7 @@ def test_a_loop_that_is_not_closed_is_collected_and_says_so():
     right.close()
 
 
+@unix_only
 def test_a_forked_child_has_a_loop_of_its_own():
     async def work():
         await asyncio.sleep(0.01)
@@ -1890,6 +1914,7 @@ def test_set_watched_item_del_reentrancy():
     assert _run("vector2loop", check)[0] == (b"hi\n", b"")
 
 
+@unix_only
 def test_lazy_self_pipe_works_with_signals():
     async def check():
         loop = asyncio.get_running_loop()

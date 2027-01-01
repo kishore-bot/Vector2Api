@@ -10,7 +10,8 @@ use pyo3::types::{PyByteArray, PyBytes, PyDict};
 use super::super::gil::drop_py;
 use super::super::{LoopCore, current_core_ptr};
 use super::stream::{dict_get, dict_of, dict_peek, dict_set};
-use super::stream_cache::{ReaderTable, set_watched_item};
+use super::stream_cache::ReaderTable;
+use super::watch::set_watched_item;
 use super::stream_view::{ReaderView, StepOut, asyncio_exc, discard_front, extract_seps, find_earliest, stop_with, take_front};
 
 enum ReadKind {

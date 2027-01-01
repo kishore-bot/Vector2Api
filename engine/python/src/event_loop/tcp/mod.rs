@@ -19,6 +19,7 @@ mod stream;
 pub(in crate::event_loop) mod stream_cache;
 pub(in crate::event_loop) mod stream_fast;
 mod stream_view;
+mod watch;
 pub(super) mod write;
 
 pub(super) struct StreamCache {
