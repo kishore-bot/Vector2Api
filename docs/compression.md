@@ -11,7 +11,7 @@ use = ["compression"]
 [compression]
 ```
 
-The section must stand there, also when it is empty. From then on answers go out as
+The module in `use` is enough; the section is for other values. From then on answers go out as
 zstd, brotli or gzip, whichever the client takes, in this order.
 
 | Key | Default | Meaning |

@@ -37,9 +37,9 @@ async fn fits(
     let used = match dav.usage.get(&who.tenant, now) {
         Some(used) => used,
         None => {
-            let used = files.used(&who.asker).await?;
-            dav.usage.counted(&who.tenant, used, now);
-            used
+            let listing = dav.usage.list(&who.tenant);
+            let listed = files.used(&who.asker).await?;
+            listing.counted(listed, now)
         }
     };
     let others = dav.flying.of(&who.tenant).saturating_sub(held);
