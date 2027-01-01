@@ -188,7 +188,7 @@ impl<'a, 'py> ReaderView<'a, 'py> {
         waiter_b.setattr(intern!(py, "_asyncio_future_blocking"), true)?;
         if let (Some(rdict), Some(core)) = (self.rdict, &self.core) {
             set_watched_item(rdict, waiter_key, waiter_b)?;
-            core.get().local.with(py, |state| state.readers.set_waiter(py, rdict, Some(waiter.clone_ref(py))));
+            drop(core.get().local.with(py, |state| state.readers.set_waiter(rdict, Some(waiter.clone_ref(py)))));
         } else {
             dict_set(self.rdict, self.reader, waiter_key, waiter_b)?;
         }

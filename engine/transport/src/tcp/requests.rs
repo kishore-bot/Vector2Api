@@ -49,19 +49,14 @@ impl TcpRequests {
         udp_port: u16,
         protocols: Vec<Arc<dyn CallProtocol>>,
     ) -> Self {
-        let inflight = limits.max_inflight;
         Self {
+            authenticated: Arc::new(Sessions::of_requests(&limits)),
             service,
             limits,
             alt_svc: HeaderValue::from_str(&format!("h3=\":{udp_port}\"; ma=86400"))
                 .expect("numeric port forms a valid header"),
             counters: Arc::default(),
             events: Arc::default(),
-            authenticated: Arc::new(Sessions::with_limits(
-                inflight,
-                (inflight / 4).max(1),
-                (inflight / 8).max(1),
-            )),
             protocols: protocols.into(),
         }
     }

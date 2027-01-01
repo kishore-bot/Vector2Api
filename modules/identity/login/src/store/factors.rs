@@ -34,6 +34,8 @@ pub(crate) trait FactorStore {
     fn add_login_code<'a>(&'a self, code: &'a Once, most: i64, each: usize, now: i64) -> Step<'a, bool>;
     /// Uses the code up. One call gets it.
     fn take_code<'a>(&'a self, id: &'a str, now: i64) -> Step<'a, Option<Once>>;
+    /// A code that was taken for nothing works once more. `false`: it is gone.
+    fn give_back_code<'a>(&'a self, id: &'a str) -> Step<'a, bool>;
 
     fn add_passkey<'a>(&'a self, passkey: &'a Passkey, epoch: i64, most: i64) -> Step<'a, Added>;
     fn passkey<'a>(&'a self, id: &'a str) -> Step<'a, Option<Passkey>>;

@@ -173,31 +173,32 @@ impl ReaderTable {
         })
     }
 
+    /// Gives back what was there. The caller drops it after the state of the loop is free
+    /// again: the end of a Python object can run code that asks for that state.
     #[inline]
-    pub(super) fn insert(&mut self, py: Python<'_>, slot: ReaderSlot) {
+    #[must_use = "drop it outside of `core.local.with`"]
+    pub(super) fn insert(&mut self, slot: ReaderSlot) -> Option<ReaderSlot> {
         if self.slots.is_empty() {
             self.slots.resize_with(TABLE_LEN, || None);
         }
         let idx = Self::idx(slot.rdict_ptr);
-        if let Some(old) = self.slots[idx].replace(slot) {
-            old.dispose(py);
-        }
+        self.slots[idx].replace(slot)
     }
 
+    /// Gives back the object that is not needed any more, as `insert` does.
     #[inline]
-    pub(super) fn set_waiter(&mut self, py: Python<'_>, rdict: &Bound<'_, PyDict>, waiter: Option<Py<PyAny>>) {
+    #[must_use = "drop it outside of `core.local.with`"]
+    pub(super) fn set_waiter(&mut self, rdict: &Bound<'_, PyDict>, waiter: Option<Py<PyAny>>) -> Option<Py<PyAny>> {
         if self.slots.is_empty() {
-            return;
+            return waiter;
         }
         let rdict_ptr = rdict.as_ptr() as usize;
         if let Some(slot) = &mut self.slots[Self::idx(rdict_ptr)]
             && slot.rdict_ptr == rdict_ptr
         {
-            if let Some(old) = std::mem::replace(&mut slot.waiter, waiter) {
-                drop_py(py, old);
-            }
-        } else if let Some(w) = waiter {
-            drop_py(py, w);
+            std::mem::replace(&mut slot.waiter, waiter)
+        } else {
+            waiter
         }
     }
 
@@ -258,7 +259,9 @@ impl ReaderTable {
             overrides_checked: slot.overrides_checked,
             overrides_ok: slot.overrides_ok,
         };
-        core.local.with(py, |state| state.readers.insert(py, slot));
+        if let Some(old) = core.local.with(py, |state| state.readers.insert(slot)) {
+            old.dispose(py);
+        }
         Ok(Some(copy))
     }
 

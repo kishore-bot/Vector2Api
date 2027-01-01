@@ -152,6 +152,10 @@ impl FactorStore for DbStore {
         })
     }
 
+    fn give_back_code<'a>(&'a self, id: &'a str) -> Step<'a, bool> {
+        Box::pin(async move { Ok(self.count(c::GIVE_BACK_CODE, &[id.into()]).await? == 1) })
+    }
+
     fn add_passkey<'a>(&'a self, passkey: &'a Passkey, epoch: i64, most: i64) -> Step<'a, Added> {
         Box::pin(async move {
             let args = [

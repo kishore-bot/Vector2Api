@@ -102,7 +102,7 @@ pub(crate) fn forgot(state: &Arc<State>, name: &str) -> Result<(), Fault> {
 /// Gives a code back that was taken for nothing: the server was too busy, so the
 /// person can use the link once more. The fault stays the answer.
 pub(crate) async fn not_used(state: &State, once: &Once, fault: Fault) -> Fault {
-    if !matches!(state.store.add_code(once, MOST_LIVE, state.now()).await, Ok(true)) {
+    if !matches!(state.store.give_back_code(&once.id).await, Ok(true)) {
         (state.log)(Level::Warn, "login: a link was used up by a request that the server could not do");
     }
     fault

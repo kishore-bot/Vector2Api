@@ -17,6 +17,8 @@ pub(super) struct Shared {
     pub(super) pulse: Option<Arc<Pulse>>,
     pub(super) limits: Limits,
     pub(super) event_sessions: OnceLock<Arc<Sessions>>,
+    /// The places of known callers, as over TCP.
+    pub(super) authenticated: Arc<Sessions>,
     pub(super) in_flight: AtomicUsize,
     pub(super) served: AtomicU64,
     pub(super) shed: AtomicU64,
@@ -35,6 +37,11 @@ impl Shared {
             cancelled: self.cancelled.load(Relaxed),
             refused_connections: self.refused.load(Relaxed),
         }
+    }
+
+    /// The seats of answers and sessions that stay open.
+    pub(super) fn live(&self) -> &Arc<Sessions> {
+        self.event_sessions.get_or_init(|| Arc::new(Sessions::of(&self.limits)))
     }
 
     /// Takes a place for one request, or `None` when the server is full.

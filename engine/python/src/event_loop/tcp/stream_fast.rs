@@ -300,7 +300,7 @@ impl StreamReadOp {
                             drop_py(py, buffer_ref);
                             return Err(err);
                         }
-                        core.local.with(py, |state| state.readers.set_waiter(py, rdict, None));
+                        drop(core.local.with(py, |state| state.readers.set_waiter(rdict, None)));
                     }
                 }
                 if let Some(w) = waiter_ref {

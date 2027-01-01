@@ -333,7 +333,7 @@ fn feed_with_originals(
             drop_py(py, waiter);
             return Err(err);
         }
-        core.local.with(py, |state| state.readers.set_waiter(py, rdict, None));
+        drop(core.local.with(py, |state| state.readers.set_waiter(rdict, None)));
         let waiter_b = waiter.bind(py);
         if let Err(err) = wake_waiter(py, waiter_b) {
             drop_py(py, waiter);

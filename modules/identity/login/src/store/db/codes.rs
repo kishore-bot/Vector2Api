@@ -1,6 +1,6 @@
 //! The functions on codes and challenges that work once.
 
-use v2_db_use::{Arg, Expr, Fun, Function, Sign, add, check, count, counted, find, get, put, remove, take};
+use v2_db_use::{Arg, Expr, Fun, Function, Sign, add, change, check, count, counted, find, get, put, remove, take};
 
 use super::tables::*;
 
@@ -10,6 +10,7 @@ pub(super) const LOGIN_CODES_OF: Fun = Fun("login_codes_of");
 pub(super) const DROP_CODES: Fun = Fun("drop_codes");
 pub(super) const ADD_LOGIN_CODE: Fun = Fun("add_login_code");
 pub(super) const TAKE_CODE: Fun = Fun("take_code");
+pub(super) const GIVE_BACK_CODE: Fun = Fun("give_back_code");
 
 const KEY: Arg = Arg::text("key");
 const NOW: Arg = Arg::int("now");
@@ -87,5 +88,8 @@ pub(super) fn functions() -> Vec<Function> {
         Function::new(TAKE_CODE, &[WHICH, NOW])
             .then(take(CODES, 1).when(ID.eq(WHICH)).when(USED.eq(false)).when(EXPIRES.gt(NOW)).set(USED.set(true)))
             .gives(&[USER_ID, PURPOSE, EPOCH, EXPIRES]),
+        // The row is still there, so it cannot be added again.
+        Function::new(GIVE_BACK_CODE, &[WHICH])
+            .then(change(CODES).when(ID.eq(WHICH)).when(USED.eq(true)).set(USED.set(false))),
     ]
 }

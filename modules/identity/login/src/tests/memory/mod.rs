@@ -32,6 +32,8 @@ pub(super) struct Data {
     pub(super) recovery: HashSet<(String, String)>,
     pub(super) passkeys: HashMap<String, Passkey>,
     pub(super) codes: HashMap<String, Once>,
+    /// The table keeps them too, until the clean-up: their id stays taken.
+    pub(super) used_codes: HashMap<String, Once>,
     pub(super) attempts: HashMap<String, Attempts>,
     pub(super) ended: HashMap<String, Ended>,
     pub(super) ended_sessions: HashMap<String, EndedSession>,
@@ -45,7 +47,7 @@ impl Data {
 
     fn put_code(&mut self, code: &Once, most: i64, now: i64) -> bool {
         let same = |c: &&Once| c.user == code.user && c.purpose == code.purpose && c.expires > now;
-        let room = (self.codes.values().filter(same).count() as i64) < most;
+        let room = (self.codes.values().filter(same).count() as i64) < most && !self.used_codes.contains_key(&code.id);
         if room {
             self.codes.insert(code.id.clone(), code.clone());
         }

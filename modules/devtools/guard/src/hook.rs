@@ -39,9 +39,13 @@ pub fn denied(event: &Value) -> Option<&'static str> {
         },
         other => told(other),
     };
-    let plain = text.replace(['"', '\'', '\\'], "");
-    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    PERSON.iter().any(|word| plain.contains(word)).then_some(REFUSAL)
+    // A `\` hides a letter in a Linux shell, and parts the folders of a path on Windows.
+    let named = |between: &str| {
+        let plain = text.replace(['"', '\''], "").replace('\\', between);
+        let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+        PERSON.iter().any(|word| plain.contains(word))
+    };
+    (named("") || named("/")).then_some(REFUSAL)
 }
 
 fn told(input: &Value) -> String {

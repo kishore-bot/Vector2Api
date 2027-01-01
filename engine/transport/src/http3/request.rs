@@ -26,7 +26,6 @@ use super::write::{WriteEnd, send, send_parts};
 use crate::finishing;
 use crate::flowing;
 use crate::h1_head::{no_connection_fields, with_host};
-use crate::session::Sessions;
 use crate::webtransport::{self, Server, Takeover};
 
 #[cold]
@@ -76,10 +75,7 @@ pub(super) async fn request(
     };
     if let Some(takeover) = takeover.filter(|_| webtransport::asks(&head) && no_connection_fields(head.headers())) {
         // A session has its own seats and no request deadline.
-        let sessions = shared
-            .event_sessions
-            .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
-        let server = Server { service: &shared.service, sessions, limits: &shared.limits };
+        let server = Server { service: &shared.service, sessions: shared.live(), limits: &shared.limits };
         let status = webtransport::serve(head, stream, server, peer, takeover).await;
         if let Some(record) = record {
             let outcome = match status {
@@ -135,6 +131,7 @@ pub(super) async fn request(
     let mut endpoint = None;
     let mut event_seat = None;
     let mut live_body = None;
+    let mut place_of_caller = None;
     let admitted = catch_unwind(AssertUnwindSafe(|| match trace {
         _ if !no_connection_fields(head.headers()) => Err(Error::BadRequest.into()),
         None => shared.service.admit(&view),
@@ -146,16 +143,13 @@ pub(super) async fn request(
     let admitted = admitted.map(|result| {
         result.and_then(|call| {
             if call.live_body {
-                let sessions = shared
-                    .event_sessions
-                    .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
-                live_body = Some(sessions.claim(&call));
+                live_body = Some(shared.live().claim(&call));
             }
             if call.events {
-                let sessions = shared
-                    .event_sessions
-                    .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
-                event_seat = Some(sessions.enter(&call)?);
+                event_seat = Some(shared.live().enter(&call)?);
+            }
+            if call.caller.is_some() || call.identity.is_some() {
+                place_of_caller = Some(shared.authenticated.enter(&call)?);
             }
             Ok(call)
         })
@@ -316,6 +310,7 @@ pub(super) async fn request(
     drop(permits);
     drop(adaptive_permit);
     drop(event_seat);
+    drop(place_of_caller);
     place.end = match (shed, written == WriteEnd::Sent) {
         (true, _) => End::Shed,
         (false, true) => End::Served,

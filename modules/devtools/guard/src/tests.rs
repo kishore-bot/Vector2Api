@@ -79,6 +79,8 @@ fn the_hook_refuses_what_only_a_person_does() {
     let bash = |command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command } });
     assert!(hook::denied(&bash("vector2 guard  'grant'")).is_some());
     assert!(hook::denied(&bash("cat ~/.local/state/vector2/guard/x/grants.json")).is_some());
+    assert!(hook::denied(&bash(r"type %USERPROFILE%\.local\state\vector2\guard\x\grants.json")).is_some());
+    assert!(hook::denied(&bash(r"vector2 gu\ard gr\ant")).is_some());
     assert!(hook::denied(&bash("vector2 guard check")).is_none());
     let text = json!({ "tool_input": { "file_path": "README.md", "content": "run guard grant" } });
     assert!(hook::denied(&text).is_none());
