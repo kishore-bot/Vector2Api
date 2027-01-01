@@ -63,8 +63,9 @@ pub(crate) async fn finish(files: &impl Files, who: &Caller, id: &str, now: u64)
     if found.done {
         // The app may have removed the file since.
         files.size(&who.asker, &done.path).await?.ok_or_else(missing)?;
-        // A delete that was cut before left parts behind.
-        remove_parts(files, who, &found).await?;
+        // A delete that was cut before left parts behind. The file is there also
+        // when they cannot go now: they go when the upload is old.
+        let _ = remove_parts(files, who, &found).await;
         return Ok(done);
     }
     assemble(files, who, &folder, &found, &done.path).await?;

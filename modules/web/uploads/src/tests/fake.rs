@@ -12,7 +12,7 @@ pub(super) struct Memory {
     pub files: RefCell<BTreeMap<String, Vec<u8>>>,
     open: RefCell<Vec<(String, Vec<u8>)>>,
     pub quota: Option<u64>,
-    /// A file that cannot be read.
+    /// A file that cannot be read or removed.
     pub broken: Option<String>,
 }
 
@@ -38,6 +38,9 @@ impl Files for Memory {
     }
 
     async fn delete(&self, _: &Val, path: &str) -> Result<(), Error> {
+        if self.broken.as_deref() == Some(path) {
+            return Err(Error::failed("disk", "broken"));
+        }
         self.files.borrow_mut().remove(path).map(drop).ok_or_else(missing)
     }
 
