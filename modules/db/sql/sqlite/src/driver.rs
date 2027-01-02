@@ -134,12 +134,7 @@ impl Driver for SqliteDriver {
 
     async fn begin(&self, begin: Begin) -> Result<SqliteTx, Fault> {
         let lane = if begin.writes { &self.writer } else { &self.readers };
-        let lease = lane.lease().await?;
-        // IMMEDIATE takes the write lock now: a busy writer is seen here, not in the middle.
-        let verb = if begin.writes { "BEGIN IMMEDIATE" } else { "BEGIN DEFERRED" };
-        let mut tx = SqliteTx::new(lease, self.limit(begin.limit));
-        tx.begin(verb).await?;
-        Ok(tx)
+        Ok(SqliteTx::new(Arc::clone(lane), begin.writes, self.limit(begin.limit)))
     }
 
     async fn run(&self, tx: &mut SqliteTx, op: &Prepared, values: &[Datum]) -> Result<SqliteRows, Fault> {
