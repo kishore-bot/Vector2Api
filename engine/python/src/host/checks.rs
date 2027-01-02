@@ -82,6 +82,11 @@ pub(super) fn refuse_hooked_contracts(
 }
 
 impl App {
+    /// Whether a start hook may not run beside another version of the app.
+    pub(crate) fn starts_alone(&self) -> bool {
+        self.hooks.iter().any(|hook| hook.starts && hook.alone)
+    }
+
     /// `(number of the unit, method, name)` of each route that is open to
     /// everybody and has no `rate=`, for `vector2 check`.
     pub(crate) fn open_without_rate(&self) -> Vec<(usize, &str, &str)> {
@@ -89,4 +94,24 @@ impl App {
         let open = routes.filter(|one| one.public && one.rate.is_none());
         open.map(|one| (one.unit, one.function.as_str(), one.name.as_str())).collect()
     }
+}
+
+/// Logs what the rules of the flavor warn of, for `serve`: it has nobody before it, as
+/// `run` has the command line. Gives the Python module that serves.
+pub(super) fn said(py: Python<'_>, warnings: Vec<String>) -> PyResult<Bound<'_, PyModule>> {
+    let serve = py.import("vector2._loop")?;
+    let log = serve.getattr("log")?;
+    for warning in warnings {
+        log.call_method1("warning", (warning,))?;
+    }
+    Ok(serve)
+}
+
+/// One set of modules for each process: a second one would take the place of the
+/// first, and the stop of one app would close the modules of the other.
+pub(super) fn alone(open: bool) -> PyResult<()> {
+    if open {
+        stop!("another app with modules runs in this process. Stop it first, or start this one in a process of its own");
+    }
+    Ok(())
 }

@@ -101,7 +101,9 @@ cannot be checked.
 With `fresh=True`, the default, each client starts with empty databases:
 
 - **SQLite**: the files are removed and made again, with the tables of the models
-  and modules. Your migrations are not run.
+  and modules. Your migrations are not run. Test runs in several processes at
+  once (such as `pytest -n`) share the file and remove it under each other: use
+  `:memory:`, or one process.
 - **PostgreSQL**: for each entry a database `NAME_v2t_<random>` is made on the
   same server, with the tables, and dropped at the end, also when the test fails
   or is cancelled. Tests that run side by side (in their own processes) do not
@@ -147,6 +149,11 @@ payments, AI models, storage) is stopped: a POST, PUT, PATCH or DELETE that woul
 leave this computer fails. A GET or HEAD still goes, so that sign-in keys can be
 read at the start. Brokers (NATS, Kafka, Redis, MQTT), `remote` services and a
 library of your own are not held back: point them at this computer.
+
+A client has files and cache keys of its own. The folder of `local` storage is a
+temporary one, removed when the client ends, and the keys of `[cache]` get a
+prefix of the run, such as `shop-test-1a2b3c4d5e6f7081`. Only those are removed.
+What the app stored is not read and not touched.
 
 ## Jobs
 

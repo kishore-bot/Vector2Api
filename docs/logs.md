@@ -37,7 +37,8 @@ stream sends its headers before most of its lines, so it may have none.
 
 ## What has an id
 
-- A request, with all the tasks and `asyncio.to_thread` calls that it starts.
+- A request, with all the tasks and `@on(...)` and `asyncio.to_thread` calls
+  that it starts.
 - A stream and a `@session`: one id for the whole of it.
 - A job, a listener, `@on_message` and other work that a module runs: an id of
   its own, the one the module gave the run when it gave one.
@@ -50,6 +51,12 @@ itself, unless it ends in `, request <id>` as the line of a 500 does.
 With `[pulse] enabled = true`, the id is the trace id of the request. A
 `traceparent` header counts only from the addresses in `[pulse] trust`, so a
 client cannot choose its id. A sent `X-Request-Id` is never used.
+
+A line that a module writes stays one line: a new line or another control
+character in it, which may come from a client or another service, is written as
+its escape, such as `\n`. In the text form the engine also writes a
+control character of a traceback this way, such as an escape in the message of
+an error; the traceback keeps its lines.
 
 ## `[server] log`
 
@@ -65,7 +72,11 @@ log = "json"
 {"timestamp":"2026-12-28T10:00:00.000000Z","level":"WARNING","logger":"shop","message":"no price for tea","request_id":"9f0c2a51d4e7b813","route":"/shop/prices/{item}","kind":"request"}
 ```
 
-`text`, the default, is the message with `request_id=` behind it. The keys of
+`text`, the default, is the message with `request_id=` behind it. A traceback and
+every other further line of a record stand four spaces in: a line at the left
+edge always begins a record.
+
+The keys of
 `json`: `timestamp`, `level`, `logger`, `message`, and when there is one
 `request_id`, `route` (the template, never the path that was asked for), `kind`
 (`request`, `stream`, `session`, or the module that runs the work, such as

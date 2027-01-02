@@ -7,7 +7,7 @@ use crate::secret::Secret;
 
 /// The keys that a developer writes. Secrets come from the vault.
 const KEYS: &[&str] = &[
-    "sign_up", "cookie", "api_keys", "totp", "confirm_mail", "tenant", "permissions", "origins", "access", "refresh",
+    "sign_up", "cookie", "api_keys", "totp", "confirm_mail", "change_mails", "tenant", "permissions", "origins", "access", "refresh",
     "idle", "publish", "issuer", "dpop",
     "passkeys", "reset_url", "confirm_url", "name", "database", "argon_memory_kib", "argon_rounds", "hashes_at_once",
 ];
@@ -63,6 +63,7 @@ impl Config {
             totp: false,
             passkeys: String::new(),
             confirm_mail: false,
+            change_mails: true,
             reset_url: None,
             confirm_url: None,
             name: "vector2".into(),
@@ -92,6 +93,7 @@ impl Config {
             }
             "totp" => self.totp = flag(key, &value)?,
             "confirm_mail" => self.confirm_mail = flag(key, &value)?,
+            "change_mails" => self.change_mails = flag(key, &value)?,
             "tenant" => self.tenant = Some(text(key, value)?),
             "permissions" => self.permissions = settings::texts("login", key, value)?,
             "origins" => self.origins = settings::texts("login", key, value)?,

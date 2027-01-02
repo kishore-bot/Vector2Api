@@ -14,7 +14,8 @@ server = "https://api.example.com"
 
 - `GET /openapi.json` is OpenAPI 3.2, made from the same types that check requests.
 - `GET /docs` is one page. It loads nothing from the network.
-- In the flavor `release` both answer 404 unless `serve = true`. Where they are served, everybody who reaches the
+- Without `serve` both are served only in the flavor `dev`. In `uat` and `release` they answer 404 unless
+  `serve = true`. Where they are served, everybody who reaches the
   app can read the route names, the permissions, how one signs in and the address of an outside provider.
 - `securitySchemes` and the `security` of each operation follow `[login]` and `[oidc]`: bearer token, API key,
   DPoP, the cookie of the browser, OpenID Connect. Without either, a bearer token.

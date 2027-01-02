@@ -14,12 +14,14 @@ use v2_studio_format::{FORMAT, Level, Problem};
 
 use super::commands::commands_in_use;
 use super::load::load;
+use super::pointer;
 use super::{Failed, Outcome, set_flavor};
 use crate::checking::{self, at, problem};
 use crate::circles::import_circle;
 use crate::declare::shown;
 use crate::errors::StartupError;
 use crate::host::{App, seal, want_atlas};
+use crate::imports::report;
 
 mod entries;
 
@@ -33,6 +35,9 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     let folder = std::path::absolute(&folder).unwrap_or(folder);
     checking::start(&folder);
     set_flavor(py, &check.flavor)?;
+    if check.imports {
+        report::begin(py)?;
+    }
     let loaded = load(py, &check.target);
     let mut found: Vec<Found> = checking::take().into_iter().map(plain).collect();
     let mut routes: Vec<(String, String, String)> = Vec::new();
@@ -43,16 +48,23 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     match loaded {
         Ok(app) => {
             routes = app.call_method0("routes")?.extract()?;
+            if check.imports {
+                let listed = Config::open(&folder, &check.flavor, true).and_then(|mut config| config.lazy_imports());
+                println!("{}\n", report::end(py, &folder, &listed.unwrap_or_default())?);
+            }
             found.extend(app.get().findings().into_iter().map(of_finding));
-            let unrun = app.get().unrun(py)?.into_iter();
+            let unrun = app.get().unrun(py, true)?.into_iter();
             found.extend(unrun.map(|text| plain(problem("hook.unrun", text))));
             let unlisted = app.get().unlisted(py)?.into_iter();
             found.extend(unlisted.map(|text| plain(warning("hook.unlisted", text))));
             found.extend(versions(&app, &folder)?.into_iter().map(plain));
+            found.extend(writing_queries(&app, &folder)?.into_iter().map(plain));
             found.extend(open_costs(&app, &folder)?.into_iter().map(plain));
             if let Err(error) = py.import("vector2._loop").and_then(|run| run.call_method1("check_locks", (&app,))) {
                 found.push(plain(problem("lock.database", redacted(&error.value(py).to_string()))));
             }
+            let said: Vec<String> = py.import("vector2._costs")?.call_method1("of_modules", (&app,))?.extract()?;
+            found.extend(said.into_iter().map(|text| plain(problem("startup.app", redacted(&text)))));
             if let Some(atlas) = &app.get().atlas {
                 found.extend(entries::of(atlas));
             }
@@ -86,7 +98,7 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     if let Err(error) = commands_in_use(py, &folder, &check.flavor) {
         let text = redacted(&error.value(py).to_string());
         // The load says the same when it failed at the modules.
-        if !found.iter().any(|(_, one)| one.text == text) {
+        if !found.iter().chain(&unprinted).any(|(_, one)| one.text == text) {
             found.push(plain(problem("module.command", text)));
         }
     }
@@ -97,8 +109,16 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
     if let Err(error) = flushed {
         error.print(py);
     }
-    let refused = |one: &Found| one.1.level == Level::Error;
-    let errors = found.iter().filter(|one| refused(one)).count();
+    let raised = ended.as_ref().and_then(|failed| match failed {
+        Failed::Raise(error) => Some(error),
+        Failed::Say(_) => None,
+    });
+    pointer::point(py, raised, &folder, found.iter_mut().chain(&mut unprinted));
+    // One mistake in a model is found at each function that uses it. Once the line of the
+    // mistake itself is known, they are the same.
+    let mut said = std::collections::HashSet::new();
+    found.retain(|(line, one)| said.insert((line.clone(), one.text.clone())));
+    let errors = found.iter().filter(|(_, one)| one.level == Level::Error).count();
     // Every problem says why and how to get out. The lines for the terminal are made already.
     for (_, problem) in found.iter_mut().chain(&mut unprinted) {
         v2_advisor::complete(problem);
@@ -140,6 +160,17 @@ fn versions(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
     let found: Vec<(PathBuf, u32, String)> =
         module.call_method1("check", (app.call_method0("_units")?, classes))?.extract()?;
     Ok(at_lines("db.version", found, folder))
+}
+
+/// The `@query` routes that call a `@db` function that writes.
+fn writing_queries(app: &Bound<'_, App>, folder: &Path) -> PyResult<Vec<Problem>> {
+    let py = app.py();
+    if !py.import("sys")?.getattr("modules")?.contains("vector2.db")? {
+        return Ok(Vec::new());
+    }
+    let module = py.import("vector2.db.query_check")?;
+    let found = module.call_method1("check", (app.call_method0("_units")?,))?.extract()?;
+    Ok(at_lines("db.query", found, folder))
 }
 
 /// The open routes without `rate=` that send mail or ask AI.
@@ -259,12 +290,16 @@ pub(super) fn of_failure(py: Python<'_>, failed: &Failed, folder: &Path) -> Prob
         let column: Option<u32> = value.getattr("offset").and_then(|v| v.extract()).ok();
         let one = problem("python.syntax", text);
         return match file {
-            Some(file) => at(
-                one,
-                shown(&file, folder),
-                line.unwrap_or(1),
-                column.unwrap_or(1).max(1),
-            ),
+            Some(file) => {
+                let mut one = at(one, shown(&file, folder), line.unwrap_or(1), column.unwrap_or(1).max(1));
+                let number = |key: &str| value.getattr(key).ok()?.extract::<u32>().ok();
+                if let Some(place) = one.at.as_mut()
+                    && number("end_lineno") == Some(place.line)
+                {
+                    place.end_column = number("end_offset").unwrap_or(0);
+                }
+                one
+            }
             None => one,
         };
     }

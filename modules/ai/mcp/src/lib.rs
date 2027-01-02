@@ -40,7 +40,7 @@ impl Module for Mcp {
     const WAITING: usize = 512;
     const SERVICES: &'static [Service<State>] = &[
         Service::later("mcp.http/1", service::http),
-        Service::now("mcp.metadata/1", service::metadata),
+        Service::later("mcp.metadata/1", service::metadata),
     ];
 
     fn open(settings: Config, host: &Host) -> Result<State, Error> {

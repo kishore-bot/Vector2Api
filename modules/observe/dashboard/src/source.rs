@@ -26,7 +26,7 @@ pub(crate) struct App {
 fn vector2() -> PathBuf {
     let beside = std::env::current_exe()
         .ok()
-        .and_then(|own| own.parent().map(|bin| bin.join("vector2")));
+        .and_then(|own| own.parent().map(|bin| bin.join(format!("vector2{}", std::env::consts::EXE_SUFFIX))));
     beside.filter(|file| file.is_file()).unwrap_or_else(|| "vector2".into())
 }
 

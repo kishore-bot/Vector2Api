@@ -40,6 +40,11 @@ fn parse(text: &str) -> Option<Parts> {
     })
 }
 
+/// Whether the text is `[+|-]digits[.digits]`.
+pub(crate) fn is_plain(text: &str) -> bool {
+    parse(text).is_some()
+}
+
 /// The text of a value that a decimal can hold: a text, or a whole number.
 fn text_of(value: &Datum) -> Option<String> {
     match value {

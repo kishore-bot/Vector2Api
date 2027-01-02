@@ -25,6 +25,7 @@ use crate::idempotency::{Keyed, idempotency_key};
 use crate::media::{accept_query, is_json, wants_events};
 use crate::request::{Call, Head, RawRequest, Waiting};
 use crate::route::{Bearer, Route};
+use crate::way::step_of_values;
 
 impl App {
     pub(crate) fn admit_head(
@@ -37,16 +38,34 @@ impl App {
         if let Some(answer) = self.preflight(head.method, head.headers) {
             return Err(answer);
         }
+        let way = self.way_of(head);
+        let stopped = |step: fn(&Response) -> &'static str, refusal: Response| match &way {
+            Some(way) => way.stopped(step(&refusal), refusal),
+            None => refusal,
+        };
         let (index, path) = self.find_route(head, trace).map_err(|mut refusal| {
             refusal.refusal = self.unrouted;
-            refusal
+            stopped(|_| "route", refusal)
         })?;
+        if let Some(way) = &way {
+            way.passed("route", &*self.routes[index].path);
+        }
         let refused = |mut refusal: Response| {
             refusal.refusal = self.routes[index].refusal;
             refusal
         };
-        let grant = self.grant(index, head, trace, admission, false).map_err(refused)?;
-        self.values(grant, path, head, trace, admission).map_err(refused)
+        let grant = self.grant(index, head, trace, admission, false);
+        let grant = grant.map_err(|refusal| match &way {
+            Some(way) => way.not_let_in(&self.routes[index], refused(refusal)),
+            None => refused(refusal),
+        })?;
+        if let Some(way) = &way {
+            way.known(&self.routes[index], &grant);
+        }
+        let call = self.values(grant, path, head, trace, admission);
+        let mut call = call.map_err(|refusal| stopped(step_of_values, refused(refusal)))?;
+        (call.way, call.told) = (way.clone(), way);
+        Ok(call)
     }
 
     /// The route of a head, and its path values. A HEAD is answered by the GET route.
@@ -442,6 +461,7 @@ pub(crate) fn assemble(
         essential: route.essential,
         permits: holds.permits,
         adaptive_permit: holds.adaptive_permit,
+        body_arrived: None,
         rate_check: holds.rate_check.map(Waiting),
         key: values.key,
         trace: trace.cloned(),
@@ -454,5 +474,7 @@ pub(crate) fn assemble(
         jar: values.jar,
         session: None,
         proven: holds.proven,
+        way: None,
+        told: None,
     }
 }

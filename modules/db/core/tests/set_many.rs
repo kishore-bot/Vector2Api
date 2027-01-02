@@ -62,7 +62,7 @@ fn one_statement_locks_only_where_the_row_alone_decides() {
             *rules = wheres;
         }
         let needed = v2_db::needed::fields(&plan);
-        let (program, _) = v2_db::compile::compile_linked(&cat, &plan, &needed, 0, &v2_db::compile::Extras::default(), None, true).expect("compiles");
+        let (program, _) = v2_db::compile::compile_linked(&cat, &plan, &needed, 0, &v2_db::compile::Extras::default(), None, v2_db::driver::Habits { one_lock: true, loose_links: false }).expect("compiles");
         program.ops
     };
     assert!(matches!(&locks(Vec::new())[..], [Op::Select { lock: true, .. }, Op::UpdateMany { .. }]));

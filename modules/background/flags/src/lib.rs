@@ -4,6 +4,7 @@ mod admin;
 mod cache;
 mod person;
 mod settings;
+mod stale;
 mod store;
 mod tables;
 
@@ -12,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use v2_sdk::{Args, Call, Error, Host, Level, Module, Reply, Service, Val, Work};
 
 use cache::Cache;
+use stale::Stale;
 use settings::{Config, Defaults};
 use store::DbStore;
 
@@ -103,6 +105,7 @@ async fn renew(state: Arc<State>) {
     // Many overrides are read in pages: a short interval must not cut that off.
     let limit = (interval * 2).max(std::time::Duration::from_secs(5));
     let mut warned = false;
+    let mut stale = Stale::default();
     loop {
         tokio::time::sleep(interval).await;
         let refreshed = tokio::time::timeout(limit, state.cache.refresh(&state.store, defaults)).await;
@@ -111,6 +114,9 @@ async fn renew(state: Arc<State>) {
             state.host.log(Level::Warn, "flags: cannot refresh. The last verified snapshot stays available.");
         }
         warned = failed;
+        if let Some(text) = stale.after(failed, std::time::Duration::from_secs_f64(state.cache.age().unwrap_or(0.0))) {
+            state.host.log(Level::Warn, &text);
+        }
     }
 }
 

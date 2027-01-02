@@ -6,17 +6,25 @@ writes the answers.
 
 ## Install
 
-Python 3.15 on Linux or Windows, x86-64:
+Python 3.15, 3.14 or 3.13 on Linux or Windows, x86-64:
 
 ```bash
 uv venv --python 3.15
-uv pip install "vector2api==2.0.0b2"
+uv pip install "vector2api==2.0.0b3"
 ```
 
 This is a test version; [PyPI](https://pypi.org/project/vector2api/#history) shows whether
 it is out. Without the exact number uv and pip give you an older version that works in
 another way. Run the commands below with `uv run --no-project vector2 ...`, or
 activate `.venv` first.
+
+3.15 is the best choice for a new app. On the older two:
+
+| | 3.14 | 3.13 |
+| --- | --- | --- |
+| `lazy import` as a word in the code | no, use [`[imports] lazy`](injection.md#lazy-imports) | no, the same |
+| A class that names a class further down the file | works | write the name as a text: `-> "Later"` |
+| `vector2 profiler`, "Slow code" in Studio | no | no |
 
 ## A new app
 
@@ -112,10 +120,11 @@ curl -k https://127.0.0.1:8443/greetings/hello
 | --- | --- |
 | `vector2 new NAME` | Makes a new app. See [tools.md](tools.md). |
 | `vector2 new feature NAME [FIELD:TYPE ...]` | Adds a working feature to the app of this folder: add, list, one, change, remove, and its tests. See [tools.md](tools.md#new-feature). |
+| `vector2 build` | One file of your app for a server, with its own Python. From `vector2 install build`. See [build.md](build.md). |
 | `vector2 new container` | Adds a container file for Podman and Docker. See [container.md](container.md). |
 | `vector2 split NAME` / `join NAME` | Gives a feature its own service, or takes it back. |
 | `vector2 dev` | Serves the app in the `dev` flavor. It starts again after each change of a `.py` or `.toml` file. A mistake in the code keeps the old version running. |
-| `vector2 run` | Serves the app as `vector.toml` says. The flavor is `release` unless you pass `--flavor`. Stops on SIGTERM or Ctrl+C after the running requests end and the modules have stored their own work, within `[limits] drain`. A second signal stops at once. |
+| `vector2 run` | Serves the app as `vector.toml` says. The flavor is `release` unless you pass `--flavor`. Stops on SIGTERM or Ctrl+C after the running requests end and the modules have stored their own work, within `[limits] drain`. A second signal cuts them off. A handler that never returns cannot hold the server: it is ended 20 s after `drain`, or 5 s after a second signal, with exit code 1, and the log names the handler. |
 | `vector2 check` | Imports the app, prints its routes and checks the rules of every flavor. It exits with 1 when a rule is broken. Importing runs your code, so check only code you trust. |
 | `vector2 install NAME` | Adds a module, such as `csv`. See [modules.md](modules.md). |
 | `vector2 remove NAME` | Takes a module out again. |

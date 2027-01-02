@@ -21,8 +21,11 @@ pub(crate) trait FactorStore {
     ) -> Step<'a, bool>;
     /// `false`: this step or a newer one was used.
     fn use_totp_step<'a>(&'a self, user: &'a str, step: i64) -> Step<'a, bool>;
+    /// The same secret under a new key, when `old` still stands there.
+    fn reseal_totp<'a>(&'a self, user: &'a str, old: &'a str, new: &'a str) -> Step<'a, bool>;
     fn use_recovery<'a>(&'a self, user: &'a str, id: &'a str) -> Step<'a, bool>;
-    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, ()>;
+    /// `false`: there was no secret.
+    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, bool>;
 
     /// A code of a user. `false`: there are `most` live ones of this purpose.
     fn add_code<'a>(&'a self, code: &'a Once, most: i64, now: i64) -> Step<'a, bool>;
@@ -31,6 +34,8 @@ pub(crate) trait FactorStore {
     fn add_login_code<'a>(&'a self, code: &'a Once, most: i64, each: usize, now: i64) -> Step<'a, bool>;
     /// Uses the code up. One call gets it.
     fn take_code<'a>(&'a self, id: &'a str, now: i64) -> Step<'a, Option<Once>>;
+    /// A code that was taken for nothing works once more. `false`: it is gone.
+    fn give_back_code<'a>(&'a self, id: &'a str) -> Step<'a, bool>;
 
     fn add_passkey<'a>(&'a self, passkey: &'a Passkey, epoch: i64, most: i64) -> Step<'a, Added>;
     fn passkey<'a>(&'a self, id: &'a str) -> Step<'a, Option<Passkey>>;

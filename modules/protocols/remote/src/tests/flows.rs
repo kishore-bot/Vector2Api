@@ -173,6 +173,31 @@ fn one_frame_waits_and_a_reader_that_leaves_cancels_the_method() {
     assert!(frames.try_send(frames::item(b"3")).is_err());
 }
 
+#[tokio::test]
+async fn a_peer_that_leaves_cancels_its_call_also_when_the_job_queue_is_full() {
+    let folder = Folder::new("call-leaves");
+    let shared = shared(&folder, true);
+    let running = shared.running.get().unwrap();
+    let sent = headers(&folder, "P.price", &[]);
+    let mut call = Box::pin(crate::listener::serve(&shared, &sent, b"{}"));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(call.as_mut().poll(&mut context).is_pending());
+    while running.queue.try_send(Item::Cancel(0)).is_ok() {}
+    drop(call);
+    assert!(running.cancelled.try_lock().unwrap().try_recv().is_ok());
+}
+
+#[tokio::test]
+async fn a_call_or_flow_that_is_refused_for_a_full_queue_cancels_nothing() {
+    let folder = Folder::new("call-refused");
+    let shared = shared(&folder, true);
+    let running = shared.running.get().unwrap();
+    while running.queue.try_send(Item::Cancel(0)).is_ok() {}
+    assert!(crate::listener::serve(&shared, &headers(&folder, "P.price", &[]), b"{}").await.is_err());
+    assert!(serve_flow::serve(&shared, &headers(&folder, "P.live", &[]), b"{}").is_err());
+    assert!(running.cancelled.try_lock().unwrap().try_recv().is_err());
+}
+
 #[test]
 fn a_flow_that_the_two_sides_describe_differently_is_refused() {
     let method = |flow: serde_json::Value| {

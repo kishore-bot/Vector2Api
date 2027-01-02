@@ -2,8 +2,9 @@
 
 mod calls;
 mod held;
+mod risks;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_keyword, walk_parameter, walk_stmt};
 use ruff_python_ast::{Expr, Keyword, Operator, Parameter, Stmt};
@@ -21,6 +22,9 @@ pub(super) fn read(source: &str) -> Result<Module, Unread> {
         fixed_sql: false,
         sql_names: HashMap::new(),
         target: None,
+        functions: Vec::new(),
+        globals: HashSet::new(),
+        changed: Vec::new(),
         found: Module::default(),
     };
     let parsed = ruff_python_parser::parse_module(source)
@@ -28,6 +32,8 @@ pub(super) fn read(source: &str) -> Result<Module, Unread> {
     for statement in &parsed.syntax().body {
         walker.visit_stmt(statement);
     }
+    walker.shared_state();
+    walker.found.lines = u32::try_from(source.lines().count()).unwrap_or(u32::MAX);
     Ok(walker.found)
 }
 
@@ -46,6 +52,11 @@ struct Walker<'s> {
     sql_names: HashMap<String, String>,
     /// The call that is being assigned, and the name it goes to.
     target: Option<(TextRange, String)>,
+    functions: Vec<risks::Function>,
+    /// Names of the module that hold a dict, a list or a set.
+    globals: HashSet<String>,
+    /// What a function changes by name: the name and the line.
+    changed: Vec<(String, u32)>,
 }
 
 fn dotted(expr: &Expr) -> String {
@@ -159,6 +170,8 @@ impl Walker<'_> {
 
 impl<'a> Visitor<'a> for Walker<'_> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        self.statement_risks(stmt);
+        let around = self.functions.len();
         let depth = self.open.len();
         // What a function or class assigns stays inside it.
         let inner = matches!(stmt, Stmt::ClassDef(_) | Stmt::FunctionDef(_));
@@ -182,13 +195,18 @@ impl<'a> Visitor<'a> for Walker<'_> {
             }
             Stmt::FunctionDef(function) => {
                 let marks = function.decorator_list.iter();
-                let marks = marks.map(|one| self.mark(&one.expression, one.range())).collect();
+                let marks: Vec<Mark> = marks.map(|one| self.mark(&one.expression, one.range())).collect();
                 let line = self.line(function.name.range());
-                let fields =
+                let fields: Vec<String> =
                     function.parameters.iter().map(|one| one.name().as_str().to_owned()).collect();
                 let range = function.range();
                 let start = function.decorator_list.first().map_or(range.start(), |mark| mark.range().start());
+                self.enter(function.is_async, &marks, &fields);
                 self.open_decl(function.name.as_str(), false, line, TextRange::new(start, range.end()), marks, fields);
+                let (from, to) = (self.line(range), self.line(TextRange::empty(range.end())));
+                if let Some(decl) = self.found.decls.last_mut() {
+                    decl.lines = to.saturating_sub(from) + 1;
+                }
                 let p = &function.parameters;
                 for one in p.posonlyargs.iter().chain(p.args.iter()).chain(p.kwonlyargs.iter()) {
                     if let Some(default) = &one.default {
@@ -260,11 +278,13 @@ impl<'a> Visitor<'a> for Walker<'_> {
         match stmt {
             Stmt::Assign(assign) => {
                 for target in &assign.targets {
+                    self.follow(target, &assign.value);
                     self.keep(target, &assign.value);
                 }
             }
             Stmt::AnnAssign(assign) => {
                 if let Some(value) = &assign.value {
+                    self.follow(&assign.target, value);
                     self.keep(&assign.target, value);
                 }
             }
@@ -274,6 +294,7 @@ impl<'a> Visitor<'a> for Walker<'_> {
             self.sql_names = names;
         }
         self.open.truncate(depth);
+        self.functions.truncate(around);
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {

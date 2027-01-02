@@ -8,6 +8,7 @@ use tokio::runtime::Builder;
 use v2_config::{Config, Shape};
 use v2_server::Signals;
 
+use crate::debug::Debug;
 use crate::supervise::{Events, supervise};
 use crate::texts;
 use crate::watch::{Watcher, run as watch};
@@ -28,6 +29,9 @@ pub struct Plan {
     pub features: Vec<String>,
     /// `--full`: every change starts a fresh process.
     pub full: bool,
+    /// `--debug`: a port for a debugger, in every version. A debugger has threads,
+    /// so no version is a fork.
+    pub debug: Option<Debug>,
 }
 
 /// Serves until Ctrl+C or SIGTERM. Gives the exit code.
@@ -39,7 +43,21 @@ pub fn run(plan: Plan) -> i32 {
         );
         return 1;
     }
-    let split = services(&plan);
+    let split = match services(&plan) {
+        Ok(split) => split,
+        Err(why) => {
+            eprintln!("error: {why}");
+            return 1;
+        }
+    };
+    // Before anything starts: a later version only takes the port of the one before.
+    let ports = split.iter().map(|one| one.debug).chain([plan.debug.filter(|_| split.is_empty())]);
+    for debug in ports.flatten() {
+        if let Err(why) = debug.free() {
+            eprintln!("error: {why}");
+            return 1;
+        }
+    }
     if split.is_empty() {
         return one(&Arc::new(plan));
     }
@@ -54,12 +72,12 @@ pub fn run(plan: Plan) -> i32 {
 /// A plan for each `[services.NAME]` of a split app, with public ports one after
 /// the other from `[server] port`. Empty for every other app. A file that cannot
 /// be read gives none too: the child reports that error itself.
-fn services(plan: &Plan) -> Vec<Arc<Plan>> {
+fn services(plan: &Plan) -> Result<Vec<Arc<Plan>>, String> {
     let Ok(mut config) = Config::open(&plan.folder, "dev", true) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if !matches!(config.shape(), Ok(Some(Shape::Services))) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let base = plan.port.or_else(|| config.server().ok().map(|server| server.port));
     let base = base.unwrap_or(8443);
@@ -70,7 +88,8 @@ fn services(plan: &Plan) -> Vec<Arc<Plan>> {
             // Port 0 picks a free one for each.
             let port = if base == 0 { 0 } else { base.saturating_add(at) };
             println!("service {} on port {port}", service.name);
-            Arc::new(Plan {
+            let debug = plan.debug.map(|debug| debug.of_service(at)).transpose()?;
+            Ok(Arc::new(Plan {
                 python: plan.python.clone(),
                 target: plan.target.clone(),
                 folder: plan.folder.clone(),
@@ -79,7 +98,8 @@ fn services(plan: &Plan) -> Vec<Arc<Plan>> {
                 service: Some(service.name),
                 features: service.features,
                 full: plan.full,
-            })
+                debug,
+            }))
         })
         .collect()
 }

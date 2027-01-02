@@ -9,15 +9,28 @@ use crate::catalog::{Module, State, is_service};
 /// The modules to have after the install, needs first. `present` are the names
 /// already installed or in use: they are kept, and their own needs are not
 /// walked again.
+#[cfg(test)]
 pub fn plan<'a>(
     roots: &[&str],
     catalog: &'a [Module],
     present: &[String],
 ) -> Result<Vec<&'a Module>, String> {
+    plan_listed(roots, catalog, present, &[])
+}
+
+/// `plan`, where `present` are installed and `listed` are the names of
+/// `[modules] use`. A listed one that is not installed is walked for its needs.
+pub fn plan_listed<'a>(
+    roots: &[&str],
+    catalog: &'a [Module],
+    present: &[String],
+    listed: &[String],
+) -> Result<Vec<&'a Module>, String> {
     let mut walk = Walk {
         catalog,
         roots,
         present,
+        listed,
         done: Vec::new(),
         stack: Vec::new(),
     };
@@ -36,6 +49,7 @@ struct Walk<'a, 'p> {
     /// What the developer named: a choice between several givers.
     roots: &'p [&'p str],
     present: &'p [String],
+    listed: &'p [String],
     done: Vec<&'a Module>,
     stack: Vec<&'a Module>,
 }
@@ -139,6 +153,11 @@ impl<'a> Walk<'a, '_> {
             .iter()
             .filter(|m| m.name.is_some() && m.gives.contains(&need))
             .collect();
+        // One that vector.toml names is the choice, and is installed if it is not.
+        let listed = givers.iter().find(|m| m.name.is_some_and(|name| self.listed.iter().any(|one| one == name)));
+        if let Some(giver) = listed {
+            return self.visit(giver);
+        }
         let named: Vec<&'a Module> =
             givers.iter().copied().filter(|m| m.name.is_some_and(|name| self.roots.contains(&name))).collect();
         if !named.is_empty() {
@@ -259,6 +278,21 @@ mod tests {
             let found = plan(&roots, CATALOG, &[]).unwrap();
             assert_eq!(ids(&found), vec!["neo", "needs_db"]);
         }
+    }
+
+    #[test]
+    fn a_listed_module_that_is_not_installed_brings_its_needs() {
+        let listed = ["a".to_string(), "b".to_string()];
+        let found = super::plan_listed(&["a"], CATALOG, &[], &listed).unwrap();
+        assert_eq!(ids(&found), vec!["c", "b", "a"]);
+        // Installed ones are kept as they are.
+        let found = super::plan_listed(&["a"], CATALOG, &["b".to_string()], &listed).unwrap();
+        assert_eq!(ids(&found), vec!["b", "a"]);
+        // A listed giver is the choice, and is installed when it is not.
+        let found = super::plan_listed(&["needs_db"], CATALOG, &[], &["neo".to_string()]).unwrap();
+        assert_eq!(ids(&found), vec!["neo", "needs_db"]);
+        let found = super::plan_listed(&["needs_db"], CATALOG, &["neo".to_string()], &[]).unwrap();
+        assert_eq!(ids(&found), vec!["needs_db"]);
     }
 
     #[test]

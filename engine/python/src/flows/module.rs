@@ -15,6 +15,7 @@ use v2_abi::{Cell, Value};
 use v2_loader::{CallError, FlowReader};
 use v2_schema::json;
 
+use super::derived::{self, FlowOf};
 use crate::bridge::answers::module_error;
 use crate::host::{listen, signalled};
 
@@ -173,6 +174,21 @@ impl ModuleFlow {
 
 #[pymethods]
 impl ModuleFlow {
+    /// Each item as `function(item)`.
+    fn map(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::map(slf.as_any(), function)
+    }
+
+    /// Only the items for which `function(item)` is true.
+    fn filter(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::filter(slf.as_any(), function)
+    }
+
+    /// An item only after this many seconds without a newer one.
+    fn debounce(slf: &Bound<'_, Self>, seconds: f64) -> PyResult<FlowOf> {
+        derived::debounce(slf.as_any(), seconds)
+    }
+
     fn __aiter__(slf: Py<Self>) -> Py<Self> {
         slf
     }

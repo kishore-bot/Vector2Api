@@ -64,13 +64,18 @@ impl FactorStore for DbStore {
         Box::pin(async move { self.done(f::USE_STEP, &[user.into(), step.into()]).await })
     }
 
+    fn reseal_totp<'a>(&'a self, user: &'a str, old: &'a str, new: &'a str) -> Step<'a, bool> {
+        Box::pin(async move { self.done(f::RESEAL_TOTP, &[user.into(), old.into(), new.into()]).await })
+    }
+
     fn use_recovery<'a>(&'a self, user: &'a str, id: &'a str) -> Step<'a, bool> {
         Box::pin(async move { self.done(f::USE_RECOVERY, &[user.into(), id.into()]).await })
     }
 
-    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, ()> {
+    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, bool> {
         Box::pin(async move {
-            self.call(f::REMOVE_TOTP, &[user.into(), epoch.into()]).await.map(drop).map_err(guarded_error)
+            let answer = self.call(f::REMOVE_TOTP, &[user.into(), epoch.into()]).await.map_err(guarded_error)?;
+            Ok(answer.count()? > 0)
         })
     }
 
@@ -145,6 +150,10 @@ impl FactorStore for DbStore {
                 address: String::new(),
             }))
         })
+    }
+
+    fn give_back_code<'a>(&'a self, id: &'a str) -> Step<'a, bool> {
+        Box::pin(async move { Ok(self.count(c::GIVE_BACK_CODE, &[id.into()]).await? == 1) })
     }
 
     fn add_passkey<'a>(&'a self, passkey: &'a Passkey, epoch: i64, most: i64) -> Step<'a, Added> {

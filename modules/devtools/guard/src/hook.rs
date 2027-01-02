@@ -14,6 +14,7 @@ use crate::places;
 
 const MOST_EVENT: u64 = 1024 * 1024;
 const MOST_TOLD: usize = 20;
+pub const CLIENTS: [&str; 5] = ["claude", "codex", "copilot", "cursor", "antigravity"];
 /// Words of commands and paths that are for a person only.
 const PERSON: [&str; 7] = [
     "guard grant", "task start", "task end", "v2-task start", "v2-task end",
@@ -23,7 +24,9 @@ pub const REFUSAL: &str = "Only a person runs `guard grant` and `task start` or 
 
 /// Why a tool call is refused before it runs.
 pub fn denied(event: &Value) -> Option<&'static str> {
-    let input = event.get("tool_input").or_else(|| event.get("toolArgs"));
+    // Claude Code and Codex, Copilot, Antigravity; Cursor sends the command itself.
+    let input = event.get("tool_input").or_else(|| event.get("toolArgs")).or_else(|| event.get("toolCall"));
+    let input = input.or_else(|| event.get("command").map(|_| event));
     let Some(input) = input else {
         return Some("the hook got no tool input, so the call is not checked");
     };
@@ -36,13 +39,17 @@ pub fn denied(event: &Value) -> Option<&'static str> {
         },
         other => told(other),
     };
-    let plain = text.replace(['"', '\'', '\\'], "");
-    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    PERSON.iter().any(|word| plain.contains(word)).then_some(REFUSAL)
+    // A `\` hides a letter in a Linux shell, and parts the folders of a path on Windows.
+    let named = |between: &str| {
+        let plain = text.replace(['"', '\''], "").replace('\\', between);
+        let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+        PERSON.iter().any(|word| plain.contains(word))
+    };
+    (named("") || named("/")).then_some(REFUSAL)
 }
 
 fn told(input: &Value) -> String {
-    ["command", "file_path", "path", "notebook_path"]
+    ["command", "file_path", "path", "notebook_path", "CommandLine", "Path"]
         .iter()
         .filter_map(|key| input.get(key))
         .map(|value| match value {
@@ -59,6 +66,8 @@ fn told(input: &Value) -> String {
 fn deny(client: &str, why: &str) -> Value {
     let answer = json!({ "permissionDecision": "deny", "permissionDecisionReason": why });
     match client {
+        "antigravity" => json!({ "decision": "deny", "reason": why }),
+        "cursor" => json!({ "permission": "deny", "agent_message": why, "user_message": why }),
         "copilot" => answer,
         _ => {
             let mut inner = answer;
@@ -66,6 +75,23 @@ fn deny(client: &str, why: &str) -> Value {
             json!({ "hookSpecificOutput": inner })
         }
     }
+}
+
+/// The answer that sends the agent back to work instead of ending.
+fn go_on(client: &str, why: &str) -> Value {
+    match client {
+        "antigravity" => json!({ "decision": "continue", "reason": why }),
+        "cursor" => json!({ "followup_message": why }),
+        _ => json!({ "decision": "block", "reason": why }),
+    }
+}
+
+/// Whether the agent was sent back already in this turn. Once is a reminder, twice
+/// would be a circle: what is left is a question for the person.
+pub fn again(event: &Value) -> bool {
+    let flag = |name: &str| event.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let loops = event.get("loop_count").and_then(Value::as_u64).unwrap_or(0);
+    flag("stop_hook_active") || flag("continuationActive") || loops > 0
 }
 
 /// What the agent is told after it changed files. None when all is well.
@@ -86,8 +112,8 @@ fn after() -> Option<String> {
 }
 
 pub fn run(client: &str, when: &str) -> io::Result<u8> {
-    if !["claude", "codex", "copilot"].contains(&client) {
-        return Err(io::Error::other("name the client: claude, codex or copilot"));
+    if !CLIENTS.contains(&client) {
+        return Err(io::Error::other(format!("name the client: {}", CLIENTS.join(", "))));
     }
     match when {
         "before" => {
@@ -103,6 +129,16 @@ pub fn run(client: &str, when: &str) -> io::Result<u8> {
                 println!("{}", deny(client, why));
             }
         }
+        "end" => {
+            let mut text = String::new();
+            let _ = io::stdin().take(MOST_EVENT).read_to_string(&mut text);
+            let event: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            if !again(&event)
+                && let Some(told) = after()
+            {
+                println!("{}", go_on(client, &format!("{told}\nRepair what is refused. Tell the person what must be allowed.")));
+            }
+        }
         "after" => {
             if let Some(told) = after() {
                 let answer = match client {
@@ -112,7 +148,7 @@ pub fn run(client: &str, when: &str) -> io::Result<u8> {
                 println!("{answer}");
             }
         }
-        _ => return Err(io::Error::other("say when: before or after")),
+        _ => return Err(io::Error::other("say when: before, after or end")),
     }
     Ok(0)
 }

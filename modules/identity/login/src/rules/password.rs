@@ -74,6 +74,11 @@ pub(crate) fn hash(password: &str, cost: Cost) -> Result<String, Fault> {
     ))
 }
 
+/// Whether `stored` was made with exactly the cost of a new hash.
+pub(crate) fn of_today(stored: &str, cost: Cost) -> bool {
+    stored.starts_with(&format!("$argon2id$v=19$m={},t={},p=1$", cost.memory_kib, cost.rounds))
+}
+
 /// Whether `password` is the one of `stored`. A damaged or too expensive hash is no.
 pub(crate) fn check(password: &str, stored: &str, cost: Cost) -> Checked {
     if password.len() > MAX_BYTES {

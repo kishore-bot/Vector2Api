@@ -7,6 +7,7 @@ use mongodb::bson::{Binary, Bson, DateTime, Document};
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
+use v2_db::json::time_text;
 use v2_db::model::Kind;
 
 use crate::decimal;
@@ -67,7 +68,8 @@ pub(crate) fn bson(kind: Kind, value: &Datum) -> Result<Bson, Fault> {
         // One form, so that a UUID in upper case finds its row.
         (Kind::Uuid, Datum::Text(text)) => Bson::String(text.to_ascii_lowercase()),
         (Kind::Date, Datum::Text(text)) => date(text).ok_or_else(wrong)?,
-        (Kind::Time, Datum::Time(micros)) => time(*micros),
+        // MongoDB takes any year, but a row outside 1 to 9999 could not be read again.
+        (Kind::Time, Datum::Time(micros)) => time_text(*micros).map(|_| time(*micros))?,
         (Kind::Bytes, Datum::Bytes(raw)) => Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes: raw.to_vec() }),
         _ => return Err(wrong()),
     })
@@ -150,6 +152,14 @@ mod tests {
 
     fn stored(text: &str) -> Option<Bson> {
         bson(Kind::Json, &Datum::Text(text.into())).ok()
+    }
+
+    #[test]
+    fn a_time_python_cannot_show_is_not_stored() {
+        for micros in [-62_135_679_600_000_000, 253_402_383_599_000_000] {
+            assert!(bson(Kind::Time, &Datum::Time(micros)).is_err(), "{micros}");
+        }
+        assert!(bson(Kind::Time, &Datum::Time(253_402_300_799_999_999)).is_ok());
     }
 
     #[test]

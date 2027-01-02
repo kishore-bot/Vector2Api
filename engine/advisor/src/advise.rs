@@ -9,7 +9,7 @@ use crate::answer::{self, Answer, Proposed};
 use crate::ask::{Request, build, send};
 use crate::project::Engine;
 use crate::store::Store;
-use crate::{Args, change, files, hosted, prompt};
+use crate::{Args, address, change, files, hosted, prompt};
 
 fn status(settings: Option<&AdvisorSettings>, store: &Store) -> AiStatus {
     let Some(settings) = settings else {
@@ -23,19 +23,32 @@ fn status(settings: Option<&AdvisorSettings>, store: &Store) -> AiStatus {
         notice: asks.then(|| hosted::notice(settings)),
         provider: settings.provider.clone(),
         model: settings.model.clone(),
+        address: settings.base_url.clone(),
         key: settings.key.clone(),
         used: store.used(),
         limit: settings.day_limit,
     }
 }
 
-/// The key: the one given on standard input, else the secret of the vault.
+/// The key: the one given on standard input, else the secret of the vault. An editor
+/// adds a line with the address it keeps the key for. It is compared here, where
+/// `vector.toml` was just read: a `git pull` may have changed it since the editor looked.
 pub(crate) fn key(args: &Args, settings: &AdvisorSettings, given: Option<String>) -> Result<Option<String>, String> {
     // A key of the developer is for the maker they chose, never for us.
     if settings.hosted {
         return Ok(None);
     }
     let given = given.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
+    let given = match given.as_deref().and_then(|text| text.split_once('\n')) {
+        Some((_, address)) if address.trim() != settings.base_url => {
+            let host = settings.base_url.split('/').nth(2).unwrap_or_default();
+            return Err(format!(
+                "The address of the AI in vector.toml has changed to {host}. Connect it again if you trust it."
+            ));
+        }
+        Some((key, _)) => Some(key.trim().to_owned()),
+        None => given,
+    };
     let key = match (given, &settings.key) {
         (Some(key), _) => Some(key),
         (None, Some(name)) => {
@@ -46,6 +59,7 @@ pub(crate) fn key(args: &Args, settings: &AdvisorSettings, given: Option<String>
                     args.flavor
                 ));
             }
+            address::check(&Store::open(&args.folder)?, &args.flavor, &settings.base_url)?;
             Some(vault.get(name).map_err(|error| error.to_string())?)
         }
         (None, None) => None,
@@ -149,6 +163,7 @@ fn told(change: &Proposed, edits: Vec<Edit>, checked: bool) -> Change {
         file: edit.file.clone(),
         line: edit.line,
         column: edit.column,
+        end_column: 0,
     });
     Change { title: change.title.clone(), at, edits, checked }
 }

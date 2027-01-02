@@ -95,14 +95,14 @@ impl S3Upload {
         if let Some(id) = self.upload_id.clone() {
             let path = self.remote.path(&self.object);
             let query = [("uploadId".to_owned(), id)];
-            // The number is forgotten only afterwards: a cancel that is cut short runs again.
-            let answer = self.remote.call(Step::Read, "DELETE", &path, &query, Bytes::new()).await;
-            self.upload_id = None;
-            let status = answer?.status;
+            // The number is forgotten only once the provider has done it: a cancel
+            // that is cut short or fails runs again.
+            let status = self.remote.call(Step::Read, "DELETE", &path, &query, Bytes::new()).await?.status;
             // 404: the upload is gone already, for example because it was completed.
             if status != 404 {
                 accepted(status)?;
             }
+            self.upload_id = None;
         }
         Ok(())
     }
@@ -173,6 +173,24 @@ mod tests {
         upload.abort().await.expect("abort");
         let last = server.seen().pop().expect("a request");
         assert!(last.head.starts_with("DELETE /b/t/a.bin?uploadId=u1 "));
+    }
+
+    #[tokio::test]
+    async fn an_abort_that_failed_keeps_the_upload_to_abort_it_again() {
+        let server = Server::start().await;
+        server.answer([
+            Reply::new(200).body("<UploadId>u1</UploadId>"),
+            Reply::new(200).header("ETag", "\"one\""),
+            Reply::new(500),
+            Reply::new(204),
+        ]);
+        let mut upload = upload(&server);
+        upload.write(Bytes::from(vec![7u8; PART])).await.expect("write");
+        upload.abort().await.expect_err("the provider failed");
+        upload.abort().await.expect("abort");
+        let seen = server.seen();
+        assert_eq!(seen.len(), 4);
+        assert!(seen[3].head.starts_with("DELETE /b/t/a.bin?uploadId=u1 "));
     }
 
     #[tokio::test]

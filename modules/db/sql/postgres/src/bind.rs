@@ -79,6 +79,10 @@ pub(crate) fn wire<'a>(datum: &'a Datum, ty: &Type) -> Result<Wire<'a>, String> 
             _ => Ok(Wire::Text(text)),
         },
         Datum::Time(micros) => match *ty {
+            // PostgreSQL would take it, but Python cannot read the row again.
+            Type::TIMESTAMPTZ | Type::TIMESTAMP if !PYTHON_TIMES.contains(micros) => {
+                Err("the year of the time is outside 1 to 9999".into())
+            }
             Type::TIMESTAMPTZ | Type::TIMESTAMP => micros
                 .checked_sub(PG_EPOCH_MICROS)
                 .map(Wire::Micros)
@@ -93,6 +97,9 @@ pub(crate) fn wire<'a>(datum: &'a Datum, ty: &Type) -> Result<Wire<'a>, String> 
         },
     }
 }
+
+/// 0001-01-01 to the last microsecond of 9999-12-31, UTC, since 1970.
+const PYTHON_TIMES: std::ops::RangeInclusive<i64> = -62_135_596_800_000_000..=253_402_300_799_999_999;
 
 fn too_large(ty: &Type) -> String {
     format!("the number or time is too large for the type {ty}")
@@ -218,6 +225,17 @@ mod tests {
         let unix = PG_EPOCH_MICROS;
         let datum = Datum::Time(unix);
         assert_eq!(wire(&datum, &Type::TIMESTAMPTZ), Ok(Wire::Micros(0)));
+    }
+
+    #[test]
+    fn a_time_whose_year_in_utc_python_cannot_show_is_refused() {
+        // 0001-01-01T00:00:00+23:00 and 9999-12-31T23:59:59-23:00, as the request says them.
+        for micros in [-62_135_679_600_000_000, 253_402_383_599_000_000] {
+            assert!(wire(&Datum::Time(micros), &Type::TIMESTAMPTZ).is_err(), "{micros}");
+        }
+        for micros in [-62_135_596_800_000_000, 253_402_300_799_999_999] {
+            assert!(wire(&Datum::Time(micros), &Type::TIMESTAMPTZ).is_ok(), "{micros}");
+        }
     }
 }
 

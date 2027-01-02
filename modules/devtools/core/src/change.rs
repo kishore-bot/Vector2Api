@@ -66,6 +66,8 @@ impl FileChange {
 #[derive(Debug, Clone, Default)]
 pub struct Change {
     pub base: String,
+    /// What the next commit holds, not the files on disk.
+    pub staged: bool,
     /// Sorted by path.
     pub files: Vec<FileChange>,
     /// Paths that git was told not to look at.
@@ -119,7 +121,7 @@ pub fn read(root: &Path, base: &str, staged: bool) -> io::Result<Change> {
         )));
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Change { base: base.to_owned(), files, hidden: git::hidden(root)? })
+    Ok(Change { base: base.to_owned(), staged, files, hidden: git::hidden(root)? })
 }
 
 fn name(path: &[u8]) -> io::Result<String> {

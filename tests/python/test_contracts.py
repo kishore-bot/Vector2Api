@@ -2,6 +2,8 @@
 as packages of their own, so one test does not see the services of another."""
 
 import sys
+import importlib.abc
+import importlib.util
 import types
 
 import pytest
@@ -10,9 +12,19 @@ from vector2 import App, StartupError
 from conftest import TCP
 
 
+class Text(importlib.abc.InspectLoader):
+    def __init__(self, source: str) -> None:
+        self.source = source
+
+    def get_source(self, fullname: str) -> str:
+        return self.source
+
+
 def module(monkeypatch, name: str, source: str) -> types.ModuleType:
     """A module of this name, as if it were a file of the app."""
-    made = types.ModuleType(name)
+    # With a loader, as a module from a file has: Python calls it deprecated to read
+    # the lines of a traceback in a module that has none.
+    made = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, Text(source)))
     monkeypatch.setitem(sys.modules, name, made)
     exec(compile(source, f"{name}.py", "exec"), made.__dict__)
     return made
@@ -156,9 +168,12 @@ async def test_the_object_has_the_methods_of_the_contract_and_nothing_else(servi
     ("@contract\nclass A(Protocol):\n    @query(public=True)\n    async def a(self) -> int: ...", "without options"),
     ("@contract\nclass A(Protocol):\n    @command(method='PUT')\n    async def a(self) -> int: ...", "without options"),
     ("@contract\nclass A(Protocol):\n    @query\n    async def a(self, *args) -> int: ...", "plain parameters"),
+    *(("@contract\nclass A(Protocol):\n    @" + mark + "\n    async def a(self) -> int: ...", "without options") for mark in (
+        "query(fresh='5m')", "command(fresh='5m')", "query(success=Ok())", "command(success=Created('/a'))",
+        "query(errors=[NotFound])", "query(errors=(NotFound,))", "query(answer=Plain)")),
 ])
 def test_a_wrong_contract_is_refused_where_it_is_written(monkeypatch, source, words):
-    head = "from typing import Protocol\nfrom vector2 import command, contract, query\n"
+    head = "from typing import Protocol\nfrom vector2 import Created, NotFound, Ok, Plain, command, contract, query\n"
     with pytest.raises(StartupError, match=words.replace("*", r"\*")):
         module(monkeypatch, "shop.wrong", head + source)
 

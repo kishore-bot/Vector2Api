@@ -41,20 +41,27 @@ fn below(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// One form of a path: git and Windows write the same folder in two ways.
+pub fn real(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// The app is the nearest folder with a `vector.toml`, up to the project, or else the
+/// first one below it, as Vector Studio looks.
+pub fn app_of(from: &Path, root: &Path) -> Option<PathBuf> {
+    let (from, root) = (real(from), real(root));
+    let above = from
+        .ancestors()
+        .take_while(|folder| folder.starts_with(&root))
+        .find(|folder| folder.join("vector.toml").is_file())
+        .map(Path::to_owned);
+    above.or_else(|| below(&from))
+}
+
 impl Asked {
-    /// The app is the nearest folder with a `vector.toml`, up to the project, or
-    /// else the first one below it, as Vector Studio looks. Without one, nothing
-    /// is kept.
-    pub fn new(from: &Path, root: &Path) -> Self {
-        // One form for both: git and Windows write the same folder in two ways.
-        let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        let (from, root) = (real(from), real(root));
-        let above = from
-            .ancestors()
-            .take_while(|folder| folder.starts_with(&root))
-            .find(|folder| folder.join("vector.toml").is_file())
-            .map(Path::to_owned);
-        Self(above.or_else(|| below(&from)).map(Coding::new))
+    /// Without an app nothing is kept.
+    pub fn new(app: Option<&Path>) -> Self {
+        Self(app.map(|app| Coding::new(app.to_owned())))
     }
 
     /// Nothing is kept: tests of the protocol.

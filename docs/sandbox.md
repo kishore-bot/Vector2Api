@@ -33,6 +33,9 @@ async def calculate(self, code: str, sandbox: Inject[Sandbox]) -> str:
     return done.stdout.decode(errors="replace")
 ```
 
+`runs` is shared: while another tenant used the sandbox in the last hour, a
+tenant that holds a place already does not get the last free one.
+
 Here the route says who may enter. `done` has `returncode`, `stdout`, `stderr`,
 `timed_out`, `truncated` and `ok`.
 
@@ -45,6 +48,8 @@ Here the route says who may enter. `done` has `returncode`, `stdout`, `stderr`,
   in, installed packages, `/usr/src`, `/usr/local/src` and `/usr/local/etc` are
   hidden; an app made with `config=` is refused, as its folder is not known; an empty working folder of 64 MiB in memory. No `/proc`, `/home`,
   `/etc` files of the host.
+- The code is no argument of the process, which every user of the host could
+  read: the interpreter reads it from a sealed file in memory.
 - No environment variable, no open file or socket of the server
   (`close_range`), no rights (`no_new_privs`).
 - One process and one thread, and no socket of any kind (`seccomp`).
@@ -57,6 +62,11 @@ Here the route says who may enter. `done` has `returncode`, `stdout`, `stderr`,
 It needs Linux 5.12 or newer and user namespaces for the server's process. Some
 containers and distributions turn them off. Then, and on Windows or macOS, `run`
 raises `E_UNAVAILABLE` and nothing of the text runs. There is no weaker mode.
+
+Ubuntu turns them off for all programs without an
+[AppArmor profile](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces)
+that has the rule `userns,`. Give one to the Python of your app only. The switch for the whole
+computer, `kernel.apparmor_restrict_unprivileged_userns=0`, opens it for every program.
 
 The kernel is still shared with the host. Against somebody who has a fault of the
 kernel to use, run the app in a virtual machine of its own.

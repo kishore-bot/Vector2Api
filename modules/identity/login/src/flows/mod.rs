@@ -4,6 +4,8 @@ pub(crate) mod admin;
 pub(crate) mod api_keys;
 pub(crate) mod ended;
 pub(crate) mod gate;
+pub(crate) mod notices;
+pub(crate) mod outside;
 pub(crate) mod passkeys;
 pub(crate) mod reset;
 pub(crate) mod rotate;
@@ -21,7 +23,7 @@ use crate::store::Account;
 pub(crate) struct Caller {
     pub(crate) tenant: String,
     pub(crate) user: String,
-    /// The credential had a cap (an API key), or the engine did not say.
+    /// The credential had a cap (an API key, a token of another program), or the engine did not say.
     pub(crate) limited: bool,
     /// What the request may do.
     pub(crate) permissions: Vec<String>,
@@ -31,7 +33,7 @@ pub(crate) struct Caller {
 /// everywhere, password, keys, passkeys, two steps and deleting.
 pub(crate) fn full_account(caller: &Caller) -> Result<(), Fault> {
     if caller.limited {
-        return Err(Fault::Forbidden("An API key cannot do this. Log in."));
+        return Err(Fault::Forbidden("An API key or another program cannot do this. Log in."));
     }
     Ok(())
 }

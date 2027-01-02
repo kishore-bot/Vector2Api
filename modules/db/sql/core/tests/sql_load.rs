@@ -41,6 +41,7 @@ fn every_table_of_a_view_has_tenant_deleted_and_only() {
     let rules = Rules {
         list: (0..4).map(|id| Rule { name: "Mine".into(), model: ModelId(id), cond: mine(), after: None }).collect(),
         sets: vec![0b1111],
+        ..Rules::default()
     };
     let parent = || vec![Cond::Compare { field: FieldId(2), sign: Sign::Equal, value: Value::Arg { arg: 0, path: Vec::new() } }];
     let linked = Cond::InRows { field: FieldId(0), model: ModelId(2), take: FieldId(0), wheres: parent() };
@@ -59,13 +60,13 @@ fn every_table_of_a_view_has_tenant_deleted_and_only() {
     ];
     // Nothing is written and nothing waits for an earlier row: one trip.
     let whole = Plan { name: "load".into(), steps: steps.clone(), answer: Answer::Nothing };
-    let (program, _) = compile_linked(&catalog, &whole, &fields(&whole), 0, &v2_db::compile::Extras::default(), None, false).unwrap();
+    let (program, _) = compile_linked(&catalog, &whole, &fields(&whole), 0, &v2_db::compile::Extras::default(), None, v2_db::driver::Habits::default()).unwrap();
     assert_eq!((program.ops.len(), program.trips.len()), (4, 1), "{:?}", program.trips);
     for (place, step) in steps.into_iter().enumerate() {
         // One step each: a statement of a longer plan shares its values with the others.
         let plan = Plan { name: "load".into(), steps: vec![step], answer: Answer::Nothing };
         let ruled = restrict(&catalog, &plan, &rules, 0b1111, false).unwrap();
-        let (program, _) = compile_linked(&catalog, &ruled.plan, &fields(&ruled.plan), 0, &ruled.extras, None, false).unwrap();
+        let (program, _) = compile_linked(&catalog, &ruled.plan, &fields(&ruled.plan), 0, &ruled.extras, None, v2_db::driver::Habits::default()).unwrap();
         let sql = compile(&catalog, &program.ops[0], &Postgres).expect("compiles").sql;
         // The last statement reads the tags and, inside, the links.
         let tables = if place == 3 { 2 } else { 1 };

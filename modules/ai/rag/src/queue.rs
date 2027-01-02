@@ -6,10 +6,10 @@ use std::future::Future;
 use std::time::Duration;
 
 use v2_db_use::Param;
-use v2_sdk::{Error, Reply, Val};
+use v2_sdk::{Error, Growing, Reply, Val};
 
 use crate::core::{Asker, Core, Jobs, Shared};
-use crate::errors::{SUPERSEDED, invalid, odd};
+use crate::errors::{SUPERSEDED, invalid, odd, superseded};
 use crate::put::{self, Doc};
 use crate::store::functions::{QUEUE, QUEUED, UNQUEUE};
 use crate::store::tables::{BODY, DAY, SOURCE, USER};
@@ -20,7 +20,20 @@ const RETRIES: i64 = 5;
 const LEASE: i64 = 300;
 const RENEW_EVERY: Duration = Duration::from_secs(100);
 const IDLE: Duration = Duration::from_secs(2);
+/// The longest wait after a fault of the database.
 const AFTER_FAULT: Duration = Duration::from_secs(30);
+
+/// Whether this put may wait in the place of `waiting`, the source and text that
+/// wait under the same version: the job that reads them first would else remove
+/// the second text unread.
+fn takes_the_place(waiting: Option<(&str, &str)>, source: &str, text: &str) -> Result<(), Error> {
+    match waiting {
+        Some(waiting) if waiting != (source, text) => {
+            Err(superseded("Other text waits under this version. Use a newer version."))
+        }
+        _ => Ok(()),
+    }
+}
 
 /// Stores the text and its job together, or neither.
 pub(crate) async fn add(core: &Core, jobs: Jobs, asker: &Asker, doc: &Doc) -> Result<String, Error> {
@@ -41,6 +54,12 @@ pub(crate) async fn add(core: &Core, jobs: Jobs, asker: &Asker, doc: &Doc) -> Re
     let input = serde_json::json!({"document": doc.document, "version": doc.version}).to_string();
     core.store
         .transaction(async |transaction| {
+            let which = [doc.document.as_str().into(), doc.version.into()];
+            let rows = transaction.run(QUEUED, Some(&asker.tenant), &which).await?.rows()?;
+            if let Some(row) = rows.first() {
+                let (source, text): (String, String) = (row.get(SOURCE)?, row.get(BODY)?);
+                takes_the_place(Some((&source, &text)), &doc.source, &doc.text)?;
+            }
             transaction.run(QUEUE, Some(&asker.tenant), &row).await?;
             // [name, input, after, key, tenant, user, permissions, retries, priority, transaction]
             let job = Val::list([
@@ -189,6 +208,7 @@ async fn take(jobs: Jobs) -> Result<Vec<Taken>, Error> {
 /// The runner of this process, until the app stops.
 pub(crate) async fn serve(core: Shared, jobs: Jobs, stop: impl Future<Output = ()>) {
     tokio::pin!(stop);
+    let mut faults = Growing::up_to(AFTER_FAULT);
     loop {
         // Looked at between the takes, never during one.
         tokio::select! {
@@ -196,7 +216,11 @@ pub(crate) async fn serve(core: Shared, jobs: Jobs, stop: impl Future<Output = (
             () = &mut stop => return,
             () = std::future::ready(()) => {}
         }
-        match take(jobs).await {
+        let found = take(jobs).await;
+        if found.is_ok() {
+            faults.reset();
+        }
+        match found {
             Ok(found) if found.is_empty() => tokio::select! {
                 () = &mut stop => return,
                 () = tokio::time::sleep(IDLE) => {}
@@ -210,7 +234,7 @@ pub(crate) async fn serve(core: Shared, jobs: Jobs, stop: impl Future<Output = (
                 core.warn(&format!("rag: queued documents cannot be taken ({})", error.code()));
                 tokio::select! {
                     () = &mut stop => return,
-                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                    () = tokio::time::sleep(faults.after_fault()) => {}
                 }
             }
         }
@@ -226,6 +250,15 @@ mod tests {
         assert_eq!(named(br#"{"document":"d","version":3}"#).unwrap(), ("d".to_owned(), 3));
         assert!(named(b"{}").is_err());
         assert!(named(b"x").is_err());
+    }
+
+    #[test]
+    fn other_text_does_not_replace_what_waits_under_the_same_version() {
+        assert!(takes_the_place(None, "manuals", "a").is_ok());
+        assert!(takes_the_place(Some(("manuals", "a")), "manuals", "a").is_ok());
+        for other in [("manuals", "b"), ("rules", "a")] {
+            assert_eq!(takes_the_place(Some(other), "manuals", "a").unwrap_err().code(), SUPERSEDED);
+        }
     }
 
     #[test]

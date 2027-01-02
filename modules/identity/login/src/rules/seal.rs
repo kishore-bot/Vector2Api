@@ -43,17 +43,22 @@ impl Sealer {
         Ok(crypto::hex(&out))
     }
 
-    pub(crate) fn open(&self, sealed: &str, belongs_to: &str) -> Option<Zeroizing<Vec<u8>>> {
+    /// The secret, and whether an older key sealed it.
+    pub(crate) fn open_any(&self, sealed: &str, belongs_to: &str) -> Option<(Zeroizing<Vec<u8>>, bool)> {
         let bytes = crypto::unhex(sealed)?;
         let (nonce, body) = bytes.split_first_chunk::<NONCE>()?;
-        self.keys.iter().find_map(|key| {
+        self.keys.iter().enumerate().find_map(|(at, key)| {
             let mut body = Zeroizing::new(body.to_vec());
             let length = key
                 .open_in_place(Nonce::assume_unique_for_key(*nonce), Aad::from(belongs_to), &mut body)
                 .ok()?
                 .len();
             body.truncate(length);
-            Some(body)
+            Some((body, at > 0))
         })
+    }
+
+    pub(crate) fn open(&self, sealed: &str, belongs_to: &str) -> Option<Zeroizing<Vec<u8>>> {
+        self.open_any(sealed, belongs_to).map(|(secret, _)| secret)
     }
 }

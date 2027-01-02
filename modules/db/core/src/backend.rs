@@ -116,6 +116,9 @@ pub trait Backend: Send + Sync + 'static {
     const FIXED_SQL: bool = false;
     /// Whether `Model(audit=True)` can be kept: by triggers of PostgreSQL.
     const AUDIT: bool = false;
+    /// Whether a remove looks at [`Driver::referring`]: a database without links of
+    /// its own, MongoDB.
+    const REFERS: bool = false;
 
     /// The same for an entry whose modules bring schema steps with their fixed
     /// SQL (`db.fixed/1`). A module that applies them overrides this; without it

@@ -22,8 +22,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use v2_inject::Provider;
 
-use crate::declare::{PyWorld, Tools, check_error_classes};
+use crate::declare::{PyWorld, Tools, check_error_classes, load_app};
 use super::app::App;
+use super::late::LatePlan;
 
 #[allow(clippy::too_many_arguments)] // The keywords of `App`.
 pub(super) fn app<'py>(
@@ -37,6 +38,8 @@ pub(super) fn app<'py>(
     json_names: Option<&str>,
 ) -> PyResult<App> {
     let py = arguments.py();
+    // First: what is read below looks at the modules of the app.
+    load_app(py)?;
     let mut setup = setup::setup(py, config, tokens)?;
     let layout = layout::layout(arguments, provide, &mut setup)?;
 
@@ -68,8 +71,11 @@ pub(super) fn app<'py>(
         folder: &folder,
     };
     let built = build::build(&tools, &wiring, described, listed.replaced_some, part.as_mut())?;
-    let build::Built { mut world, plan, units, unit_features, routes, work, afters } = built;
-    let routes::Routes { start, compiled, hooks, unrun_in, places, reach, once, locked } = routes;
+    let build::Built { mut world, plan, units, unit_features, routes, mut work, mut afters } = built;
+    let routes::Routes { start, compiled, hooks, unrun_in, places, mut reach, once, locked } = routes;
+    let late = LatePlan::of(&world, &plan.start, &hooks, &compiled);
+    let runs = [&mut work.works[..], &mut work.faults[..], &mut afters[..]];
+    late.tell(&plan.start, (&compiled, &places), &mut reach, runs, part.as_mut());
     let all = loaded::Compiled {
         plan: &plan,
         units: &units,
@@ -114,6 +120,8 @@ pub(super) fn app<'py>(
         flavor,
         server: settings.server,
         limits: settings.limits,
+        late,
+        pools: settings.pools,
         shared_rates: settings.shared_rates,
         headers: settings.headers,
         fresh: settings.fresh,

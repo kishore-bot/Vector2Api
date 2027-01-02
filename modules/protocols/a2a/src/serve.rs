@@ -140,7 +140,7 @@ async fn unary(state: &State, ready: &Ready, caller: &Caller, method: &str, raw:
         "SendMessage" => {
             let sent = params::send(raw)?;
             state.config.takes(&sent)?;
-            let place = state.running.enter(&caller.tenant, &caller.user, state.config.running);
+            let place = state.running.answering(&caller.tenant, &caller.user, state.config.running);
             let _place = place.map_err(|_| BUSY)?;
             Ok(ops::send(state, catalogue, caller, sent).await?.json())
         }

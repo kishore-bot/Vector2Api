@@ -67,7 +67,7 @@ impl Encoder for ModuleEncoder {
         // The bytes stay where the module put them.
         Encoded::Now(
             answer
-                .filter(|answer| answer.shape == v2_abi::shape::BYTES)
+                .filter(|answer| answer.shape() == v2_abi::shape::BYTES)
                 .map(Bytes::from_owner),
         )
     }

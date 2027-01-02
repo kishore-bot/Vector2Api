@@ -30,6 +30,8 @@ pub(crate) struct Tools<'py> {
     pub annotated: Bound<'py, PyAny>,
     alias: Bound<'py, PyAny>,
     pub union: Bound<'py, PyAny>,
+    /// The kind of `X | None` on Python 3.13; since 3.14 it is `union`.
+    written_union: Bound<'py, PyAny>,
     pub literal: Bound<'py, PyAny>,
     pub any: Bound<'py, PyAny>,
     pub class_var: Bound<'py, PyAny>,
@@ -97,6 +99,7 @@ impl<'py> Tools<'py> {
             annotated: typing.getattr("Annotated")?,
             alias: typing.getattr("TypeAliasType")?,
             union: typing.getattr("Union")?,
+            written_union: py.import("types")?.getattr("UnionType")?,
             literal: typing.getattr("Literal")?,
             any: typing.getattr("Any")?,
             class_var: typing.getattr("ClassVar")?,
@@ -122,14 +125,18 @@ impl<'py> Tools<'py> {
         match self.get_type_hints.call((target,), Some(&options)) {
             Ok(found) => Ok(found.cast_into()?),
             Err(error) if error.is_instance_of::<PyNameError>(self.py) => {
-                stop!("{place}: cannot resolve a type ({})", error.value(self.py))
+                stop!("{place}: {}", error.value(self.py))
             }
             Err(error) => Err(error),
         }
     }
 
+    /// `union` for every union, however it is written.
     pub fn origin(&self, hint: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
         let origin = self.get_origin.call1((hint,))?;
+        if origin.is(&self.written_union) {
+            return Ok(Some(self.union.clone()));
+        }
         Ok((!origin.is_none()).then_some(origin))
     }
 
@@ -154,8 +161,18 @@ impl<'py> Tools<'py> {
         Ok(None)
     }
 
+    /// The type itself behind any `type A = ...`.
+    pub fn opened(&self, hint: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let mut hint = hint.clone();
+        while let Some(meant) = self.aliased(&hint)? {
+            hint = meant;
+        }
+        Ok(hint)
+    }
+
     /// The type of `Inject[X]`.
     pub fn injected(&self, hint: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let hint = &self.opened(hint)?;
         if self.is_origin(hint, &self.declare.getattr("Inject")?)? {
             return Ok(self.args(hint)?.into_iter().next());
         }
@@ -247,12 +264,15 @@ impl<'py> Tools<'py> {
 }
 
 /// The name of a class, or the text of any other type hint.
+///
+/// Not `to_string()`, here and where a decorator runs: it calls `str()`, which takes a
+/// waiting Ctrl+C, prints it as "Exception ignored in" and loses it.
 pub(crate) fn type_name(value: &Bound<'_, PyAny>) -> String {
     let name = match value.cast::<PyType>() {
-        Ok(class) => class.name().map(|name| name.to_string()),
-        Err(_) => value.str().map(|text| text.to_string()),
+        Ok(class) => class.name(),
+        Err(_) => value.str(),
     };
-    name.unwrap_or_else(|_| "?".into())
+    name.map_or_else(|_| "?".into(), |name| name.to_string_lossy().into_owned())
 }
 
 /// A value from the own dictionary of a class, not from what it extends.
@@ -260,7 +280,9 @@ pub(crate) fn own<'py>(
     class: &Bound<'py, PyAny>,
     name: &str,
 ) -> PyResult<Option<Bound<'py, PyAny>>> {
-    let found = class.getattr("__dict__")?.call_method1("get", (name,))?;
+    // What is no class, such as a number given by mistake, has none.
+    let Some(namespace) = class.getattr_opt("__dict__")? else { return Ok(None) };
+    let found = namespace.call_method1("get", (name,))?;
     Ok((!found.is_none()).then_some(found))
 }
 

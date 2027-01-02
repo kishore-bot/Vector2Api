@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::prelude::*;
+use pyo3::sync::MutexExt;
 use pyo3::types::PyString;
 
 /// One field of a dataclass.
@@ -32,10 +33,10 @@ static SHAPES: Mutex<Vec<(Py<PyAny>, Arc<Shape>)>> = Mutex::new(Vec::new());
 /// # Errors
 /// The class is not a dataclass, or a field cannot be read.
 pub(crate) fn shape_of(py: Python<'_>, class: &Bound<'_, PyAny>) -> PyResult<Arc<Shape>> {
-    let mut known = SHAPES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, shape)) = known.iter().find(|(seen, _)| seen.as_ptr() == class.as_ptr()) {
-        return Ok(shape.clone());
+    if let Some(shape) = known_shape(py, class) {
+        return Ok(shape);
     }
+    // Not under the lock: Python runs below, and it may call back into here.
     let dataclasses = py.import("dataclasses")?;
     let missing = dataclasses.getattr("MISSING")?;
     let mut fields = Vec::new();
@@ -54,9 +55,20 @@ pub(crate) fn shape_of(py: Python<'_>, class: &Bound<'_, PyAny>) -> PyResult<Arc
         });
         drop(inner);
     }
+    // Another thread may have read it in the meantime: its shape stays.
+    if let Some(shape) = known_shape(py, class) {
+        return Ok(shape);
+    }
     let shape = Arc::new(Shape { fields });
-    known.push((class.clone().unbind(), shape.clone()));
+    let entry = (class.clone().unbind(), shape.clone());
+    SHAPES.lock_py_attached(py).unwrap_or_else(PoisonError::into_inner).push(entry);
     Ok(shape)
+}
+
+fn known_shape(py: Python<'_>, class: &Bound<'_, PyAny>) -> Option<Arc<Shape>> {
+    let known = SHAPES.lock_py_attached(py).unwrap_or_else(PoisonError::into_inner);
+    let found = known.iter().find(|(seen, _)| seen.as_ptr() == class.as_ptr());
+    found.map(|(_, shape)| shape.clone())
 }
 
 /// The kind of an annotation: `(kind, nullable, the type without None)`. A

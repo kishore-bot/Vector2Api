@@ -1,8 +1,10 @@
 //! The link between `vector2 dev` and the app it starts: one TCP connection on
 //! 127.0.0.1, opened with a random token, so no other program can take it.
 //!
-//! The child says `loaded`, what it has loaded (see `report`), then
-//! `ready URL`. The parent says `go [PORT]` and `stop`. The first `stop` drains
+//! The child says `loaded`, what it has loaded (see `report`), `started` when its
+//! start hooks have run, then `ready URL TIME`. The parent says `go [PORT]` after
+//! `started`, and `stop`. A child that says `loaded alone` waits for `go` before its
+//! start hooks and says no `started`. The first `stop` drains
 //! the requests, the second cuts them off. When the parent's end closes, the
 //! child stops by itself.
 //!
@@ -188,28 +190,40 @@ pub fn connect_child(value: &str) -> io::Result<(Reader, Writer)> {
     Ok((Reader(reader, Vec::new()), Writer(stream)))
 }
 
+/// The port of a line `go [PORT]`. None: another line.
+fn port_of_go(line: &str) -> Option<Option<u16>> {
+    let mut words = line.split_whitespace();
+    (words.next() == Some("go")).then(|| words.next().and_then(|port| port.parse().ok()))
+}
+
 /// Waits for `go [PORT]`. Gives the port to serve on, or None when the parent
 /// asked to stop (or went away) before the server should start.
 pub fn wait_go(reader: &mut Reader) -> Option<Option<u16>> {
     loop {
         let line = reader.line()?;
-        let mut words = line.split_whitespace();
-        match words.next() {
-            Some("go") => return Some(words.next().and_then(|port| port.parse().ok())),
-            Some("stop") => return None,
-            _ => {}
+        if let Some(port) = port_of_go(&line) {
+            return Some(port);
+        }
+        if line.trim() == "stop" {
+            return None;
         }
     }
 }
 
-/// Reads the rest of the link on a thread. Each `stop` and the end of the link
-/// calls `on_stop` once.
-pub fn watch_stops(mut reader: Reader, mut on_stop: impl FnMut() + Send + 'static) {
+/// Reads the rest of the link on a thread. `go` calls `on_go` with the port. Each
+/// `stop` and the end of the link calls `on_stop` once.
+pub fn watch_link(
+    mut reader: Reader,
+    mut on_go: impl FnMut(Option<u16>) + Send + 'static,
+    mut on_stop: impl FnMut() + Send + 'static,
+) {
     let _ = std::thread::Builder::new()
         .name("vector-dev-link".into())
         .spawn(move || {
             while let Some(line) = reader.line() {
-                if line.trim() == "stop" {
+                if let Some(port) = port_of_go(&line) {
+                    on_go(port);
+                } else if line.trim() == "stop" {
                     on_stop();
                 }
             }

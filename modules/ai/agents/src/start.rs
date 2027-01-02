@@ -10,6 +10,7 @@ use crate::clean;
 use crate::core::{Books, Core};
 use crate::declare::{self, Agent, Allowed, Declared, Has};
 use crate::errors::{not_ready, odd};
+use crate::fit::Input;
 use crate::memory::book::Notes;
 use crate::memory::meaning::Embedder;
 use crate::python::Sandbox;
@@ -53,6 +54,21 @@ async fn sources_known(core: &Core, agents: &[Agent]) -> Result<(), Error> {
         Some(name) => Err(not_ready(format!("the tool rag:{name} names no source of [rag] sources."))),
         None => Ok(()),
     }
+}
+
+/// What one call of the model of each agent takes, from `ai.input/1`.
+async fn inputs(core: &Core, agents: &mut [Agent]) -> Result<(), Error> {
+    let Some(ask) = core.input else { return Ok(()) };
+    for agent in agents {
+        let answer = value(ask, Val::list([Val::from(agent.profile.as_str())]), "ai.input/1").await?;
+        // Nothing for a profile that does not exist; its first call says so.
+        if let Val::List(items) = answer
+            && let [Val::Int(most), Val::Bool(redacts)] = items.as_slice()
+        {
+            agent.input = Some(Input { most: usize::try_from(*most).unwrap_or(0), redacts: *redacts });
+        }
+    }
+    Ok(())
 }
 
 /// The embedding model of the notes, from `ai.embedding/1`.
@@ -150,7 +166,8 @@ async fn checked(core: &Core) -> Result<(), Error> {
         },
     };
     let has = Has { routes: &routes, rag: core.rag.is_some(), database, deadline_ms, remote: &remote, sandbox: &code };
-    let agents = declare::agents(declared, &has).map_err(not_ready)?;
+    let mut agents = declare::agents(declared, &has).map_err(not_ready)?;
+    inputs(core, &mut agents).await?;
     sources_known(core, &agents).await?;
     if agents.iter().any(|agent| agent.by_meaning) {
         embedder(core).await?;

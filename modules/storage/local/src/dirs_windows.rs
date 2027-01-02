@@ -7,7 +7,7 @@ use std::io::{Error as Io, ErrorKind, Write};
 use std::os::windows::fs::FileExt;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
@@ -15,6 +15,8 @@ use cap_std::fs::{Dir as Folder, Metadata, OpenOptions};
 use v2_sdk::Error;
 use v2_storage::Stat;
 use v2_storage::error::{failed, forbidden, invalid, no_file};
+
+use crate::upload::UPLOAD;
 
 /// A folder that is open. Shared, so a job on the blocking pool can keep it.
 pub type Dir = Arc<Folder>;
@@ -26,6 +28,8 @@ pub type Handle = File;
 pub enum Entry {
     Folder,
     File,
+    /// The temporary file of an upload, hidden as every name with a dot.
+    Upload,
     Other,
 }
 
@@ -133,6 +137,13 @@ pub fn file_stat(dir: &Dir, name: &str) -> Result<Option<Stat>, Error> {
     Ok(Some(Stat { size, etag: Some(etag) }))
 }
 
+/// Whether the file was last written before `age` ago. No file is not old.
+pub fn older(dir: &Dir, name: &str, age: Duration) -> Result<bool, Error> {
+    let Some(found) = seen(dir, name)? else { return Ok(false) };
+    let written = found.modified().map_err(disk)?.into_std();
+    Ok(written.elapsed().is_ok_and(|since| since > age))
+}
+
 /// Removes a file. `false` when there was none.
 pub fn remove(dir: &Dir, name: &str) -> Result<bool, Error> {
     if !seen(dir, name)?.is_some_and(|found| found.is_file()) {
@@ -166,22 +177,26 @@ pub fn create_new(dir: &Dir, name: &str) -> Result<Handle, Error> {
 
 /// Gives the file `from` the name `to`, in place of a file that has it.
 pub fn rename(dir: &Dir, from: &str, to: &str) -> Result<(), Error> {
-    dir.rename(from, dir, to).map_err(disk)
+    dir.rename(from, dir, to).map_err(|error| match dir.symlink_metadata(to) {
+        Ok(found) if found.is_dir() => invalid("the path is already a folder"),
+        _ => disk(error),
+    })
 }
 
 /// The names in a folder with their kind, read as the caller goes on. `None` for a
-/// name that is hidden or no text.
+/// name that is no text, or hidden and no upload.
 pub fn entries(dir: &Dir) -> Result<impl Iterator<Item = Result<Option<(String, Entry)>, Error>>, Error> {
     let all = dir.entries().map_err(disk)?;
     Ok(all.map(|entry| {
         let entry = entry.map_err(disk)?;
-        let Some(name) = entry.file_name().into_string().ok().filter(|name| !name.starts_with('.')) else {
+        let Some(name) = entry.file_name().into_string().ok().filter(|name| !name.starts_with('.') || name.starts_with(UPLOAD)) else {
             return Ok(None);
         };
         let kind = entry.file_type().map_err(disk)?;
         let kind = match (kind.is_symlink(), kind.is_dir(), kind.is_file()) {
             (false, true, _) => Entry::Folder,
-            (false, _, true) => Entry::File,
+            (false, _, true) if name.starts_with(UPLOAD) => Entry::Upload,
+            (false, _, true) if !name.starts_with('.') => Entry::File,
             _ => Entry::Other,
         };
         Ok(Some((name, kind)))

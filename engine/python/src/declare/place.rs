@@ -12,6 +12,10 @@ use super::borders::shown;
 /// cannot be told.
 pub(crate) fn place_of(object: &Bound<'_, PyAny>, folder: &Path) -> Option<(String, u32, u32)> {
     let py = object.py();
+    // `@on(...)` and other decorators stand around what the developer wrote.
+    let inner = object.getattr_opt("__wrapped__").ok().flatten();
+    let inner = inner.and_then(|_| py.import("inspect").ok()?.call_method1("unwrap", (object,)).ok());
+    let object = inner.as_ref().unwrap_or(object);
     let found = || -> PyResult<Option<(String, u32, u32)>> {
         let file: PathBuf = py
             .import("inspect")?

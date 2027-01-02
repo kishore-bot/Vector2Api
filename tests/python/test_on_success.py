@@ -151,13 +151,17 @@ async def test_it_runs_after_the_commit_with_what_it_asks_for(tmp_path, serving)
         await _until(1)
         await client.call("POST", "/notes?text=b", headers={"authorization": "Bearer one"})
         await _until(2)
-        stored = await client.call("GET", "/notes/direct")
-        await _until(3)
+        # The follower commits when it ends, which is a moment after it noted "b".
+        async with asyncio.timeout(5):
+            while len((stored := await client.call("GET", "/notes/direct")).json) < 2:
+                await asyncio.sleep(0.01)
+            while ("read", 2) not in HEARD:
+                await asyncio.sleep(0.01)
     assert (reply.status, reply.json["text"]) == (200, "a")
     assert HEARD[0] == ("a", "/notes", None, "noon")
     # A public route reads no token, so there is no caller.
     assert HEARD[1][2] is None
-    assert [one["text"] for one in stored.json] == ["a", "b"] and HEARD[2] == ("read", 2)
+    assert [one["text"] for one in stored.json] == ["a", "b"]
 
 
 async def test_the_client_does_not_wait_and_its_error_changes_nothing(tmp_path, serving, caplog):

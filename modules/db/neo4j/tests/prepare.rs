@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use v2_db::driver::Driver;
-use v2_db::model::{Field, Kind};
+use v2_db::model::{Field, FieldId, Kind};
 use v2_db::op::{Filter, Op, Put, Slot};
 use v2_db::plan::{Order, Sign, Sum};
 
@@ -218,4 +218,29 @@ fn the_database_clock_is_written_and_compared_as_the_stored_text() {
 fn fixed_sql_is_refused_and_names_postgres() {
     let op = Op::Fixed { sql: "SELECT 1".into(), params: Vec::new(), columns: 1, writes: false };
     assert!(refused(&op).contains("PostgreSQL only"));
+}
+
+#[test]
+fn a_sum_of_an_int_field_takes_no_number_with_a_point() {
+    let mut catalog = catalog();
+    let (count, ratio) = (FieldId(5), FieldId(6));
+    catalog.models[0].fields.extend([field("count", Kind::Int), field("ratio", Kind::Float)]);
+    let sum = |of: FieldId| Put::Math {
+        op: v2_db::plan::Math::Add,
+        left: Box::new(Put::Column(of)),
+        right: Box::new(Put::Slot(Slot(1))),
+    };
+    let update = |to: FieldId, of: FieldId| Op::Update {
+        model: PROJECTS,
+        filter: of_tenant(),
+        set: vec![(to, sum(of))],
+        owned: Vec::new(),
+        give: Vec::new(),
+    };
+    let driver = driver();
+    let refused = driver.prepare(&catalog, &update(count, ratio)).expect_err("a float into an int");
+    assert!(refused.contains("count") && refused.contains("ratio"), "{refused}");
+    for (to, of) in [(count, count), (ratio, count), (ratio, ratio)] {
+        driver.prepare(&catalog, &update(to, of)).expect("the kinds fit");
+    }
 }

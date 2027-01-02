@@ -11,6 +11,7 @@ pub(crate) fn functions() -> Vec<Function> {
     let mut all = endpoints::functions();
     all.extend(outbox::functions());
     all.extend(inbox::functions());
+    all.extend(crate::person::functions());
     all
 }
 

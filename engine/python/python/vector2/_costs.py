@@ -16,6 +16,17 @@ _COSTS = (("vector2.mail", "Mailer", "sends mail", ("send",)),
           ("vector2.ai", "AI", "asks AI", ("ask", "stream", "embed")))
 
 
+# A module adds itself when it is imported. Each `hook(units, names of the routes)` runs in
+# `vector2 check`, where no module is open, and gives texts: what the start would refuse.
+on_check = []
+
+
+def of_modules(app):
+    """What the modules in use find wrong."""
+    names = {handler for _, _, handler in app.routes()}
+    return [text for hook in on_check for text in hook(app._units(), names)]
+
+
 def check(units, routes):
     """`(file, line, text)`. `routes`: `(number of the unit, method name, name)`
     of each route with `public=True` and no `rate=`."""

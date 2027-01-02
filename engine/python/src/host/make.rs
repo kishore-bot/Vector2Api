@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use v2_inject::{From, Kind, Plan, Step};
 
 use super::{contract, reach, remote};
 use crate::bridge::invoke;
 use crate::declare::{ContractSpec, How, PyWorld, type_name};
+use crate::errors::StartupError;
 
 /// The values that exist, by number.
 pub(crate) type Made = Vec<Py<PyAny>>;
@@ -142,6 +143,37 @@ impl Maker {
     /// Whether the source returns its value: nothing to wait for, nothing to close.
     pub(super) fn returns(&self) -> bool {
         !matches!(self.source, Origin::Function(_, how, _) if how != How::Returns)
+    }
+
+    /// The object of a lazy class without its `__init__`.
+    pub(super) fn empty<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let Origin::Class(class) = &self.source else { unreachable!("only a class is lazy") };
+        let class = class.bind(py);
+        class.call_method1("__new__", (class,)).map_err(|error| {
+            if !error.is_instance_of::<PyTypeError>(py) {
+                return error;
+            }
+            let told = StartupError::new_err(format!(
+                "{} has lazy=True, and its __new__ cannot make an object without arguments ({}). Write __init__ in its \
+                 place, or take lazy=True away.",
+                self.name,
+                error.value(py)
+            ));
+            told.set_cause(py, Some(error));
+            told
+        })
+    }
+
+    /// What the start leaves out for a lazy object, in the same order.
+    pub(super) fn fill(&self, object: &Bound<'_, PyAny>, parts: &Parts<'_>) -> PyResult<()> {
+        let py = object.py();
+        let named = PyDict::new(py);
+        for (name, value) in self.names.bind(py).iter().zip(self.arguments(py, parts)?) {
+            named.set_item(name, value)?;
+        }
+        // Of the class: an attribute of the object cannot stand in its place.
+        object.get_type().getattr("__init__")?.call((object,), Some(&named))?;
+        self.finish(object, &self.attributes(py, parts)?)
     }
 
     /// Calls the source. Unless it returns its value, the result has to be

@@ -11,8 +11,11 @@ mod quiet;
 
 mod advisor;
 mod answers;
+mod build;
 mod file;
+mod imports;
 mod modules;
+mod pools;
 mod pulse;
 pub mod private;
 pub mod redact;
@@ -29,12 +32,15 @@ mod web;
 
 pub use advisor::{AdvisorSettings, PROVIDERS, loopback};
 pub use answers::AnswerSettings;
+pub use build::BuildSettings;
 pub use file::{Config, FILE, SectionType, free_section};
 pub use modules::{EntryKind, SECTION as MODULES_SECTION};
 pub use rows::{Row, RowSource};
+pub use pools::PoolSettings;
 pub use pulse::PulseSettings;
 pub use settings::{AppSettings, ErrorShape, LogForm, EventLoop, LimitSettings, ServerSettings};
-pub use security::{SecuritySettings, login_age};
+pub use security::SecuritySettings;
+pub use v2_core::login_age;
 pub use session_cookies::SessionCookieSettings;
 pub use shape::{SERVICE_VARIABLE, ServiceSettings, Shape};
 pub use vault::{FILE as SECRETS_FILE, KEY_FILE_VARIABLE, Vault};

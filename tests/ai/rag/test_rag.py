@@ -69,9 +69,26 @@ async def test_another_tenants_document_is_never_found():
         assert (await call("upload", upload(mine, f"The secret is {word}.")))[1] == "stored"
         assert mine in await documents(call, word)
         assert mine not in await documents(call, word, "globex")
-        assert word not in (await call("whole", {"question": "x"}, "globex"))[1]
-        await call("ask", {"question": word}, "globex")
+        # An error would hide the word too, so the answers must be good ones.
+        status, whole = await call("whole", {"question": "x"}, "globex")
+        assert status == 200 and word not in whole, (status, whole)
+        # Without a document of its own this tenant's question would never reach the model.
+        assert (await call("upload", upload(name(), f"Nobody here knows {word[:8]}."), "globex"))[1] == "stored"
+        assert (await call("ask", {"question": word}, "globex"))[0] == 200 and seen.chats
         assert all(word not in message["content"] for chat in seen.chats for message in chat[:-1])
+
+
+async def test_the_same_document_id_of_another_tenant_is_another_document():
+    async with served() as (call, _):
+        document, word, theirs = name(), uuid.uuid4().hex, uuid.uuid4().hex
+        assert (await call("upload", upload(document, word, 1)))[1] == "stored"
+        assert (await call("remove", upload(document, "x"), "globex"))[1] is False
+        assert document in await documents(call, word)
+        # The same id and a higher version: their own document, not a new version of ours.
+        assert (await call("upload", upload(document, theirs, 2), "globex"))[1] == "stored"
+        assert document in await documents(call, word)
+        assert (await call("remove", upload(document, "x"), "globex"))[1] is True
+        assert document in await documents(call, word)
 
 
 async def test_no_tenant_is_refused():
@@ -101,6 +118,23 @@ async def test_a_removed_document_is_not_brought_back_by_an_old_version():
         assert document not in await documents(call, word)
         assert (await call("upload", upload(document, word, 2)))[0] == 409
         assert (await call("upload", upload(document, word, 3)))[1] == "stored"
+
+
+async def test_a_removal_during_the_embedding_of_a_newer_version_wins():
+    async with served() as (call, seen):
+        document, word = name(), uuid.uuid4().hex
+        await call("upload", upload(document, word, 1))
+        text = f"{word} HOLD"
+        late = asyncio.create_task(call("upload", upload(document, text, 2)))
+        async with asyncio.timeout(10):
+            while text not in seen.embedded:
+                await asyncio.sleep(0.01)
+        assert (await call("remove", upload(document, "x")))[1] is True
+        seen.release.set()
+        assert (await late)[0] == 409
+        assert document not in await documents(call, word)
+        # Put again after the removal, it is there.
+        assert (await call("upload", upload(document, text, 2)))[1] == "stored"
 
 
 async def test_two_puts_of_one_document_at_the_same_moment():

@@ -209,3 +209,44 @@ fn a_refused_upgrade_is_not_opened() {
     assert_eq!(open("/live/abc"), Err(StatusCode::UNPROCESSABLE_ENTITY));
     assert_eq!(open("/live/3"), Ok(()));
 }
+
+/// Time alone takes nothing away from an answer that has begun; the end of an access does.
+#[test]
+fn what_ends_an_answer_that_is_still_sent() {
+    use http::header::AUTHORIZATION;
+    use http::{HeaderMap, HeaderValue, Method};
+    use v2_security::{Identity, IdentityAuthenticator, Refusal};
+
+    use crate::service::Still;
+
+    struct Says;
+    impl IdentityAuthenticator for Says {
+        fn verify(&self, token: &[u8]) -> Result<Arc<Identity>, Refusal> {
+            let who = |permission: &str| Identity::new("t".into(), "u".into(), vec![permission.into()], None);
+            match token {
+                b"old-login" => Ok(Arc::new(who("read").with_authenticated(Some(1)))),
+                b"less" => Ok(Arc::new(who("write"))),
+                b"ran-out" => Err(Refusal::RanOut),
+                b"unsure" => Err(Refusal::Unavailable),
+                _ => Err(Refusal::Unknown),
+            }
+        }
+    }
+
+    let route = |path: &str| Route::new(Method::GET, path, |_, _| panic!("not run")).identity_bearer(Arc::new(Says));
+    let routes = vec![route("/mine").allow("read").fresh(300), route("/all").optional()];
+    let app = App::new(routes).unwrap();
+    let still = |path, token: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+        app.still_served(&Head { method: &Method::GET, path, query: "", headers: &headers, peer: None })
+    };
+    assert_eq!(still("/mine", "old-login"), Still::Allowed);
+    assert_eq!(still("/mine", "less"), Still::Ended);
+    for path in ["/mine", "/all"] {
+        assert_eq!(still(path, "ran-out"), Still::RanOut, "{path}");
+        assert_eq!(still(path, "unsure"), Still::Unjudged, "{path}");
+        assert_eq!(still(path, "logged-out"), Still::Ended, "{path}");
+    }
+    assert_eq!(still("/all", "less"), Still::Allowed);
+}

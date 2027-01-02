@@ -1,62 +1,130 @@
-//! The way "mail": the input of its job, and the send through `mail.send/1`.
+//! The way "mail": as SMS and push, the address and the text stand in the row of
+//! a delivery, and the job holds only its id. `mail.send/1` sends it.
 
-use v2_sdk::{Error, Val};
+use v2_sdk::{Ask, Error, Val};
 
 use crate::core::Core;
+use crate::db::Rows;
+use crate::outbox::{self, Carrier};
+use crate::provider::{Message, Outcome};
 use crate::queue::{Ended, Taken};
-use crate::send::Notice;
+use crate::store::NOTICE_THERE;
 
-pub(crate) fn input(notice: &Notice<'_>, address: &str) -> Vec<u8> {
-    serde_json::json!([address, notice.title, notice.text, notice.id]).to_string().into_bytes()
-}
+/// The name of the way in the row of a delivery.
+pub(crate) const WAY: &str = "mail";
 
-/// The arguments of `mail.send/1` from the input of a job.
-fn message(input: &[u8]) -> Option<Val> {
-    let [to, subject, text, id]: [String; 4] = serde_json::from_slice(input).ok()?;
+/// The arguments of `mail.send/1`. `key` makes the Message-ID, the same at each try.
+fn call(to: &str, subject: &str, text: &str, key: &str) -> Val {
     // [to, subject, text, html, cc, bcc, reply_to, attachments]
     let message = Val::list([
-        Val::list([Val::Text(to)]),
-        Val::Text(subject),
-        Val::Text(text),
+        Val::list([Val::from(to)]),
+        Val::from(subject),
+        Val::from(text),
         Val::Null,
         Val::list([]),
         Val::list([]),
         Val::Null,
         Val::list([]),
     ]);
-    Some(Val::list([message, Val::Text(id)]))
+    Val::list([message, Val::from(key)])
+}
+
+/// A header takes one line: what breaks it becomes one space.
+fn subject(title: &str) -> String {
+    let lines = title.split(char::is_control).map(str::trim).filter(|part| !part.is_empty());
+    lines.collect::<Vec<_>>().join(" ")
 }
 
 /// Only a mail that surely did not reach the relay is tried again. The codes are
 /// those of `mail.send/1` (`Fault::into_error`): `E_UNCERTAIN` may have arrived.
-fn outcome(error: Option<&str>) -> &'static str {
+fn became(error: Option<&str>) -> Outcome {
     match error {
-        None => "done",
-        Some("E_UNAVAILABLE") => "retry",
-        Some(_) => "dead",
+        None => Outcome::Sent,
+        Some("E_UNAVAILABLE") => Outcome::Later,
+        Some("E_UNCERTAIN") => Outcome::Unknown,
+        Some(_) => Outcome::Failed,
     }
 }
 
-pub(crate) async fn run(core: &Core, taken: &Taken) -> Ended {
-    let failed = match (core.mail, message(&taken.input)) {
-        (Some(send), Some(call)) => send.ask(call).await.err(),
-        _ => Some(Error::failed("bad_job", "the job holds no mail")),
-    };
+/// The mail module as the carrier of one delivery.
+struct Mailer<'a> {
+    send: Ask,
+    delivery: &'a str,
+}
+
+impl Carrier for Mailer<'_> {
+    /// The Message-ID is the same, so a mailbox can drop the second one.
+    fn repeats(&self) -> bool {
+        true
+    }
+
+    async fn carry(&self, message: Message<'_>) -> Outcome {
+        let call = call(message.to, &subject(message.title), message.body, self.delivery);
+        became(self.send.ask(call).await.err().as_ref().map(Error::code))
+    }
+}
+
+/// `[address, title, text, notice]`: the input of a job that an earlier release
+/// put. It names no user, so an erase finds only its notice.
+fn earlier(input: &[u8]) -> Option<[String; 4]> {
+    serde_json::from_slice(input).ok()
+}
+
+/// Sends the mail of an earlier job, unless its notice is gone: removed with the
+/// data of its user.
+async fn run_earlier(core: &Core, taken: &Taken, send: Ask, [to, title, text, notice]: [String; 4]) -> Ended {
+    let rows = Rows { core, tenant: &taken.tenant };
+    match rows.run(NOTICE_THERE, &[notice.as_str().into()]).await.and_then(|found| found.rows()) {
+        Ok(found) if found.is_empty() => return ("done", String::new()),
+        Ok(_) => {}
+        Err(error) => return ("retry", error.code().to_owned()),
+    }
+    let failed = send.ask(call(&to, &subject(&title), &text, &notice)).await.err();
     let code = failed.as_ref().map(Error::code);
-    (outcome(code), code.unwrap_or("").to_owned())
+    let outcome = match became(code) {
+        Outcome::Sent => "done",
+        Outcome::Later => "retry",
+        _ => "dead",
+    };
+    (outcome, code.unwrap_or("").to_owned())
+}
+
+pub(crate) async fn run(core: &Core, taken: &Taken) -> Ended {
+    let bad = || ("dead", "bad_job".to_owned());
+    let Some(send) = core.mail else { return bad() };
+    if taken.input.starts_with(b"[") {
+        return match earlier(&taken.input) {
+            Some(mail) => run_earlier(core, taken, send, mail).await,
+            None => bad(),
+        };
+    }
+    let Ok(id) = std::str::from_utf8(&taken.input) else { return bad() };
+    let rows = Rows { core, tenant: &taken.tenant };
+    outbox::deliver(&rows, &Mailer { send, delivery: id }, id, taken.attempt).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{message, outcome};
+    use super::{became, earlier, subject};
+
+    #[test]
+    fn a_title_of_more_than_one_line_is_one_line_as_a_subject() {
+        assert_eq!(subject("Paid:\r\n\torder 7\n"), "Paid: order 7");
+        assert_eq!(subject("Paid: order 7"), "Paid: order 7");
+    }
+    use crate::provider::Outcome;
 
     #[test]
     fn a_mail_that_may_have_gone_is_not_sent_again() {
-        assert_eq!(outcome(None), "done");
-        assert_eq!(outcome(Some("E_UNAVAILABLE")), "retry");
-        assert_eq!(outcome(Some("E_UNCERTAIN")), "dead");
-        assert_eq!(outcome(Some("E_VALIDATION")), "dead");
-        assert!(message(br#"["a@example.com","s","t","id"]"#).is_some());
-        assert!(message(b"{}").is_none());
+        assert_eq!(became(None), Outcome::Sent);
+        assert_eq!(became(Some("E_UNAVAILABLE")), Outcome::Later);
+        assert_eq!(became(Some("E_UNCERTAIN")), Outcome::Unknown);
+        assert_eq!(became(Some("E_VALIDATION")), Outcome::Failed);
+    }
+
+    #[test]
+    fn a_job_of_an_earlier_release_is_read() {
+        assert!(earlier(br#"["a@example.com","s","t","id"]"#).is_some());
+        assert!(earlier(b"{}").is_none());
     }
 }

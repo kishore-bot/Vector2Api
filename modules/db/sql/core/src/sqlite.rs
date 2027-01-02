@@ -10,6 +10,10 @@
 //!   is a word of `column`, without case. Both are cut into words here (letters and
 //!   digits); `text` is the raw value of the client. No word finds nothing. NULL when
 //!   one of them is NULL. Used by `Filter::Search`.
+//! - `vector2_int(value) -> integer`: the value of a sum of whole numbers; an error when
+//!   it has a point, which is how SQLite gives a result past 64 bits.
+//! - `vector2_float(value) -> real`: the value of a sum of floats; an error when it
+//!   is infinite.
 //! - `vector2_sum(text) -> text` aggregate: exact sum of canonical decimals, NULL ignored.
 //! - `vector2_min(text) -> text`, `vector2_max(text) -> text` aggregates: the smallest
 //!   and largest decimal by value, as canonical text.
@@ -83,14 +87,6 @@ impl Dialect for Sqlite {
 
     fn same(&self, left: &str, right: &str) -> String {
         null_safe(left, right, "IS")
-    }
-
-    fn equal_or_empty(&self, column: &str, value: &str) -> String {
-        format!("({column} = {value} OR ({value} IS NULL AND {column} IS NULL))")
-    }
-
-    fn differs_or_filled(&self, column: &str, value: &str) -> String {
-        format!("({column} <> {value} OR ({value} IS NULL AND {column} IS NOT NULL))")
     }
 
     fn count_when(&self, cond: &str) -> String {

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use common::{arg, block_on, Fake};
 use v2_db::compile::compile_linked;
+use v2_db::driver::Habits;
 use v2_db::datum::Datum;
 use v2_db::db::{Db, Limits};
 use v2_db::model::{Catalog, Field, FieldId, Kind, Model, ModelId, OnDelete, Reference};
@@ -47,7 +48,7 @@ fn mine(part: CallerPart) -> Cond {
 }
 
 fn rules_on(model: ModelId) -> Rules {
-    Rules { list: vec![Rule { name: "Mine".into(), model, cond: mine(CallerPart::User), after: None }], sets: vec![1] }
+    Rules { list: vec![Rule { name: "Mine".into(), model, cond: mine(CallerPart::User), after: None }], sets: vec![1], ..Rules::default() }
 }
 
 fn plan(steps: Vec<Step>) -> Plan {
@@ -137,7 +138,7 @@ fn a_written_row_is_asked_about_also_without_a_caller() {
         for step in [add.clone(), named(FieldId(0))] {
             let out = restrict(&catalog(), &plan(vec![step]), &rules_on(TASK), 1, nobody).unwrap();
             assert_eq!(out.applied, 1);
-            let (program, _) = compile_linked(&catalog(), &out.plan, &[vec![]], 0, &out.extras, None, false).unwrap();
+            let (program, _) = compile_linked(&catalog(), &out.plan, &[vec![]], 0, &out.extras, None, Habits::default()).unwrap();
             let Some(Op::Counts { marks, .. }) = program.ops.last() else { panic!("{:?}", program.ops) };
             assert_eq!(marks.len(), 2);
             assert!(matches!(program.trips.last().unwrap().expects.last().unwrap().need, Need::Alike { .. }));
@@ -150,7 +151,7 @@ fn a_written_row_is_asked_about_also_without_a_caller() {
     rules.list[0].after = Some(Cond::All(vec![]));
     for step in [add, named(FieldId(1))] {
         let out = restrict(&catalog(), &plan(vec![step]), &rules, 1, false).unwrap();
-        let (program, _) = compile_linked(&catalog(), &out.plan, &[vec![]], 0, &out.extras, None, false).unwrap();
+        let (program, _) = compile_linked(&catalog(), &out.plan, &[vec![]], 0, &out.extras, None, Habits::default()).unwrap();
         assert!(!program.ops.iter().any(|op| matches!(op, Op::Counts { .. })));
     }
 }

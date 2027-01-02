@@ -2,6 +2,8 @@
 name = "redis"
 about = "Redis streams for events"
 state = "trial"
+# In a split app each service has its own marks and its own name at the broker.
+service = true
 needs = ["events", "db.run/1"]
 # From the vault: `vector2 secrets set redis.password`.
 secrets = ["password", "secret"]

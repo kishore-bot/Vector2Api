@@ -21,7 +21,9 @@ impl Steps {
             once: None,
             carry: None,
             trace: None,
+            way: None,
             flows: false,
+            late: None,
             asker: OnceLock::new(),
         }
     }
@@ -55,7 +57,9 @@ impl Steps {
             once: None,
             carry: None,
             trace: None,
+            way: None,
             flows: false,
+            late: None,
             asker: OnceLock::new(),
         }
     }
@@ -89,7 +93,9 @@ impl Steps {
             once: None,
             carry: None,
             trace: None,
+            way: None,
             flows: false,
+            late: None,
             asker: OnceLock::new(),
         }
     }

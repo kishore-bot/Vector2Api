@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Runs `python -m profiling.sampling` on a worker and writes the report. It opens
+# Runs a sampler on a worker (of Python 3.15, or py-spy) and writes the report. It opens
 # no port, so only the user of this computer reaches it.
 [[bin]]
 name = "v2-profiler"

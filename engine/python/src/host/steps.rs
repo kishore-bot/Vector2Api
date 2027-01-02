@@ -7,6 +7,7 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyTuple};
 use v2_core::pulse::Trace;
+use v2_runtime::Way;
 use v2_security::Verified;
 
 use super::asker::Asker;
@@ -14,6 +15,7 @@ use super::once::{Claim, Stored};
 use super::once_kept;
 use super::out;
 use super::hooked::Hooks;
+use super::late::{Gate, LateSet, Reached};
 use super::make::{Made, Maker, Parts};
 use super::remote::Carry;
 use crate::bridge::encode::Encoder;
@@ -93,8 +95,12 @@ pub(crate) struct Steps {
     pub(super) carry: Option<Arc<Carry>>,
     /// The record of the request, for the trace of those calls.
     pub(super) trace: Option<Arc<Trace>>,
+    /// The way of the request, when somebody asked for it and guards look at it.
+    pub(super) way: Option<Arc<Way>>,
     /// The app sends or reads events, so the request gets a `Scope`.
     pub(crate) flows: bool,
+    /// The lazy objects of the app, and which of them this call reaches.
+    pub(super) late: Option<(Arc<LateSet>, Reached)>,
     /// Made at the first ask, when a module wants it. Ended with the request.
     asker: OnceLock<Py<Asker>>,
 }
@@ -132,6 +138,12 @@ impl Steps {
     /// generator, 3 an async generator. None: all are made.
     fn advance<'py>(&self, py: Python<'py>) -> PyResult<Option<(u8, Bound<'py, PyAny>)>> {
         while let Some(maker) = self.current() {
+            let at = self.made().len();
+            if self.app.is_none() && self.late.as_ref().is_some_and(|(set, _)| set.waits(at)) {
+                // With its parts, which exist: a route without Python is followed through them.
+                self.keep(&maker.empty(py)?)?;
+                continue;
+            }
             // Not locked while Python runs.
             let args = self.with(|parts| maker.arguments(py, parts))?;
             let (how, value) = maker.begin(py, &args)?;
@@ -152,6 +164,19 @@ impl Steps {
         maker.finish(value, &attributes)?;
         self.made().push(value.clone().unbind());
         Ok(())
+    }
+
+    /// The lazy objects that this call waits for (`vector2._late.ready`). None: all
+    /// are there.
+    #[getter]
+    fn late(&self) -> Option<Gate> {
+        self.late.as_ref().and_then(|(set, reached)| set.gate(reached))
+    }
+
+    /// All lazy objects of the app, for its end. None: it has none.
+    #[getter]
+    fn lazies(&self) -> Option<Gate> {
+        self.late.as_ref().map(|(set, _)| set.all())
     }
 
     /// What is being made, for an error message.
@@ -213,6 +238,14 @@ impl Steps {
     fn hooks(&self, py: Python<'_>) -> Option<Py<Hooks>> {
         let hooks = self.target.as_ref()?.hooks.as_ref()?;
         Some(hooks.clone_ref(py))
+    }
+
+    /// Every guard let the request in.
+    fn let_in(&self) {
+        if let Some(way) = &self.way {
+            way.passed("guard", "");
+            way.enter("handler");
+        }
     }
 
     /// The scope of the events of this request. None when the app has none. A

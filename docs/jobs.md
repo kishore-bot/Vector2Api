@@ -133,7 +133,7 @@ still runs once.
 
 | Option | Default | Others |
 | --- | --- | --- |
-| `misfire`: times that were missed, because nothing ran | `"run_once"`: the last one | `"skip"`: the last one only within `grace` (`"60s"`); `"catch_up"`: the last `max_catch_up` (10) |
+| `misfire`: times that were missed, because nothing ran | `"run_once"`: the last one | `"skip"`: the last one only within `grace` (`"60s"`, at least 1 s); `"catch_up"`: the last `max_catch_up` (10) |
 | `overlap`: the run before is not finished | `"skip"`: no new one | `"queue"`: one waits; `"allow"`: runs beside it |
 
 A time that the change to summer time skips does not run; one that comes twice

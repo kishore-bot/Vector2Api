@@ -50,8 +50,13 @@ fn short() -> Limits {
 /// The processes of the host whose command line holds `token`.
 fn running(token: &str) -> usize {
     let entries = std::fs::read_dir("/proc").expect("/proc");
-    let lines = entries.flatten().filter_map(|one| std::fs::read(one.path().join("cmdline")).ok());
-    lines.filter(|line| line.windows(token.len()).any(|part| part == token.as_bytes())).count()
+    // The code of a run is the file in memory that its process has as input.
+    let code = entries.flatten().filter_map(|one| {
+        let input = one.path().join("fd/0");
+        let memory = std::fs::read_link(&input).ok()?.to_string_lossy().starts_with("/memfd:v2-code");
+        memory.then(|| std::fs::read(input).ok())?
+    });
+    code.filter(|code| code.windows(token.len()).any(|part| part == token.as_bytes())).count()
 }
 
 #[test]
@@ -84,20 +89,27 @@ fn wait_for(seen: impl Fn() -> bool, what: &str) {
     }
 }
 
+/// Also when the server dies while the process is still shutting itself in: each round
+/// kills it at the first sight of the code, before python starts, or a little later.
 #[test]
 fn a_killed_server_leaves_no_process() {
-    // The argument of python holds the mark; the server's command line does not.
     let mark = "v2-of-a-killed-server";
-    let mut server = std::process::Command::new(std::env::current_exe().expect("this program"))
-        .args(["--exact", "tests::limits::a_server_to_be_killed"])
-        .env("V2_SANDBOX_SERVER", "1")
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .expect("started");
-    wait_for(|| running(mark) == 1, "the code never ran");
-    server.kill().expect("killed");
-    server.wait().expect("gone");
-    wait_for(|| running(mark) == 0, "the code outlived its server");
+    for round in 0..20 {
+        let mut server = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "tests::limits::a_server_to_be_killed"])
+            .env("V2_SANDBOX_SERVER", "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("started");
+        let began = Instant::now();
+        while running(mark) == 0 {
+            assert!(began.elapsed() < Duration::from_secs(8), "the code never ran");
+        }
+        std::thread::sleep(Duration::from_millis(round % 4 * 15));
+        server.kill().expect("killed");
+        server.wait().expect("gone");
+        wait_for(|| running(mark) == 0, "the code outlived its server");
+    }
 }
 
 #[test]
@@ -140,6 +152,10 @@ fn without_namespaces_nothing_runs() {
     let refusal = std::thread::spawn(|| {
         let mut filter = [libc::sock_filter { code: 0, jt: 0, jf: 0, k: 0 }; seccomp::MOST];
         let len = seccomp::program(&mut filter);
+        // The file of the code can be made here, so that the clone is what is refused.
+        for one in filter.iter_mut().filter(|one| one.k == libc::SYS_memfd_create as u32) {
+            one.k = u32::MAX;
+        }
         let program = libc::sock_fprog { len: len as u16, filter: filter.as_mut_ptr() };
         // SAFETY: both calls change only this thread; the program lives for the call.
         unsafe {
@@ -153,7 +169,7 @@ fn without_namespaces_nothing_runs() {
     .expect("the thread");
     let error = refusal.expect_err("refused");
     assert_eq!(error.code(), "E_UNAVAILABLE");
-    assert!(error.message().contains("no code was run"), "{}", error.message());
+    assert!(error.message().contains("new namespaces were refused"), "{}", error.message());
 }
 
 #[test]

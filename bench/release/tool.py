@@ -4,6 +4,10 @@ modules SRC [NAME...]          the modules to build and what they need (default:
 app SRC                        the modules that the training app loads
 trained SRC SHOW APP... -- NAME...   which libraries the profile has counts for
 scan WHEEL...                  stop when a wheel holds a path of a computer
+same OUT TRY                   stop when two folders of `publish` differ in more than the address
+version SRC                    stop when a place names another version than pyproject.toml
+bump SRC NEW                   write the new version into every place
+notes SRC                      what CHANGELOG.md says of the version
 about OUT KEY=VALUE...         write OUT/about.txt with the SHA-256 of each wheel
 publish SRC LINUX WINDOWS OUT BASE   OUT/index: the engines, each with the list of the modules;
                                OUT/release: the modules, which users get from BASE
@@ -20,7 +24,91 @@ from pathlib import Path
 
 # Crates that are linked into the engine alone.
 ENGINE_CRATES = ("_engine", "v2_server")
-FORBIDDEN = re.compile(rb"(/root/|/home/|/mnt/c/Users)[^\x00\"']{0,60}")
+# Linux, WSL, macOS (not after a word: that is an address of a web page) and Windows,
+# where `D:\a` is the work folder of the runners of GitHub.
+FORBIDDEN = re.compile(
+    rb"(/root/|/home/|/mnt/c/Users|(?<![\w.:/-])/Users/[\w.-]+/"
+    rb"|(?<![A-Za-z])[A-Za-z]:[\\/]+(?:(?i:users)|a)[\\/])[^\x00\"']{0,60}"
+)
+
+
+HOME = "https://github.com/kishore-bot/Vector2Api"
+# The files that tell users which version to install, as `2.0.0b3`.
+TOLD = ("README.md", "docs/pypi.md", "docs/start.md", ".github/ISSUE_TEMPLATE/bug.yml")
+VERSION = re.compile(r"\d+\.\d+\.\d+(?:(a|b|rc)(\d+))?")
+# The lines of `version = "..."` in pyproject.toml and of the workspace in Cargo.toml.
+OURS = re.compile(r'(?m)^version = "([^"]+)"$')
+WORDS = {"a": "alpha", "b": "beta", "rc": "rc"}
+
+
+def cargo_version(version: str) -> str:
+    """`2.0.0b3` as Cargo writes it: `2.0.0-beta.3`."""
+    found = VERSION.fullmatch(version)
+    if not found:
+        raise SystemExit(f"tool: {version} is no version such as 2.1.0 or 2.1.0b1")
+    kind, number = found.groups()
+    return version if kind is None else f"{version[: found.start(1)]}-{WORDS[kind]}.{number}"
+
+
+def current(src: Path) -> str:
+    found = OURS.search((src / "pyproject.toml").read_text(encoding="utf-8"))
+    if not found:
+        raise SystemExit("tool: pyproject.toml names no version")
+    return found[1]
+
+
+def notes(src: Path) -> str:
+    """The part of CHANGELOG.md about the version of pyproject.toml, without its heading."""
+    version = current(src)
+    text = (src / "CHANGELOG.md").read_text(encoding="utf-8")
+    parts = re.split(r"(?m)^## ", text)
+    if len(parts) < 2 or parts[1].splitlines()[0].strip() != version:
+        raise SystemExit(f"tool: the newest heading of CHANGELOG.md is not ## {version}")
+    text = parts[1].split("\n", 1)[1].strip() + "\n"
+    # On the page of a release a link to a file of the repository has to be whole.
+    return re.sub(r"\]\((?!https?:|#)", f"]({HOME}/blob/v{version}/", text)
+
+
+def version_faults(src: Path) -> list[str]:
+    """The places that name another version, or none. Empty: a release can be made."""
+    version = current(src)
+    cargo, faults = cargo_version(version), []
+    found = OURS.search((src / "Cargo.toml").read_text(encoding="utf-8"))
+    if not found or found[1] != cargo:
+        faults.append(f"Cargo.toml: {found and found[1]}, not {cargo}")
+    locked = tomllib.loads((src / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    for one in locked:
+        if "source" not in one and one["name"].startswith("v2-") and one["version"] != cargo:
+            faults.append(f"Cargo.lock: {one['name']} {one['version']}, not {cargo}. Run: cargo update --workspace --offline")
+            break
+    for name in TOLD:
+        text = (src / name).read_text(encoding="utf-8")
+        told = {found[0] for found in re.finditer(r"(?:vector2api(?:==| )|\*\*|==)(\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)", text)}
+        others = sorted(one for one in told if not one.endswith(version))
+        if version not in text or others:
+            faults.append(f"{name}: {', '.join(others) or 'it does not name the version'}, not {version}")
+    try:
+        notes(src)
+    except SystemExit as error:
+        faults.append(str(error))
+    return faults
+
+
+def bump(src: Path, new: str) -> list[str]:
+    """Writes `new` into every place that names the version of today. Gives the files."""
+    old, changed = current(src), []
+    pairs = {"pyproject.toml": (old, new), "Cargo.toml": (cargo_version(old), cargo_version(new))}
+    pairs.update(dict.fromkeys(TOLD, (old, new)))
+    for name, (before, after) in pairs.items():
+        text = (src / name).read_text(encoding="utf-8")
+        if name in ("pyproject.toml", "Cargo.toml"):
+            made = text.replace(f'version = "{before}"', f'version = "{after}"', 1)
+        else:
+            made = re.sub(re.escape(before) + r"(?![\w.])", after, text)
+        if made != text:
+            (src / name).write_text(made, encoding="utf-8", newline="\n")
+            changed.append(name)
+    return changed
 
 
 def catalog(src: Path) -> dict[str, tuple[Path, dict]]:
@@ -119,6 +207,42 @@ def scan(wheels: list[Path]) -> list[str]:
     return faults
 
 
+def members(wheel: Path) -> dict[str, tuple[int, bytes]]:
+    """Each file of a wheel, without what names the address of the modules."""
+    found = {}
+    with zipfile.ZipFile(wheel) as archive:
+        for one in archive.infolist():
+            data = archive.read(one)
+            if one.filename == LIST:
+                data = data.partition(b"\n")[2]
+            elif one.filename.endswith(".dist-info/RECORD"):
+                lines = data.splitlines(keepends=True)
+                data = b"".join(line for line in lines if not line.startswith(f"{LIST},".encode()))
+            found[one.filename] = (one.external_attr, data)
+    return found
+
+
+def same(out: Path, tried: Path) -> list[str]:
+    """What differs between the folder that is published and the one that was tested.
+    Only the address in the list of an engine, and so its line in RECORD, may."""
+    faults = []
+    for folder in ("index", "release"):
+        published = {one.name: one for one in (out / folder).iterdir()}
+        tested = {one.name: one for one in (tried / folder).iterdir()}
+        if not published or published.keys() != tested.keys():
+            faults.append(f"{folder}: not the same files: {sorted(published.keys() ^ tested.keys())}")
+        for name in sorted(published.keys() & tested.keys()):
+            if folder == "release":
+                if published[name].read_bytes() != tested[name].read_bytes():
+                    faults.append(f"{folder}/{name}: not the file that was tested")
+                continue
+            one, other = members(published[name]), members(tested[name])
+            differ = sorted(m for m in one.keys() | other.keys() if one.get(m) != other.get(m))
+            if differ:
+                faults.append(f"{folder}/{name}: not what was tested: {', '.join(differ)}")
+    return faults
+
+
 def about(out: Path, facts: list[str]) -> str:
     lines = [fact.replace("=", ": ", 1) for fact in facts]
     lines.append("")
@@ -128,6 +252,8 @@ def about(out: Path, facts: list[str]) -> str:
 
 
 LIST = "vector2/_modules.txt"
+# Only the engine is built for each of them.
+PYTHONS = ["cp313", "cp314", "cp315"]
 
 
 def parts(wheel: Path) -> tuple[str, str]:
@@ -162,6 +288,7 @@ def publish(src: Path, linux: Path, windows: Path, out: Path, base: str) -> list
     found = {"linux": sorted(linux.glob("*.whl")), "windows": sorted(windows.glob("*.whl"))}
     ends = {"linux": "x86_64.whl", "windows": "win_amd64.whl"}
     versions, engines, modules = set(), [], {}
+    pythons = {system: [] for system in found}
     for system, wheels in found.items():
         names = set()
         for wheel in wheels:
@@ -173,6 +300,7 @@ def publish(src: Path, linux: Path, windows: Path, out: Path, base: str) -> list
                 raise SystemExit(f"tool: {wheel.name} is no wheel for {system}")
             if name == "vector2api":
                 engines.append(wheel)
+                pythons[system].append(wheel.name.split("-")[2])
             elif pure and system == "windows":
                 # The one of Linux has the same name and is for both.
                 continue
@@ -181,8 +309,11 @@ def publish(src: Path, linux: Path, windows: Path, out: Path, base: str) -> list
         wanted = {"vector2api"} | {"vector2api_" + name.replace("-", "_") for name in catalog(src)}
         if names != wanted:
             raise SystemExit(f"tool: {system}: missing {sorted(wanted - names)}, too much {sorted(names - wanted)}")
-    if len(versions) != 1 or len(engines) != 2:
-        raise SystemExit(f"tool: versions {sorted(versions)}, {len(engines)} engines")
+    if len(versions) != 1:
+        raise SystemExit(f"tool: versions {sorted(versions)}")
+    for system, tags in pythons.items():
+        if sorted(tags) != PYTHONS:
+            raise SystemExit(f"tool: {system}: engines for {sorted(tags)}, not for {PYTHONS}")
     if faults := scan([*engines, *modules.values()]):
         raise SystemExit("\n".join(faults))
     for folder in ("index", "release"):
@@ -203,6 +334,15 @@ def main(args: list[str]) -> int:
             known = catalog(Path(src))
             chosen = names or list(known)
             print(" ".join(closure(known, chosen)))
+        case ["version", src]:
+            faults = version_faults(Path(src))
+            print("\n".join(faults) if faults else f"every place names {current(Path(src))}")
+            return 1 if faults else 0
+        case ["bump", src, new]:
+            print("\n".join(bump(Path(src), new)))
+            print("now: cargo update --workspace --offline, and the notes in CHANGELOG.md")
+        case ["notes", src]:
+            print(notes(Path(src)), end="")
         case ["app", src]:
             print(" ".join(app_modules(Path(src))))
         case ["trained", src, show, *rest] if "--" in rest:
@@ -216,6 +356,10 @@ def main(args: list[str]) -> int:
         case ["scan", *wheels] if wheels:
             faults = scan([Path(one) for one in wheels])
             print("\n".join(faults) if faults else f"{len(wheels)} wheels hold no path of a computer")
+            return 1 if faults else 0
+        case ["same", out, tried]:
+            faults = same(Path(out), Path(tried))
+            print("\n".join(faults) if faults else "the tested folder has the published files")
             return 1 if faults else 0
         case ["about", out, *facts]:
             Path(out, "about.txt").write_text(about(Path(out), facts), encoding="utf-8")

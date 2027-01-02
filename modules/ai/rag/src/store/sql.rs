@@ -28,14 +28,17 @@ pub(crate) const WORDS_COLUMN: Fun = Fun("words_column");
 const STORED_SQL: &str = "SELECT source, version, digest, removed FROM v2_rag_documents \
     WHERE tenant = :tenant AND document = $1";
 
-// The row lock of the conflict settles two puts of one document at once.
+// The row lock of the conflict settles two puts of one document at once. A removed
+// document comes back only when the put saw that removal before it embedded: $9 is
+// the version of the removed row it saw, or 0.
 const UPSERT_SQL: &str = "INSERT INTO v2_rag_documents AS stored \
     (id, tenant, document, source, version, dated, digest, model, removed, chunks, bytes) \
     VALUES (gen_random_uuid(), :tenant, $1, $2, $3, COALESCE($4::date, CURRENT_DATE), $5, $6, FALSE, $7, $8) \
     ON CONFLICT (tenant, document) DO UPDATE SET version = EXCLUDED.version, dated = EXCLUDED.dated, \
     digest = EXCLUDED.digest, model = EXCLUDED.model, removed = FALSE, chunks = EXCLUDED.chunks, \
     bytes = EXCLUDED.bytes \
-    WHERE stored.source = EXCLUDED.source AND stored.version < EXCLUDED.version RETURNING version";
+    WHERE stored.source = EXCLUDED.source AND stored.version < EXCLUDED.version \
+    AND (NOT stored.removed OR stored.version = $9) RETURNING version";
 
 const TOUCH_SQL: &str = "UPDATE v2_rag_documents SET version = $2, dated = COALESCE($3::date, dated) \
     WHERE tenant = :tenant AND document = $1 AND version < $2 AND digest = $4 AND NOT removed RETURNING version";

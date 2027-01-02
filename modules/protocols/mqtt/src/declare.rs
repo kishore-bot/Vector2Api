@@ -10,10 +10,10 @@ use v2_sdk::Val;
 use crate::{shape, topics};
 
 /// The keys of `[mqtt]`: a sender with such a name would be read as one.
-const SETTINGS: [&str; 22] = [
+const SETTINGS: [&str; 23] = [
     "database", "servers", "user", "password", "tls", "ca_file", "send", "receive", "accept", "tenants", "secret",
     "max_open", "send_timeout", "keep_days", "client_id", "group", "session_expiry", "workers", "retries", "folder",
-    "flavor", "entries",
+    "flavor", "service", "entries",
 ];
 
 /// One marked method.

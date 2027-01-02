@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::args::{self, Args};
-use crate::{json, report, sampler, samples, target};
+use crate::{json, raw, report, sampler, samples, target};
 
 const SAMPLES: &str = r#"{"type":"meta","v":0,"run_id":"a","sample_interval_usec":1000,"mode":"cpu"}
 {"type":"string_table","v":0,"run_id":"a","strings":[{"str_id":0,"value":"/app/features/orders/unit.py"},{"str_id":1,"value":"total\u001b[2J"}]}
@@ -125,4 +125,51 @@ fn the_json_has_the_app_first_and_marks_libraries() {
     let found = &value["slow"]["functions"];
     assert_eq!((found[0]["file"].as_str(), found[0]["library"].as_bool()), (Some("unit.py"), Some(false)), "{line}");
     assert_eq!((found[1]["library"].as_bool(), value["slow"]["samples"].as_u64()), (Some(true), Some(10)));
+}
+
+/// As py-spy 0.4.4 writes `--format raw --full-filenames`: the outermost first.
+const RAW: &str = "<module> (/app/main.py:7);work (/app/a b (1)/u.py:6);inner (/app/a b (1)/u.py:3) 8
+<module> (/app/main.py:7);work (/app/a b (1)/u.py:5) 2
+<module> (/app/main.py:7);again (/app/main.py:9);again (/app/main.py:9) 1
+";
+
+#[test]
+fn the_stacks_of_py_spy_give_the_same_report() {
+    let found = raw::read(RAW.as_bytes()).unwrap();
+    assert_eq!(found.total, 11);
+    let row = |name: &str| found.functions.iter().find(|one| one.name == name).unwrap();
+    let inner = row("inner");
+    assert_eq!((inner.file.as_str(), inner.line, inner.own, inner.total), ("/app/a b (1)/u.py", 3, 8, 8));
+    // Line 5 has the samples in itself; the function counts both of its lines.
+    assert_eq!((row("work").line, row("work").own, row("work").total), (5, 2, 10));
+    // A function that calls itself is counted once for a stack.
+    assert_eq!((row("again").own, row("again").total), (1, 1));
+    assert_eq!(row("<module>").total, 11);
+    // An idle process: py-spy writes an empty file.
+    assert_eq!(raw::read(&b""[..]).unwrap().total, 0);
+    for wrong in ["no count here\n", "a (x.py:1) many\n", "a (x.py:1) 2"] {
+        assert!(raw::read(wrong.as_bytes()).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn py_spy_gets_its_words_one_by_one_and_is_looked_for_in_whole_paths_only() {
+    let sent = sampler::spy_words(7, 5, 100, Path::new("/x y/out"));
+    assert_eq!(sent, words("record --format raw --full-filenames --pid 7 --rate 100 --duration 5 --output")
+        .into_iter()
+        .chain(["/x y/out".to_owned()])
+        .collect::<Vec<_>>());
+    let folder = std::env::temp_dir().join(format!("v2-profiler-spy-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join(sampler::SPY);
+    let none = std::ffi::OsString::new();
+    assert_eq!(sampler::find_spy(Some(&folder), &none), None);
+    std::fs::write(&program, "").unwrap();
+    assert_eq!(sampler::find_spy(Some(&folder), &none), Some(program.clone()));
+    let path = std::env::join_paths([Path::new("."), folder.as_path()]).unwrap();
+    assert_eq!(sampler::find_spy(None, &path), Some(program));
+    // `.` and other names from where this is run are not looked at.
+    assert_eq!(sampler::find_spy(None, std::ffi::OsStr::new(".")), None);
+    assert!(sampler::SPY_MISSING.contains("python -m pip install py-spy"));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

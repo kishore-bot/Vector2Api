@@ -20,9 +20,23 @@ pub(crate) struct Actor {
     pub limited: bool,
     /// Background work, not a request.
     pub work: bool,
+    /// A fixed token of `tokens=`, which only `dev` takes.
+    pub fixed: bool,
 }
 
 impl Actor {
+    /// A role that a fixed token stores for its own name would stay when the token
+    /// is gone, and give that name rights in a real run.
+    pub(crate) fn not_itself(&self, tenant: &str, user: &str) -> Result<(), Fault> {
+        match self.fixed && self.tenant == tenant && self.user == user {
+            true => Err(Fault::forbidden(
+                "a fixed token of tokens= cannot give a role to its own user: the role would stay \
+                 when the token is gone. Sign in with a real account",
+            )),
+            false => Ok(()),
+        }
+    }
+
     /// The one check for every call about stored roles.
     pub(crate) fn person(&self) -> Result<(), Fault> {
         if self.limited {

@@ -51,7 +51,8 @@ def on_error(*errors: type[Exception], status: int | None = None):
     """
 
     def mark(method):
-        method.__vector_on_error__ = (errors, status)
+        # The last says that there was one before: the engine refuses it at the start.
+        method.__vector_on_error__ = (errors, status, hasattr(method, "__vector_on_error__"))
         _marked.add(method)
         return method
 

@@ -16,6 +16,7 @@ use crate::names;
 use crate::plan_column::{ColumnSpec, alter, constant};
 use crate::plan_rename::{moved, rename_steps};
 use crate::snapshot::{Snapshot, Table, differs, same_text};
+use crate::sorted_step;
 use crate::step::{Breaks, Loss, OwnIndex, Risk, Step};
 
 /// # Errors
@@ -178,7 +179,9 @@ impl Planner<'_> {
                 None => {
                     let spec = ColumnSpec::parse(self.d, name, column, text)?;
                     let sql = format!("ALTER TABLE {table} ADD COLUMN {} {text}", self.d.quote(column));
-                    self.out.alter.push(added(sql, name, column, &spec));
+                    let step = added(sql, name, column, &spec);
+                    let has = |base: &str| target.columns.contains_key(base);
+                    self.out.alter.push(sorted_step::added(step, name, column, has));
                 }
                 Some(old) if !same_text(old, text) => {
                     let old = ColumnSpec::parse(self.d, name, column, old)?;

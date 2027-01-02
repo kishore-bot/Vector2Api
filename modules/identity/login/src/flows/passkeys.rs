@@ -1,11 +1,14 @@
 //! Passkeys: challenges that work once, and the stored public keys.
 
+use std::sync::Arc;
+
 use crate::crypto;
 use crate::fault::Fault;
+use crate::flows::notices::{self, Change};
 use crate::flows::session::{self, Tokens};
 use crate::flows::sign_in::proven;
 use crate::flows::sign_up::take;
-use crate::flows::{Caller, full_account, own};
+use crate::flows::{Caller, full_account, own, two_step};
 use crate::rules::webauthn::{self, Credential, Site};
 use crate::secret::Secret;
 use crate::state::State;
@@ -71,22 +74,32 @@ async fn challenge(
     Ok(Challenge { challenge, rp_id: state.config.passkeys.clone(), user_id: user.to_owned() })
 }
 
-/// The challenge for a new passkey. The password is asked, so a stolen access
-/// token cannot add one.
+/// The challenge for a new passkey. The password is asked, and with two-step
+/// login a code too: a passkey logs in without one, so a stolen access token and
+/// the password must not be enough to add it.
 pub(crate) async fn register_options(
     state: &State,
     caller: &Caller,
     password: &Secret,
+    code: &str,
     address: Option<&str>,
 ) -> Result<Challenge, Fault> {
     on(state)?;
     full_account(caller)?;
     let account = proven(state, caller, password, address).await?;
-    challenge(state, &account.id, Purpose::Register, account.epoch, None).await
+    let coded = two_step::demand(state, &account, code, address).await?;
+    let purpose = if coded { Purpose::RegisterCoded } else { Purpose::Register };
+    challenge(state, &account.id, purpose, account.epoch, None).await
+}
+
+/// What a challenge for a new passkey of this account is for. `register` asks
+/// again, so one that was given without a code ends when two-step is turned on.
+async fn registration(state: &State, user: &str) -> Result<Purpose, Fault> {
+    Ok(if two_step::is_on(state, user).await? { Purpose::RegisterCoded } else { Purpose::Register })
 }
 
 pub(crate) async fn register(
-    state: &State,
+    state: &Arc<State>,
     caller: &Caller,
     name: &str,
     client_data: &str,
@@ -102,13 +115,14 @@ pub(crate) async fn register(
     }
     let client = webauthn::decode(client_data).ok_or(REFUSED)?;
     let signed = webauthn::challenge_of(&client).ok_or(REFUSED)?;
-    let once = take(state, &signed, Purpose::Register).await?;
+    let purpose = registration(state, &account.id).await?;
+    let once = take(state, &signed, purpose).await?;
     let once = once.filter(|once| once.user == account.id && once.epoch == account.epoch).ok_or(REFUSED)?;
     let attestation = webauthn::decode(attestation).ok_or(REFUSED)?;
     let made = webauthn::registration(&client, &attestation, &signed, &site(state)).ok_or(REFUSED)?;
     let passkey = Passkey {
         id: crypto::hex(&crypto::sha256(&made.id)),
-        user: account.id,
+        user: account.id.clone(),
         name: name.to_owned(),
         algorithm: made.algorithm,
         public_key: crypto::hex(&made.public_key),
@@ -118,7 +132,10 @@ pub(crate) async fn register(
     };
     // The epoch of the challenge: a password reset since then refuses it.
     match state.store.add_passkey(&passkey, once.epoch, MOST_PASSKEYS).await? {
-        Added::Yes => Ok(passkey),
+        Added::Yes => {
+            notices::changed(state, &account, Change::PasskeyAdded);
+            Ok(passkey)
+        }
         Added::Taken => Err(Fault::Conflict("This passkey is registered already.")),
         Added::Full => Err(Fault::Conflict("A user has at most 20 passkeys.")),
     }
@@ -131,13 +148,14 @@ pub(crate) async fn list(state: &State, caller: &Caller) -> Result<Vec<Passkey>,
     Ok(state.store.passkeys_of(&account.id).await?)
 }
 
-pub(crate) async fn remove(state: &State, caller: &Caller, id: &str) -> Result<(), Fault> {
+pub(crate) async fn remove(state: &Arc<State>, caller: &Caller, id: &str) -> Result<(), Fault> {
     on(state)?;
     full_account(caller)?;
     let account = own(state, caller).await?;
     if id.len() > 64 || !state.store.remove_passkey(&account.id, id).await? {
         return Err(Fault::NotFound);
     }
+    notices::changed(state, &account, Change::PasskeyRemoved);
     Ok(())
 }
 

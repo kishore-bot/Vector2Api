@@ -1,7 +1,8 @@
 # A container of the app
 
 `vector2 new NAME` also writes `Containerfile` and `.dockerignore`. Podman and
-Docker read the same two files. For an app that is there:
+Docker read the same two files. A server without them gets one file with everything from
+[`vector2 build`](build.md). For an app that is there:
 
 ```bash
 vector2 new container                  # in the folder of the app

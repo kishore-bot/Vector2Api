@@ -85,7 +85,10 @@ impl Engine {
     pub(crate) async fn who(&self, handle: i64) -> Result<Actor, Fault> {
         let answer = self.call(vec![Val::from("who"), Val::Int(handle)]).await;
         let answer = answer.map_err(|_| Fault::forbidden("the caller of this request is not known"))?;
-        let [tenant, user, claims, cap, limited, work]: [Val; 6] = list(answer)?.try_into().map_err(|_| odd())?;
+        let mut items = list(answer)?;
+        // The engine says a seventh only for a fixed token.
+        let fixed = items.len() == 7 && items.pop() == Some(Val::Bool(true));
+        let [tenant, user, claims, cap, limited, work]: [Val; 6] = items.try_into().map_err(|_| odd())?;
         let (Val::Bool(limited), Val::Bool(work)) = (limited, work) else {
             return Err(odd());
         };
@@ -93,7 +96,7 @@ impl Engine {
             Val::Null => None,
             cap => Some(texts(cap)?),
         };
-        Ok(Actor { tenant: text(tenant)?, user: text(user)?, claims: texts(claims)?, cap, limited, work })
+        Ok(Actor { tenant: text(tenant)?, user: text(user)?, claims: texts(claims)?, cap, limited, work, fixed })
     }
 }
 

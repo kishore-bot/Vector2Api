@@ -81,7 +81,7 @@ fn transport(config: &Config) -> Result<Transport, Fault> {
 async fn one(config: &Config, host: &str, port: u16) -> Result<(AsyncClient, EventLoop, Option<u32>), Fault> {
     let expiry: u32 = config.extra("session_expiry", "86400").parse().unwrap_or(86_400);
     let most = config.max_open as u16;
-    let id = identity::client_id(config.extra("client_id", "vector2"));
+    let id = identity::client_id(&config.folder, &config.reader("client_id"));
     let mut options = MqttOptions::new(id, (host.to_owned(), port));
     options.set_keep_alive(KEEP_ALIVE);
     options.set_clean_start(false);

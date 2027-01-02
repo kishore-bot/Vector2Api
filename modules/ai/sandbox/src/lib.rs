@@ -3,6 +3,7 @@
 //! where a step cannot be done, the call is refused and nothing of the text runs.
 
 mod outcome;
+mod places;
 mod service;
 mod settings;
 #[cfg(target_os = "linux")]

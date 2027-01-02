@@ -146,7 +146,7 @@ fn metadata_pins_core_and_only_installable_needs() {
     assert!(metadata.contains("Name: vector2api-csv\n"));
     assert!(metadata.contains("Summary: Typed CSV in and out\n"));
     assert!(metadata.contains("License-Expression: Apache-2.0\n"));
-    assert!(metadata.contains("Requires-Python: ==3.15.*\n"));
+    assert!(metadata.contains("Requires-Python: >=3.13,<3.16\n"));
     assert!(metadata.contains("Requires-Dist: vector2api==2.0.0.dev0\n"));
     assert!(metadata.contains("Requires-Dist: vector2api-db==2.0.0.dev0\n"));
     assert!(!metadata.contains("vector2api-shared"), "a part is not installed");

@@ -57,6 +57,11 @@ fn item(core: &Core, row: &Row, token: String) -> Result<Val, Error> {
 async fn taken(core: &Core, names: Vec<String>, many: i64) -> Result<Vec<Val>, Error> {
     core.store.load().await?;
     move_on(core).await?;
+    // Also by the plain name: deliveries from before the app was split.
+    let names: Vec<String> = match &core.settings.service {
+        Some(_) => names.iter().map(|name| core.settings.broker(name)).chain(names.iter().cloned()).collect(),
+        None => names,
+    };
     let rows = core.run(LOOK, &[names.into(), many.into()]).await?.rows()?;
     let mut found = Vec::with_capacity(rows.len());
     for row in rows {

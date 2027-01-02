@@ -114,7 +114,7 @@ fn header(tools: &Tools<'_>, one: &Bound<'_, PyAny>, place: &str) -> PyResult<(H
 
 /// `/tasks/{id}` as its parts. A name is a part of the path, or a field of the
 /// answer that always has a value.
-fn template(tools: &Tools<'_>, text: &str, names: &Names<'_, '_>, place: &str) -> PyResult<Vec<Piece>> {
+fn template<'py>(tools: &Tools<'py>, text: &str, names: &Names<'_, 'py>, place: &str) -> PyResult<Vec<Piece>> {
     let mut pieces = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {
@@ -131,8 +131,8 @@ fn template(tools: &Tools<'_>, text: &str, names: &Names<'_, '_>, place: &str) -
         match names.path.iter().position(|one| one == name) {
             Some(at) => pieces.push(Piece::Path(at)),
             None => {
-                field(tools, names.answer.as_ref(), name, text, place)?;
-                pieces.push(Piece::Field(name.into()));
+                let outside = field(tools, names.answer.as_ref(), name, text, place)?;
+                pieces.push(Piece::Field(outside.into()));
             }
         }
         rest = after;
@@ -147,13 +147,14 @@ fn template(tools: &Tools<'_>, text: &str, names: &Names<'_, '_>, place: &str) -
     Ok(pieces)
 }
 
-fn field(
-    tools: &Tools<'_>,
-    answer: Option<&Bound<'_, PyAny>>,
+/// The name that this field has in the answer, where the engine reads it.
+fn field<'py>(
+    tools: &Tools<'py>,
+    answer: Option<&Bound<'py, PyAny>>,
     name: &str,
     text: &str,
     place: &str,
-) -> PyResult<()> {
+) -> PyResult<String> {
     let missing = || {
         format!(
             "{place}: location=\"{text}\" names {{{name}}}, which is neither a part of the path \
@@ -174,6 +175,7 @@ fn field(
     let Some(mut hint) = tools.hints(&class, place)?.get_item(name)? else {
         stop!("{}", missing());
     };
+    let outside = tools.outside(name, Some(&hint), place)?;
     if tools.is_origin(&hint, &tools.annotated)? {
         hint = tools.args(&hint)?.remove(0);
     }
@@ -190,5 +192,5 @@ fn field(
             type_name(&class)
         );
     }
-    Ok(())
+    Ok(outside)
 }

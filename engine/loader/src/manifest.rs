@@ -37,6 +37,15 @@ pub struct Manifest {
     /// `caller = true`: the module wants the verified caller of each request, so
     /// the app keeps an asker for each one. Off by default; costs nothing when off.
     pub caller: bool,
+    /// `service = true`: in a split app the module gets the setting `service`, the
+    /// name of the service that runs here, because its tables may be shared.
+    pub service: bool,
+    /// Settings that each service of a split app has for itself: `receive` may be
+    /// written as `[NAME.receive_of] SERVICE = [...]`. The module gets `receive`.
+    pub of_service: Vec<String>,
+    /// Names of sub-tables whose entries may each have a secret: with `clients`, the
+    /// secret `NAME.X.secret` of the vault is put into `[NAME.clients.X]`.
+    pub secrets_in: Vec<String>,
     /// Services that other modules may use, but that the app may not call by name.
     pub private: Vec<String>,
     /// `library = false`: a module with Python declarations only. It has no library,
@@ -66,21 +75,21 @@ pub struct Manifest {
 
 /// Reads `module.toml` in `folder`. The name must be the name of the folder.
 pub fn read(folder: &Path) -> Result<Manifest, LoadError> {
+    let name = folder.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    if !folder.is_dir() {
+        return Err(LoadError::NotInstalled { name: name.into() });
+    }
     let place = folder.join(FILE).display().to_string();
     let text = fs::read_to_string(folder.join(FILE)).map_err(|error| LoadError::Manifest {
         place: place.clone(),
         message: format!("cannot be read ({error}). The module is broken; install it again."),
     })?;
-    let folder_name = folder
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
     let manifest = parse(&text, &place)?;
-    if manifest.name != folder_name {
+    if manifest.name != name {
         return Err(LoadError::Manifest {
             place,
             message: format!(
-                "the name is {}, but the folder is {folder_name}. Rename one of them.",
+                "the name is {}, but the folder is {name}. Rename one of them.",
                 manifest.name
             ),
         });
@@ -158,6 +167,7 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
             ("gives", !gives.is_empty()),
             ("secrets", !list("secrets")?.is_empty()),
             ("caller", flag("caller", false)?),
+            ("service", flag("service", false)?),
             ("entries", flag("entries", false)?),
             ("app_file", flag("app_file", false)?),
             ("private", !private.is_empty()),
@@ -206,6 +216,9 @@ pub fn parse(text: &str, place: &str) -> Result<Manifest, LoadError> {
         entries: flag("entries", false)?,
         app_file: flag("app_file", false)?,
         caller: flag("caller", false)?,
+        service: flag("service", false)?,
+        of_service: list("of_service")?,
+        secrets_in: list("secrets_in")?,
         private,
         library,
         name,

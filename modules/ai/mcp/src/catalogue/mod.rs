@@ -56,6 +56,11 @@ impl Catalogue {
         Ok(Self { tools })
     }
 
+    /// The permissions that the tools need.
+    pub(crate) fn scopes(&self) -> Vec<&str> {
+        self.tools.iter().filter_map(|tool| tool.allow.as_deref()).collect()
+    }
+
     pub(crate) fn find(&self, name: &str) -> Option<&Tool> {
         let at = self.tools.binary_search_by(|tool| tool.name.as_str().cmp(name)).ok()?;
         self.tools.get(at)

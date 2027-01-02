@@ -3,6 +3,8 @@ const tabs = () => [...document.querySelectorAll("[role=tab]")];
 // The tabs with live numbers, and their pause button.
 const pauses = { app: "apppause", inspect: "inspectpause" };
 const held = new Set();
+// The last call that was sent: "Debug again" sends it once more.
+let sent;
 
 // The first press of a button that cannot be undone only asks.
 function sure(button) {
@@ -131,7 +133,8 @@ addEventListener("submit", (event) => {
   // A form that is an action of the page: its fields go with it.
   if (form.dataset.post) return api.postMessage({ type: form.dataset.post, do: form.dataset.do, ...fields });
   const identity = form.querySelector("[data-identity]").value;
-  api.postMessage({ type: "send", route: form.dataset.route, identity, fields });
+  sent = { type: "send", route: form.dataset.route, identity, fields };
+  api.postMessage(sent);
 });
 
 byId("filter").addEventListener("input", (event) => api.postMessage({ type: "filter", text: event.target.value }));
@@ -191,7 +194,10 @@ function append(list, html, limit) {
   if (follow) list.scrollTop = list.scrollHeight;
 }
 
-addEventListener("message", ({ data }) => {
+// VS Code hands its messages on from the same origin. From anywhere else nothing is taken.
+addEventListener("message", ({ data, origin }) => {
+  if (origin !== window.origin) return;
+  if (data.again && sent?.route === data.again) api.postMessage(sent);
   if (data.tab) select(data.tab);
   if (data.view) {
     for (const view of document.querySelectorAll("[data-view]")) view.hidden = view.dataset.view !== data.view;

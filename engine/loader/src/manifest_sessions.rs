@@ -116,6 +116,7 @@ fn one(item: &Value, number: usize, gives: &[String]) -> Result<WebRoute, String
         sets_cookies: false,
         client: false,
         dpop: false,
+        fresh: None,
         rate: None,
         session: Some(SessionSpec { allow, text: text_in, binary, max_message, protocols }),
     })

@@ -73,6 +73,9 @@ fn hero(html: &mut Html, side: &Side<'_>) {
             command(html, "restart", None, "", "Restart");
         } else {
             command(html, "run", None, "", "Run app");
+            if side.flavor == "dev" {
+                command(html, "debug", None, "", "Debug");
+            }
         }
         html.raw("</div>");
     }

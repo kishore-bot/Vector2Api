@@ -6,7 +6,7 @@ use v2_sdk::Error;
 
 use super::providers::{TO, twilio};
 use super::server::start;
-use crate::outbox::{Book, Delivery, FAILED, REFUSED, SENT, UNKNOWN, WAITING, deliver};
+use crate::outbox::{Book, Carrier, Delivery, FAILED, REFUSED, SENDING, SENT, UNKNOWN, WAITING, deliver};
 use crate::provider::{Message, Outcome, Provider, Sending};
 
 /// One delivery: its state, and what stays of the receiver.
@@ -84,6 +84,29 @@ async fn a_refusal_for_good_is_kept_and_not_tried_again() {
     // Erased with the data of its user: nothing is sent.
     assert_eq!(deliver(&One::waiting(), &provider, "gone", 1).await.0, "done");
     assert_eq!(server.seen.lock().unwrap().len(), 1);
+}
+
+/// As the mail module: what stopped in the middle goes again.
+struct Mails(Cell<u32>);
+
+impl Carrier for Mails {
+    fn repeats(&self) -> bool {
+        true
+    }
+    async fn carry(&self, _message: Message<'_>) -> Outcome {
+        self.0.set(self.0.get() + 1);
+        Outcome::Sent
+    }
+}
+
+#[tokio::test]
+async fn a_mail_that_stopped_in_the_middle_goes_again_and_a_sent_one_does_not() {
+    let (book, mails) = (One::waiting(), Mails(Cell::new(0)));
+    *book.state.borrow_mut() = SENDING.to_owned();
+    assert_eq!(deliver(&book, &mails, "d", 2).await.0, "done");
+    assert_eq!((book.state.borrow().as_str(), mails.0.get()), (SENT, 1));
+    assert_eq!(deliver(&book, &mails, "d", 3).await.0, "done");
+    assert_eq!(mails.0.get(), 1);
 }
 
 /// Another provider behind the same contract: it counts and says "later".

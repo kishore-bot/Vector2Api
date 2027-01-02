@@ -7,19 +7,22 @@ pub const HELP: &str = "\
 vector2: Vector2API, typed Python classes served by a Rust engine.
 
 Usage:
-  vector2 dev [TARGET] [--host HOST] [--port PORT] [--full]
+  vector2 dev [TARGET] [--host HOST] [--port PORT] [--full] [--debug [PORT]] [--debug-wait]
       Serve the app. Load it again after each change of a .py or .toml file.
-      A mistake in the code keeps the old version running. --full starts a
-      fresh process for every change.
+      A mistake in the code keeps the old version running; one in a start hook
+      does not, as the old one has stopped by then. --full starts a fresh
+      process for every change. --debug opens a port for a debugger on
+      this computer (5678); --debug-wait waits for it before the app is loaded.
   vector2 run [TARGET] [--flavor FLAVOR] [--host HOST] [--port PORT] [--migrate]
       Serve the app as vector.toml says. FLAVOR is release (the default), uat or dev.
       Outside dev it first looks at each database and does not start when one is
       behind. --migrate applies the safe changes first.
-  vector2 check [TARGET] [--flavor FLAVOR] [--json] [--graph]
+  vector2 check [TARGET] [--flavor FLAVOR] [--json] [--graph] [--imports]
       Import the app, print its routes, and say what is wrong: wiring, contracts,
       borders between features, settings of every flavor. No port, no database.
       --json answers in one line for editors and coding agents.
       --graph prints what needs what as a Mermaid graph, circles marked.
+      --imports prints what each library costs to load and which of them could wait.
       Importing runs the app's code: check trusted code only.
   vector2 advise [TARGET] [--flavor FLAVOR] [--show] [--json] [--ask QUESTION] [--check N]
                  [--allow | --forbid]
@@ -28,7 +31,7 @@ Usage:
   vector2 explain [TARGET] [--flavor FLAVOR] [--json]
       What the app is made of, every way into it and who may enter. No port,
       no database.
-  vector2 call METHOD PATH [--url URL] [--app FILE] [--json]
+  vector2 call METHOD PATH [--url URL] [--app FILE] [--json] [--wait SECONDS]
   vector2 call NAME [key=value ...] [--app FILE] [--json]
                     both take --header \"Name: value\", --cookie name=value,
                     --form title=tea and --form photo=@cat.png
@@ -48,6 +51,9 @@ Usage:
   vector2 secrets list|services [--flavor FLAVOR]
       The encrypted secrets of the app in this folder. The flavor is dev by
       default. A value is asked for, never given as a word.
+  vector2 secrets rotate|retire [--flavor FLAVOR]
+      rotate: a new key seals every secret again, the old one still opens them.
+      retire: removes the old key, once every server has the new one.
   vector2 doctor [--flavor FLAVOR] [--app FILE] [--json]
       Whether this computer can run the app: Python, modules, port, databases,
       certificates, disk. Changes nothing. Exit code 1 on a fault.
@@ -127,6 +133,17 @@ pub fn needs_value(option: &str) -> String {
 
 /// The line that says the app is ready. With `http_tcp` off only HTTP/3
 /// answers, so the line says how a browser or curl can reach it too.
+/// After a new version that did not start: what serves now. `hooks`: it was loaded, so
+/// a start hook may have been in the way of the version that still runs.
+pub fn still_serves(since: &str, hooks: bool) -> String {
+    let of = if since.is_empty() { "before".to_string() } else { format!("of {since}") };
+    let mut line = format!("The version {of} still serves. Save again to retry");
+    if hooks {
+        line.push_str(". A start hook that cannot run beside it: @on_start(alone=True)");
+    }
+    line
+}
+
 pub fn ready_line(url: &str, seconds: f64, http_tcp_off: bool) -> String {
     let mut line = format!("ready  {url} in {seconds:.2} s");
     if http_tcp_off {

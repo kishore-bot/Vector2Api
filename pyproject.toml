@@ -1,15 +1,15 @@
 [build-system]
-requires = ["maturin==1.16.0"]
+requires = ["maturin==1.17.3"]
 build-backend = "maturin"
 
 [project]
 name = "vector2api"
-version = "2.0.0b2"
+version = "2.0.0b3"
 description = "Vector2API: typed Python classes, served by a Rust engine"
 readme = "docs/pypi.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = "==3.15.*"
+requires-python = ">=3.13,<3.16"
 keywords = ["api", "framework", "http3", "rust", "async"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -17,6 +17,8 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Programming Language :: Rust",
     "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
@@ -36,7 +38,7 @@ vector2 = "vector2._engine:main"
 vector = "vector2._engine:main"
 
 [dependency-groups]
-dev = ["maturin==1.16.0", "pytest==9.0.3"]
+dev = ["maturin==1.17.3", "pytest==9.2.0"]
 
 [tool.maturin]
 manifest-path = "engine/python/Cargo.toml"

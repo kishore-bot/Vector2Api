@@ -58,7 +58,8 @@ except Refused as error:          # from vector2.http import Http, Refused
 ```
 
 Not caught, it is a 503 for your client. What the service wrote is never kept.
-A path with `..` in it is refused, so a value of a user cannot leave the base.
+A path with `..` in it is refused, also written with `%2e`, `%2f` or `\`, so a value
+of a user cannot leave the base.
 
 For a write, use `await self.rates.request("POST", "/refresh", body=data,
 answer=Rates, idempotency_key=operation_id)`. `body` is a class or JSON bytes, the key a stable
@@ -71,3 +72,34 @@ in `allow_private_hosts`. This permits private addresses for those exact names.
 Plain HTTP requires an allowed loopback host without a bearer token.
 Changing origin drops credentials, the key and access to private addresses.
 The caller's inbound token is never forwarded.
+
+## Your app signs in by itself
+
+Some services want a token that your app gets from a login server with its own id and
+secret (OAuth 2.0 client credentials). Name the login server in the profile:
+
+```toml
+[http.billing]
+base = "https://billing.example"
+issuer = "https://login.example"
+client_id = "shop"
+```
+
+```sh
+vector2 secrets set http.billing.client_secret --flavor release
+```
+
+There is nothing to write in Python: calls of this profile carry the token.
+
+- The address for tokens comes from the server itself: from
+  `/.well-known/oauth-authorization-server`, else `/.well-known/openid-configuration`. The
+  `issuer` there must be exactly the text in your profile.
+- One token serves all calls of a worker. It is renewed before it ends. When the login
+  server is down or hangs, the old one is used until its end, and only one call waits for
+  the new one, two seconds at most. Then a call raises `Unavailable`.
+- When the service answers 401, the next call gets a new token. A read, or a write with
+  `idempotency_key`, is sent once more at once.
+- `base` and `issuer` are `https`, and the profile has no secret `bearer`. The secret goes
+  only to the address that the login server names, never along a redirect.
+- `timeout_ms` covers the token and the call together.
+- In a test no token is asked: `client.answer(...)` answers the call as before.

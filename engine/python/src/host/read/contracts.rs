@@ -8,7 +8,7 @@ use v2_inject::{Kind, Step};
 use crate::declare::PyWorld;
 use crate::errors::stop;
 use super::super::reach;
-use super::super::remote::Part;
+use super::super::remote::{Offered, Part};
 
 /// Notes which contracts this service gives and asks, and who may call them.
 pub(super) fn split_contracts(world: &PyWorld<'_, '_>, start: &[Step], part: &mut Part) -> PyResult<()> {
@@ -48,9 +48,9 @@ pub(super) fn split_contracts(world: &PyWorld<'_, '_>, start: &[Step], part: &mu
             continue;
         };
         part.allow(&world.features, &feature, &spec.name);
-        part.served.push((spec, step, reach::reached(world, start, step)));
+        part.served.push(Offered { spec, step, reached: reach::reached(world, start, step), late: Default::default() });
     }
-    let names = part.served.iter().map(|one| &one.0.name).chain(part.asked.iter().map(|one| &one.name));
+    let names = part.served.iter().map(|one| &one.spec.name).chain(part.asked.iter().map(|one| &one.name));
     let mut seen = HashSet::new();
     if let Some(twice) = names.into_iter().find(|name| !seen.insert(*name)) {
         stop!("two contracts are named {twice}. Services find a contract by its name: rename one");

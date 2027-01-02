@@ -11,7 +11,7 @@ use super::rows;
 use super::sessions as s;
 use super::tables::*;
 use super::users as u;
-use crate::store::{Account, AccountStore, Ended, EndedSession, Reset, Rotated, Session, Step};
+use crate::store::{Account, AccountStore, Cleared, Ended, EndedSession, Reset, Rotated, Session, Step, Stopped};
 
 fn joined(words: &[String]) -> Param {
     words.join(" ").into()
@@ -166,6 +166,20 @@ impl AccountStore for DbStore {
         })
     }
 
+    fn stop_two_step<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<Stopped>> {
+        Box::pin(async move {
+            let done = self.ended_by_admin(u::STOP_TWO_STEP, tenant, id, until).await?;
+            Ok(done.map(|(on, epoch)| Stopped { epoch, was_on: on > 0 }))
+        })
+    }
+
+    fn remove_passkeys<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<Cleared>> {
+        Box::pin(async move {
+            let done = self.ended_by_admin(u::REMOVE_PASSKEYS, tenant, id, until).await?;
+            Ok(done.map(|(passkeys, epoch)| Cleared { epoch, passkeys }))
+        })
+    }
+
     fn add_session<'a>(&'a self, session: &'a Session) -> Step<'a, ()> {
         Box::pin(async move {
             let args = [
@@ -212,6 +226,10 @@ impl AccountStore for DbStore {
 
     fn end_session<'a>(&'a self, id: &'a str, sid: &'a str, until: i64) -> Step<'a, bool> {
         Box::pin(async move { self.fits(s::END_SESSION, &[id.into(), sid.into(), until.into()]).await })
+    }
+
+    fn note_ended<'a>(&'a self, sid: &'a str, until: i64) -> Step<'a, ()> {
+        Box::pin(async move { Ok(self.call(s::NOTE_ENDED, &[sid.into(), until.into()]).await.map(drop)?) })
     }
 
     fn prune_sessions<'a>(&'a self, user: &'a str, now: i64) -> Step<'a, ()> {

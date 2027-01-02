@@ -12,6 +12,7 @@
 mod body;
 mod caller;
 mod date;
+mod flying;
 mod layout;
 mod person;
 mod service;
@@ -20,6 +21,7 @@ mod slots;
 mod store;
 mod sweep;
 mod tus;
+mod writers;
 
 #[cfg(test)]
 mod tests;

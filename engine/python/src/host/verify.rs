@@ -61,8 +61,10 @@ impl ModuleAuth {
                     }
                 },
                 Err(error) if error.kind == Kind::Refused => {
-                    if error.code == "E_UNAVAILABLE" {
-                        refusal = Refusal::Unavailable;
+                    match &*error.code {
+                        "E_UNAVAILABLE" => refusal = Refusal::Unavailable,
+                        "E_RAN_OUT" if refusal == Refusal::Unknown => refusal = Refusal::RanOut,
+                        _ => {}
                     }
                 }
                 Err(error) => {
@@ -117,7 +119,7 @@ impl IdentityAuthenticator for ModuleAuth {
 /// time of the login (`auth_time`) or NULL, and as a seventh what the token needs
 /// (DPoP): NULL, the thumbprint of its key, or `true` for "only as a cookie".
 pub(super) fn read(answer: &Answer, now: SystemTime) -> Result<Found, &'static str> {
-    if answer.shape != shape::CELL {
+    if answer.shape() != shape::CELL {
         return Err("the answer is not a list");
     }
     read_value(answer.cell(), now)

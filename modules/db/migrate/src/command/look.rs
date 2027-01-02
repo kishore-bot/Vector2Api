@@ -75,7 +75,12 @@ pub(super) async fn preview<S: Sql, D: Database>(sql: &mut S, job: &Job<'_, D>) 
     };
     let mut steps: Vec<Step> = changes.iter().flat_map(|(_, steps)| steps.clone()).collect();
     let unrecorded = seen.unrecorded(&job.target);
-    if unrecorded && job.call.flavor == "dev" {
+    // Outside dev `migrate` refuses them, and no yes changes that.
+    if unrecorded && job.call.flavor != "dev" {
+        let header = seen.header(&job.call.flavor);
+        return Ok((WAITS, format!("{header}\nModels have changes that no revision records: run vector2 db generate in dev")));
+    }
+    if unrecorded {
         steps.extend(job.d.plan(&seen.latest(), &job.target, &job.words.renames)?);
     }
     let modules = job.d.module_steps(sql, &job.options.module_steps).await?;

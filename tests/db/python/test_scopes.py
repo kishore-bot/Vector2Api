@@ -110,7 +110,7 @@ def test_a_query_refuses_a_function_that_writes_before_anything_is_sent(engine) 
         async with context.around("a", False, None):
             await writing_call()
 
-    with pytest.raises(VectorError, match="Tasks.add writes.*use @command"):
+    with pytest.raises(RuntimeError, match="Tasks.add writes.*use @command"):
         asyncio.run(main())
     assert engine.asked == []
 
@@ -160,7 +160,7 @@ def test_a_write_inside_together_is_refused_and_ends_nothing(engine) -> None:
 
     async def main() -> None:
         async with context.around("a", True, None):
-            with pytest.raises(VectorError, match=r"together\(\) takes only reads"):
+            with pytest.raises(RuntimeError, match=r"together\(\) and scope\(\) take only reads"):
                 await together(write())
             # Outside of it the same call works.
             await write()

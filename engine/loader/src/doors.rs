@@ -14,7 +14,7 @@ use crate::instance::Started;
 use crate::waiter::SendPtr;
 
 /// The names of the engine services. A number is `BASE` plus the place of the name.
-pub const SERVICES: [&str; 16] = [
+pub const SERVICES: [&str; 17] = [
     "engine.routes/1",
     "engine.call/1",
     "engine.flow_next/1",
@@ -32,10 +32,11 @@ pub const SERVICES: [&str; 16] = [
     "engine.open/1",
     "engine.events/1",
     "engine.auth/1",
+    "engine.may_call/1",
 ];
 
 /// The first number of an engine service. Module services are numbered from zero.
-pub const BASE: u32 = NOT_FOUND - 16;
+pub const BASE: u32 = NOT_FOUND - 17;
 
 /// The number of `engine.flow_next/1`: the place of its name above [`BASE`].
 pub(crate) const FLOW_NEXT: u32 = BASE + 2;

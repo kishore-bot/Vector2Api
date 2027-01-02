@@ -25,7 +25,7 @@ use super::read::{ReadError, content_length, header_size_fits, read_body};
 use crate::finishing;
 use crate::flowing;
 use crate::protocol::CallProtocol;
-use crate::session::{Claim, Sessions};
+use crate::session::{Claim, Sessions, view};
 use crate::{Limits, Stats};
 
 /// A stream of events ends after this time. The client opens a new one.
@@ -49,19 +49,14 @@ impl TcpRequests {
         udp_port: u16,
         protocols: Vec<Arc<dyn CallProtocol>>,
     ) -> Self {
-        let inflight = limits.max_inflight;
         Self {
+            authenticated: Arc::new(Sessions::of_requests(&limits)),
             service,
             limits,
             alt_svc: HeaderValue::from_str(&format!("h3=\":{udp_port}\"; ma=86400"))
                 .expect("numeric port forms a valid header"),
             counters: Arc::default(),
             events: Arc::default(),
-            authenticated: Arc::new(Sessions::with_limits(
-                inflight,
-                (inflight / 4).max(1),
-                (inflight / 8).max(1),
-            )),
             protocols: protocols.into(),
         }
     }
@@ -126,7 +121,8 @@ impl TcpRequests {
         } else {
             response
         };
-        finishing::finish(&*self.service, asked, &mut response, deadline).await;
+        let caller = finish.authenticated.is_some().then(|| view(&head.method, &head.uri, &head.headers, peer));
+        finishing::finish(&self.service, asked, &mut response, deadline, caller).await;
         self.response(response, finish, head.method == Method::HEAD, close)
     }
 
@@ -213,13 +209,7 @@ impl TcpRequests {
         finish: &mut Finish,
         peer: IpAddr,
     ) -> Result<Call, AppResponse> {
-        let view = Head {
-            method: &head.method,
-            path: head.uri.path(),
-            query: head.uri.query().unwrap_or(""),
-            headers: &head.headers,
-            peer: Some(peer),
-        };
+        let view = view(&head.method, &head.uri, &head.headers, peer);
         let admitted = self.step(finish, |trace, admission| match trace {
             None => self.service.admit(&view),
             Some(trace) => self.service.admit_traced(&view, trace, admission),
@@ -303,13 +293,7 @@ impl TcpRequests {
         finish: &mut Finish,
         peer: IpAddr,
     ) -> Result<Call, AppResponse> {
-        let view = Head {
-            method: &head.method,
-            path: head.uri.path(),
-            query: head.uri.query().unwrap_or(""),
-            headers: &head.headers,
-            peer: Some(peer),
-        };
+        let view = view(&head.method, &head.uri, &head.headers, peer);
         let admitted = self.step(finish, |trace, admission| {
             self.service.admit_late(call, &view, trace, admission)
         });
@@ -457,7 +441,7 @@ impl TcpRequests {
             finish.handled();
         }
         let limit = events.then_some(EVENTS_LIFETIME);
-        let stream = parts.map(|parts| Stream::new(parts, self.limits.idle_timeout / 3, limit));
+        let stream = parts.map(|parts| Stream::new(parts, self.limits.quiet_pause(), limit));
         self.head(
             status,
             headers,

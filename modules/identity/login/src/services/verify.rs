@@ -53,9 +53,14 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
             Val::Int(now),
         ])
     } else {
-        let claims = state.signer.verify(token, now).ok_or_else(refused)?;
+        let claims = state.signer.read(token, now).ok_or_else(refused)?;
         if state.ended.refuses(&claims.sub, claims.epoch) || state.ended.refuses_session(&claims.sid) {
             return Err(refused());
+        }
+        // After the ends: an answer that is still being sent is cut by a logout, and not
+        // by the time of its token.
+        if claims.exp <= now {
+            return Err(Error::refused("E_RAN_OUT", "the token has run out"));
         }
         // What the engine asks for with this token: see `engine/python` verify.
         let binding = match (claims.cnf, state.config.dpop) {
@@ -65,11 +70,14 @@ pub(crate) fn judge(state: &State, token: &str, at: Instant) -> Result<Reply, Er
             (None, Dpop::Required) => Val::Bool(true),
             (None, _) => Val::Null,
         };
+        // For another program: the roles of the person count too, and then the cap.
+        let held = claims.held.as_ref().unwrap_or(&claims.permissions);
+        let cap = claims.cap.as_deref().map_or(Val::Null, texts);
         Val::list([
             Val::Text(claims.tenant),
             Val::Text(claims.sub),
-            texts(&claims.permissions),
-            Val::Null,
+            texts(held),
+            cap,
             Val::Int(claims.exp.min(now + KEPT)),
             claims.auth_time.map_or(Val::Null, Val::Int),
             binding,

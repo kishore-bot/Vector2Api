@@ -19,7 +19,7 @@ forward = ["nats/out"]           # every stored event goes to the broker
 [nats]
 servers = ["broker.example:4222"]
 user = "shop"                    # the password is a secret, see below
-send = "shop.{type}"             # {type} is the event type
+send = "shop.{type}"             # {type} is the name of the event class: shop.Paid
 receive = ["billing.paid"]       # where messages come from
 accept = ["Paid"]                # the only event types that may come in
 tenants = ["billing.*=acme"]     # source = tenant; "news=" is no tenant
@@ -86,10 +86,19 @@ down; the connection is tried again with growing pauses.
 
 | Module | `send` is | `receive` names | Own settings |
 | --- | --- | --- | --- |
-| `nats` | a subject of a stream | subjects of `stream` | `stream`, `consumer` ("vector2") |
-| `kafka` | a topic | topics | `group` ("vector2"), `sasl` ("plain", "scram-sha-256", "scram-sha-512") |
+| `nats` | a subject of a stream | subjects of `stream` | `stream`, `consumer` |
+| `kafka` | a topic | topics | `group`, `sasl` ("plain", "scram-sha-256", "scram-sha-512") |
 | `rabbitmq` | a routing key | durable queues, declared | `vhost` ("/"), `exchange` ("") |
-| `redis` | a stream | streams | `group` ("vector2"), `maxlen` ("100000", in quotes) |
+| `redis` | a stream | streams | `group`, `maxlen` (a number in quotes, such as "100000"; without it a stream is never cut) |
+
+**`group`, for `nats` `consumer`, is the name of your app among the readers.**
+Programs with the same name share the messages: each message goes to one of them. That
+is right for the processes of one app and wrong for two apps, which would each get a
+part. So outside `dev` an app with `receive` must set it (`dev`: "vector2"). A new name
+starts anew: Kafka and Redis read the topic from its beginning, NATS as the stream says.
+An app that ran without the setting goes on where it was with "vector2".
+In a [split app](services.md) each service adds its name: `shop-billing`. RabbitMQ has no
+such name: there each service has [queues of its own](services.md#stored-events).
 
 Make streams, topics, exchanges and bindings yourself. RabbitMQ: a queue that
 is there with other arguments (such as a quorum queue) is refused at the

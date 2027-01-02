@@ -231,10 +231,11 @@ fn made(name: &str) -> Res<Made> {
         "key" => Made::Key,
         "now" => Made::Now,
         "version" => Made::Version,
+        "sorted" => Made::Sorted,
         other => {
             return Err(Error::new(
                 "decode_field",
-                format!("unknown made \"{other}\"; write key, now or version"),
+                format!("unknown made \"{other}\"; write key, now, version or sorted"),
             ));
         }
     })

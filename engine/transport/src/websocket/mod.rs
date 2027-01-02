@@ -9,4 +9,5 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use handshake::has_token;
 pub(crate) use open::{open, serve};

@@ -120,13 +120,14 @@ pub(super) fn config(name: &str, shape: Shape, testing: bool, remote: bool, puls
     text
 }
 
-/// `pyproject.toml`. `wheels` are `name==version` of the engine and its modules.
-pub(super) fn pyproject(name: &str, wheels: &[String], dev: &[String]) -> String {
+/// `pyproject.toml`, for the Python that makes the app. `wheels` are `name==version` of the engine and its modules.
+pub(super) fn pyproject(name: &str, python: (u8, u8), wheels: &[String], dev: &[String]) -> String {
     let lines = |items: &[String]| -> String {
         items.iter().map(|item| format!("    \"{item}\",\n")).collect()
     };
+    let (major, minor) = python;
     let mut text = format!(
-        "[project]\nname = \"{name}\"\nversion = \"0.1.0\"\nrequires-python = \"==3.15.*\"\n\
+        "[project]\nname = \"{name}\"\nversion = \"0.1.0\"\nrequires-python = \"=={major}.{minor}.*\"\n\
          dependencies = [\n{}]\n",
         lines(wheels)
     );

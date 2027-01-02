@@ -8,9 +8,11 @@ gives = [
     "webhooks.remove/1", "webhooks.test/1", "webhooks.rotate/1", "webhooks.dead/1", "webhooks.retry/1",
     "webhooks.add_sender/1", "webhooks.senders/1", "webhooks.remove_sender/1", "webhooks.rotate_sender/1",
     "webhooks.http/1", "webhooks.paths/1", "webhooks.load/1", "webhooks.ready/1",
+    "webhooks.person_export/1", "webhooks.person_erase/1",
 ]
-# Called by the engine only.
-private = ["webhooks.http/1", "webhooks.paths/1", "webhooks.load/1", "webhooks.ready/1"]
+# Called by the engine only; the person services are for the module `userdata`.
+private = ["webhooks.http/1", "webhooks.paths/1", "webhooks.load/1", "webhooks.ready/1",
+           "webhooks.person_export/1", "webhooks.person_erase/1"]
 # The tenant of an endpoint comes from the verified caller.
 caller = true
 # `data` seals the stored secrets: 32 random bytes in base64. `secret` and

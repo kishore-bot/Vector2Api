@@ -25,7 +25,7 @@ use super::shared::{End, Shared};
 use super::write::{WriteEnd, send, send_parts};
 use crate::finishing;
 use crate::flowing;
-use crate::session::Sessions;
+use crate::h1_head::{no_connection_fields, with_host};
 use crate::webtransport::{self, Server, Takeover};
 
 #[cold]
@@ -59,7 +59,7 @@ pub(super) async fn request(
             {
                 budget.store(HEAD_READ, Relaxed);
             }
-            resolved
+            with_host(resolved)
         }
         failed => {
             if let Some(record) = record {
@@ -73,12 +73,9 @@ pub(super) async fn request(
             return;
         }
     };
-    if let Some(takeover) = takeover.filter(|_| webtransport::asks(&head)) {
+    if let Some(takeover) = takeover.filter(|_| webtransport::asks(&head) && no_connection_fields(head.headers())) {
         // A session has its own seats and no request deadline.
-        let sessions = shared
-            .event_sessions
-            .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
-        let server = Server { service: &shared.service, sessions, limits: &shared.limits };
+        let server = Server { service: &shared.service, sessions: shared.live(), limits: &shared.limits };
         let status = webtransport::serve(head, stream, server, peer, takeover).await;
         if let Some(record) = record {
             let outcome = match status {
@@ -99,7 +96,7 @@ pub(super) async fn request(
     let Some(mut place) = place else {
         let mut busy = shared.service.format_error(Error::Busy.into());
         let until = Instant::now() + limits.write_timeout;
-        finishing::finish(&*shared.service, asked, &mut busy, until).await;
+        finishing::finish(&shared.service, asked, &mut busy, until, None).await;
         push_missing(&mut busy.headers, shared.service.default_headers());
         let writing = record.as_mut().map(|record| {
             record.response_status(StatusCode::SERVICE_UNAVAILABLE.as_u16());
@@ -116,11 +113,10 @@ pub(super) async fn request(
         }
         return;
     };
-    let uri = head.uri();
     let view = Head {
         method: head.method(),
-        path: uri.path(),
-        query: uri.query().unwrap_or(""),
+        path: head.uri().path(),
+        query: head.uri().query().unwrap_or(""),
         headers: head.headers(),
         peer: Some(peer),
     };
@@ -135,7 +131,9 @@ pub(super) async fn request(
     let mut endpoint = None;
     let mut event_seat = None;
     let mut live_body = None;
+    let mut place_of_caller = None;
     let admitted = catch_unwind(AssertUnwindSafe(|| match trace {
+        _ if !no_connection_fields(head.headers()) => Err(Error::BadRequest.into()),
         None => shared.service.admit(&view),
         Some(trace) => {
             let admission = trace.span(SpanKind::Admission, None);
@@ -145,23 +143,20 @@ pub(super) async fn request(
     let admitted = admitted.map(|result| {
         result.and_then(|call| {
             if call.live_body {
-                let sessions = shared
-                    .event_sessions
-                    .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
-                live_body = Some(sessions.claim(&call));
+                live_body = Some(shared.live().claim(&call));
             }
             if call.events {
-                let sessions = shared
-                    .event_sessions
-                    .get_or_init(|| Arc::new(Sessions::of(&shared.limits)));
-                event_seat = Some(sessions.enter(&call)?);
+                event_seat = Some(shared.live().enter(&call)?);
+            }
+            if call.caller.is_some() || call.identity.is_some() {
+                place_of_caller = Some(shared.authenticated.enter(&call)?);
             }
             Ok(call)
         })
     });
-    let refusals = match &admitted {
-        Ok(Ok(call)) => shared.service.refusal_of(call),
-        _ => 0,
+    let (refusals, known) = match &admitted {
+        Ok(Ok(call)) => (shared.service.refusal_of(call), call.caller.is_some() || call.identity.is_some()),
+        _ => (0, false),
     };
     let mut response = match admitted {
         Err(_) => Error::Internal.into(),
@@ -273,7 +268,7 @@ pub(super) async fn request(
         }
         response = shared.service.format_error(response);
     }
-    finishing::finish(&*shared.service, asked, &mut response, deadline).await;
+    finishing::finish(&shared.service, asked, &mut response, deadline, known.then_some(view)).await;
     push_missing(&mut response.headers, shared.service.default_headers());
     let response_span = trace.map(|trace| trace.span(SpanKind::Response, None));
     let status = response.status;
@@ -315,6 +310,7 @@ pub(super) async fn request(
     drop(permits);
     drop(adaptive_permit);
     drop(event_seat);
+    drop(place_of_caller);
     place.end = match (shed, written == WriteEnd::Sent) {
         (true, _) => End::Shed,
         (false, true) => End::Served,

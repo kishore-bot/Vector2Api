@@ -116,7 +116,8 @@ pub fn datum(kind: Kind, value: &Value) -> Result<Datum, Fault> {
 fn text_datum(kind: Kind, raw: &[u8]) -> Option<Datum> {
     let text = std::str::from_utf8(raw).ok()?;
     Some(match kind {
-        Kind::Text | Kind::Uuid | Kind::Decimal | Kind::Date => Datum::Text(text.into()),
+        Kind::Text | Kind::Uuid | Kind::Date => Datum::Text(text.into()),
+        Kind::Decimal => Datum::Text(short_decimal(text).into()),
         Kind::TimeOfDay => Datum::Text(v2_schema::time_of_day(text).map(v2_schema::time_text)?.into()),
         Kind::Json => Datum::Text(crate::json::compact(raw).ok()?.into()),
         Kind::Int | Kind::Duration => Datum::Int(text.trim().parse().ok()?),
@@ -137,6 +138,15 @@ fn text_datum(kind: Kind, raw: &[u8]) -> Option<Datum> {
     })
 }
 
+/// The server writes every place of its column (`1.5000000000`). The zeros at the
+/// end say nothing, and SQLite and the writer of the value do not have them.
+fn short_decimal(text: &str) -> &str {
+    match text.contains('.') {
+        true => text.trim_end_matches('0').trim_end_matches('.'),
+        false => text,
+    }
+}
+
 fn to_float(number: i64) -> Option<f64> {
     // Exact up to 2^53, the largest whole number a double keeps.
     (number.unsigned_abs() <= 1 << 53).then_some(number as f64)
@@ -154,6 +164,17 @@ mod tests {
         assert!(check_decimal(&"9".repeat(29)).is_err());
         assert!(check_decimal("1.2.3").is_err());
         assert!(check_decimal("-").is_err());
+    }
+
+    #[test]
+    fn a_decimal_comes_back_without_the_zeros_of_its_column() {
+        for (sent, read) in
+            [("1.5000000000", "1.5"), ("100.0000000000", "100"), ("0.0000000000", "0"), ("-2.0500000000", "-2.05"), ("100", "100")]
+        {
+            assert_eq!(datum(Kind::Decimal, &Value::Bytes(sent.as_bytes().to_vec())).unwrap(), Datum::Text(read.into()));
+        }
+        // Only a decimal: a text is given as it is.
+        assert_eq!(datum(Kind::Text, &Value::Bytes(b"1.50".to_vec())).unwrap(), Datum::Text("1.50".into()));
     }
 
     #[test]

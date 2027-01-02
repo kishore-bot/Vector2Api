@@ -9,7 +9,7 @@ use v2_config::AdvisorSettings;
 use v2_llm::kind::Kind;
 
 use crate::ask::{Answered, Refused, Request};
-use crate::http::{Piece, stream};
+use crate::http::{Failure, Piece, stream};
 use crate::store::Store;
 
 /// Raised when more would be sent than somebody said yes to.
@@ -115,7 +115,10 @@ pub(crate) fn send(request: &Request, told: &mut dyn FnMut(&str)) -> Result<Answ
         true
     };
     let (status, _) = stream(&request.url, &request.headers, &request.body, request.time, piece)
-        .map_err(|_| refused("it cannot be reached. Check your connection, or connect an AI of your own", false))?;
+        .map_err(|failure| match failure {
+            Failure::Connect(_) => refused("it cannot be reached. Check your connection, or connect an AI of your own", false),
+            _ => refused("the answer did not come through. The question may have arrived", false),
+        })?;
     if status != 200 {
         return Err(refused(refusal(status), false));
     }

@@ -1,0 +1,22 @@
+[package]
+name = "v2-oauth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aws-lc-rs = "1.20"
+base64 = "0.23"
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+v2-db-use = { path = "../../db/use" }
+v2-sdk = { path = "../../../engine/sdk", features = ["async"] }
+v2-userdata-contract = { path = "../../connect/userdata/contract" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }

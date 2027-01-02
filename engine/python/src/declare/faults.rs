@@ -5,13 +5,14 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple, PyType};
+use pyo3::types::{PyDict, PyString, PyTuple, PyType};
 use v2_inject::{From, NodeId, Request, Want};
 use v2_schema::Type;
 
-use super::tools::{Parameter, type_name};
+use super::tools::{Parameter, Tools, type_name};
 use super::units::{Wiring, refuse_provided};
 use super::work::{Given, Method, This, WorkArg, WorkDraft, WorkInfo, WorkMethod};
+use crate::bridge::promise::Promise;
 use crate::errors::stop;
 use crate::values::{Caller, is_class};
 
@@ -27,8 +28,8 @@ pub(crate) enum Passed {
 /// The errors that one method takes, and where it counts.
 pub(crate) struct Takes {
     pub classes: Vec<Py<PyAny>>,
-    /// The status of an answer that is a dataclass of the app.
-    pub status: Option<u16>,
+    /// `status=`, and what of a dataclass of the app goes out with it.
+    pub own: Option<(u16, Arc<Promise>)>,
     /// The feature of the class. None: for all routes of the app.
     pub feature: Option<u32>,
 }
@@ -42,7 +43,13 @@ impl<'py> Method<'_, 'py> {
     ) -> PyResult<(Takes, WorkDraft)> {
         let (tools, place) = (self.tools, self.place.clone());
         let py = tools.py;
-        let (classes, status): (Bound<'py, PyTuple>, Option<i64>) = self.mark.extract()?;
+        let (classes, status, twice): (Bound<'py, PyTuple>, Option<i64>, bool) = self.mark.extract()?;
+        if twice {
+            stop!(
+                "{place} has @on_error twice, and only one would count. Name all errors in one, such as \
+                 @on_error(A, B), or make two methods."
+            );
+        }
         if classes.is_empty() {
             stop!("{place}: @on_error names the errors that it takes, such as @on_error(PaymentDown)");
         }
@@ -70,7 +77,11 @@ impl<'py> Method<'_, 'py> {
         };
         let function = self.function(false)?;
         let hints = tools.hints(&function, &place)?;
-        tools.check_answer(&hints, &place)?;
+        tools.check_caught_answer(&hints, &place)?;
+        let own = match status {
+            Some(status) => Some((status, declared(tools, &hints, &place)?)),
+            None => None,
+        };
         let mut asked = Vec::new();
         if matches!(this, This::Node) {
             let want = Want {
@@ -89,6 +100,16 @@ impl<'py> Method<'_, 'py> {
         let Some(first) = parameters.next() else {
             stop!("{place}: the first parameter after self is the error");
         };
+        if let Some(hint) = hints.get_item(&first.name)?
+            && !may_be_error(tools, &hint)?
+        {
+            stop!(
+                "{place}({}): the first parameter after self is the error, and its type is a class of errors, \
+                 not {}",
+                first.name,
+                type_name(&hint)
+            );
+        }
         let mut args = vec![Given {
             name: PyString::intern(py, &first.name).unbind(),
             from: WorkArg::Passed(Passed::Error),
@@ -124,7 +145,7 @@ impl<'py> Method<'_, 'py> {
         }
         let takes = Takes {
             classes: classes.iter().map(Bound::unbind).collect(),
-            status,
+            own,
             feature: self.provider.feature,
         };
         let waits = tools.is_coroutine(&function)?;
@@ -149,12 +170,52 @@ impl<'py> Method<'_, 'py> {
                 args,
                 needs: Request::default(),
                 waits,
+                answer: None,
             },
             this,
             asked,
             allow: None,
         }
     }
+}
+
+/// What a method with `status=` answers: only the fields of the dataclass that
+/// its return type names.
+fn declared<'py>(tools: &Tools<'py>, hints: &Bound<'py, PyDict>, place: &str) -> PyResult<Arc<Promise>> {
+    let promise = match hints.get_item("return")? {
+        Some(hint) => Promise::of(tools, &hint, place)?,
+        None => None,
+    };
+    match promise.filter(Promise::names_class) {
+        Some(promise) => Ok(Arc::new(promise)),
+        None => stop!(
+            "{place} has status=, and its return type names no dataclass. Name the one that it gives back, \
+             such as -> Problem or -> Problem | VectorError, or remove status=."
+        ),
+    }
+}
+
+/// Whether an error can be of the type `hint`. Only a class that no error is,
+/// or a union with one, says no: what cannot be judged here is left alone.
+fn may_be_error<'py>(tools: &Tools<'py>, hint: &Bound<'py, PyAny>) -> PyResult<bool> {
+    let hint = tools.opened(hint)?;
+    if tools.injected(&hint)?.is_some() {
+        return Ok(false);
+    }
+    if tools.is_origin(&hint, &tools.union)? {
+        for member in tools.args(&hint)? {
+            if !may_be_error(tools, &member)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let builtins = tools.py.import("builtins")?;
+    let (error, object) = (builtins.getattr("BaseException")?, builtins.getattr("object")?);
+    Ok(match hint.cast::<PyType>() {
+        Ok(class) => class.is(&object) || class.is_subclass(&error)?,
+        Err(_) => !hint.is_none(),
+    })
 }
 
 /// Whether the hint is `Caller | None`.

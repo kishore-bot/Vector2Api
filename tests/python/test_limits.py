@@ -97,11 +97,14 @@ async def test_tenant_over_its_rate_gives_429(serving):
         def ping(self, caller: Caller) -> str:
             return "pong"
 
-    tokens = {"t": Caller("acme", "u1")}
+    tokens = {"t": Caller("acme", "u1"), "other": Caller("globex", "u1")}
     app = App(Metered, tokens=tokens, config=TCP + "\n[limits]\ntenant_rate = 0.5\ntenant_burst = 1\n")
     async with serving(app) as (client, _):
         first = await client.call("GET", "/metered/ping", None, client.bearer("t"))
         second = await client.call("GET", "/metered/ping", None, client.bearer("t"))
+        other = await client.call("GET", "/metered/ping", None, client.bearer("other"))
+    # The rate is of one tenant: another one with the same user id still gets in.
+    assert other.status == 200, other.text
     assert first.status == 200
     assert second.status == 429
     assert second.error == "E_RATE_LIMIT"

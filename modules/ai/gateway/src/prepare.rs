@@ -12,6 +12,8 @@ use crate::error::{not_found, refused};
 use crate::kind::Kind;
 use crate::plan::{Answered, Call, Item, Plan};
 use crate::profile::Profile;
+use crate::provider::Usage;
+use crate::provider::anthropic::NO_TEMPERATURE;
 use crate::quota::{Key, Ledger, Seat};
 use crate::redact::Redaction;
 use crate::upstream::{Probe, Upstreams};
@@ -25,6 +27,9 @@ pub(crate) struct Prepared {
     pub(crate) probe: Probe,
     pub(crate) seat: Seat,
     pub(crate) texts: Vec<String>,
+    /// What a chat call counts as when its provider reports no usage: the estimate
+    /// of its input and the whole output it may use.
+    pub(crate) unreported: Usage,
 }
 
 /// The estimate of one token per byte plus an allowance per part, as in 1.0.0.
@@ -56,8 +61,9 @@ pub(crate) fn chat(
     let tokens = route.max_input + max_output;
     let cost = route.input_price.saturating_mul(route.max_input).saturating_add(route.output_price.saturating_mul(max_output));
     let probe = upstreams.enter(route.kind, &route.base)?;
-    let seat = ledger.admit(Key::of(asker), profile.limits, tokens, cost)?;
-    Ok(Prepared { profile: Arc::clone(&profile), plan: sent, max_output, redaction, probe, seat, texts: Vec::new() })
+    let seat = ledger.admit(Key::of(asker), profile_name, profile.limits, tokens, cost)?;
+    let unreported = Usage { input, output: max_output, ..Usage::default() };
+    Ok(Prepared { profile: Arc::clone(&profile), plan: sent, max_output, redaction, probe, seat, texts: Vec::new(), unreported })
 }
 
 /// Admits one embedding call. The texts are redacted, then checked against the embedding model.
@@ -87,9 +93,10 @@ pub(crate) fn embed(
     let tokens = route.max_input;
     let cost = route.input_price.saturating_mul(route.max_input);
     let probe = upstreams.enter(route.kind, &route.base)?;
-    let seat = ledger.admit(Key::of(asker), profile.limits, tokens, cost)?;
+    let seat = ledger.admit(Key::of(asker), profile_name, profile.limits, tokens, cost)?;
     let empty = Plan::default();
-    Ok(Prepared { profile: Arc::clone(&profile), plan: empty, max_output: 0, redaction, probe, seat, texts: sent })
+    let unreported = Usage::default();
+    Ok(Prepared { profile: Arc::clone(&profile), plan: empty, max_output: 0, redaction, probe, seat, texts: sent, unreported })
 }
 
 fn make_redaction(profile: &Profile, asker: Option<&Asker>) -> Result<Option<Redaction>, Error> {
@@ -97,14 +104,16 @@ fn make_redaction(profile: &Profile, asker: Option<&Asker>) -> Result<Option<Red
     Redaction::new(profile.redact_email, profile.redact_phone, profile.redact_key.as_ref(), tenant)
 }
 
-/// Temperature ranges differ: OpenAI and Gemini take 0 to 2, Anthropic 0 to 1.
+/// OpenAI and Gemini take 0 to 2, anthropic none. Said before a call takes a place in the limits.
 fn check_temperature(kind: Kind, temperature: Option<f64>) -> Result<(), Error> {
     let Some(value) = temperature else { return Ok(()) };
-    let top = if kind == Kind::Anthropic { 1.0 } else { 2.0 };
-    if value.is_finite() && (0.0..=top).contains(&value) {
+    if kind == Kind::Anthropic {
+        return Err(refused("E_VALIDATION", NO_TEMPERATURE));
+    }
+    if value.is_finite() && (0.0..=2.0).contains(&value) {
         Ok(())
     } else {
-        Err(refused("E_VALIDATION", format!("temperature must be from 0 to {top:.0} for this provider")))
+        Err(refused("E_VALIDATION", "temperature must be from 0 to 2 for this provider"))
     }
 }
 
@@ -170,4 +179,18 @@ fn walk(redaction: &mut Redaction, value: &mut Value) -> Result<(), Error> {
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anthropic_takes_no_temperature_and_the_others_keep_their_range() {
+        let refused = check_temperature(Kind::Anthropic, Some(0.5)).expect_err("refused");
+        assert!(format!("{refused:?}").contains("leave temperature out"), "{refused:?}");
+        assert!(check_temperature(Kind::Anthropic, None).is_ok());
+        assert!(check_temperature(Kind::OpenAi, Some(2.0)).is_ok());
+        assert!(check_temperature(Kind::Gemini, Some(2.5)).is_err());
+    }
 }

@@ -1,11 +1,44 @@
 # vector2 dev
 
 `vector2 dev` serves the app and loads it again after each change of a `.py` or
-`.toml` file. The old version serves until the new one has loaded, so a mistake
-in the code does not stop the server.
+`.toml` file. The old version serves until the new one has loaded and its start hooks
+have run. So neither a mistake in the code nor a database that is down for a moment
+stops the server:
 
 ```
-vector2 dev [TARGET] [--host HOST] [--port PORT] [--full]
+The version of 14:02:11 still serves. Save again to retry
+```
+
+Only then the old version stops, and the new one starts its consumers, schedules and
+jobs and opens the port. So those never run twice. When that last step fails, such as
+for a table that is missing, nothing serves until the next change.
+
+## Start hooks run beside the old version
+
+`@on_start` of the new version runs while the old one still serves, and `@on_stop` of
+the old one runs after it. That is wrong for two kinds of hooks: what may run only once
+at a time (it opens a port of its own, or takes a lock), and a pair where the stop
+undoes the start (it signs the app in somewhere and out again). Say so, and the old
+version stops first:
+
+```python
+@on_start(alone=True)
+async def open_gateway(self) -> None: ...
+```
+
+One such hook is enough for the whole app. When it fails, nothing serves until the next
+change. `alone` counts only for `vector2 dev`, where `--debug` always stops the old
+version first. Tables that `dev` makes or changes are changed before the hooks, so a
+version that goes on may miss a column that the new code removed.
+
+## The requests that still run
+
+At a change the old version gets about 1 second to finish the requests it still
+answers. A request that runs longer is cut. While you try a slow request, do not
+save.
+
+```
+vector2 dev [TARGET] [--host HOST] [--port PORT] [--full] [--debug [PORT]] [--debug-wait]
 ```
 
 ## What is loaded again
@@ -33,12 +66,16 @@ The line says why, such as `restarted in 610 ms: ...`:
 - an import starts a thread, or leaves a file, socket or database open;
 - the processes that import ahead are not ready yet;
 - forks did not load twice;
-- `--full`, and every change on macOS and Windows.
+- `--full` or `--debug`, and every change on macOS and Windows.
 
 A change of a `.toml` file forks the process with the libraries only.
 
 If an app does something at import that a fork must not copy and that these
 checks do not see, use `--full`.
+
+## Breakpoints
+
+`--debug` opens a port for a debugger: [debugger.md](debugger.md).
 
 ## Split app
 

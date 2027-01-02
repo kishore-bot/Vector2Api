@@ -26,6 +26,27 @@ impl Txn<'_> {
     }
 }
 
+impl Txn<'_> {
+    /// Stores one message to one receiver and gives its id. Its job holds only the
+    /// id: no address, number, token or text stands in the queue.
+    async fn delivery(&self, notice: &Notice<'_>, way: &str, receiver: &str, title: &str) -> Result<String, Error> {
+        let id = new_id()?;
+        let args: [Param; 9] = [
+            id.as_str().into(),
+            notice.user.into(),
+            notice.id.into(),
+            way.into(),
+            receiver.into(),
+            title.into(),
+            notice.text.into(),
+            WAITING.into(),
+            "".into(),
+        ];
+        self.run(QUEUE, &args).await?;
+        Ok(id)
+    }
+}
+
 impl Ledger for Txn<'_> {
     async fn found(&self, user: &str, key: &str) -> Result<Option<String>, Error> {
         let rows = self.run(FOUND, &[user.into(), key.into()]).await?.rows()?;
@@ -61,7 +82,8 @@ impl Ledger for Txn<'_> {
         let jobs = self.core.jobs.filter(|_| self.core.mail.is_some());
         let jobs = jobs.ok_or_else(|| invalid("add the modules mail and jobs to use the way mail"))?;
         self.core.same_database(jobs.open, "jobs").await?;
-        queue::put(jobs, self.transaction, self.tenant, Kind::Mail, mail::input(notice, address)).await
+        let id = self.delivery(notice, mail::WAY, address, notice.title).await?;
+        queue::put(jobs, self.transaction, self.tenant, Kind::Mail, id.into_bytes()).await
     }
 
     async fn queued_in_last_hour(&self, way: Way) -> Result<i64, Error> {
@@ -73,24 +95,11 @@ impl Ledger for Txn<'_> {
         let jobs = self.core.jobs.filter(|_| self.core.phones.of(way).is_some());
         let jobs = jobs.ok_or_else(|| invalid(format!("the way {} is not set up", way.name())))?;
         self.core.same_database(jobs.open, "jobs").await?;
-        let id = new_id()?;
         let title = match way {
             Way::Sms => "",
             Way::Push => notice.title,
         };
-        let args: [Param; 9] = [
-            id.as_str().into(),
-            notice.user.into(),
-            notice.id.into(),
-            way.name().into(),
-            receiver.into(),
-            title.into(),
-            notice.text.into(),
-            WAITING.into(),
-            "".into(),
-        ];
-        self.run(QUEUE, &args).await?;
-        // The job holds only the id: no number, token or text stands in the queue.
+        let id = self.delivery(notice, way.name(), receiver, title).await?;
         queue::put(jobs, self.transaction, self.tenant, Kind::Phone(way), id.into_bytes()).await
     }
 
@@ -100,13 +109,14 @@ impl Ledger for Txn<'_> {
         let data = serde_json::json!({
             "id": notice.id, "user": notice.user, "title": notice.title, "text": notice.text,
         });
-        // [asker, tenant, transaction, type, data]
+        // [asker, tenant, transaction, type, data, user]
         let call = Val::list([
             Val::Null,
             Val::from(self.tenant),
             Val::Int(self.transaction),
             Val::Text(format!("notify.{}", notice.kind)),
             Val::Bytes(data.to_string().into_bytes()),
+            Val::from(notice.user),
         ]);
         match hooks.send.ask(call).await? {
             Reply::Value(Val::Text(_)) => Ok(()),
@@ -122,7 +132,7 @@ pub(crate) struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    async fn run(&self, fun: v2_db_use::Fun, args: &[Param]) -> Result<v2_db_use::Answer, Error> {
+    pub(crate) async fn run(&self, fun: v2_db_use::Fun, args: &[Param]) -> Result<v2_db_use::Answer, Error> {
         self.core.store.run(fun, None, Some(self.tenant), args).await
     }
 }

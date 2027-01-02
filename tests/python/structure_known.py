@@ -1,18 +1,15 @@
 """What is over a limit of `test_structure.py` today, with its size. Only shorten."""
 
 FILES = {
-    "engine/python/python/vector2/_loop.py": 713,
-    "engine/abi/src/lib.rs": 551,
-    "modules/db/core/src/compile_value.rs": 512,
-    "engine/python/src/host/modules.rs": 536,
+    "engine/python/python/vector2/_loop.py": 673,
+    "engine/python/src/host/modules.rs": 528,
     "modules/db/core/src/check_plan.rs": 525,
-    "engine/transport/src/tcp/requests.rs": 523,
-    "engine/python/src/declare/contract.rs": 520,
+    "engine/transport/src/tcp/requests.rs": 507,
+    "engine/python/src/declare/contract.rs": 508,
 }
 
 FUNCTIONS = {
-    "engine/transport/src/http3/request.rs::request": 307,
-    "engine/python/src/host/start.rs::server": 290,
-    "modules/ai/agents/src/book/tables.rs::functions": 193,
+    "engine/transport/src/http3/request.rs::request": 303,
+    "engine/python/src/host/start.rs::server": 268,
     "modules/db/core/src/compile_value.rs::filter": 157,
 }

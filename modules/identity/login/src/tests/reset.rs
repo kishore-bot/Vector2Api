@@ -1,6 +1,7 @@
 //! Sign up, mail confirmation and "forgot password".
 
 use super::helpers::{PASSWORD, Rig, rig, run, settle};
+use crate::fault::Fault;
 use crate::flows::{reset, sign_in, sign_up};
 use crate::secret::Secret;
 
@@ -121,5 +122,31 @@ fn a_reset_opens_the_lock_of_the_address_that_asks() {
         let new = password("a new long password");
         reset::reset(&rig.state, &rig.mails.code(), &new, address).await.expect("set");
         assert!(sign_in::log_in(&rig.state, MAIL, &new, "", address, None).await.is_ok());
+    });
+}
+
+#[test]
+fn a_busy_server_uses_no_link_up() {
+    run(async {
+        let busy = Fault::Unavailable("Too many logins at once. Try again.");
+        let rig = rig(&[]);
+        rig.account(MAIL, &[]).await;
+        reset::forgot(&rig.state, MAIL).expect("asked");
+        settle().await;
+        let (code, new) = (rig.mails.code(), password("a new long password"));
+        rig.state.hashing.full(true);
+        assert_eq!(reset::reset(&rig.state, &code, &new, None).await.err(), Some(busy.clone()));
+        rig.state.hashing.full(false);
+        reset::reset(&rig.state, &code, &new, None).await.expect("the same link");
+        reset::reset(&rig.state, &code, &new, None).await.expect_err("used");
+
+        let rig = confirming();
+        sign_up::sign_up(&rig.state, MAIL, &password(PASSWORD), None).await.expect("asked");
+        settle().await;
+        let code = rig.mails.code();
+        rig.state.hashing.full(true);
+        assert_eq!(sign_up::confirm(&rig.state, &code, &password(PASSWORD)).await, Err(busy));
+        rig.state.hashing.full(false);
+        sign_up::confirm(&rig.state, &code, &password(PASSWORD)).await.expect("the same link");
     });
 }

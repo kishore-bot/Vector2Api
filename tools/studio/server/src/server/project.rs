@@ -42,6 +42,7 @@ impl Server {
         self.inspect.jobs.forget();
         self.inspect.slow.forget();
         self.inspect.database.forget();
+        self.ai.forget();
         self.explain = None;
         self.problems.clear();
         self.checked = Checked::default();
@@ -127,6 +128,12 @@ impl Server {
         done: &Done,
     ) -> String {
         let started = done.code != Some(NOT_STARTED);
+        // No answer is not yet an old vector2: it may have crashed.
+        let refined = match refused {
+            read::Refused::TooOld => read::no_answer(&done.errors, &done.out, done.code),
+            _ => refused.clone(),
+        };
+        let refused = &refined;
         let text = if done.timed_out {
             format!("vector2 {word} took too long and was stopped")
         } else if started {

@@ -1,7 +1,10 @@
 //! `Upload.save`: the file goes from the engine to the module `storage` without
 //! becoming a Python object. A thread of its own reads it piece by piece and
-//! waits for the module, so neither the loop nor the network thread waits.
+//! waits for the module, so neither the loop nor the network thread waits. A
+//! bound of saves run at once, and one more waits in [`Queue`].
 
+use std::fs::File;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, mpsc};
 
@@ -11,9 +14,19 @@ use v2_abi::{Answer, Cell, Value};
 use v2_loader::Set;
 
 use super::collect::Body;
+use super::queue::{Queue, Refused};
 use crate::host::{Asker, delivery, modules, with_asker_args};
 
 const PIECE: usize = 64 * 1024;
+/// The saves of one worker that run at once, each with a thread.
+const AT_ONCE: usize = 32;
+/// Those of one tenant: no more than `storage` takes of one tenant at once, so a
+/// save that waits is not refused.
+const OF_TENANT: usize = 8;
+/// The saves that wait for a place. Each is awaited by a handler.
+const WAITING: usize = 4096;
+
+static SAVES: Queue = Queue::new(AT_ONCE, OF_TENANT, WAITING);
 
 /// The bytes of one `Upload`.
 #[pyclass(frozen, module = "vector2._engine")]
@@ -31,6 +44,7 @@ impl Stop {
     fn __call__(&self, future: &Bound<'_, PyAny>) -> PyResult<()> {
         if future.call_method0("cancelled")?.is_truthy()? {
             self.0.store(true, Relaxed);
+            SAVES.leave(&self.0);
         }
         Ok(())
     }
@@ -79,14 +93,24 @@ fn run(target: &Target, path: &str, body: &UploadBody, stop: &AtomicBool) -> Res
         _ => return Ok(begun),
     };
     let abort = || target.ask(target.end, &[Cell::int(upload), Cell::bool(false)]);
+    // The handler may read its file while it is saved, so the save has a place of its own in it.
+    let file = match &body.body {
+        Body::Disk(file) => Some(own(file)),
+        Body::Memory(_) => None,
+    };
     let mut buffer = vec![0; PIECE];
     let mut at = 0;
     while at < body.size {
         let take = PIECE.min(body.size - at);
         let piece = match &body.body {
             Body::Memory(bytes) => &bytes[at..at + take],
-            Body::Disk(file) => {
-                if let Err(error) = read_at(file, &mut buffer[..take], at as u64) {
+            Body::Disk(_) => {
+                let read = match &file {
+                    Some(Ok(file)) => read_at(file, &mut buffer[..take], at as u64),
+                    Some(Err(error)) => Err(error.kind().into()),
+                    None => Err(std::io::ErrorKind::NotFound.into()),
+                };
+                if let Err(error) = read {
                     let _ = abort();
                     return Err(format!("the file of the upload cannot be read: {error}"));
                 }
@@ -109,22 +133,26 @@ fn run(target: &Target, path: &str, body: &UploadBody, stop: &AtomicBool) -> Res
     target.ask(target.end, &[Cell::int(upload), Cell::bool(!stop.load(Relaxed))])
 }
 
+/// Unix reads at a place without moving that of the file.
 #[cfg(unix)]
-fn read_at(file: &std::fs::File, into: &mut [u8], at: u64) -> std::io::Result<()> {
+fn own(file: &Arc<File>) -> std::io::Result<Arc<File>> {
+    Ok(file.clone())
+}
+
+#[cfg(unix)]
+fn read_at(file: &File, into: &mut [u8], at: u64) -> std::io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(file, into, at)
 }
 
 /// Windows moves the place of the file with each read, and the file object of the
-/// handler shares that place: it is put back.
+/// handler shares that place: the save opens its own.
 #[cfg(windows)]
-fn read_at(mut file: &std::fs::File, into: &mut [u8], at: u64) -> std::io::Result<()> {
-    use std::io::{Seek, SeekFrom};
-
-    let place = file.stream_position()?;
-    let read = v2_beneath::read_at(file, into, at);
-    file.seek(SeekFrom::Start(place))?;
-    read
+fn own(file: &Arc<File>) -> std::io::Result<Arc<File>> {
+    v2_beneath::reopen(file).map(Arc::new)
 }
+
+#[cfg(windows)]
+use v2_beneath::read_at;
 
 /// The future of `Upload.save` on the loop that runs.
 #[pyfunction]
@@ -174,15 +202,20 @@ pub(crate) fn upload_save<'py>(
             Body::Disk(file) => Body::Disk(file.clone()),
         },
     };
-    std::thread::Builder::new()
-        .name("v2-upload".into())
-        .spawn(move || {
-            let answer = run(&target, &path, &held, &stop).unwrap_or_else(|why| {
-                v2_loader::write_log(v2_abi::level::ERROR, &format!("Upload.save failed: {why}"));
-                v2_loader::failure(v2_abi::FAILED, "upload", &why)
-            });
-            delivery::ready(waiting, answer, None);
+    let stopped = stop.clone();
+    let job = move || {
+        let ran = panic::catch_unwind(AssertUnwindSafe(|| run(&target, &path, &held, &stopped)));
+        let answer = ran.unwrap_or_else(|_| Err("the save broke".to_owned())).unwrap_or_else(|why| {
+            v2_loader::write_log(v2_abi::level::ERROR, &format!("Upload.save failed: {why}"));
+            v2_loader::failure(v2_abi::FAILED, "upload", &why)
+        });
+        delivery::ready(waiting, answer, None);
+    };
+    SAVES.run(asker.tenant(), stop, job).map_err(|refused| {
+        PyRuntimeError::new_err(match refused {
+            Refused::Full => "too many saves wait. Save fewer files at once".to_owned(),
+            Refused::NoThread(error) => format!("no thread for the upload: {error}"),
         })
-        .map_err(|error| PyRuntimeError::new_err(format!("no thread for the upload: {error}")))?;
+    })?;
     Ok(future)
 }

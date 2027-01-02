@@ -23,7 +23,7 @@ pub fn metadata_text(meta: &Metadata) -> String {
     push(&mut text, "Version", meta.version);
     push(&mut text, "Summary", meta.about);
     push(&mut text, "License-Expression", "Apache-2.0");
-    push(&mut text, "Requires-Python", "==3.15.*");
+    push(&mut text, "Requires-Python", ">=3.13,<3.16");
     push(&mut text, "Requires-Dist", &format!("vector2api=={}", meta.version));
     for need in meta.needs {
         push(
@@ -68,7 +68,7 @@ mod tests {
         assert!(text.contains("Requires-Dist: vector2api==2.0.0.dev0\n"));
         assert!(text.contains("Requires-Dist: vector2api-db==2.0.0.dev0\n"));
         assert!(text.contains("License-Expression: Apache-2.0\n"));
-        assert!(text.contains("Requires-Python: ==3.15.*\n"));
+        assert!(text.contains("Requires-Python: >=3.13,<3.16\n"));
     }
 
     #[test]

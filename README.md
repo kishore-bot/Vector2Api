@@ -1,20 +1,21 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="Vector2API 2.0. Write Python. Rust serves it." width="100%">
+  <a href="https://vector2api-docs.vercel.app"><img src="docs/assets/hero.svg" alt="Vector2API 2.0. Typed Python. Rust engine." width="100%"></a>
 </p>
 
 <p align="center">
   <b>A backend framework: you write simple typed Python, a Rust engine does the work.</b><br>
-  <a href="docs/start.md">🚀 Start</a> &nbsp;·&nbsp;
-  <a href="docs/README.md">📚 All guides</a> &nbsp;·&nbsp;
-  <a href="docs/database.md">🗄️ Database</a> &nbsp;·&nbsp;
-  <a href="docs/modules.md">🧩 Modules</a> &nbsp;·&nbsp;
-  <a href="docs/tools.md">🛠️ Tools</a>
+  <a href="https://vector2api-docs.vercel.app"><b>Documentation</b></a> &nbsp;·&nbsp;
+  <a href="docs/start.md">Start</a> &nbsp;·&nbsp;
+  <a href="docs/README.md">All guides</a> &nbsp;·&nbsp;
+  <a href="docs/database.md">Database</a> &nbsp;·&nbsp;
+  <a href="docs/modules.md">Modules</a> &nbsp;·&nbsp;
+  <a href="docs/tools.md">Tools</a>
 </p>
 
 > [!IMPORTANT]
-> **2.0.0b2 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b2"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
+> **2.0.0b3 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b3"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
 
-## 🚀 From nothing to a running app
+## From nothing to a running app
 
 <p align="center">
   <img src="docs/assets/setup.svg" alt="vector2 new shop, vector2 check, vector2 dev, and the first answer over HTTPS" width="92%">
@@ -22,7 +23,7 @@
 
 `vector2 dev` makes its own certificate, so `curl` needs `-k`.
 
-## ✍️ What you write
+## What you write
 
 ```python
 from dataclasses import dataclass
@@ -56,7 +57,7 @@ class Notes:
         return find(Note, where=[Note.title == title], order=Note.id, limit=10)
 ```
 
-## ✨ An AI that knows the framework
+## An AI that knows the framework
 
 > Not open yet: it comes with a later version. The words of the engine and an AI with your own key work today.
 
@@ -69,14 +70,14 @@ vector2 advise --ask "why is my /report route slow and open to everybody?"
 
 | | |
 | --- | --- |
-| 🧑‍💻 **For you** | In the terminal and in [Vector Studio](docs/vscode.md) inside VS Code |
-| 🤖 **For your coding agent** | The tool `advise` over MCP, for Claude Code, Cursor and others |
-| 🔒 **Asks first** | Nothing is sent before your yes. Never source code, rows or secrets. [Privacy](PRIVACY.md) |
-| 🔁 **Your choice** | Gemini, Nemotron, Claude, OpenAI, a model on your own computer, or none |
+| **For you** | In the terminal and in [Vector Studio](docs/vscode.md) inside VS Code |
+| **For your coding agent** | The tool `advise` over MCP, for Claude Code, Cursor and others |
+| **Asks first** | Nothing is sent before your yes. Never source code, rows or secrets. [Privacy](PRIVACY.md) |
+| **Your choice** | Gemini, Nemotron, Claude, OpenAI, a model on your own computer, or none |
 
 More in [the advisor guide](docs/advisor.md).
 
-## ⚡ How a request travels
+## How a request travels
 
 <p align="center">
   <img src="docs/assets/request.svg" alt="Client, checks, your route, then database, jobs, events and AI. All in the Rust engine; Python runs only for your own code" width="100%">
@@ -84,25 +85,25 @@ More in [the advisor guide](docs/advisor.md).
 
 A route that only hands on to the database never runs Python.
 
-## 🧩 What is in it
+## What is in it
 
 The engine is small. Everything else is a module that you add when you need it, for example `vector2 install postgres`. A module that you do not use costs nothing.
 
 | | |
 | --- | --- |
-| 🌐 **Web** | [Routes, streams](docs/handlers.md), [WebSocket](docs/sessions_live.md), [uploads](docs/uploads.md), [languages](docs/languages.md), [OpenAPI](docs/openapi.md) |
-| 🗄️ **Data** | [PostgreSQL, SQLite, MySQL, MongoDB, Neo4j](docs/database.md), [audit log](docs/audit.md), [read copies](docs/replicas.md), [row security](docs/row-security.md), [files](docs/files.md) |
-| 🔐 **Access** | [Permissions and roles](docs/roles.md), [guards](docs/guard.md), [browser sessions](docs/sessions.md), [personal data](docs/userdata.md) |
-| ⏱️ **Background** | [Events](docs/events.md), [batches](docs/batches.md), [sagas](docs/sagas.md), [brokers](docs/brokers.md), [locks](docs/locks.md), [flags](docs/flags.md) |
-| 🤖 **AI** | [Agent memory](docs/agent-memory.md), [sandbox](docs/sandbox.md), [evals](docs/evals.md), [A2A](docs/a2a.md), [MCP tools](docs/mcp_client.md), [LangChain](docs/langchain.md) |
-| 🔌 **Connect** | [HTTP](docs/http.md), [gRPC](docs/grpc.md), [GraphQL](docs/graphql.md), [MQTT](docs/mqtt.md), [webhooks](docs/webhooks.md), [mail, SMS, push](docs/notify.md), [payments](docs/payments.md) |
-| 🛠️ **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [doctor and audit](docs/doctor.md), [profiler](docs/profiler.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
+| **Web** | [Routes, streams](docs/handlers.md), [WebSocket](docs/sessions_live.md), [uploads](docs/uploads.md), [languages](docs/languages.md), [OpenAPI](docs/openapi.md) |
+| **Data** | [PostgreSQL, SQLite, MySQL, MongoDB, Neo4j](docs/database.md), [audit log](docs/audit.md), [read copies](docs/replicas.md), [row security](docs/row-security.md), [files](docs/files.md) |
+| **Access** | [Permissions and roles](docs/roles.md), [guards](docs/guard.md), [browser sessions](docs/sessions.md), [personal data](docs/userdata.md) |
+| **Background** | [Events](docs/events.md), [batches](docs/batches.md), [sagas](docs/sagas.md), [brokers](docs/brokers.md), [locks](docs/locks.md), [flags](docs/flags.md) |
+| **AI** | [Agent memory](docs/agent-memory.md), [sandbox](docs/sandbox.md), [evals](docs/evals.md), [A2A](docs/a2a.md), [MCP tools](docs/mcp_client.md), [LangChain](docs/langchain.md) |
+| **Connect** | [HTTP](docs/http.md), [gRPC](docs/grpc.md), [GraphQL](docs/graphql.md), [MQTT](docs/mqtt.md), [webhooks](docs/webhooks.md), [mail, SMS, push](docs/notify.md), [payments](docs/payments.md) |
+| **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [doctor and audit](docs/doctor.md), [profiler](docs/profiler.md), [build](docs/build.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
 
-## 🏗️ One code base, three shapes
+## One code base, three shapes
 
 Start as one program and split a feature off later with `vector2 split orders`. The code stays the same; only `vector.toml` changes. See [services](docs/services.md).
 
-## 📁 This repository
+## This repository
 
 | Folder | Content |
 | --- | --- |
@@ -111,10 +112,10 @@ Start as one program and split a feature off later with `vector2 split orders`. 
 | `docs/` | One page for each feature that works |
 | `tests/` | Tests of served apps; Rust tests stand beside the code |
 
-## 🤝 Help and security
+## Help and security
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. Report a weak point in private: [SECURITY.md](SECURITY.md).
 
-## 📄 License
+## License
 
 [Apache-2.0](LICENSE)

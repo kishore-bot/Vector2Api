@@ -51,7 +51,7 @@ pub(super) fn id(feature: Option<&str>, name: &str) -> String {
 pub(super) fn place(made: &Made<'_, '_, '_>, object: &Bound<'_, PyAny>) -> Option<Place> {
     let (file, line, column) = place_of(object, made.folder)?;
     let outside = std::path::Path::new(&file).is_absolute() || file.contains("site-packages");
-    (!outside).then_some(Place { file, line, column })
+    (!outside).then_some(Place { file, line, column, end_column: 0 })
 }
 
 fn node<'py>(made: &Made<'_, '_, 'py>, step: &Step) -> Node<'py> {
@@ -63,10 +63,13 @@ fn node<'py>(made: &Made<'_, '_, 'py>, step: &Step) -> Node<'py> {
         (Kind::Object, Some(object)) => made.world.flows.event_of(object),
         _ => None,
     };
+    // The name is what a developer reads, the id is what tells two events apart.
+    let shown = event.as_ref().map(|(event, sends)| (event.name.clone(), *sends));
+    let event = event.map(|(event, sends)| (super::events::id_of(made, &event), sends));
     let mut feature = feature_name(made, provider.feature);
     // What the developer wrote: a provider function, not the type that it gives.
     let written = object.filter(|_| matches!(provider.kind, Kind::Function)).cloned();
-    let name = match (&class, &event) {
+    let name = match (&class, &shown) {
         (_, Some((event, sends))) => format!("{}[{event}]", if *sends { "Send" } else { "Flow" }),
         _ if provider.kind == Kind::Contract => {
             let name = made.world.contract_spec(provider.source).name.clone();

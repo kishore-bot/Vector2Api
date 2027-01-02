@@ -4,7 +4,6 @@ body.side { display: block; height: auto; min-height: 100vh; padding: 10px 10px 
 .hero { padding: 14px; border-radius: 24px; }
 .hero .who { gap: 11px; }
 .hero .who svg { flex: none; width: 36px; height: 36px; }
-.hero .who path { fill: url(#shine); }
 .hero h2 { font-size: 16px; }
 .hero .state { margin: 0; font-size: 12.5px; }
 .hero .state .hint { overflow-wrap: anywhere; }

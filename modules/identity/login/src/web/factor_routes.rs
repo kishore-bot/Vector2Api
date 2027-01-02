@@ -1,5 +1,7 @@
 //! Two-step login and passkeys.
 
+use std::sync::Arc;
+
 use crate::fault::Fault;
 use crate::flows::{passkeys, two_step};
 use crate::secret::Secret;
@@ -17,7 +19,7 @@ fn challenge(challenge: &passkeys::Challenge) -> Result<Web, Fault> {
     Web::json(200, &shown)
 }
 
-pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> Result<Web, Fault> {
+pub(crate) async fn answer(state: &Arc<State>, request: &Request<'_>, path: &str) -> Result<Web, Fault> {
     let totp = state.config.totp;
     let keys = !state.config.passkeys.is_empty();
     let address = request.address.as_deref();
@@ -26,7 +28,13 @@ pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> 
             let caller = caller::caller(request)?;
             let body: bodies::Password = bodies::read(request)?;
             let new = two_step::start(state, &caller, &body.password, address).await?;
-            Web::json(200, &answers::NewSecret { secret: new.secret.expose(), uri: new.uri.expose() })
+            let shown = answers::NewSecret {
+                secret: new.secret.expose(),
+                uri: new.uri.expose(),
+                api_keys: new.api_keys,
+                passkeys: new.passkeys,
+            };
+            Web::json(200, &shown)
         }
         ("POST", "totp/confirm") if totp => {
             let caller = caller::caller(request)?;
@@ -42,8 +50,9 @@ pub(crate) async fn answer(state: &State, request: &Request<'_>, path: &str) -> 
         }
         ("POST", "passkeys/options") if keys => {
             let caller = caller::caller(request)?;
-            let body: bodies::Password = bodies::read(request)?;
-            challenge(&passkeys::register_options(state, &caller, &body.password, address).await?)
+            let body: bodies::PasswordMaybeCode = bodies::read(request)?;
+            let (password, code) = (&body.password, body.code.expose());
+            challenge(&passkeys::register_options(state, &caller, password, code, address).await?)
         }
         ("POST", "passkeys") if keys => {
             let caller = caller::caller(request)?;

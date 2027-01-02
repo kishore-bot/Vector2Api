@@ -4,11 +4,13 @@ only Python can wait."""
 import asyncio
 import contextlib
 import contextvars
+import functools
 import inspect
 import logging
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
 from typing import overload
 
+from vector2._engine import pool_run
 from vector2.errors import DeadlineExceeded, Forbidden, VectorError
 
 log = logging.getLogger("vector2")
@@ -151,3 +153,64 @@ async def together(*calls, seconds=None):
 
 async def _result(call):
     return await call
+
+
+class Reads:
+    """What `scope()` gives: it starts reads that end with the block."""
+
+    __slots__ = ("_group",)
+
+    def __init__(self, group: asyncio.TaskGroup) -> None:
+        self._group = group
+
+    def start[T](self, call: Awaitable[T], /) -> asyncio.Task[T]:
+        """Starts the call at once. `await` it in the block, or take `.result()` after it."""
+        context = contextvars.copy_context()
+        # Only what is started may not write; the block itself may.
+        context.run(gathering.set, True)
+        work = _result(call)
+        try:
+            return self._group.create_task(work, context=context)
+        except BaseException:
+            # The block has ended, or an error is ending it.
+            work.close()
+            if inspect.iscoroutine(call):
+                call.close()
+            raise
+
+
+@contextlib.asynccontextmanager
+async def scope(*, seconds: float | None = None) -> AsyncIterator[Reads]:
+    """Reads that need each other, side by side, with one end and one time limit:
+
+        async with scope(seconds=5) as reads:
+            user = reads.start(self.users.one(id))
+            news = reads.start(self.news.latest())
+            orders = reads.start(self.orders.of(await user))
+        return Page(user.result(), news.result(), orders.result())
+
+    Nothing goes on after the block: it waits for all of them. The first error, of a
+    read or of the block, cancels the others and is raised as it is. What is started
+    only reads, as in `together`; a write stands in the block itself, with `await`.
+    """
+    limit = asyncio.timeout(seconds)
+    try:
+        async with limit:
+            async with asyncio.TaskGroup() as group:
+                yield Reads(group)
+    except BaseExceptionGroup as errors:
+        # The one that failed first. The others were cancelled because of it.
+        raise errors.exceptions[0] from None
+    except TimeoutError as error:
+        if not limit.expired():
+            raise
+        raise DeadlineExceeded(f"scope() took longer than {seconds}s") from error
+
+
+def in_pool(pool, function):
+    """What stands in place of a method with `@on(...)`: it waits for the thread."""
+    @functools.wraps(function)
+    async def run(*args, **kwargs):
+        return await pool_run(pool, function, args, kwargs or None)
+
+    return run

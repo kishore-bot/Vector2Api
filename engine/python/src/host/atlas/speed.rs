@@ -9,6 +9,7 @@ use super::nodes::Graph;
 use crate::declare::{Operation, inputs};
 use crate::host::direct::{CAUGHT, NOT_INPUTS, barred, caught};
 use crate::host::forward::{self, Behind, Owners, Step};
+use crate::host::reach::Reach;
 
 pub(super) fn note(
     made: &Made<'_, '_, '_>,
@@ -35,6 +36,12 @@ fn reason<'py>(
     }
     if let Some(why) = barred(operation) {
         return Ok(Some(why.into()));
+    }
+    // The same question as the start asks, over the same steps.
+    let source = made.units[operation.unit].0.source;
+    let step = made.start.iter().position(|step| step.provider.source == source);
+    if Reach::of(made.world, made.start, step, &operation.needs)?.flags {
+        return Ok(Some("feature flags are asked in Python".into()));
     }
     let mut owners = Nodes { made, graph, contract: None, crossed: false };
     let (unit, function) = match owners.method(unit, &operation.function)? {

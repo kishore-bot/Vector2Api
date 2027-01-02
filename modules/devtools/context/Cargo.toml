@@ -17,7 +17,7 @@ path = "src/decision_main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 toml = "1.2"
 v2-agent-journal = { path = "../../observe/journal" }

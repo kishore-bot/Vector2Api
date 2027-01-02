@@ -7,7 +7,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use v2_cli::Target;
 
-use super::Failed;
+use super::{Failed, pointer};
+use crate::declare::load_names;
+use crate::errors::StartupError;
 use crate::host::App;
 
 /// Imports the app named by `target`. Errors leave nothing half loaded behind.
@@ -18,10 +20,21 @@ pub(super) fn load<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, A
         load_module(py, target)
     };
     let module = module.map_err(|failed| match failed {
-        Failed::Raise(error) => not_installed(py, error),
+        Failed::Raise(error) => not_installed(py, unknown_type(py, target, error)),
         said => said,
     })?;
     find_app(&module, target)
+}
+
+/// A type with an unknown name becomes an error of the start, shown like all others.
+fn unknown_type(py: Python<'_>, target: &Target, error: PyErr) -> PyErr {
+    let folder = std::path::absolute(target.folder()).unwrap_or_else(|_| target.folder());
+    let Some(text) = pointer::unknown_type(py, &error, &folder) else {
+        return error;
+    };
+    let pointed = StartupError::new_err(text);
+    pointed.set_traceback(py, error.traceback(py));
+    pointed
 }
 
 /// An import of `vector2.NAME` for a module of the catalog that is not installed
@@ -56,14 +69,15 @@ fn not_installed(py: Python<'_>, error: PyErr) -> Failed {
 }
 
 /// Puts the folder of the app first in `sys.path`, as the import of the target
-/// needs it. A template does the same before it imports ahead.
+/// needs it, and reads which libraries wait. A template does the same before it imports
+/// ahead.
 pub(super) fn search_path(py: Python<'_>, target: &Target) -> PyResult<()> {
     let folder = match target.is_file() {
         true => target.folder().display().to_string(),
         false => String::new(),
     };
     py.import("sys")?.getattr("path")?.call_method1("insert", (0, folder))?;
-    Ok(())
+    crate::imports::prepare(py, &target.folder())
 }
 
 fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>, Failed> {
@@ -98,6 +112,9 @@ fn load_file<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny>,
 /// the size, so a quick edit of the same size would run the old code.
 fn exec_file(py: Python<'_>, module: &Bound<'_, PyAny>, path: &Path, origin: &str) -> PyResult<()> {
     let bytes = std::fs::read(path)?;
+    if crate::imports::run(module, &bytes, origin)? {
+        return Ok(());
+    }
     let builtins = py.import("builtins")?;
     let options = PyDict::new(py);
     options.set_item("dont_inherit", true)?;
@@ -141,6 +158,8 @@ fn load_module<'py>(py: Python<'py>, target: &Target) -> Result<Bound<'py, PyAny
 /// The one App of the module, or the one named by `:name`.
 fn find_app<'py>(module: &Bound<'py, PyAny>, target: &Target) -> Result<Bound<'py, App>, Failed> {
     let source = &target.source;
+    // `lazy from shop.main import app`: the App is behind a name that nobody used yet.
+    load_names(module)?;
     if let Some(name) = &target.name {
         let found = module
             .getattr(name.as_str())

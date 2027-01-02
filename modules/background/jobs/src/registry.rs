@@ -196,6 +196,10 @@ pub(crate) fn job(item: Val) -> Result<Job, Error> {
                 _ => return Err(wrong("overlap must be allow, skip or queue".into())),
             };
             let grace = whole(time_in("grace", 0.0, DAY)?);
+            // No time is reached to the microsecond: nothing would ever run.
+            if misfire == Misfire::Skip && grace == 0 {
+                return Err(wrong("misfire=\"skip\" needs a grace of at least 1s, such as grace=\"60s\"".into()));
+            }
             let max_catch_up = number_in("max_catch_up", 1, 1000)? as usize;
             Some(Schedule { when, spec, misfire, overlap, grace, max_catch_up })
         }

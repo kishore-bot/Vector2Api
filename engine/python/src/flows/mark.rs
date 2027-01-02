@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyType;
 
 use super::event::{Durable, Event, Settings};
+use crate::bridge::promise::Promise;
 use crate::declare::{Tools, own, travel, type_name};
 use crate::errors::stop;
 
@@ -70,6 +71,7 @@ pub(super) fn read<'py>(
             Some(Durable { key, input, builder })
         }
     };
+    let promise = Promise::of(tools, class, &format!("the event {name}"))?;
     let class = class.cast::<PyType>()?.clone().unbind();
-    Ok(Arc::new(Event::new(name, class, settings, durable)))
+    Ok(Arc::new(Event::new(name, class, promise, settings, durable)))
 }

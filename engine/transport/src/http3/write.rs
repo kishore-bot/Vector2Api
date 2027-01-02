@@ -87,8 +87,7 @@ pub(super) async fn send_parts(
     let limit = limits.write_timeout;
     let head = head_of(response.status, response.headers);
     let mut sent = timeout(limit, stream.send_response(head)).await;
-    // Well before the idle timeout would close a quiet connection.
-    let quiet = limits.idle_timeout / 3;
+    let quiet = limits.quiet_pause();
     while matches!(sent, Ok(Ok(()))) {
         let part = tokio::select! {
             biased;

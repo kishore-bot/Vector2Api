@@ -14,6 +14,7 @@ use v2_security::{Identity, Verified};
 
 use super::asker::Asker;
 use super::contract;
+use super::late::Reached;
 use super::steps::Steps;
 use crate::declare::{ContractSpec, Features};
 use crate::errors::{from_core, stop};
@@ -23,9 +24,8 @@ use crate::flows::Scope;
 pub(crate) struct Part {
     pub name: String,
     services: Vec<ServiceSettings>,
-    /// The contracts that this service gives: the step of the start that makes
-    /// the service, and the classes that it reaches.
-    pub served: Vec<(Arc<ContractSpec>, usize, Vec<Py<PyAny>>)>,
+    /// The contracts that this service gives.
+    pub served: Vec<Offered>,
     /// The contracts of other services that are asked here.
     pub asked: Vec<Arc<ContractSpec>>,
     /// `(service, contract)`: a feature of the service names the feature of the
@@ -33,6 +33,16 @@ pub(crate) struct Part {
     pub allowed: Vec<(String, String)>,
     /// The app sends events, so a served command holds them until it commits.
     pub events: bool,
+}
+
+/// A contract that this service gives to others.
+pub(crate) struct Offered {
+    pub spec: Arc<ContractSpec>,
+    /// The step of the start that makes the service.
+    pub step: usize,
+    /// The classes that it reaches, and its lazy objects.
+    pub reached: Vec<Py<PyAny>>,
+    pub late: Reached,
 }
 
 impl Part {
@@ -197,13 +207,16 @@ pub(super) fn told<'py>(py: Python<'py>, part: &Part, steps: &Bound<'py, Steps>)
     let mut described = serde_json::Map::new();
     // Taken out first: Python runs below, and may ask for these values.
     let values = steps.get().made();
-    let found: Vec<Py<PyAny>> = part.served.iter().map(|(_, step, _)| values[*step].clone_ref(py)).collect();
+    let found: Vec<Py<PyAny>> = part.served.iter().map(|one| values[one.step].clone_ref(py)).collect();
     drop(values);
-    for ((spec, _, reached), service) in part.served.iter().zip(&found) {
+    let late = steps.get().late.as_ref();
+    for (Offered { spec, reached, late: needs, .. }, service) in part.served.iter().zip(&found) {
         crosses(spec)?;
         // Values do not travel by reference here, so no copy is made as in dev.
         let made = contract::make(spec, service.bind(py), reached, false, part.events)?;
-        objects.set_item(&spec.name, made)?;
+        // With what `vector2._late.ready` waits for before a call.
+        let gate = late.filter(|_| !needs.is_empty()).map(|(set, _)| set.of(needs));
+        objects.set_item(&spec.name, (made, gate))?;
         described.insert(spec.name.clone(), spec.describe());
     }
     for spec in &part.asked {

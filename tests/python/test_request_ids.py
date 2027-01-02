@@ -180,7 +180,7 @@ async def main():
         await asyncio.to_thread(ask, f"https://127.0.0.1:{server.port}/a/go/secret-path")
     log.warning("stopped")
 
-asyncio.run(main())
+asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
 '''
 
 
@@ -202,7 +202,7 @@ def ran(tmp_path, form, own=""):
 def test_the_text_form_is_the_line_with_the_id_behind(tmp_path):
     identity, said = ran(tmp_path, "text")
     assert f"went secret-path request_id={identity}\n" in said
-    assert f"failed, request {identity} request_id={identity}\nTraceback" in said
+    assert f"failed, request {identity} request_id={identity}\n    Traceback" in said
     assert "\nstopped\n" in said
 
 

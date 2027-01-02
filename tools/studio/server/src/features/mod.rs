@@ -2,6 +2,7 @@
 //! input or output: the same answer always gives the same result.
 
 pub mod agent;
+pub mod body;
 pub mod change;
 pub mod circle;
 pub mod curl;

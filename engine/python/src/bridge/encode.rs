@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use v2_schema::{base64url, json};
 
+use super::promise::Promise;
 use super::kinds::{delta_text, in_order};
 
 /// Deeper values are refused. This also stops on values that contain themselves.
@@ -53,6 +54,14 @@ impl Encoder {
         let mut out = Vec::with_capacity(256);
         self.encode_into(&mut out, value)?;
         Ok(out)
+    }
+
+    /// `value` as `promise` says, or as it is where a type promises nothing.
+    pub(crate) fn encode_as(&self, value: &Bound<'_, PyAny>, promise: Option<&Promise>) -> PyResult<Vec<u8>> {
+        match promise {
+            Some(promise) => self.encode_promised(value, promise),
+            None => self.encode(value),
+        }
     }
 
     pub(crate) fn encode_into(&self, out: &mut Vec<u8>, value: &Bound<'_, PyAny>) -> PyResult<()> {

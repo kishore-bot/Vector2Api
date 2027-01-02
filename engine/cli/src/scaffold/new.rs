@@ -13,7 +13,7 @@ use crate::modules::Env;
 use crate::modules::published::Published;
 
 const ENGINE: &str = "vector2api";
-const PYTEST: &str = "pytest==9.0.3";
+const PYTEST: &str = "pytest==9.2.0";
 
 /// What was made and what is left for the developer.
 #[derive(Debug, Default)]
@@ -111,7 +111,7 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
 
     let mut files = vec![
         ("vector.toml".to_owned(), templates::config(&asked.name, asked.shape, testing.is_some(), remote.is_some(), pulse.is_some())),
-        ("pyproject.toml".to_owned(), templates::pyproject(&asked.name, &wheels, &dev)),
+        ("pyproject.toml".to_owned(), templates::pyproject(&asked.name, env.version, &wheels, &dev)),
         ("app.py".to_owned(), templates::app_py()),
         (".gitignore".to_owned(), templates::GITIGNORE.to_owned()),
         ("AGENTS.md".to_owned(), templates::AGENTS.to_owned()),
@@ -122,7 +122,7 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
         files.push(templates::test_file(templates::FIRST));
         files.push(("conftest.py".to_owned(), templates::CONFTEST.to_owned()));
     }
-    let container = (!asked.no_container).then(|| Setup::new_app(&asked.name, services));
+    let container = (!asked.no_container).then(|| Setup::new_app(&asked.name, services, env.version));
     if let Some(setup) = &container {
         files.extend(container::files(setup));
     }

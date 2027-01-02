@@ -17,6 +17,7 @@ pub(crate) struct Route {
     pub number: i64,
     pub name: String,
     pub stream: bool,
+    pub public: bool,
     pub input: String,
     pub output: Option<String>,
 }
@@ -58,6 +59,8 @@ pub(crate) struct Method {
     pub request: usize,
     pub response: usize,
     pub stream: bool,
+    /// No login is needed.
+    pub public: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -197,7 +200,7 @@ pub(crate) fn build(routes: &[Route]) -> Result<(Api, Vec<String>), String> {
             _ => (Shape::Json, false),
         };
         let response = build.response(&format!("{name}Response"), output)?;
-        methods.push(Method { service: unit, name: method, route: route.number, request, response, stream: route.stream });
+        methods.push(Method { service: unit, name: method, route: route.number, request, response, stream: route.stream, public: route.public });
     }
     Ok((Api { messages: build.messages, methods }, left_out))
 }

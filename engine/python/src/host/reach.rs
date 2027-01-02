@@ -8,6 +8,7 @@ use pyo3::types::PyType;
 use v2_inject::{From, Kind, Provider, Request, Step};
 
 use super::direct;
+use super::late::Reached;
 use super::make::Made;
 use crate::declare::PyWorld;
 
@@ -21,6 +22,8 @@ pub(super) struct Reach {
     pub contract: bool,
     /// A flag provider needs the verified asker even in a synchronous handler.
     pub flags: bool,
+    /// The lazy objects among them, also behind contracts. Set by `LatePlan`.
+    pub late: Reached,
 }
 
 impl Reach {
@@ -55,7 +58,7 @@ impl Reach {
         } else {
             false
         };
-        Ok(Self { made, contract, classes, flags })
+        Ok(Self { made, contract, classes, flags, late: Reached::default() })
     }
 
     /// Every class that the operation reaches: the unit, its parts and what is

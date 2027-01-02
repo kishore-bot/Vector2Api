@@ -185,11 +185,21 @@ echo '{"item": "tea"}' | VECTOR_TOKEN=... vector2 call POST /orders --url https:
 - The body is standard input. Path and query values of a handler name are
   `name=value`.
 
+When the call is refused, it says how far it came. The app answers nothing more than
+before; only a call from this computer to an app in `dev` gets these lines:
+
+```text
+403 in 2.1 ms
+  route      ok       /orders/{id}
+  login      ok       a known caller
+  permission REFUSED  orders.read is missing
+```
+
 `--json` prints `{"format": 1, "status": 200, "time_ms": 3.1, "headers": [...],
-"body": "...", "cut": false}`. Any status is an answer (exit code 0); `error` is
+"body": "...", "cut": false, "way": [{"step": "route", "ok": true, "said": "...", "ms": 0.01}]}`. Any status is an answer (exit code 0); `error` is
 set when none came (exit code 1). A body over 1 MiB is cut; over 8 MiB it is an
 error. So is an answer that does not end within 60 s, such as a stream that never
-ends. A `GET` or `HEAD` does not read standard input.
+ends; `--wait 600` waits longer, such as for a look with the [debugger](debugger.md). A `GET` or `HEAD` does not read standard input.
 
 ## For writers of modules
 

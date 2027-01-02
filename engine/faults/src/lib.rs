@@ -131,6 +131,17 @@ pub fn clear(app: &Path) -> io::Result<()> {
 /// An error line of a module as a kind: its words up to the first value.
 #[must_use]
 pub fn kind_of_line(line: &str) -> String {
+    // `NAME: what happened`: the name of the module stays in front.
+    let named = line.split_once(": ").filter(|(name, _)| {
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    });
+    if let Some((name, rest)) = named {
+        return format!("{name}: {}", words_of(rest));
+    }
+    words_of(line)
+}
+
+fn words_of(line: &str) -> String {
     let words = line.split([':', '\'', '"', '`', '(', '/', ',']).next().unwrap_or_default();
     let words: Vec<&str> = words
         .split_whitespace()
@@ -183,5 +194,7 @@ mod tests {
         assert_eq!(kind_of_line("module call failed: no user ann@example.com"), "module call failed");
         assert_eq!(kind_of_line("the body flow of Orders failed"), "the body flow of");
         assert_eq!(kind_of_line("/orders/7 failed"), "an error line");
+        assert_eq!(kind_of_line("mail: no connection to 10.0.0.1: refused"), "mail: no connection to");
+        assert_eq!(kind_of_line("jobs: ann@example.com failed"), "jobs: an error line");
     }
 }

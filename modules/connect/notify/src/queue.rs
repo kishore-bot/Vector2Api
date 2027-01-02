@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use v2_sdk::{Error, Reply, Val};
+use v2_sdk::{Error, Growing, Reply, Val};
 
 use crate::core::{Jobs, Shared};
 use crate::errors::odd;
@@ -15,6 +15,7 @@ pub(crate) const RETRIES: i64 = 8;
 /// Seconds of a lease: more than the deadline of one message.
 const LEASE: i64 = 600;
 const IDLE: Duration = Duration::from_secs(2);
+/// The longest wait after a fault of the database.
 const AFTER_FAULT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
@@ -110,6 +111,7 @@ async fn take(jobs: Jobs, kind: Kind) -> Result<Vec<Val>, Error> {
 /// Sends the waiting messages of one kind until the app stops.
 pub(crate) async fn serve(core: Shared, jobs: Jobs, kind: Kind, stop: impl Future<Output = ()>) {
     tokio::pin!(stop);
+    let mut faults = Growing::up_to(AFTER_FAULT);
     loop {
         // Looked at between the takes, never during one.
         tokio::select! {
@@ -117,7 +119,11 @@ pub(crate) async fn serve(core: Shared, jobs: Jobs, kind: Kind, stop: impl Futur
             () = &mut stop => return,
             () = std::future::ready(()) => {}
         }
-        match take(jobs, kind).await {
+        let found = take(jobs, kind).await;
+        if found.is_ok() {
+            faults.reset();
+        }
+        match found {
             Ok(found) if found.is_empty() => tokio::select! {
                 () = &mut stop => return,
                 () = tokio::time::sleep(IDLE) => {}
@@ -138,7 +144,7 @@ pub(crate) async fn serve(core: Shared, jobs: Jobs, kind: Kind, stop: impl Futur
                 core.warn(&format!("{}: jobs cannot be taken ({})", kind.job(), error.code()));
                 tokio::select! {
                     () = &mut stop => return,
-                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                    () = tokio::time::sleep(faults.after_fault()) => {}
                 }
             }
         }

@@ -9,6 +9,7 @@ use crate::datum::Datum;
 use crate::failure::Failure;
 use crate::model::Kind;
 use crate::program::CursorSpec;
+use crate::seal::Keys;
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -33,7 +34,8 @@ pub fn encode_into(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Reads base64url text without padding. None when a character is not in the alphabet.
+/// Reads base64url text without padding. None when a character is not in the
+/// alphabet, or the end is not as a writer leaves it.
 #[must_use]
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
@@ -49,7 +51,8 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
             buffer &= (1 << bits) - 1;
         }
     }
-    Some(out)
+    // A whole letter left over, or bits that no byte takes: not our text.
+    (bits < 6 && buffer == 0).then_some(out)
 }
 
 /// One value of the JSON list, before its kind is known.
@@ -150,7 +153,9 @@ fn datum(item: &Scalar, kind: Kind) -> Option<Datum> {
             Datum::Float(number)
         }
         (Scalar::Text(text), Kind::Time) => Datum::Time(parse_time(text)?),
-        (Scalar::Text(text), Kind::Text | Kind::Uuid | Kind::Date | Kind::TimeOfDay | Kind::Decimal) => {
+        // Plain digits: one database would take more, such as `NaN`, than another.
+        (Scalar::Text(text), Kind::Decimal) if crate::decimal::is_plain(text) => Datum::Text(Arc::from(text.as_str())),
+        (Scalar::Text(text), Kind::Text | Kind::Uuid | Kind::Date | Kind::TimeOfDay) => {
             Datum::Text(Arc::from(text.as_str()))
         }
         _ => return None,
@@ -180,7 +185,13 @@ fn parse_time(text: &str) -> Option<i64> {
     if !(1..=9999).contains(&year) || hour < 0 || minute < 0 || second < 0 {
         return None;
     }
-    if !(1..=12).contains(&month) || !(1..=31).contains(&mday) || hour > 23 || minute > 59 || second > 59 {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + i64::from(leap),
+        _ => 31,
+    };
+    if !(1..=12).contains(&month) || !(1..=last).contains(&mday) || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     let days = days_from_civil(year, month, mday);
@@ -204,8 +215,12 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// # Errors
 /// The text is not a cursor of this list.
 pub fn values(text: &str, kinds: &[Kind]) -> Result<Datum, Failure> {
-    let bytes = decode(text).ok_or_else(refused)?;
-    let items = parse_list(&bytes).ok_or_else(refused)?;
+    listed(&decode(text).ok_or_else(refused)?, kinds)
+}
+
+/// The values of the JSON list of a cursor.
+fn listed(bytes: &[u8], kinds: &[Kind]) -> Result<Datum, Failure> {
+    let items = parse_list(bytes).ok_or_else(refused)?;
     if items.len() != kinds.len() {
         return Err(refused());
     }
@@ -220,27 +235,104 @@ pub fn values(text: &str, kinds: &[Kind]) -> Result<Datum, Failure> {
     Ok(Datum::List(out.into()))
 }
 
-/// Replaces each cursor argument by its values. A null cursor is the first page:
-/// all its values are empty. None when the plan reads no cursor.
+/// Replaces each cursor text, an argument or a field of it, by its values. A null
+/// cursor is the first page: all its values are empty. None when the plan reads no
+/// cursor.
 ///
 /// # Errors
-/// A cursor argument is neither null nor a cursor of its list.
-pub fn apply(specs: &[CursorSpec], args: &[Datum]) -> Result<Option<Vec<Datum>>, Failure> {
+/// A cursor is neither null nor a cursor of its list.
+pub fn apply(
+    specs: &[CursorSpec],
+    args: &[Datum],
+    keys: Option<&Keys>,
+    tenant: &Datum,
+) -> Result<Option<Vec<Datum>>, Failure> {
     if specs.is_empty() {
         return Ok(None);
     }
     let mut out = args.to_vec();
     for spec in specs {
         let index = usize::from(spec.arg);
-        let value = match args.get(index).unwrap_or(&Datum::Null) {
-            Datum::Null => Datum::List(vec![Datum::Null; spec.kinds.len()].into()),
-            Datum::Text(text) => values(text, &spec.kinds)?,
-            _ => return Err(refused()),
-        };
         if index >= out.len() {
             out.resize(index + 1, Datum::Null);
         }
-        out[index] = value;
+        // As the cursor was written: a guess is plain without a key.
+        let open = |text: &str| match spec.sealed.as_ref().filter(|hidden| hidden.route.is_none() || keys.is_some()) {
+            None => values(text, &spec.kinds),
+            // Only a sealed text opens: a plain one would let a client choose the values.
+            Some(hidden) => {
+                let all = decode(text).and_then(|all| keys?.open_cursor(hidden, tenant, all));
+                listed(&all.ok_or_else(refused)?, &spec.kinds)
+            }
+        };
+        read(&mut out[index], &spec.path, spec.kinds.len(), &open)?;
     }
     Ok(Some(out))
+}
+
+/// Reads the cursor at `path` inside `at`. A class that is None has none to read.
+fn read(
+    at: &mut Datum,
+    path: &[u16],
+    count: usize,
+    open: &dyn Fn(&str) -> Result<Datum, Failure>,
+) -> Result<(), Failure> {
+    let Some((first, rest)) = path.split_first() else {
+        *at = match at {
+            Datum::Null => Datum::List(vec![Datum::Null; count].into()),
+            Datum::Text(text) => open(text)?,
+            _ => return Err(refused()),
+        };
+        return Ok(());
+    };
+    match at {
+        Datum::Null => Ok(()),
+        Datum::List(items) => {
+            let mut own = items.to_vec();
+            read(own.get_mut(usize::from(*first)).ok_or_else(refused)?, rest, count, open)?;
+            *at = Datum::List(own.into());
+            Ok(())
+        }
+        _ => Err(refused()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cursor(json: &str) -> Result<Datum, Failure> {
+        let mut text = Vec::new();
+        encode_into(json.as_bytes(), &mut text);
+        values(std::str::from_utf8(&text).expect("ascii"), &[Kind::Decimal])
+    }
+
+    #[test]
+    fn a_day_that_no_month_has_is_no_time() {
+        for good in ["2024-02-29T00:00:00+00:00", "2000-02-29T00:00:00+00:00", "2025-12-31T23:59:59+00:00"] {
+            assert!(parse_time(good).is_some(), "{good}");
+        }
+        for made_up in ["2025-02-29T00:00:00+00:00", "1900-02-29T00:00:00+00:00", "2025-02-31T00:00:00+00:00", "2025-04-31T00:00:00+00:00"] {
+            assert!(parse_time(made_up).is_none(), "{made_up}");
+        }
+    }
+
+    #[test]
+    fn bits_that_no_writer_leaves_are_refused() {
+        // `[1]` is `WzFd`, and `[12]` is `WzEyXQ`: the last letter holds two bits only.
+        assert_eq!(decode("WzEyXQ").as_deref(), Some(&b"[12]"[..]));
+        for made_up in ["WzEyXR", "WzEyXQAAA", "W"] {
+            assert!(decode(made_up).is_none(), "{made_up}");
+        }
+    }
+
+    #[test]
+    fn a_decimal_of_a_cursor_is_plain_digits_on_every_database() {
+        for good in [r#"["1"]"#, r#"["-12.50"]"#, r#"["0.000001"]"#] {
+            assert!(cursor(good).is_ok(), "{good}");
+        }
+        for made_up in [r#"["NaN"]"#, r#"["Infinity"]"#, r#"["1_0"]"#, r#"["1e3"]"#, r#"["0x10"]"#, r#"[" 1"]"#, r#"[""]"#] {
+            assert!(cursor(made_up).is_err(), "{made_up}");
+        }
+    }
 }

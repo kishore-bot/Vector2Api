@@ -7,7 +7,7 @@ import logging
 import sys
 import traceback
 
-from vector2._engine import json_line, redact
+from vector2._engine import json_line, printable, redact
 
 # The `Tag` of the request or the run of work that runs here. The engine sets it.
 request = contextvars.ContextVar("vector2_request", default=None)
@@ -79,6 +79,9 @@ class _LastResort(logging.Handler):
 
 
 class _Text(logging.Formatter):
+    def format(self, record):
+        return printable(super().format(record))
+
     def formatMessage(self, record):
         line = record.getMessage()
         identity = getattr(record, "request_id", "-")

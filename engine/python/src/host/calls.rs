@@ -13,7 +13,7 @@ use v2_inject::From;
 use v2_router::Origin;
 use v2_schema::{Data, Value};
 use v2_core::pulse::Trace;
-use v2_runtime::{Jar, RawRequest};
+use v2_runtime::{Jar, RawRequest, Way};
 use v2_security::Verified;
 
 use super::form_in::Filled;
@@ -57,6 +57,7 @@ struct Input {
     /// How many module calls lead to this request, and its end.
     lineage: (u8, Option<Instant>),
     trace: Option<Arc<Trace>>,
+    way: Option<Arc<Way>>,
 }
 
 impl Server {
@@ -88,6 +89,7 @@ impl Server {
             raw: job.raw,
             jar: job.jar,
             trace: job.trace,
+            way: job.way,
             // A stream has no end of its own.
             lineage: (
                 job.depth,
@@ -128,15 +130,17 @@ impl Server {
         // Download keeps the caller.
         let downloads = handler.operation.out.as_ref().is_some_and(|out| out.download);
         let who = input.who.filter(|_| downloads || handler.catches.is_some() || !handler.after.is_empty());
+        let depth = input.lineage.0;
         match launched {
-            Err(error) => this.end(py, handler, Err(error), output, who.as_ref(), input.jar.as_deref()),
-            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, who.as_ref(), input.jar.as_deref()),
+            Err(error) => this.end(py, handler, Err(error), output, (who.as_ref(), depth), input.jar.as_deref()),
+            Ok(Started::Value(value)) => this.end(py, handler, Ok(value), output, (who.as_ref(), depth), input.jar.as_deref()),
             Ok(Started::Task(task)) => {
                 let waiting = Waiting {
                     task: task.clone().unbind(),
                     handler: at,
                     output,
                     who,
+                    depth,
                     session: input.session,
                     jar: input.jar,
                 };
@@ -164,7 +168,8 @@ impl Server {
         let operation = &handler.operation;
         let hooked = handler.hooks.is_some();
         let flows = self.flows.is_some();
-        if operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes || operation.session.is_some() {
+        let late = self.late.as_ref().filter(|late| late.missing(&handler.late));
+        if late.is_some() || operation.needs.waits || handler.wraps || handler.asks || handler.calls || hooked || flows || operation.passes || operation.session.is_some() {
             let args = self.arguments(py, handler, input, &[])?;
             let sent = hooked.then(|| sent(py, operation, &args)).transpose()?.flatten();
             let mut steps = Steps::of_request(
@@ -197,8 +202,13 @@ impl Server {
             steps.sets = handler.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = flows || operation.passes;
             steps.lineage = input.lineage;
+            steps.late = late.map(|late| (late.clone(), handler.late.clone()));
             steps.carry = handler.carry.clone();
             steps.trace = handler.carry.is_some().then(|| input.trace.clone()).flatten();
+            if let Some(way) = input.way.as_ref().filter(|_| hooked) {
+                way.enter("guard");
+                steps.way = Some(way.clone());
+            }
             let steps = Bound::new(py, steps)?.into_any();
             let sink = match sink {
                 Some(sink) => sink.into_any(),

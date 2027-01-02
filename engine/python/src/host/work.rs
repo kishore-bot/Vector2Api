@@ -14,6 +14,7 @@ use v2_core::request_id::RequestId;
 use v2_schema::Data;
 
 use super::calls::Started;
+use super::late::Reached;
 use super::results::public;
 use super::make::Maker;
 use super::remote::Carry;
@@ -37,6 +38,16 @@ pub(super) struct Runnable {
     pub sets: Option<Py<PyTuple>>,
     /// Set in a service of a split app.
     pub carry: Option<Arc<Carry>>,
+    /// The lazy objects that it reaches.
+    pub late: Reached,
+}
+
+impl Runnable {
+    /// The same method in a server, with whose rules and tenant count there.
+    pub fn running(&self, sets: Option<Py<PyTuple>>, carry: Option<Arc<Carry>>) -> Self {
+        let (method, makers) = (self.method.clone(), self.makers.clone());
+        Self { method, makers, calls: self.calls, sets, carry, late: self.late.clone() }
+    }
 }
 
 /// A run that is waiting for something.
@@ -69,6 +80,7 @@ impl Server {
             steps.sets = runnable.sets.as_ref().map(|sets| sets.clone_ref(py));
             steps.flows = this.flows.is_some();
             steps.carry = runnable.carry.clone();
+            steps.late = this.late.as_ref().map(|late| (late.clone(), runnable.late.clone()));
             let until = Instant::now() + Duration::from_secs(seconds);
             steps.lineage = (0, Some(until));
             let steps = Bound::new(py, steps)?.into_any();
@@ -115,7 +127,8 @@ impl Server {
         result: PyResult<Bound<'_, PyAny>>,
         reply: WorkReply,
     ) -> PyResult<()> {
-        let error = match result.and_then(|value| self.encoder.encode(&value)) {
+        let promise = self.works[work].method.answer.as_deref();
+        let error = match result.and_then(|value| self.encoder.encode_as(&value, promise)) {
             Ok(json) => {
                 reply.finish(StatusCode::OK.as_u16(), json);
                 return Ok(());
@@ -132,7 +145,7 @@ impl Server {
         let response = match known.then(|| public(&error, py, &self.encoder)) {
             Some(Ok(response)) => response,
             _ => {
-                let class = error.get_type(py).name()?.to_string();
+                let class = error.get_type(py).name()?.to_string_lossy().into_owned();
                 error_response(StatusCode::INTERNAL_SERVER_ERROR, &class, UNKNOWN, &[])
             }
         };

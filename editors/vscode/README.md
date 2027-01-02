@@ -18,17 +18,29 @@ The extension works with the `vector2` command of the project's own `.venv`. It 
 | --- | --- |
 | The side panel (the V at the left): **Open Vector Studio**, the state of the app, its routes and classes, suggestions | `vector2 explain --json`, `vector2 check --json` |
 | Run, stop, restart the app | Buttons of the side panel. The flavor `dev` uses `vector2 dev` (restarts on each change), `uat` and `release` use `vector2 run` |
+| **F5**, or **Debug** above a route: breakpoints in your app | `vector2 dev --debug` and the extension Python Debugger of Microsoft |
+| The way of a request below the status of an answer, and **Debug again** when it failed in the handler | `vector2 call --json`, `vector2 dev --debug` |
 | Live log of the app | Output panel, "Vector2API app" |
 | The app ends with the editor | Also when the editor or the extension crashes |
 | The version of `vector2` | Tooltip of the status bar |
 | Problems in the editor after each save, with quick fixes; **Suggestions** and **Advisor** (below) | `vector2 check --json` |
-| Lenses **Call**, **Explain**, **Copy as curl** above routes; **Service** and **Used by** above contracts; hover, go to definition and references of a contract | `vector2 explain --json` |
+| Lenses **Call**, **Debug**, **Explain**, **Copy as curl** above routes; **Service** and **Used by** above contracts; hover, go to definition and references of a contract | `vector2 explain --json` |
 | Sending a call from Vector Studio | `vector2 call --json` |
 | App (CPU, memory, details), Logs and Inspect (requests, database, jobs, slow code) in Vector Studio | `vector2 pulse`, `db rows`, `jobs`, `profiler`, each with `--json` |
 
 When your `vector2` is older than a part needs, the extension says "this vector2 is too old for ..." and shows nothing in its place.
 
 After you update `vector2`, run **Vector2API: Reload the app**.
+
+## Debugger
+
+Press **F5** in a project without a `launch.json`, or click **Debug** in the side panel. The app starts (or starts again) with a port for the debugger, and VS Code attaches. Nothing to write and nothing to install beside the extension Python Debugger.
+
+**Debug** above a route also sets a breakpoint on its first line and opens the route in Vector Studio. You send the call yourself, since a call may change data. It may take up to an hour while you look. **Debug again**, on the answer of a call that failed in its handler, does the same and sends that call once more.
+
+After a save the new version starts and VS Code attaches again. When you disconnect, the app goes on, and a save does not bring the debugger back. **Run app** starts without it. The debugger works with the flavor `dev` only; a project with a `launch.json` keeps its own F5.
+
+More: the page `docs/debugger.md`.
 
 ## Suggestions and Advisor
 
@@ -71,7 +83,7 @@ Routes by feature on the left, a form made from the route's types in the middle,
 
 ## Not there
 
-Debugging, tests, generators, secrets, export, saved requests, scenarios, load tests, live streams and request headers in Vector Studio.
+Tests, generators, secrets, export, saved requests, scenarios, load tests, live streams and request headers in Vector Studio.
 
 ## Build from source
 

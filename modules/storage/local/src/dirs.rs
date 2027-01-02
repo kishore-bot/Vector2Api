@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat};
 use rustix::fd::OwnedFd;
@@ -11,6 +12,8 @@ use rustix::io::Errno;
 use v2_sdk::Error;
 use v2_storage::error::{failed, forbidden, invalid, no_file};
 use v2_storage::Stat;
+
+use crate::upload::UPLOAD;
 
 /// A folder that is open. Shared, so a job on the blocking pool can keep it.
 pub type Dir = Arc<OwnedFd>;
@@ -22,6 +25,8 @@ pub type Handle = OwnedFd;
 pub enum Entry {
     Folder,
     File,
+    /// The temporary file of an upload, hidden as every name with a dot.
+    Upload,
     Other,
 }
 
@@ -125,6 +130,18 @@ pub fn file_stat(dir: &Dir, name: &str) -> Result<Option<Stat>, Error> {
     }
 }
 
+/// Whether the file was last written before `age` ago. No file is not old.
+pub fn older(dir: &Dir, name: &str, age: Duration) -> Result<bool, Error> {
+    match statat(&**dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => {
+            let written = UNIX_EPOCH + Duration::from_secs(u64::try_from(stat.st_mtime).unwrap_or(0));
+            Ok(written.elapsed().is_ok_and(|since| since > age))
+        }
+        Err(Errno::NOENT | Errno::NOTDIR) => Ok(false),
+        Err(error) => Err(disk(error)),
+    }
+}
+
 /// Removes a file. `false` when there was none.
 pub fn remove(dir: &Dir, name: &str) -> Result<bool, Error> {
     match unlinkat(&**dir, name, AtFlags::empty()) {
@@ -154,17 +171,20 @@ pub fn create_new(dir: &Dir, name: &str) -> Result<Handle, Error> {
 
 /// Gives the file `from` the name `to`, in place of a file that has it.
 pub fn rename(dir: &Dir, from: &str, to: &str) -> Result<(), Error> {
-    renameat(&**dir, from, &**dir, to).map_err(disk)
+    renameat(&**dir, from, &**dir, to).map_err(|error| match error {
+        Errno::ISDIR => invalid("the path is already a folder"),
+        other => disk(other),
+    })
 }
 
 /// The names in a folder with their kind, read as the caller goes on. `None` for a
-/// name that is hidden or no text.
+/// name that is no text, or hidden and no upload.
 pub fn entries(dir: &Dir) -> Result<impl Iterator<Item = Result<Option<(String, Entry)>, Error>>, Error> {
     let dir = Arc::clone(dir);
     let all = rustix::fs::Dir::read_from(&*dir).map_err(disk)?;
     Ok(all.map(move |entry| {
         let entry = entry.map_err(disk)?;
-        let Some(name) = entry.file_name().to_str().ok().filter(|name| !name.starts_with('.')) else {
+        let Some(name) = entry.file_name().to_str().ok().filter(|name| !name.starts_with('.') || name.starts_with(UPLOAD)) else {
             return Ok(None);
         };
         let kind = match entry.file_type() {
@@ -175,7 +195,8 @@ pub fn entries(dir: &Dir) -> Result<impl Iterator<Item = Result<Option<(String, 
         };
         let kind = match kind {
             FileType::Directory => Entry::Folder,
-            FileType::RegularFile => Entry::File,
+            FileType::RegularFile if name.starts_with(UPLOAD) => Entry::Upload,
+            FileType::RegularFile if !name.starts_with('.') => Entry::File,
             _ => Entry::Other,
         };
         Ok(Some((name.to_owned(), kind)))

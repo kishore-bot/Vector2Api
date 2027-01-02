@@ -15,13 +15,11 @@ import typing
 import uuid
 from typing import Any
 
+from vector2 import _engine
 from vector2.db import steps as s
 from vector2.db.cells import _EPOCH, _MICRO
 from vector2.db.kinds import unwrap_hint
 from vector2.db.results import Page
-
-# Lazy: the engine module is loaded on the first call, not at import.
-lazy from vector2 import _engine
 
 
 def maker(answer: s.Answer, hint: Any) -> Any:

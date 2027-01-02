@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use pyo3::exceptions::PyRuntimeError;
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use pyo3::wrap_pyfunction;
@@ -43,20 +44,21 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 
 /// A line of a module, on any thread. It never waits for Python.
 pub(super) fn log_line(level: u32, line: &str) {
+    // A line can hold a value of `secrets.toml`, such as a password in an
+    // address, and text of a client or of a peer.
+    let line = log_line::sink_line(line);
     if level == v2_abi::level::ERROR {
-        faults::of_line(line);
+        faults::of_line(&line);
     }
     if let (true, Some(wake)) = (LISTENING.load(Relaxed), WAKE.get()) {
         let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
         if logged.len() < LINES {
-            logged.push((level, line.to_owned()));
+            logged.push((level, line.into_owned()));
             drop(logged);
             wake.signal();
             return;
         }
     }
-    // A line can hold a value of `secrets.toml`, such as a password in an address.
-    let line = v2_config::redact::redact(line);
     match log_line::JSON.load(Relaxed) {
         true => eprintln!("{}", log_line::unhandled(level, &line)),
         false => eprintln!("{line}"),
@@ -123,13 +125,13 @@ pub(crate) fn module_drain(py: Python<'_>) -> PyResult<()> {
 
 fn deliver(py: Python<'_>, item: Ready) -> PyResult<()> {
     let future = item.future.bind(py);
-    if future.call_method0("done")?.is_truthy()? {
+    if future.call_method0(intern!(py, "done"))?.is_truthy()? {
         return Ok(());
     }
     let hint = item.hint.as_ref().map(|hint| hint.bind(py));
     match into_value(py, item.answer, hint) {
-        Ok(value) => future.call_method1("set_result", (value,)).map(drop),
-        Err(error) => future.call_method1("set_exception", (error.value(py),)).map(drop),
+        Ok(value) => future.call_method1(intern!(py, "set_result"), (value,)).map(drop),
+        Err(error) => future.call_method1(intern!(py, "set_exception"), (error.value(py),)).map(drop),
     }
 }
 
@@ -168,8 +170,9 @@ pub(crate) fn signalled(future: Py<PyAny>) {
 }
 
 fn resolve(future: &Bound<'_, PyAny>) -> PyResult<()> {
-    if !future.call_method0("done")?.is_truthy()? {
-        future.call_method1("set_result", (future.py().None(),))?;
+    let py = future.py();
+    if !future.call_method0(intern!(py, "done"))?.is_truthy()? {
+        future.call_method1(intern!(py, "set_result"), (py.None(),))?;
     }
     Ok(())
 }
@@ -208,7 +211,7 @@ fn signal() -> PyResult<&'static Wake> {
 fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
     let answer = v2_loader::into_result(answer).map_err(|error| module_error(py, error))?;
     // A `Maker` as the type: the cells wait for it, and are not made into values here.
-    if answer.shape == v2_abi::shape::CELL && hint.is_some_and(|hint| hint.cast::<Maker>().is_ok()) {
+    if answer.shape() == v2_abi::shape::CELL && hint.is_some_and(|hint| hint.cast::<Maker>().is_ok()) {
         return Ok(Py::new(py, Held(answer))?.into_bound(py).into_any());
     }
     answer_value(py, &answer, hint)
@@ -216,7 +219,7 @@ fn into_value<'py>(py: Python<'py>, answer: Answer, hint: Option<&Bound<'py, PyA
 
 /// Bytes stay bytes; a cell goes to the type the caller asked for.
 pub(super) fn answer_value<'py>(py: Python<'py>, answer: &Answer, hint: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    match answer.shape {
+    match answer.shape() {
         v2_abi::shape::BYTES => Ok(PyBytes::new(py, answer.bytes()).into_any()),
         v2_abi::shape::CELL => to_python(py, answer.cell(), hint),
         _ => Ok(py.None().into_bound(py)),

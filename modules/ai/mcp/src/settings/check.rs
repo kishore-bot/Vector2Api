@@ -90,7 +90,11 @@ pub(crate) fn web_url(value: &str) -> Option<(&str, &str)> {
     let authority_end = rest.find('/').unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split_once(']')?.0,
+        // Only a port may follow the bracket.
+        Some(v6) => match v6.split_once(']')? {
+            (host, after) if after.is_empty() || after.starts_with(':') => host,
+            _ => return None,
+        },
         None => authority.split(':').next()?,
     };
     let loopback = host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
@@ -99,4 +103,16 @@ pub(crate) fn web_url(value: &str) -> Option<(&str, &str)> {
     }
     let origin_end = scheme.len() + "://".len() + authority_end;
     Some(value.split_at(origin_end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_url;
+
+    #[test]
+    fn only_a_port_may_follow_the_bracket_of_an_ipv6_address() {
+        assert!(web_url("http://[::1]:9/x").is_some());
+        assert!(web_url("http://[::1]evil.com/x").is_none());
+        assert!(web_url("https://[::1]evil.com/x").is_none());
+    }
 }

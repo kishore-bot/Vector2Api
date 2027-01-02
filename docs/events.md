@@ -38,6 +38,10 @@ class Receipts:
     async def send_receipt(self, paid: Paid) -> None: ...
 ```
 
+Nobody calls `Receipts`, so the app names it: `App(Orders, provide=[Receipts])`, or the
+`Feature` of its folder does. Without that the listener would never run, and the start
+is refused.
+
 ## Sending
 
 `await self.paid(...)` in a `@command` writes the event in the transaction of the
@@ -65,6 +69,8 @@ of the event type (injected values are fine too).
 - Events that send events: at most 16 in a chain.
 - A new listener gets events only from when all processes run its code. A renamed
   one keeps its waiting events with `aliases=("Receipts.old",)`.
+- What waits for a listener or a broker that was taken out stays in the table,
+  but no longer counts against `max_waiting` of its tenant.
 
 ## Live readers
 

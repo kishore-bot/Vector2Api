@@ -13,11 +13,13 @@ use v2_flow::{Reader, Refused};
 use v2_schema::parse_json;
 
 use super::answer::Taken;
+use super::derived::{self, FlowOf};
 use super::event::{Event, Item, Why};
 use super::module::ModuleFlow;
-use super::reading::FlowReading;
+use super::reading::{FlowReading, Of};
 use super::scope;
 use super::send::key;
+use crate::bridge::promise::Promise;
 use crate::host::Asker;
 
 /// The most events that one look takes out of the channel.
@@ -52,8 +54,24 @@ impl Flow {
 
 #[pymethods]
 impl Flow {
+    /// Each item as `function(item)`.
+    fn map(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::map(slf.as_any(), function)
+    }
+
+    /// Only the items for which `function(item)` is true.
+    fn filter(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::filter(slf.as_any(), function)
+    }
+
+    /// An item only after this many seconds without a newer one.
+    fn debounce(slf: &Bound<'_, Self>, seconds: f64) -> PyResult<FlowOf> {
+        derived::debounce(slf.as_any(), seconds)
+    }
+
     fn __aiter__(&self, py: Python<'_>) -> PyResult<FlowReading> {
-        Ok(FlowReading::new(self.join(py)?, self.event.durable.is_some()))
+        let of = Of::Event(self.event.clone());
+        Ok(FlowReading::new(self.join(py)?, self.event.durable.is_some(), Some(of)))
     }
 
     /// For a durable type: a reader that goes on after the event with this id
@@ -69,7 +87,8 @@ impl Flow {
             )));
         }
         // Joined before the stored events are read, so none falls between.
-        let reading = Bound::new(py, FlowReading::new(this.join(py)?, true))?;
+        let of = Of::Event(this.event.clone());
+        let reading = Bound::new(py, FlowReading::new(this.join(py)?, true, Some(of)))?;
         py.import("vector2.events._live")?.call_method1(
             "after",
             (reading, slf, last),
@@ -139,7 +158,7 @@ pub(super) fn stored(py: Python<'_>, event: &Event, place: i64, id: &str, data: 
 
 /// What a `@stream` returned, for the answer: a flow gets its reader now, a
 /// reader gives up what it has.
-pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>) -> PyResult<Taken> {
+pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>, wanted: Option<&Promise>) -> PyResult<Taken> {
     if let Ok(flow) = value.cast::<ModuleFlow>() {
         let mut source = flow.get().give();
         // The module still streams after the handler: the asker of the request
@@ -152,9 +171,16 @@ pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>) -> PyResult<
         return Ok(Taken::module(source));
     }
     if let Ok(flow) = value.cast::<Flow>() {
+        declared(value.py(), flow.get().event.promise.as_ref(), wanted)?;
         let reader = flow.get().join(value.py())?;
         let durable = flow.get().event.durable.is_some();
         return Ok(Taken::new(VecDeque::new(), reader, 0, durable));
+    }
+    if value.cast::<FlowOf>().is_ok() {
+        return Err(PyTypeError::new_err(
+            "a session cannot follow a flow with an operator, which runs Python for each item. Loop over it: \
+             `async for item in flow: await session.send(item)`",
+        ));
     }
     let Ok(reading) = value.cast::<FlowReading>() else {
         return Err(PyTypeError::new_err(format!(
@@ -162,8 +188,23 @@ pub(crate) fn take(value: &Bound<'_, PyAny>, asker: Option<&Asker>) -> PyResult<
             value.get_type().name()?
         )));
     };
+    declared(value.py(), reading.get().of.as_ref().and_then(Of::promise), wanted)?;
     let mut state = reading.get().lock();
     let reader = state.reader.take();
     let ready = std::mem::take(&mut state.ready);
     Ok(Taken::new(ready, reader, state.past, state.durable))
+}
+
+/// The items go out as they were written, so what they were written as must be
+/// within what the route or the session declares. Flows of modules hold no objects.
+fn declared(py: Python<'_>, made: Option<&Promise>, wanted: Option<&Promise>) -> PyResult<()> {
+    let Some(wanted) = wanted else { return Ok(()) };
+    if made.is_some_and(|made| made.fits(py, wanted)) {
+        return Ok(());
+    }
+    let (made, wanted) = (made.map_or_else(|| "another type".into(), |made| made.name(py)), wanted.name(py));
+    Err(PyTypeError::new_err(format!(
+        "a flow of {made} cannot go where {wanted} is declared. Give a flow of {wanted}, or loop over it and send \
+         what is declared."
+    )))
 }

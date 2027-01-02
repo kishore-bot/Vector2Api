@@ -34,6 +34,9 @@ enum PageEvent {
     Curl {
         route: String,
     },
+    DebugAgain {
+        route: String,
+    },
     Advise {
         id: String,
     },
@@ -62,6 +65,9 @@ enum PageEvent {
         /// Added by the extension from the secret storage, never by the page.
         #[serde(default)]
         key: Option<String>,
+        /// The address the key was stored for, added with it.
+        #[serde(default)]
+        address: Option<String>,
     },
     AiApply {
         id: String,
@@ -71,6 +77,8 @@ enum PageEvent {
         /// Added by the extension, never by the page.
         #[serde(default)]
         key: Option<String>,
+        #[serde(default)]
+        address: Option<String>,
     },
     ChatShow {
         question: String,
@@ -136,7 +144,7 @@ impl Server {
         }
     }
 
-    fn patch(&mut self, region: &str, html: Html) {
+    pub(super) fn patch(&mut self, region: &str, html: Html) {
         self.notify(
             "v2/studio/patch",
             json!({"region": region, "html": html.finish()}),
@@ -173,6 +181,7 @@ impl Server {
         };
         match event {
             PageEvent::Select { route } => {
+                self.forget_again();
                 self.selected = Some(route);
                 self.patch_form();
                 self.patch("answer", Html::new());
@@ -188,6 +197,7 @@ impl Server {
                 }
             }
             PageEvent::Curl { route } => self.copy_curl(&route),
+            PageEvent::DebugAgain { route } => self.debug_again(&route),
             PageEvent::Advise { id } => self.advise(id),
             PageEvent::Show { id } => self.show_suggestion(&id, None),
             PageEvent::Step { id, step } => {
@@ -202,14 +212,22 @@ impl Server {
             }
             PageEvent::Ignore { id } => self.ask_reason(&id),
             PageEvent::Ai { id } => self.copy_for_agent(&id),
-            PageEvent::ChatAsk { question, key } => self.chat_ask(&question, false, key.and_then(Token::new)),
+            PageEvent::ChatAsk { question, key, address } => {
+                if let Some(key) = self.keyed(key, address) {
+                    self.chat_ask(&question, false, key);
+                }
+            }
             PageEvent::ChatShow { question } => self.chat_ask(&question, true, None),
             PageEvent::ChatStop => self.chat_stop(),
             PageEvent::ChatNew => self.chat_new(),
             PageEvent::AiShow => self.run_advise(Some("--show"), None),
             PageEvent::AiAllow => self.run_advise(Some("--allow"), None),
             PageEvent::AiForbid => self.run_advise(Some("--forbid"), None),
-            PageEvent::AiAsk { key } => self.run_advise(None, key.and_then(Token::new)),
+            PageEvent::AiAsk { key, address } => {
+                if let Some(key) = self.keyed(key, address) {
+                    self.run_advise(None, key);
+                }
+            }
             PageEvent::AiApply { id } => {
                 if let Ok(number) = id.parse() {
                     self.apply_ai(number);
@@ -225,6 +243,7 @@ impl Server {
                 fields,
                 token,
             } => {
+                self.forget_again();
                 let token = token.and_then(Token::new);
                 if let Err(why) = self.prepare_call(&route, &fields, token) {
                     self.patch("answer", notice(&why));
@@ -254,14 +273,18 @@ impl Server {
             .spec(args)
             .ok_or_else(|| self.message().unwrap_or_default())?;
         spec.input = request.body;
+        if self.debugging.on {
+            spec.args.push(format!("--wait={}", super::debugging::LOOK));
+        }
         if let Some(token) = &token {
             spec.env.push(("VECTOR_TOKEN", token.secret().to_string()));
         }
+        let route = id.to_owned();
         match asked {
-            None => self.send_call(spec, token),
+            None => self.send_call(spec, token, route),
             Some(text) => {
                 self.patch("answer", notice("Waiting for your answer."));
-                self.confirm(&text, Pending::Call(spec, token));
+                self.confirm(&text, Pending::Call(spec, token, route));
             }
         }
         Ok(())
@@ -271,16 +294,20 @@ impl Server {
         self.patch("answer", notice("Not sent."));
     }
 
-    pub(super) fn send_call(&mut self, spec: Spec, token: Option<Token>) {
+    pub(super) fn send_call(&mut self, spec: Spec, token: Option<Token>, route: String) {
         self.patch("answer", notice("Sending..."));
-        self.caller.give((spec, token));
+        // A little more than the command waits itself.
+        let limit = if self.debugging.on { u64::from(super::debugging::LOOK) + 60 } else { 60 };
+        self.caller.give((spec, token, route, limit));
     }
 
-    pub(super) fn called(&mut self, done: &Done, token: Option<&Token>) {
+    pub(super) fn called(&mut self, done: &Done, token: Option<&Token>, route: &str) {
         let hidden = |text: &str| token.map_or_else(|| text.to_string(), |t| t.hide(text));
         match read::answer::<Call>(&done.out) {
             Ok(call) => {
-                let html = answer(&call, token);
+                let dev = argv::flavor(&self.settings.flavor) == "dev";
+                let handled = self.route(route).is_some_and(|one| !one.handler.is_empty());
+                let html = answer(&call, token, (dev && handled).then_some(route));
                 self.patch("answer", html);
             }
             Err(refused) => {

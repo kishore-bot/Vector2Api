@@ -2,6 +2,7 @@
 and `[[routes]]`. Needs the fixture `door` installed and VECTOR2_TEST_DOOR set;
 otherwise it is skipped."""
 
+import asyncio
 import json
 import os
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ import pytest
 if not os.environ.get("VECTOR2_TEST_DOOR"):
     pytest.skip("VECTOR2_TEST_DOOR is not set", allow_module_level=True)
 
-from vector2 import App, Caller, _loop, command, query, unit  # noqa: E402
+from vector2 import App, Caller, _loop, command, on_success, query, unit  # noqa: E402
 from vector2._engine import module_ask  # noqa: E402
 from vector2.errors import StartupError  # noqa: E402
 
@@ -70,8 +71,28 @@ class Shop:
         return await ask_door(number, json.dumps({"number": number}))
 
 
+# What the calls of `after_poke` were answered with.
+FOLLOWED: list[int] = []
+
+
+@unit
+class Poke:
+    @query
+    async def poke(self, number: int) -> int:
+        return number
+
+
+@unit
+class After:
+    @on_success(Poke.poke)
+    async def after_poke(self, number: int) -> None:
+        # Bounded, so a circle that nothing stops ends the test all the same.
+        if len(FOLLOWED) < 30:
+            FOLLOWED.append((await ask_door(number, json.dumps({"number": number}))).status)
+
+
 def app(config: str = CONFIG) -> App:
-    return App(Shop, tokens=TOKENS, config=config)
+    return App(Shop, Poke, After, tokens=TOKENS, config=config)
 
 
 async def rows(client) -> dict:
@@ -130,6 +151,19 @@ async def test_a_circle_through_a_handler_stops_at_eight(serving):
             answer, calls = json.loads(answer["body"]), calls + 1
         assert answer["status"] == 422
         assert calls == 9
+
+
+async def test_a_circle_through_on_success_stops_at_eight(serving):
+    FOLLOWED.clear()
+    async with serving(app()) as (client, _):
+        number = (await rows(client))["Poke.poke"][0]
+        reply = await client.call("GET", f"/poke/poke?number={number}", headers=client.bearer("a"))
+        assert reply.status == 200, reply.body
+        async with asyncio.timeout(10):
+            # On a busy computer an older answer may be noted after the refusal.
+            while 422 not in FOLLOWED or len(FOLLOWED) < 9:
+                await asyncio.sleep(0.01)
+    assert sorted(FOLLOWED) == [200] * 8 + [422]
 
 
 async def test_a_public_module_route_answers_without_a_caller(serving):

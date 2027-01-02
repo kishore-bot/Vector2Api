@@ -136,7 +136,7 @@ pub(super) fn server<'py>(
     shared: Option<Bound<'py, Shared>>,
     listen: bool,
 ) -> PyResult<Server> {
-    let py = steps.py();
+    let (py, steps_of_app) = (steps.py(), steps);
     let taken = shared
         .as_ref()
         .map(|shared| shared.get().take())
@@ -228,6 +228,7 @@ pub(super) fn server<'py>(
             carry: carry(format!("route:{}", operation.allow.as_deref().unwrap_or_default())),
             call: call.unbind(),
             after: operation.after.as_slice().into(),
+            late: reach.late.clone(),
         });
     }
     let inbox = Inbox::new(app_of.limits.max_queue)?;
@@ -311,7 +312,7 @@ pub(super) fn server<'py>(
     let app = app
         .with_clock(v2_loader::test_now)
         .with_problem_details(app_of.server.errors == ErrorShape::Problem)
-        .with_headers(headers);
+        .with_headers(headers).with_ways(app_of.flavor == "dev");
     let app = Arc::new(app);
     let works: Vec<Runnable> = app_of
         .works
@@ -323,27 +324,13 @@ pub(super) fn server<'py>(
                 Some((_, Owned::Text(permission))) => Some(permission.as_str()),
                 _ => None,
             };
-            Ok(Runnable {
-                method: one.method.clone(),
-                makers: one.makers.clone(),
-                calls: one.calls,
-                sets: with_caller(sets_of(allow)?),
-                carry: carry(allow.map_or_else(|| "own".into(), |one| format!("route:{one}"))),
-            })
+            let carry = carry(allow.map_or_else(|| "own".into(), |one| format!("route:{one}")));
+            Ok(one.running(with_caller(sets_of(allow)?), carry))
         })
         .collect::<PyResult<_>>()?;
-    let afters = app_of
-        .afters
-        .iter()
-        .map(|one| Runnable {
-            method: one.method.clone(),
-            makers: one.makers.clone(),
-            calls: one.calls,
-            // The app's own work: no rule of a permission counts.
-            sets: with_caller(None),
-            carry: carry("own".into()),
-        })
-        .collect();
+    // The app's own work: no rule of a permission counts.
+    let own = |one: &Runnable| one.running(with_caller(None), carry("own".into()));
+    let afters = app_of.afters.iter().map(own).collect();
     // The engine services of the modules answer with these routes, once they run.
     if let Some(engine) = modules::engine() {
         engine.bind_work(WorkDoor {
@@ -374,17 +361,7 @@ pub(super) fn server<'py>(
     // Its thread and runtime start now, so modules can call into the app in `ready`.
     let net = inbox.clone();
     let net = py.detach(move || Net::spawn(net))?;
-    let faults: Vec<Runnable> = app_of
-        .faults
-        .iter()
-        .map(|one| Runnable {
-            method: one.method.clone(),
-            makers: one.makers.clone(),
-            calls: one.calls,
-            sets: with_caller(None),
-            carry: carry("own".into()),
-        })
-        .collect();
+    let faults: Vec<Runnable> = app_of.faults.iter().map(own).collect();
     let work = WorkSetup {
         works,
         faults,
@@ -414,6 +391,7 @@ pub(super) fn server<'py>(
     rules.login_cookie = login_cookie;
     made.rules = Arc::new(rules);
     made.keys = app_of.keys.clone();
+    made.with_late(steps_of_app.get());
     Ok(made)
 }
 

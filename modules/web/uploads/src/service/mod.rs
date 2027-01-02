@@ -14,6 +14,7 @@ use crate::layout::{self, Found};
 use crate::settings::Config;
 use crate::store::Files;
 use crate::tus::{self, Answer, Asked};
+use crate::writers::Writer;
 
 #[cfg(test)]
 pub(crate) use finish::finish;
@@ -30,8 +31,27 @@ pub(crate) async fn load(files: &impl Files, who: &Caller, id: &str) -> Result<O
 }
 
 pub(crate) async fn remove(files: &impl Files, who: &Caller, found: &Found) -> Result<(), Error> {
-    for path in found.removal() {
-        match files.delete(&who.asker, &path).await {
+    delete_all(files, who, &found.removal()).await?;
+    let first = found.files.first();
+    if let Some((folder, _)) = first.and_then(|path| path.rsplit_once('/')) {
+        // A `PATCH` that runs may have written a part meanwhile.
+        clear(files, who, folder).await?;
+        if let (Some((expires, _)), Some((_, id))) = (found.info, folder.rsplit_once('/')) {
+            crate::sweep::forget(files, expires, id).await;
+        }
+    }
+    Ok(())
+}
+
+/// Removes every file of the folder of one upload.
+async fn clear(files: &impl Files, who: &Caller, folder: &str) -> Result<(), Error> {
+    let left = files.list(&who.asker, folder).await?;
+    delete_all(files, who, &left).await
+}
+
+async fn delete_all(files: &impl Files, who: &Caller, paths: &[String]) -> Result<(), Error> {
+    for path in paths {
+        match files.delete(&who.asker, path).await {
             // Another request removed it first.
             Err(error) if error.code() == "E_NOT_FOUND" => {}
             other => other?,
@@ -62,6 +82,11 @@ pub(crate) async fn serve(
     if asked.method == "POST" {
         return create::create(files, config, who, asked, body, now).await;
     }
+    // Before the upload is read, so that the offset is the one that it will have.
+    let writer = match asked.method == "PATCH" && layout::id_ok(&asked.id) {
+        true => Some(Writer::take(&who.sender(), &asked.id).await),
+        false => None,
+    };
     let Some(found) = load(files, who, &asked.id).await? else {
         return Ok(Answer::refuse(404, "there is no such upload"));
     };
@@ -74,9 +99,18 @@ pub(crate) async fn serve(
         remove(files, who, &found).await?;
         return Ok(Answer::refuse(410, "the upload is too old. Start a new one"));
     }
-    match &*asked.method {
-        "HEAD" => part::head(files, who, &asked.id, &found, expires, length).await,
-        "PATCH" => part::patch(files, who, &found, asked, body, expires, length).await,
+    match (&*asked.method, &writer) {
+        ("HEAD", _) => part::head(files, who, &asked.id, &found, expires, length).await,
+        ("PATCH", Some(writer)) => {
+            let id = asked.id.clone();
+            let answer = part::patch(files, who, &found, asked, body, writer, (expires, length)).await;
+            // Removed while the bytes arrived: what was written since goes too.
+            if load(files, who, &id).await?.is_none() {
+                clear(files, who, &format!("{}/{id}", who.folder)).await?;
+                return Ok(Answer::refuse(404, "there is no such upload"));
+            }
+            answer
+        }
         _ => Ok(Answer::refuse(405, "use POST, HEAD, PATCH or DELETE")),
     }
 }
@@ -89,7 +123,7 @@ pub(crate) fn http(call: Call<std::sync::Arc<State>>) -> Work {
         let (who, asked) = read?;
         // Held while the client sends.
         let _slot = match asked.body {
-            Some(_) => match state.sending.take(&who.folder) {
+            Some(_) => match state.sending.take(&who.sender()) {
                 Some(slot) => Some(slot),
                 None => return Ok(Reply::Value(Answer::refuse(429, "too many uploads run at once").value())),
             },

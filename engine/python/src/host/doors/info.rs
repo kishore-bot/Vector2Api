@@ -101,12 +101,14 @@ fn page(operation: &Operation) -> String {
 /// With `once` a value says whether the route takes an `Idempotency-Key`, and
 /// with `answers` one says what the route answers besides a 200. With `places`
 /// the next one says where the values outside the path and the body are read.
-/// With `page` the last one is what the API page shows of the route.
-pub(super) fn list(infos: &[Info], [body, once, answers, placed, paged]: [bool; 5]) -> Vec<Owned> {
+/// With `page` the last one is what the API page shows of the route. With
+/// `callable` the routes that `engine.call/1` refuses, because only an HTTP
+/// client can use them, are not listed; the others keep their numbers.
+pub(super) fn list(infos: &[Info], [body, once, answers, placed, paged, callable]: [bool; 6]) -> Vec<Owned> {
     infos
         .iter()
         .enumerate()
-        .filter(|(_, info)| !info.hidden)
+        .filter(|(_, info)| !info.hidden && !(callable && (info.raw || info.cookie)))
         .map(|(number, info)| {
             let (input, output) = info
                 .schemas

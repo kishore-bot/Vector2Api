@@ -60,6 +60,17 @@ NVIDIA Nemotron, Anthropic Claude, OpenAI or a model on this computer, take the 
 names or type another one, and paste the key. It writes `[advisor]` and keeps the key in
 the secret storage of VS Code. A key of another maker is removed first.
 
+VS Code keeps the key together with the address it is for. When `base_url` or
+`provider` in `vector.toml` changes that address, for example by a `git pull`, nothing
+is sent and you are told the new host. Connect again if you trust it. A key stored by
+an older version has no address: connect once more. This holds for the key in VS Code,
+not for one stored with `vector2 secrets set`.
+
+A key stored with `vector2 secrets set` goes to the address that it went to first
+on this computer, kept in `.vector/advisor/`. When `base_url` differs, for example
+after a `git pull`, `vector2 advise` in a terminal says the old and the new address
+and asks; without a terminal nothing is sent.
+
 By hand, in `vector.toml`:
 
 ```toml
@@ -111,6 +122,12 @@ and paths, and the routes (method, path, handler, permission). Of a Python error
 only its type and line. Never rows, bodies, secrets or tokens. Source code only
 of the `files` that you allow. Texts of your app go as data, not as
 instructions. `--show` prints the text.
+
+Before a text goes, secrets are taken out of it: the values of your vault, private
+keys, passwords in addresses, long random words, and what stands behind a name such
+as `password`, `token`, `api_key`, `authorization`, `cookie` or `dsn`. In Python code
+a name, a type or a number stays. This finds secrets by their look and their name, so
+it can miss one: keep secrets in the vault, and look with `--show`.
 
 The same question is answered from `.vector/advisor/`. A question that could
 pass `day_limit` is not sent. In the flavor `release` the advisor refuses, and

@@ -8,7 +8,7 @@ use std::process::Command;
 use crate::target::Target;
 
 /// `py3-none-any` for a pure module, else `py3-none-<platform>` for this host.
-/// The library has no Python ABI, so the Python part is always `py3`, never `cp315`.
+/// The library has no Python ABI, so the Python part is always `py3`, never such as `cp315`.
 pub fn compatibility_tag(has_library: bool) -> Result<String, String> {
     if has_library {
         Ok(format!("py3-none-{}", host_platform()?))
@@ -26,13 +26,26 @@ pub fn host_platform() -> Result<String, String> {
     }
     let arch = target.arch.as_str();
     match target.os.as_str() {
-        "linux" => linux_platform(arch, &capture("getconf", &["GNU_LIBC_VERSION"])?),
+        "linux" => {
+            linux_libc(&target)?;
+            linux_platform(arch, &capture("getconf", &["GNU_LIBC_VERSION"])?)
+        }
         "macos" => macos_platform(arch, &capture("sw_vers", &["-productVersion"])?),
         "windows" => windows_platform(arch),
         other => Err(format!(
             "cannot tag a library wheel for {other}: only Linux, macOS and Windows are supported"
         )),
     }
+}
+
+/// Only a build against glibc may say `manylinux`.
+fn linux_libc(target: &Target) -> Result<(), String> {
+    if target.is_musl() {
+        return Err("a build for musl gets no wheel: the tag manylinux says that it runs with glibc. \
+                    Set CARGO_BUILD_TARGET to a -gnu target"
+            .to_string());
+    }
+    Ok(())
 }
 
 /// `getconf GNU_LIBC_VERSION` prints `glibc 2.42`; the tag is `manylinux_2_42_<arch>`.
@@ -137,5 +150,12 @@ mod tests {
         assert_eq!(windows_platform("x86_64").as_deref(), Ok("win_amd64"));
         assert_eq!(windows_platform("aarch64").as_deref(), Ok("win_arm64"));
         assert!(windows_platform("x86").is_err());
+    }
+
+    #[test]
+    fn a_musl_build_is_not_named_manylinux() {
+        let target = Target::of("x86_64-unknown-linux-musl").expect("linux");
+        assert!(linux_libc(&target).expect_err("musl").contains("musl"));
+        assert!(linux_libc(&Target::of("x86_64-unknown-linux-gnu").expect("linux")).is_ok());
     }
 }

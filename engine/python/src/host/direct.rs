@@ -25,6 +25,7 @@ use v2_loader::{CallError, Kind, Set};
 use v2_runtime::{Call, Reply};
 use v2_schema::json::rename_keys;
 use v2_security::Verified;
+use super::debug;
 use super::forward::{self, Behind, Owners, Step};
 use super::modules;
 use super::who::verified;
@@ -183,6 +184,7 @@ pub(super) fn of(
             return Ok(None);
         }
     }
+    let followed = end.order.is_some();
     let found = inputs(tools, operation)?;
     let Some(inputs) = found.and_then(|inputs| forward::arranged(inputs, end.order)) else {
         return Ok(None);
@@ -195,6 +197,10 @@ pub(super) fn of(
         Some(name) => Some(Box::<str>::from(name.bind(tools.py).to_str()?)),
         None => None,
     };
+    // Its own `@db` function is never run, with or without a debugger.
+    if followed && debug::through(&operation.name) {
+        return Ok(None);
+    }
     let set = modules::current()?;
     let target = if lock.is_some() { "db.run_locked/1" } else { service.as_str() };
     Ok(Some(Direct {

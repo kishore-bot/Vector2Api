@@ -152,8 +152,9 @@ pub(crate) fn callback(call: Call<State>) -> Work {
                 logins.finish(&login.verifier.policy.issuer, identity, pending.return_to, now, log)
             }
             Err(Refusal::Unavailable) => Ok(web::unavailable()),
-            Err(Refusal::Unauthenticated) => {
-                let message = "oidc: the ID token was refused. Check issuer, client_id and the claim settings";
+            Err(Refusal::Unauthenticated | Refusal::RanOut) => {
+                let message = "oidc: the ID token was refused. Check issuer, client_id and the claim settings \
+                               (with user_claim = \"email\" the token must say email_verified, see require_email_verified)";
                 state.host.log(Level::Warn, message);
                 Ok(web::refusal(401, "E_UNAUTHENTICATED", "The login was not accepted.", gone()))
             }

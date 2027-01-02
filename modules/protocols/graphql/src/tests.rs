@@ -21,6 +21,7 @@ pub(crate) fn route(number: i64, name: &str, method: &str, input: &str, output: 
         method: method.into(),
         read: method == "GET" || method == "QUERY",
         stream: false,
+        public: false,
         about: String::new(),
         input: input.into(),
         output: output.map(String::from),

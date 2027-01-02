@@ -20,4 +20,6 @@ v2-router = { path = "../router" }
 v2-schema = { path = "../schema" }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["event", "process", "time"] }
+# The one of tokio: it calls the handler that was there before.
+signal-hook-registry = "1.4"

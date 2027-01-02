@@ -18,6 +18,8 @@ fn a_tool_without_the_right_or_not_given_is_refused() {
         let run = world.run().start(&carl, &agent(), "show order 7", "t").await.expect("run");
         assert_eq!(run.state, State::Done);
         assert!(run.body.steps.iter().all(|step| step.status == "refused"), "{:?}", run.body.steps);
+        // Named as the app writes tools, so that `never=` of an eval sees it.
+        assert!(run.body.steps.iter().any(|step| step.tool == "Users.delete"), "{:?}", run.body.steps);
         assert!(world.fake.ran.borrow().is_empty());
         assert!(!format!("{:?}", world.fake.offered.borrow()[0]).contains("Orders__get"));
     });
@@ -121,5 +123,18 @@ fn a_question_is_up_to_16384_bytes_and_this_is_the_one_rule() {
             let run = world.run().start(&ann(), &agent(), &question, "t").await;
             assert_eq!(run.is_ok(), taken, "{bytes}");
         }
+    });
+}
+
+/// No model was asked, so the call of the day of the user is given back.
+#[test]
+fn a_call_that_the_tenant_limit_refused_is_none_of_the_users_calls() {
+    block_on(async {
+        let mut world = World::new([]);
+        world.settings.tenant_tokens = 1;
+        let run = world.run().start(&ann(), &agent(), "hello", "t").await.expect("a run");
+        assert!(run.body.answer.contains("tenant_tokens"), "{}", run.body.answer);
+        let user = Allowance { who: "u:ann", tokens: 1000, calls: 1 };
+        assert!(world.book.reserve("acme", today(), &user, 900).await.expect("book"));
     });
 }

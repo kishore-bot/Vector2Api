@@ -31,9 +31,14 @@ pub const UPLOAD_IDLE_SECONDS: u64 = 60;
 /// Open uploads, in total and per tenant.
 pub const MAX_UPLOADS: usize = 256;
 pub const MAX_UPLOADS_PER_TENANT: usize = 8;
+/// How often an upload is aborted at a provider that does not do it.
+pub const MAX_ABORTS: u32 = 5;
 /// Open reads, in total and per tenant. The engine closes one nobody asks for.
 pub const MAX_STREAMS: usize = 512;
 pub const MAX_STREAMS_PER_TENANT: usize = 16;
+/// Reads through links of one tenant, counted apart from its own reads. A link
+/// needs no login, so whoever holds one must not take every seat.
+pub const MAX_LINK_STREAMS_PER_TENANT: usize = 128;
 /// Files that one listing returns at most.
 pub const MAX_LIST: usize = 10_000;
 /// Files of one tenant that `storage.used/1` counts at most.

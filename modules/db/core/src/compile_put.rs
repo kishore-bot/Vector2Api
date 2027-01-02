@@ -49,7 +49,10 @@ pub(crate) fn put(b: &mut Build<'_>, index: usize, step: &Step) -> Res<()> {
     let mut puts = b.puts(*model, set)?;
     if !puts.is_empty() {
         b.bump(*model, &mut puts)?;
+        b.sort_puts(*model, &mut puts)?;
     }
+    // After `same` and `conflict`: the key of the text is no part of what picks the row.
+    b.sort_new(*model, &mut plain, false)?;
     let mut row: Vec<(FieldId, Put)> = plain.iter().map(|(field, slot)| (*field, Put::Slot(*slot))).collect();
     row.append(&mut clocks);
     let cols = b.needed[index].clone();

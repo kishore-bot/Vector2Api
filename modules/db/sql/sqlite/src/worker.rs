@@ -2,8 +2,8 @@
 //! never on the async runtime. A job is a closure; its answer goes back on a oneshot.
 //! The statement limit is a progress handler that reads a deadline set per job.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
@@ -47,10 +47,42 @@ fn nanos(time: Duration) -> u64 {
     u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// How many connections of a lane are open, until the thread of each has closed it.
+#[derive(Default)]
+pub(crate) struct Open {
+    count: Mutex<usize>,
+    closed: Condvar,
+}
+
+impl Open {
+    fn one(self: &Arc<Self>) -> Opened {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Opened(Arc::clone(self))
+    }
+
+    /// Waits until all are closed, at most for `patience`.
+    pub(crate) fn wait(&self, patience: Duration) {
+        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.closed.wait_timeout_while(count, patience, |count| *count > 0));
+    }
+}
+
+/// One of them. Dropped: it is closed.
+struct Opened(Arc<Open>);
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        *self.0.count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.closed.notify_all();
+    }
+}
+
 /// A thread that owns a connection. Clones share the same thread.
 #[derive(Clone)]
 pub(crate) struct Worker {
     jobs: mpsc::Sender<Job>,
+    /// Jobs that are queued or run. A caller that left does not take its job back.
+    pending: Arc<AtomicUsize>,
     /// How much of the schema of a memory database this connection has run.
     schema_seen: usize,
 }
@@ -64,12 +96,16 @@ impl Worker {
         target: Target,
         reader: bool,
         wait: Duration,
+        open_now: &Arc<Open>,
     ) -> Result<Self, Fault> {
+        let counted = open_now.one();
         let (jobs, inbox) = mpsc::channel::<Job>(QUEUE);
         let (ready, opened) = oneshot::channel::<Result<(), String>>();
         std::thread::Builder::new()
             .name("vector2-sqlite".into())
             .spawn(move || {
+                // First here, so last to go: after the connection.
+                let _counted = counted;
                 let mut conn = match open(&target, reader, wait) {
                     Ok(conn) => conn,
                     Err(error) => {
@@ -82,7 +118,7 @@ impl Worker {
             })
             .map_err(|error| Fault::Broken(error.to_string()))?;
         match opened.await {
-            Ok(Ok(())) => Ok(Self { jobs, schema_seen: 0 }),
+            Ok(Ok(())) => Ok(Self { jobs, pending: Arc::default(), schema_seen: 0 }),
             Ok(Err(text)) => Err(Fault::Unavailable(format!("sqlite cannot open the database: {text}"))),
             Err(_) => Err(Fault::Broken("the database thread stopped while it opened".into())),
         }
@@ -111,6 +147,11 @@ impl Worker {
         !self.jobs.is_closed()
     }
 
+    /// True while a job waits or runs, also one that nobody waits for.
+    pub(crate) fn busy(&self) -> bool {
+        self.pending.load(Ordering::Acquire) > 0
+    }
+
     /// Runs `work` on the thread and waits for its answer.
     ///
     /// # Errors
@@ -121,13 +162,17 @@ impl Worker {
         T: Send + 'static,
     {
         let (answer, received) = oneshot::channel();
+        let pending = Arc::clone(&self.pending);
         let job: Job = Box::new(move |conn| {
-            let _ = answer.send(work(conn));
+            let out = work(conn);
+            // Before the answer: a caller that has it sees a free connection.
+            pending.fetch_sub(1, Ordering::Release);
+            let _ = answer.send(out);
         });
-        self.jobs
-            .send(job)
-            .await
-            .map_err(|_| Fault::Broken("the database thread stopped".into()))?;
+        // Room first: nothing is counted for a caller that leaves while it waits.
+        let room = self.jobs.reserve().await.map_err(|_| Fault::Broken("the database thread stopped".into()))?;
+        self.pending.fetch_add(1, Ordering::Release);
+        room.send(job);
         received
             .await
             .map_err(|_| Fault::Broken("the database thread stopped during a statement".into()))
@@ -137,6 +182,12 @@ impl Worker {
     /// rollback runs before anything else on the thread. A full queue is waited for
     /// on a plain thread, so the rollback is never skipped.
     pub(crate) fn queue(&self, job: Job) {
+        let pending = Arc::clone(&self.pending);
+        pending.fetch_add(1, Ordering::Release);
+        let job: Job = Box::new(move |conn| {
+            job(conn);
+            pending.fetch_sub(1, Ordering::Release);
+        });
         match self.jobs.try_send(job) {
             Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
             Err(mpsc::error::TrySendError::Full(job)) => {

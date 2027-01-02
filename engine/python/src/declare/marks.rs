@@ -6,6 +6,8 @@ pub(crate) const UNIT: &str = "__vector_unit__";
 pub(crate) const PROVIDER: &str = "__vector_provider__";
 pub(crate) const OPERATION: &str = "__vector_operation__";
 pub(crate) const HOOK: &str = "__vector_hook__";
+/// Left by `vector2.declare.starts_alone`: how the app writes the mark.
+pub(crate) const ALONE: &str = "__vector_alone__";
 pub(crate) const SECTION: &str = "__vector_section__";
 pub(crate) const VERSION: &str = "__vector_version__";
 pub(crate) const ROLE: &str = "__vector_role__";
@@ -38,6 +40,8 @@ pub(crate) struct ProviderMark<'py> {
     pub name: Option<String>,
     pub gives: Option<Bound<'py, PyAny>>,
     pub flavor: Option<Flavors>,
+    /// Made empty, and filled before the first call that reaches it.
+    pub lazy: bool,
 }
 
 /// `@service` and `@repo`.
@@ -46,6 +50,7 @@ pub(crate) struct RoleMark {
     /// "service" or "repo"
     pub role: String,
     pub flavor: Option<Flavors>,
+    pub lazy: bool,
 }
 
 #[derive(FromPyObject)]
@@ -82,6 +87,31 @@ pub(crate) struct OperationMark<'py> {
     pub fresh: Option<String>,
 }
 
+impl OperationMark<'_> {
+    /// Whether anything stands in the brackets of `@query(...)`. A new option of a
+    /// mark goes in here too, so that a contract does not take it and do nothing.
+    pub fn has_options(&self) -> PyResult<bool> {
+        Ok(self.path.is_some()
+            || self.public
+            || self.allow.is_some()
+            || self.streams
+            || self.essential
+            || self.etag
+            || self.rate.is_some()
+            || self.adaptive.is_some()
+            || self.share
+            || self.session
+            || self.raw
+            || self.once
+            || !self.lock.is(pyo3::types::PyEllipsis::get(self.lock.py()))
+            || self.success.is_some()
+            || self.errors.is_truthy()?
+            || self.answer.is_some()
+            || self.fresh.is_some()
+            || !["GET", "POST"].contains(&&*self.method))
+    }
+}
+
 #[derive(FromPyObject)]
 pub(crate) struct VersionMark<'py> {
     pub number: Bound<'py, PyAny>,
@@ -96,4 +126,6 @@ pub(crate) struct HookMark {
     /// "start" or "stop"
     pub when: String,
     pub timeout: f64,
+    /// Not beside the version before, under `vector2 dev`.
+    pub alone: bool,
 }

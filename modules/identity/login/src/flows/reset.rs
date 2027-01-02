@@ -11,6 +11,7 @@ use crate::fault::Fault;
 use crate::flows::api_keys::renew;
 use crate::flows::ended::{ended, keep_until};
 use crate::flows::gate::Gate;
+use crate::flows::notices;
 use crate::flows::sign_up::take;
 use crate::mail::Letter;
 use crate::rules::{password, username};
@@ -98,6 +99,15 @@ pub(crate) fn forgot(state: &Arc<State>, name: &str) -> Result<(), Fault> {
     Ok(())
 }
 
+/// Gives a code back that was taken for nothing: the server was too busy, so the
+/// person can use the link once more. The fault stays the answer.
+pub(crate) async fn not_used(state: &State, once: &Once, fault: Fault) -> Fault {
+    if !matches!(state.store.give_back_code(&once.id).await, Ok(true)) {
+        (state.log)(Level::Warn, "login: a link was used up by a request that the server could not do");
+    }
+    fault
+}
+
 /// What the person is told after a reset.
 pub(crate) struct Done {
     pub(crate) api_keys_ended: i64,
@@ -128,7 +138,10 @@ pub(crate) async fn reset(
     let once = take(state, code, Purpose::Reset).await?.ok_or(BAD_LINK)?;
     let account = state.store.account(&once.user).await?.filter(|a| a.enabled && a.epoch == once.epoch);
     let account = account.ok_or(BAD_LINK)?;
-    let hash = state.hashing.hash(new, state.cost()).await?;
+    let hash = match state.hashing.hash(new, state.cost()).await {
+        Ok(hash) => hash,
+        Err(fault) => return Err(not_used(state, &once, fault).await),
+    };
     // The link came by mail, so the address is the person's: this confirms it too.
     let changed = state.store.reset_password(&account.id, account.epoch, &hash, keep_until(state)).await?;
     let changed = changed.ok_or(BAD_LINK)?;
@@ -137,45 +150,10 @@ pub(crate) async fn reset(
     let done = Done { api_keys_ended: changed.keys_ended, passkeys: changed.passkeys };
     // The mail is queued before anything waits: a client that hangs up here must
     // not stop it.
-    tell(state, account.username.clone(), &done);
+    notices::reset(state, &account, &done);
     renew(state).await;
     if Gate::clear(&*state.store, &account.username, address).await.is_err() {
         (state.log)(Level::Warn, "login: the lock of a reset account was not opened");
     }
     Ok(done)
-}
-
-/// The mail after every reset, sent behind the answer. It holds no link.
-fn tell(state: &Arc<State>, to: String, done: &Done) {
-    if state.outbox.is_none() || !to.contains('@') {
-        return;
-    }
-    let text = Secret::new(changed_text(done));
-    spawn_behind(state, move |state| async move {
-        let Some(outbox) = &state.outbox else {
-            return Ok(());
-        };
-        let letter = Letter { to, subject: "Your password was changed", text };
-        outbox.send(letter).await.map_err(|error| Fault::internal(format!("mail: {}", error.code())))
-    });
-}
-
-fn changed_text(done: &Done) -> String {
-    let mut text = format!(
-        "The password of your account was changed with a reset link. Every device was logged out.\nAPI keys ended: {}\n",
-        done.api_keys_ended
-    );
-    if done.passkeys.is_empty() {
-        text.push_str("No passkey is registered.\n");
-    } else {
-        text.push_str("These passkeys can still sign in. Remove each one that you do not know:\n");
-        for passkey in &done.passkeys {
-            let name: String = passkey.name.chars().filter(|c| !c.is_control()).collect();
-            text.push_str(&format!("- \"{name}\"\n"));
-        }
-    }
-    text.push_str(
-        "\nIf it was not you: somebody can read your mail. Secure your mail account first, then use \"forgot password\" on the website, remove the passkeys you do not know and turn on two-step login.\n",
-    );
-    text
 }

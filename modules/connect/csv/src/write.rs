@@ -67,7 +67,8 @@ fn line(out: &mut Vec<u8>, cells: &[String]) {
         if index > 0 {
             out.push(b',');
         }
-        if cell.contains([',', '"', '\r', '\n']) {
+        // `;` and a tab too: many spreadsheets split there, and what follows could be a formula.
+        if cell.contains([',', ';', '\t', '"', '\r', '\n']) {
             out.push(b'"');
             out.extend_from_slice(cell.replace('"', "\"\"").as_bytes());
             out.push(b'"');
@@ -76,4 +77,16 @@ fn line(out: &mut Vec<u8>, cells: &[String]) {
         }
     }
     out.extend_from_slice(b"\r\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line;
+
+    #[test]
+    fn a_cell_with_another_separator_stays_one_cell() {
+        let mut out = Vec::new();
+        line(&mut out, &["a;=1+1".into(), "b\t=1".into(), "c".into()]);
+        assert_eq!(out, b"\"a;=1+1\",\"b\t=1\",c\r\n");
+    }
 }

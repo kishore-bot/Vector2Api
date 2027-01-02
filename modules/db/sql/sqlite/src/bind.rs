@@ -20,6 +20,10 @@ use crate::time;
 pub fn stored(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
     Ok(match (kind, datum) {
         (_, Datum::Null) => Value::Null,
+        // As PostgreSQL: the same value must be stored or refused on both.
+        (_, Datum::Text(text)) if text.contains('\0') => {
+            return Err(Fault::Form("a text with a zero byte cannot be stored".into()));
+        }
         (Kind::Bool, Datum::Bool(flag)) => Value::Integer(i64::from(*flag)),
         (Kind::Int, Datum::Int(number)) => Value::Integer(*number),
         (Kind::Duration, Datum::Duration(number)) => Value::Integer(*number),
@@ -35,9 +39,9 @@ pub fn stored(datum: &Datum, kind: Kind) -> Result<Value, Fault> {
         (Kind::Float, Datum::Float(number)) if !number.is_nan() => Value::Real(*number),
         (Kind::Decimal, Datum::Int(number)) => Value::Text(number.to_string()),
         (Kind::Decimal, Datum::Float(number)) if number.is_finite() => {
-            Value::Text(decimal::canonical(&number.to_string())?)
+            Value::Text(decimal::stored(&number.to_string())?)
         }
-        (Kind::Decimal, Datum::Text(text)) => Value::Text(decimal::canonical(text)?),
+        (Kind::Decimal, Datum::Text(text)) => Value::Text(decimal::stored(text)?),
         (Kind::Text | Kind::Uuid | Kind::Date | Kind::Json, Datum::Text(text)) => Value::Text(text.to_string()),
         (Kind::Time, Datum::Time(micros)) => Value::Text(time::text(*micros)?),
         (Kind::Bytes, Datum::Bytes(raw)) => Value::Blob(raw.to_vec()),
@@ -143,6 +147,9 @@ mod tests {
             (Datum::Int(1), Kind::Bool),
             (Datum::Int((1 << 53) + 1), Kind::Float),
             (Datum::Float(f64::NAN), Kind::Float),
+            // PostgreSQL stores no zero byte either.
+            (Datum::Text("a\0b".into()), Kind::Text),
+            (Datum::Text("\0".into()), Kind::Json),
         ] {
             assert!(stored(&value, kind).is_err(), "{value:?} as {kind:?}");
         }

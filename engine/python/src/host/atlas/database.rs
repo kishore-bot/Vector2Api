@@ -10,7 +10,9 @@ use v2_studio_format::{Explain, Function, Place, Table};
 
 use super::Made;
 use super::nodes::{Graph, id, place};
+use crate::checking;
 use crate::declare::{module_of, type_name};
+use crate::errors::StartupError;
 
 /// A model with a rule of `only`, and the permissions that the rule is for.
 pub(super) struct Ruled {
@@ -146,7 +148,13 @@ impl<'py> Data<'py> {
             checks: PyTuple::empty(made.world.tools.py).unbind(),
         };
         if let Err(error) = self.traced(made.world.tools.py, class, declared, &mut db) {
-            self.failed.get_or_insert(error);
+            // The start stops on it too, so `check` says it as an error.
+            let mut reported = false;
+            if let Err(error) = checking::keep(&mut reported, error, &function) {
+                self.failed.get_or_insert(error);
+            } else {
+                self.failed.get_or_insert_with(|| StartupError::new_err(checking::REPORTED));
+            }
         }
         let db = Rc::new(db);
         self.read.insert(key, db.clone());

@@ -169,6 +169,28 @@ fn a_table_without_history_is_recorded_and_not_made() {
 }
 
 #[test]
+fn a_takeover_of_many_revisions_goes_on_after_a_stop() {
+    // Three revision files, as another database of the app made them.
+    let (app, mut first) = made();
+    let wanted = catalog(&["one", "two"]);
+    run(&app, &mut first, &catalog(&["one"]), "migrate").expect("second");
+    run(&app, &mut first, &wanted, "migrate").expect("third");
+    for at in 0.. {
+        let mut server = Server { columns: first.columns.clone(), stop_after: Some(at), ..Server::default() };
+        let answer = run(&app, &mut server, &wanted, "migrate");
+        let stopped = server.stop_after.is_none();
+        if answer.is_err() {
+            run(&app, &mut server, &wanted, "migrate").unwrap_or_else(|error| panic!("at {at}: {error}"));
+        }
+        assert_eq!(server.history, first.history, "at {at}");
+        assert!(!server.seen.iter().any(|sql| sql.starts_with("ALTER TABLE")), "at {at}");
+        if !stopped {
+            break;
+        }
+    }
+}
+
+#[test]
 fn a_stop_at_every_statement_goes_on_and_nothing_runs_twice() {
     let wanted = catalog(&["one", "two"]);
     for at in 0.. {
@@ -215,6 +237,45 @@ fn a_rollback_drops_the_added_column() {
     with(&app, &mut server, &wanted, &words, "dev", &Options::default()).expect("rolled back");
     assert_eq!(server.history.len(), 1);
     assert!(!server.columns.contains("one") && server.journal.is_empty());
+}
+
+#[test]
+fn a_migration_that_stopped_anywhere_is_rolled_back_and_runs_again() {
+    let wanted = catalog(&["one", "two"]);
+    let mut halves = 0;
+    for at in 0.. {
+        let (app, mut server) = made();
+        server.stop_after = Some(server.seen.len() + at);
+        let _ = run(&app, &mut server, &wanted, "migrate");
+        let stopped = server.stop_after.is_none();
+        if server.history.len() == 1 && !server.journal.is_empty() {
+            halves += 1;
+            let (code, text) = run(&app, &mut server, &wanted, "rollback").unwrap_or_else(|error| panic!("at {at}: {error}"));
+            assert_eq!(code, 3, "{text}");
+            let digest = text.split_whitespace().skip_while(|word| *word != "--approve").nth(1).expect("a digest");
+            let words = ["rollback", "--approve", digest];
+            with(&app, &mut server, &wanted, &words, "dev", &Options::default()).unwrap_or_else(|error| panic!("at {at}: {error}"));
+            assert!(!server.columns.contains("one") && !server.columns.contains("two"), "at {at}");
+            assert!(server.history.len() == 1 && server.journal.is_empty(), "at {at}");
+            run(&app, &mut server, &wanted, "migrate").unwrap_or_else(|error| panic!("at {at}: {error}"));
+            assert!(server.columns.contains("one") && server.columns.contains("two"), "at {at}");
+        }
+        if !stopped {
+            break;
+        }
+    }
+    assert!(halves >= 3, "{halves}");
+}
+
+#[test]
+fn a_half_done_migration_beside_a_change_by_hand_is_drift() {
+    let (app, mut server) = made();
+    let wanted = catalog(&["one", "two"]);
+    server.stop_at = Some("ADD COLUMN \"two\"".into());
+    run(&app, &mut server, &wanted, "migrate").expect_err("stopped");
+    server.columns.insert("by_hand".into());
+    let error = run(&app, &mut server, &wanted, "rollback").expect_err("refused").to_string();
+    assert!(error.contains("orders.by_hand"), "{error}");
 }
 
 #[test]

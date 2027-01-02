@@ -25,6 +25,8 @@ def pytest_pyfunc_call(pyfuncitem):
     names = pyfuncitem._fixtureinfo.argnames
     kwargs = {name: pyfuncitem.funcargs[name] for name in names}
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    if os.environ.get("VECTOR_LOOP", "vector2loop").lower() == "vector2loop":
+        from vector2._event_loop import Vector2Loop as factory
     asyncio.run(pyfuncitem.obj(**kwargs), loop_factory=factory)
     return True
 
@@ -124,6 +126,14 @@ class _Create:
 
     def done(self, code, text):
         assert code == 0, text
+
+
+def curl_ways() -> dict[str, str]:
+    """The versions of HTTP that the curl of this computer speaks: its option and the number
+    it names. The one of Windows speaks HTTP/1.1 only, the one of Ubuntu no HTTP/3."""
+    able = subprocess.run(["curl", "--version"], capture_output=True, text=True).stdout
+    ways = {"--http1.1": ("http", "1.1"), "--http2": ("HTTP2", "2"), "--http3-only": ("HTTP3", "3")}
+    return {way: number for way, (word, number) in ways.items() if word in able}
 
 
 async def make_tables(app, folder):

@@ -62,6 +62,8 @@ struct Event<'a> {
     kind: &'a str,
     body: &'a str,
     id: &'a str,
+    /// The user that it tells about.
+    person: Option<&'a str>,
     /// Only this endpoint, for a test.
     only: Option<&'a str>,
 }
@@ -84,7 +86,8 @@ async fn store(core: &Core, transaction: i64, event: &Event<'_>) -> Result<(), E
     if targets.is_empty() {
         return Ok(());
     }
-    let args: [Param; 4] = [event.tenant.into(), event.id.into(), event.kind.into(), event.body.into()];
+    let args: [Param; 5] =
+        [event.tenant.into(), event.id.into(), event.kind.into(), event.body.into(), event.person.into()];
     core.run(outbox::EVENT_ADD, at, &args).await?;
     let mut deliveries = Vec::with_capacity(targets.len());
     let mut rows: Vec<Vec<Param>> = Vec::with_capacity(targets.len());
@@ -119,19 +122,23 @@ pub(crate) fn open(call: Call<Shared>) -> Work {
     })
 }
 
-/// `[asker, tenant, transaction or NULL, type, data BYTES]` -> the event id.
+/// `[asker, tenant, transaction or NULL, type, data BYTES, user]` -> the event id. The
+/// user may be left out: whom the event tells about, so that `userdata` can erase it.
 pub(crate) fn send(call: Call<Shared>) -> Work {
     let core = call.instance().clone();
     let asked = call.args().and_then(|args| {
         let transaction = if args.is_null(2) { None } else { Some(args.int(2)?) };
-        Ok((tenant(args)?, transaction, args.text(3)?.to_owned(), args.bytes(4)?.to_vec()))
+        let person = if args.is_null(5) { None } else { Some(args.text(5)?.to_owned()) };
+        Ok((tenant(args)?, transaction, args.text(3)?.to_owned(), args.bytes(4)?.to_vec(), person))
     });
     Box::pin(async move {
-        let (tenant, transaction, kind, data) = asked?;
+        let (tenant, transaction, kind, data, person) = asked?;
         event_type(&kind)?;
         let id = sign::new_id()?;
         let body = body(&kind, &data, Time::now())?;
-        sent(&core, transaction, &Event { tenant: &tenant, kind: &kind, body: &body, id: &id, only: None }).await?;
+        let person = person.as_deref();
+        let event = Event { tenant: &tenant, kind: &kind, body: &body, id: &id, person, only: None };
+        sent(&core, transaction, &event).await?;
         Ok(Reply::Value(Val::Text(id)))
     })
 }
@@ -148,7 +155,7 @@ pub(crate) fn test(call: Call<Shared>) -> Work {
         }
         let id = sign::new_id()?;
         let body = body(TEST, b"{}", Time::now())?;
-        let event = Event { tenant: &tenant, kind: TEST, body: &body, id: &id, only: Some(&endpoint) };
+        let event = Event { tenant: &tenant, kind: TEST, body: &body, id: &id, person: None, only: Some(&endpoint) };
         sent(&core, None, &event).await?;
         Ok(Reply::Value(Val::Text(id)))
     })

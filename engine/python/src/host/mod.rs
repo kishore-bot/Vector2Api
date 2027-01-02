@@ -2,6 +2,7 @@
 //! thread, and serves on a thread of its own.
 
 mod after;
+mod one_process;
 mod app;
 mod auth_facts;
 mod asker;
@@ -14,6 +15,7 @@ mod checks;
 mod cancel;
 mod contract;
 mod database_named;
+mod debug;
 mod delivery;
 mod direct;
 mod forward;
@@ -26,6 +28,7 @@ mod faults;
 mod gated;
 mod hooked;
 mod languages;
+mod late;
 mod log_line;
 mod made_paths;
 mod make;
@@ -38,6 +41,8 @@ mod once;
 mod once_kept;
 mod out;
 mod raw_in;
+mod of_service;
+mod own_keys;
 mod personal;
 mod reach;
 mod remote;
@@ -53,6 +58,7 @@ mod states;
 mod tag;
 mod stats;
 mod steps;
+mod isolate;
 mod testing;
 mod verify;
 mod watch;
@@ -65,7 +71,9 @@ mod workers;
 #[path = "workers_none.rs"]
 mod workers;
 
-pub(crate) use log_line::json_line;
+pub(crate) use one_process::alone;
+pub(crate) use debug::{routes as debugged_routes, switch_on as switch_debug_on};
+pub(crate) use log_line::{json_line, printable};
 pub(crate) use tag::Tag;
 pub(crate) use app::{App, seal};
 #[cfg(target_os = "linux")]
@@ -86,6 +94,7 @@ pub(crate) use once::Sent;
 pub(crate) use raw_in::RawIn;
 pub(crate) use out::{DownloadOut, FileAsk, FileOut};
 pub(crate) use steps::Steps;
+pub(crate) use watch::Libraries;
 pub(crate) use who::verified;
 pub(crate) use server::Server;
 pub(crate) use stats::Stats;

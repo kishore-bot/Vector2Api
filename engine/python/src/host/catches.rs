@@ -17,22 +17,27 @@ use v2_security::Verified;
 
 use crate::bridge::encode::Encoder;
 use super::results::public;
+use super::server::By;
 use super::server::{Handler, Server};
 use super::steps::Steps;
 use super::who::caller_object;
 use crate::bridge::inbox::Answer;
 use crate::bridge::invoke;
+use crate::bridge::promise::Promise;
 use crate::declare::{Passed, Takes, WorkArg};
 
 /// One class that a route's errors are compared with.
 pub(super) struct Catch {
     class: Py<PyAny>,
-    status: Option<u16>,
+    own: Own,
     /// The place of the method in `Server::faults`.
     run: usize,
 }
 
 pub(super) type Catches = Arc<[Catch]>;
+
+/// `status=`, and what goes out of a dataclass of the app with it.
+type Own = Option<(u16, Arc<Promise>)>;
 
 /// What counts for the routes of one feature: its own methods first, then those
 /// of the app. None: the route has none, and pays nothing.
@@ -46,7 +51,7 @@ pub(super) fn table(py: Python<'_>, takes: &[&Takes], feature: Option<u32>) -> O
         .flat_map(|(run, one)| {
             one.classes.iter().map(move |class| Catch {
                 class: class.clone_ref(py),
-                status: one.status,
+                own: one.own.clone(),
                 run,
             })
         })
@@ -87,7 +92,7 @@ impl Server {
         handler: &Handler,
         error: PyErr,
         reply: oneshot::Sender<Answer>,
-        who: Option<&Verified>,
+        by: By<'_>,
     ) -> PyResult<Untaken> {
         let Some(catches) = &handler.catches else {
             return Ok(Some((error, reply)));
@@ -108,14 +113,14 @@ impl Server {
         let name = &self.faults[catch.run].method.info.name;
         let caught = Caught {
             reply: Mutex::new(Some(reply)),
-            status: catch.status,
+            own: catch.own.clone(),
             encoder: self.encoder.clone(),
             public_error: self.event_loop.public_error.clone_ref(py),
             failed: self.event_loop.failed.clone_ref(py),
             name: name.clone(),
         };
         let caught = Bound::new(py, caught)?;
-        if let Err(broken) = self.run_fault(py, handler, catch.run, error, who, &caught) {
+        if let Err(broken) = self.run_fault(py, handler, catch.run, error, by, &caught) {
             caught.get().failed(py, broken)?;
         }
         Ok(None)
@@ -127,7 +132,7 @@ impl Server {
         handler: &Handler,
         run: usize,
         error: PyErr,
-        who: Option<&Verified>,
+        (who, depth): By<'_>,
         caught: &Bound<'_, Caught>,
     ) -> PyResult<()> {
         let runnable = &self.faults[run];
@@ -168,7 +173,8 @@ impl Server {
         steps.sets = runnable.sets.as_ref().map(|sets| sets.clone_ref(py));
         steps.flows = self.flows.is_some();
         steps.carry = runnable.carry.clone();
-        steps.lineage = (0, Some(Instant::now() + self.deadline));
+        steps.late = self.late.as_ref().map(|late| (late.clone(), runnable.late.clone()));
+        steps.lineage = (depth, Some(Instant::now() + self.deadline));
         let steps = Bound::new(py, steps)?.into_any();
         let seconds = self.deadline.as_secs_f64().into_pyobject(py)?.into_any();
         let run = self.event_loop.caught.bind(py);
@@ -199,7 +205,7 @@ impl Server {
                 return self.report(py, &handler.operation.name, broken);
             }
         };
-        if let Some((_, reply)) = self.catch(py, handler, error, reply, who)? {
+        if let Some((_, reply)) = self.catch(py, handler, error, reply, (who, 0))? {
             let _ = reply.send(Answer::Full(response));
         }
         Ok(())
@@ -238,7 +244,7 @@ fn invalid_of(py: Python<'_>, body: &[u8]) -> PyResult<Option<PyErr>> {
 #[pyclass(frozen)]
 pub(super) struct Caught {
     reply: Mutex<Option<oneshot::Sender<Answer>>>,
-    status: Option<u16>,
+    own: Own,
     encoder: Arc<Encoder>,
     public_error: Py<PyAny>,
     failed: Py<PyAny>,
@@ -262,10 +268,10 @@ impl Caught {
         let dataclasses = py.import("dataclasses")?;
         let own = !value.is_instance_of::<PyType>()
             && dataclasses.call_method1("is_dataclass", (value,))?.is_truthy()?;
-        match self.status.filter(|_| own) {
-            Some(status) => {
-                let mut response = Response::json(self.encoder.encode(value)?);
-                response.status = StatusCode::from_u16(status).unwrap_or(response.status);
+        match self.own.as_ref().filter(|_| own) {
+            Some((status, promise)) => {
+                let mut response = Response::json(self.encoder.encode_promised(value, promise)?);
+                response.status = StatusCode::from_u16(*status).unwrap_or(response.status);
                 Ok(response)
             }
             None => Err(PyRuntimeError::new_err(format!(

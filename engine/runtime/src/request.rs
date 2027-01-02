@@ -12,13 +12,15 @@ use v2_core::Response;
 use v2_core::limits::Permit;
 use v2_core::pulse::Trace;
 use v2_schema::{Data, Value};
-use v2_security::{Access, AdaptivePermit, Caller, Identity};
+use v2_security::{Access, AdaptivePermit, BodyArrival, Caller, Identity};
 
 use crate::idempotency::Keyed;
 use crate::jar::Jar;
 use crate::session::SessionLink;
+use crate::way::Way;
 
 /// Request line and headers, before any body is read.
+#[derive(Clone, Copy)]
 pub struct Head<'a> {
     pub method: &'a Method,
     pub path: &'a str,
@@ -84,6 +86,8 @@ pub struct Call {
     pub permits: [Option<Permit>; 3],
     /// Place in an adaptive route's gate, held until the response has been sent.
     pub adaptive_permit: Option<AdaptivePermit>,
+    /// For such a route with `body_flow`: says when the body has arrived.
+    pub body_arrived: Option<BodyArrival>,
     /// The count of the rate, when another computer has to say.
     pub(crate) rate_check: Option<Waiting>,
     /// The `Idempotency-Key` of a route that takes one, when it was sent.
@@ -109,6 +113,10 @@ pub struct Call {
     /// The thumbprint of the key that the request proved (DPoP, RFC 9449), for
     /// a module that binds tokens to it.
     pub proven: Option<Box<str>>,
+    /// In dev, for a caller who asks: what the request passed.
+    pub way: Option<Arc<Way>>,
+    /// The same until `App::run` takes it, which puts it into the answer.
+    pub(crate) told: Option<Arc<Way>>,
 }
 
 /// The request as a route with `request` set receives it. `App::run` fills in

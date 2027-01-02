@@ -35,6 +35,7 @@ pub(super) fn folder(name: &str) -> PathBuf {
 pub(super) fn env(folder: &Path) -> Env {
     Env {
         python: "/no/such/python".into(),
+        version: (3, 14),
         folder: folder.to_path_buf(),
         package: folder.join("no-site/vector2"),
     }
@@ -105,7 +106,8 @@ fn the_texts_with_a_test_parse_too() {
     let config = templates::config("shop", Shape::Services, true, true, false);
     assert!(config.contains("[flavors.dev.modules]\nuse = [\"remote\", \"testing\"]"));
     config.parse::<toml::Table>().expect("TOML");
-    let project = templates::pyproject("shop", &words(&["vector2api==1"]), &words(&["pytest==9"]));
+    let project = templates::pyproject("shop", (3, 14), &words(&["vector2api==1"]), &words(&["pytest==9"]));
+    assert!(project.contains("requires-python = \"==3.14.*\"\n"), "{project}");
     project.parse::<toml::Table>().expect("TOML");
     // With the module pulse a new app records in dev only, also without testing.
     let config = templates::config("shop", Shape::Modular, false, false, true);
@@ -114,7 +116,7 @@ fn the_texts_with_a_test_parse_too() {
     assert!(dev.pulse().expect("pulse").enabled);
     let mut release = v2_config::Config::of_text(&config, "release").expect("release");
     assert!(!release.pulse().expect("pulse").enabled);
-    let project = templates::pyproject("shop", &words(&["vector2api==1"]), &words(&["vector2api-pulse==1"]));
+    let project = templates::pyproject("shop", (3, 14), &words(&["vector2api==1"]), &words(&["vector2api-pulse==1"]));
     assert!(!project.contains("pytest"), "{project}");
     project.parse::<toml::Table>().expect("TOML");
 }

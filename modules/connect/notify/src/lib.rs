@@ -12,7 +12,9 @@
 //! - a mail that ends as `relay_unknown` is not tried again. A crash between the
 //!   send and the end of its job can still repeat a mail: at least once;
 //! - an SMS or a push is claimed before the provider is called, and is never sent
-//!   again when the provider may have it: at most once.
+//!   again when the provider may have it: at most once;
+//! - the job holds only the id of the delivery. A mail job of an earlier release
+//!   holds the mail itself; it is sent only while its notice is there.
 
 mod core;
 mod db;

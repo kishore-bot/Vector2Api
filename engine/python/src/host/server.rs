@@ -22,6 +22,8 @@ use super::tag::{self, Of, Tag};
 use super::once::Keeping;
 use super::remote::Carry;
 use super::hooked::Hooks;
+use super::late::{LateSet, Reached};
+use super::steps::Steps;
 use super::make::{Made, Maker};
 use super::net::{Net, Opened};
 use super::catches::Catches;
@@ -63,6 +65,8 @@ pub(super) struct Handler {
     pub catches: Option<Catches>,
     /// The places in `Server::afters` of its `@on_success` methods.
     pub after: Box<[usize]>,
+    /// The lazy objects that it reaches.
+    pub late: Reached,
 }
 
 /// What the engine needs of asyncio and of `vector2._loop`.
@@ -119,6 +123,9 @@ pub(super) enum Output {
     Stream(Py<Sink>),
 }
 
+/// Who asked, and how many module calls lead to it: kept for a follow-up.
+pub(super) type By<'a> = (Option<&'a Verified>, u8);
+
 /// A handler that is waiting for something.
 pub(super) struct Waiting {
     pub task: Py<PyAny>,
@@ -126,6 +133,8 @@ pub(super) struct Waiting {
     pub output: Output,
     /// The caller, for an `@on_error` or `@on_success` method.
     pub who: Option<Verified>,
+    /// How many module calls lead to the request, which its follow-ups keep.
+    pub depth: u8,
     /// The session that the handler holds, to wake what waits for it.
     pub session: Option<Py<Session>>,
     /// Its session cookies, which go out when it succeeds.
@@ -210,7 +219,9 @@ pub(crate) struct Server {
     /// Set: each handler gets a scope with its tenant.
     pub(super) flows: Option<Arc<Events>>,
     states: Option<Arc<States>>,
-    drain: Duration,
+    /// Set when the app has lazy objects that wait.
+    pub(super) late: Option<Arc<LateSet>>,
+    pub(super) drain: Duration,
     /// Kept only, for `engine.call` without a port.
     _routes: Option<Arc<Routes>>,
     running: Mutex<HashMap<u64, Running>>,
@@ -264,6 +275,7 @@ impl Server {
             problem: work.problem,
             flows: work.flows,
             states: work.states,
+            late: None,
             drain: work.drain,
             _routes: work.routes,
             running: Mutex::default(),
@@ -273,6 +285,14 @@ impl Server {
             watch: Mutex::default(),
             port: OnceLock::new(),
             last_stats: OnceLock::new(),
+        }
+    }
+
+    /// The lazy objects of the app that has just started, when some wait.
+    pub(super) fn with_late(&mut self, app: &Steps) {
+        self.late = app.late.as_ref().map(|(late, _)| late.clone());
+        if let Some(late) = &self.late {
+            late.started(&self.values);
         }
     }
 
@@ -337,7 +357,7 @@ impl Server {
     }
 
     #[getter]
-    fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         match self.host.contains(':') {
             true => format!("https://[{}]:{}", self.host, self.port()),
             false => format!("https://{}:{}", self.host, self.port()),
@@ -350,7 +370,7 @@ impl Server {
     }
 
     /// Runs what has arrived. Called by the asyncio loop.
-    fn drain(slf: &Bound<'_, Self>) -> PyResult<()> {
+    pub(crate) fn drain(slf: &Bound<'_, Self>) -> PyResult<()> {
         let (py, this) = (slf.py(), slf.get());
         this.check_owner()?;
         let mut result = Ok(());

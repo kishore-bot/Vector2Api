@@ -45,7 +45,7 @@ pub(crate) fn check(
         let cond = cx.filter(owner, &alias, &owned.filter)?;
         let key_col = format!("{}.{key_name}", d.quote(&alias));
         let matches = match &source {
-            Source::One(text) => format!("{key_col} = {text}"),
+            Source::One(text) => d.equal(&key_col, text, key.kind),
             Source::List(text, kind) => d.in_list(&key_col, text, *kind),
         };
         let sql = format!(
@@ -66,9 +66,9 @@ pub(crate) fn check(
     };
     let sql = format!(
         "SELECT COUNT(*) FROM {from} WHERE {present}NOT EXISTS \
-         (SELECT 1 FROM {table} AS {} WHERE {}.{key_name} = {value} AND ({cond}))",
+         (SELECT 1 FROM {table} AS {} WHERE {} AND ({cond}))",
         d.quote(&alias),
-        d.quote(&alias)
+        d.equal(&format!("{}.{key_name}", d.quote(&alias)), &value, key.kind)
     );
     out.push(Raw::once(sql, Vec::new(), Role::Owner { field: owned.field }, vec![Column::Owner]));
     Ok(())

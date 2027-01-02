@@ -6,14 +6,15 @@
 
 mod common;
 
-use common::{App, Options, job, open, text};
+use common::{App, Def, Options, Part, job, open, text};
 use v2_abi::{Cell, Value};
 
-/// A job of a module for an hour from now.
+/// A job of a module for an hour from now that names a user. The jobs of `notify`
+/// name none: it keeps what names a person in its own tables.
 fn put(app: &App, tenant: &str, user: &str) {
     let none = Cell::list(&[]).expect("short");
     let job = [
-        text("notify/send"),
+        text("reports/send"),
         Cell::bytes(b"{}").expect("short"),
         Cell::int(3600),
         Cell::NULL,
@@ -101,4 +102,32 @@ fn a_call_without_a_tenant_or_a_user_is_refused() {
         assert!(app.call(service, &[text("acme"), text(""), Cell::NULL]).is_err());
         assert!(app.call(service, &[text("acme"), text("ann"), text("99:")]).is_err());
     }
+}
+
+/// An erase does not lose the undo steps of a stopped saga: they run first, and
+/// while one cannot end the saga stays.
+#[test]
+fn an_erase_runs_the_stopped_undo_of_a_saga_before_it_removes_it() {
+    let folder = tempfile::TempDir::new().expect("temp");
+    let jobs = vec![
+        Def { part: Part::Step(0, "release"), ..job("Order.reserve", &["order"]) },
+        Def { part: Part::Step(1, ""), ..job("Order.charge", &["order"]) },
+        Def { part: Part::Undo, ..job("Order.release", &["order"]) },
+    ];
+    let app = open(folder.path(), Options { jobs, lease: 60, workers: 8 });
+    app.start("Order.reserve", r#"{"order":"o-1"}"#).expect("starts");
+    app.run_of("Order.reserve").ok();
+    app.run_of("Order.charge").fail();
+    app.run_of("Order.release").fail();
+    app.sagas_show("stopped");
+    // The erase starts the undo again and keeps the saga while it has not ended.
+    walk(&app, "jobs.person_erase/1", "acme", "ann");
+    let again = app.run_of("Order.release");
+    again.fail();
+    app.sagas_show("stopped");
+    walk(&app, "jobs.person_erase/1", "acme", "ann");
+    app.run_of("Order.release").ok();
+    app.sagas_show("no sagas run or wait");
+    walk(&app, "jobs.person_erase/1", "acme", "ann");
+    assert_eq!(walk(&app, "jobs.person_export/1", "acme", "ann").0, 0);
 }

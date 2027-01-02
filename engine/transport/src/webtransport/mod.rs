@@ -12,7 +12,6 @@ use std::sync::Arc;
 use bytes::Bytes;
 use h3::ext::Protocol;
 use h3::server::RequestStream;
-use http::header::HOST;
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
@@ -61,11 +60,6 @@ pub(crate) async fn serve(
     let (mut parts, ()) = head.into_parts();
     // A session route is a `GET`, whatever opens it.
     parts.method = Method::GET;
-    // HTTP/3 names the server in `:authority`. The origin check reads `Host`, so
-    // a page of this server is known as such.
-    if let Some(Ok(host)) = parts.uri.authority().map(|name| HeaderValue::from_str(name.as_str())) {
-        parts.headers.insert(HOST, host);
-    }
     let admitted = live::admit(server.service, server.sessions, server.limits, parts, peer);
     let (_, opening) = match admitted {
         Ok(admitted) => admitted,

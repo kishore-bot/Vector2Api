@@ -9,6 +9,7 @@ pub(crate) const SENDER_ADD: Fun = Fun("sender_add");
 pub(crate) const SENDER_BY_ID: Fun = Fun("sender_by_id");
 pub(crate) const SENDER_ALL: Fun = Fun("sender_all");
 pub(crate) const SENDER_ROTATE: Fun = Fun("sender_rotate");
+pub(crate) const SENDER_RENEW: Fun = Fun("sender_renew");
 pub(crate) const SENDER_REMOVE: Fun = Fun("sender_remove");
 pub(crate) const TAKE: Fun = Fun("received_take");
 pub(crate) const RECEIVED_ONE: Fun = Fun("received_one");
@@ -18,6 +19,8 @@ const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_ID: Arg = Arg::of("id", ID);
 const A_NAME: Arg = Arg::of("name", NAME);
 const A_SECRET: Arg = Arg::of("secret", SECRET);
+const A_WAS: Arg = Arg::of("was", SECRET);
+const A_OLDER: Arg = Arg::of("older", OLD_SECRET).optional();
 const A_OLD: Arg = Arg::of("old_secret", OLD_SECRET);
 const A_UNTIL: Arg = Arg::of("old_until", OLD_UNTIL);
 const A_SENDER: Arg = Arg::of("sender", SENDER);
@@ -53,6 +56,16 @@ pub(crate) fn functions() -> Vec<Function> {
                     .set(OLD_SECRET.set(A_OLD))
                     .set(OLD_UNTIL.set(A_UNTIL))
                     .set(SECRET.set(A_SECRET)),
+            )
+            .gives_count(),
+        Function::new(SENDER_RENEW, &[A_TENANT, A_ID, A_WAS, A_SECRET, A_OLDER])
+            .then(
+                change(SENDERS)
+                    .when(TENANT.eq(A_TENANT))
+                    .when(ID.eq(A_ID))
+                    .when(SECRET.eq(A_WAS))
+                    .set(SECRET.set(A_SECRET))
+                    .set(OLD_SECRET.set(A_OLDER)),
             )
             .gives_count(),
         Function::new(SENDER_REMOVE, &[A_TENANT, A_ID])

@@ -55,7 +55,7 @@ impl Finding {
                 Level::Tell => v2_studio_format::Level::Info,
             },
             text: escape(&self.text),
-            at: Some(Place { file: escape(&self.file), line: self.line, column: 1 }),
+            at: Some(Place { file: escape(&self.file), line: self.line, column: 1, end_column: 0 }),
             fix: Some(Fix { text: self.rule.fix.to_owned(), edits: Vec::new() }),
             why: None,
             ideas: Vec::new(),

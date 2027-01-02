@@ -128,16 +128,38 @@ unsafe fn enter(plan: &Plan, status: i32) {
     }
 }
 
-/// Never returns: the interpreter takes the process over, or it ends.
-pub(super) unsafe fn start(plan: &Plan, input: i32, out: i32, err: i32, status: i32) -> ! {
+/// Waits for the word of the server, which it gives only after this process asked to be
+/// killed with it. No word: the server died before that, and nobody would kill this
+/// process, so it ends here.
+unsafe fn wait_for_server(life: i32) {
+    let mut word = 0u8;
+    // SAFETY: one byte on the stack; the descriptor is open.
+    unsafe {
+        let asked = libc::send(life, (&raw const word).cast(), 1, libc::MSG_NOSIGNAL);
+        if asked != 1 || libc::recv(life, (&raw mut word).cast(), 1, 0) != 1 {
+            libc::_exit(127);
+        }
+    }
+}
+
+/// Never returns: the interpreter takes the process over, or it ends. `life` is its
+/// end of the line to the server.
+pub(super) unsafe fn start(plan: &Plan, [input, out, err]: [i32; 3], status: i32, life: i32) -> ! {
     // SAFETY: the descriptors are open and above 2; the plan outlives the call.
     unsafe {
         for (from, to) in [(input, 0), (out, 1), (err, 2)] {
             check(i64::from(libc::dup2(from, to)), status, 0);
         }
-        // No descriptor of the server (sockets, database files) reaches the code.
-        let closed = libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC);
-        check(closed, status, 0);
+        // No descriptor of the server (sockets, database files) reaches the code. Closed
+        // now and not by the exec: the server's ends of the lines are among them, of this
+        // run and of others, and they would keep a line open when the server is gone.
+        // The two that stay are closed by the exec.
+        let (first, second) = (status.min(life) as u32, status.max(life) as u32);
+        for (from, to) in [(3, first - 1), (first + 1, second - 1), (second + 1, u32::MAX)] {
+            if from <= to {
+                check(libc::syscall(libc::SYS_close_range, from, to, 0), status, 0);
+            }
+        }
         libc::umask(0o022);
         enter(plan, status);
         for (resource, most) in [
@@ -151,6 +173,7 @@ pub(super) unsafe fn start(plan: &Plan, input: i32, out: i32, err: i32, status: 
         }
         // Killed with the thread that watches it, also when the server is killed.
         check(i64::from(libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL)), status, 13);
+        wait_for_server(life);
         // The server may hold signals back or ignore them; the code starts plain.
         // The system call itself: `signal` of the C library takes a lock for SIGABRT,
         // which another thread of the server may have held at the clone.

@@ -27,15 +27,20 @@ class FileInfo:
     etag: str | None
 
 
+def _digits(text: str) -> bool:
+    """Digits that `int` reads, and no more than any allowed time has."""
+    return len(text) <= 9 and text.isascii() and text.isdigit()
+
+
 def seconds_of(expires: str | int) -> int:
     """`"30s"`, `"10m"`, `"2h"`, `"1d"`, or a whole number of seconds. Above 0 and at most a week."""
     if isinstance(expires, bool):
         raise Invalid("expires must be a number of seconds or a text such as \"10m\"")
     if isinstance(expires, int):
         value = expires
-    elif isinstance(expires, str) and expires[:-1].isdigit() and expires[-1:] in _UNITS:
+    elif isinstance(expires, str) and expires[-1:] in _UNITS and _digits(expires[:-1]):
         value = int(expires[:-1]) * _UNITS[expires[-1]]
-    elif isinstance(expires, str) and expires.isdigit():
+    elif isinstance(expires, str) and _digits(expires):
         value = int(expires)
     else:
         raise Invalid("expires must be a number of seconds or a text such as \"10m\"")

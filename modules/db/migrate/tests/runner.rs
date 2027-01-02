@@ -226,3 +226,35 @@ fn postgres_refuses_a_takeover_that_would_delete_or_convert() {
         assert!(db.history.is_empty() && db.ran("ALTER") == 0);
     }
 }
+
+/// A table with a hand-made index is renamed: what was kept goes with it.
+#[test]
+fn postgres_renames_a_table_that_has_a_kept_index() {
+    let app = App::new();
+    let full = desired(&catalog(), &Postgres).expect("valid");
+    let mut models = catalog();
+    models.models[0].table = "purchases".into();
+    let renamed = desired(&models, &Postgres).expect("valid");
+    let first = app.revision(&[], &full);
+    let renames = [("orders".to_owned(), "purchases".to_owned())].into();
+    let folder = app.folder.join("migrations");
+    v2_migrate::append(&folder, std::slice::from_ref(&first), "rename", renamed.clone(), renames).expect("written");
+    let by_hand = |mut schema: v2_migrate::Snapshot, table: &str| {
+        let text = " USING btree (status)".to_owned();
+        schema.get_mut(table).expect("table").indexes.insert("by_hand".into(), text);
+        schema
+    };
+    let mut db = Db {
+        schema: by_hand(full, "orders"),
+        changes: vec![("RENAME TO".into(), by_hand(renamed, "purchases"))],
+        ..Db::default()
+    };
+    let (_, plan) = app.run(&mut db, &models, &["migrate"], "dev", &Options::default()).expect("planned");
+    let token = plan.split("--approve ").nth(1).and_then(|rest| rest.split(' ').next()).expect(&plan).to_owned();
+    let words = ["migrate", "--approve", token.as_str()];
+    let (code, text) = app.run(&mut db, &models, &words, "dev", &Options::default()).expect("renamed");
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(db.kept, [("purchases".to_owned(), "by_hand".to_owned())]);
+    let (code, text) = app.run(&mut db, &models, &["migrate"], "dev", &Options::default()).expect("quiet");
+    assert_eq!(code, 0, "{text}");
+}

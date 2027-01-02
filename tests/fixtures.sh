@@ -7,7 +7,8 @@
 # test. Everything it made is removed at the end.
 #
 # Settings, all by environment:
-#   V2_PYTHON      a Python 3.15 with uvloop and pytest. Unset: a venv is made with uv.
+#   V2_PYTHON      a Python with uvloop and pytest. Unset: a venv is made with uv.
+#   V2_VERSION     the Python of that venv: 3.13, 3.14 or 3.15 (default).
 #   V2_PROFILE     cargo profile, "dev" (default) or "release".
 #   V2_PG_BIN      folder of initdb and pg_ctl. Unset: from PATH or pg_config.
 #   V2_PG_HOST     use this server and make no cluster. Also V2_PG_PORT, V2_PG_USER.
@@ -16,6 +17,7 @@
 #   V2_PG_OS_USER  who runs the cluster when this script runs as root (default postgres).
 #   V2_NATS_LINES  the lines of [nats] for a running server with JetStream. Unset:
 #                  the one broker test stays skipped.
+#   V2_RABBITMQ_LINES  the same with [rabbitmq] of a running RabbitMQ, in place of NATS.
 #   V2_WITH_KAFKA  set: also build the Kafka broker (it compiles librdkafka).
 #   VECTOR_TEST_AIOQUIC, VECTOR_TEST_MONGO, VECTOR_TEST_NEO4J  for cargo tests, passed on.
 set -euo pipefail
@@ -63,8 +65,8 @@ if [ -n "${V2_PYTHON:-}" ]; then
     PY=$V2_PYTHON
 else
     say "making a venv"
-    uv venv -q -p 3.15 "$OUT/venv"
-    uv pip install -q -p "$OUT/venv/bin/python" uvloop==0.24.0 pytest==9.0.3
+    uv venv -q -p "${V2_VERSION:-3.15}" "$OUT/venv"
+    uv pip install -q -p "$OUT/venv/bin/python" uvloop==0.24.0 pytest==9.2.0 debugpy==1.8.23
     PY=$OUT/venv/bin/python
 fi
 
@@ -329,16 +331,19 @@ else
 fi
 
 # A broker: only with a server that the caller runs.
-if [ -n "${V2_NATS_LINES:-}" ]; then
+broker=nats lines="${V2_NATS_LINES:-}"
+[ -z "${V2_RABBITMQ_LINES:-}" ] || broker=rabbitmq lines="$V2_RABBITMQ_LINES"
+if [ -n "$lines" ]; then
     new_pg services
-    export VECTOR2_TEST_SERVICES_DATABASE=postgres VECTOR2_TEST_SERVICES_BROKER_NAME=nats
+    export VECTOR2_TEST_SERVICES_DATABASE=postgres VECTOR2_TEST_SERVICES_BROKER_NAME=$broker
     export VECTOR2_TEST_SERVICES_BROKER="[db]
 $PG_LINES
-[nats]
-$V2_NATS_LINES"
-    migrate services '"postgres", "events", "nats"' "$VECTOR2_TEST_SERVICES_BROKER" "$PING"
+[$broker]
+$lines"
+    # The app that makes the tables is not split, so it has no lines for each service.
+    migrate services '"postgres", "events", "'$broker'"' "${VECTOR2_TEST_SERVICES_BROKER%%\[rabbitmq.receive_of\]*}" "$PING"
 else
-    say "V2_NATS_LINES is not set: the broker test of test_services_flow.py is skipped"
+    say "V2_NATS_LINES and V2_RABBITMQ_LINES are not set: the broker test of test_services_flow.py is skipped"
 fi
 
 # ---------------------------------------------------------------- run
@@ -350,7 +355,7 @@ if [ $# -gt 0 ]; then
 else
     # One run for each folder: their conftest files and module names would clash.
     for folder in tests/python tests/db/python tests/ai/agents tests/ai/evals tests/ai/rag tests/background/jobs \
-        tests/identity/roles tests/storage/python modules/connect/webhooks/tests modules/connect/notify/tests \
+        tests/identity/roles tests/storage/python tests/connect modules/background/locks/tests modules/connect/webhooks/tests modules/connect/notify/tests \
         modules/devtools/testing/tests; do
         say "pytest $folder"
         "$PY" -m pytest -q -rs -p no:cacheprovider "$folder" || fail "pytest $folder"

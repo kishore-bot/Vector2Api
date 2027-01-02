@@ -126,8 +126,7 @@ impl Session {
             };
             return Ok(bytes.clone());
         }
-        let mut out = Vec::with_capacity(256);
-        self.encoder.encode_into(&mut out, item)?;
+        let out = self.encoder.encode_as(item, self.shape.promise.as_ref())?;
         Ok(PyBytes::new(py, &out))
     }
 
@@ -181,7 +180,7 @@ impl Session {
         if self.link.is_closed() {
             return Err(Self::closed(py, "the session is closed"));
         }
-        let taken = flows::take(flow, None)?;
+        let taken = flows::take(flow, None, self.shape.promise.as_ref())?;
         if !self.link.follow(flows::parts(taken)) {
             return Err(PyRuntimeError::new_err("a session follows one flow"));
         }

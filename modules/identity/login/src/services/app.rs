@@ -112,12 +112,32 @@ pub(crate) fn delete(call: Call<Arc<State>>) -> Work {
     })
 }
 
+/// `[asker, tenant, id]`
+pub(crate) fn stop_two_step(call: Call<Arc<State>>) -> Work {
+    Box::pin(async move {
+        let (state, args) = (call.instance(), call.args()?);
+        let tenant = scope(state, args)?;
+        admin::stop_two_step(state, &tenant, args.text(2)?).await.map_err(|fault| said(state, &fault))?;
+        Ok(Reply::Nothing)
+    })
+}
+
 /// `[asker, tenant, id]` to how many API keys were removed.
 pub(crate) fn remove_keys(call: Call<Arc<State>>) -> Work {
     Box::pin(async move {
         let (state, args) = (call.instance(), call.args()?);
         let tenant = scope(state, args)?;
         let removed = admin::remove_keys(state, &tenant, args.text(2)?).await.map_err(|f| said(state, &f))?;
+        Ok(Reply::Value(Val::Int(removed)))
+    })
+}
+
+/// `[asker, tenant, id]` to how many passkeys were removed.
+pub(crate) fn remove_passkeys(call: Call<Arc<State>>) -> Work {
+    Box::pin(async move {
+        let (state, args) = (call.instance(), call.args()?);
+        let tenant = scope(state, args)?;
+        let removed = admin::remove_passkeys(state, &tenant, args.text(2)?).await.map_err(|f| said(state, &f))?;
         Ok(Reply::Value(Val::Int(removed)))
     })
 }

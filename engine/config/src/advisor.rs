@@ -88,7 +88,11 @@ fn host(url: &str) -> Result<&str, &'static str> {
         return Err("is a plain address: no user, password, ? or #");
     }
     let host = match authority.strip_prefix('[') {
-        Some(tail) => tail.split(']').next().unwrap_or_default(),
+        // Only a port may follow the bracket.
+        Some(tail) => match tail.split_once(']') {
+            Some((host, after)) if after.is_empty() || after.starts_with(':') => host,
+            _ => "",
+        },
         None => authority.split(':').next().unwrap_or_default(),
     };
     if host.is_empty() {
@@ -244,7 +248,7 @@ mod tests {
         let local = read("base_url = \"http://127.0.0.1:11434/v1/\"\n").unwrap().unwrap();
         assert_eq!((local.base_url.as_str(), local.day_limit), ("http://127.0.0.1:11434/v1", 100_000));
         assert!(local.files.is_empty() && local.key.is_none());
-        for wrong in ["http://example.com/v1", "http://127.0.0.1.example.com", "https://a@b.com", "ftp://x"] {
+        for wrong in ["http://example.com/v1", "http://127.0.0.1.example.com", "http://[::1].example.com", "https://a@b.com", "ftp://x"] {
             assert!(read(&format!("key = \"advisor.key\"\nbase_url = \"{wrong}\"\n")).is_err(), "{wrong}");
         }
         assert!(read("").is_err(), "a hosted server needs a key");

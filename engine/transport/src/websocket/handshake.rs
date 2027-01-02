@@ -42,7 +42,8 @@ pub(super) fn handshake(head: &Parts) -> Result<Vec<(HeaderName, HeaderValue)>, 
     ])
 }
 
-fn has_token(headers: &HeaderMap, name: HeaderName, token: &str) -> bool {
+/// Whether a header that is a list holds this word.
+pub(crate) fn has_token(headers: &HeaderMap, name: HeaderName, token: &str) -> bool {
     headers
         .get_all(name)
         .iter()

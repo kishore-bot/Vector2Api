@@ -339,7 +339,7 @@ unsafe impl Sync for Set {}
 
 /// The bytes of an answer that holds bytes. The bytes stay where the module put them.
 fn bytes_of(answer: Answer) -> Result<Bytes, CallError> {
-    if answer.shape == v2_abi::shape::BYTES {
+    if answer.shape() == v2_abi::shape::BYTES {
         Ok(Bytes::from_owner(answer))
     } else {
         Err(CallError {

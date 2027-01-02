@@ -1,6 +1,8 @@
 //! `files.dav/1`: WebDAV class 1 and 2 (RFC 4918) over storage, as 1.0.0 had it.
 //! Folders are virtual: a folder is there while a file is in it.
 
+mod case;
+mod condition;
 mod locks;
 mod path;
 mod read;
@@ -30,6 +32,8 @@ const SENDING: usize = 16;
 pub(crate) struct Dav {
     pub(crate) locks: Locks,
     pub(crate) usage: usage::Usage,
+    /// What uploads add now.
+    pub(crate) flying: usage::Flying,
     /// Bodies that one tenant sends now.
     pub(crate) sending: Slots,
     /// One check of a quota at a time for tenants of one stripe.
@@ -38,7 +42,7 @@ pub(crate) struct Dav {
 
 impl Dav {
     pub(crate) fn new() -> Self {
-        Self { locks: Locks::default(), usage: Default::default(), sending: Slots::new(SENDING), writing: Default::default() }
+        Self { locks: Locks::default(), usage: Default::default(), flying: Default::default(), sending: Slots::new(SENDING), writing: Default::default() }
     }
 }
 
@@ -129,6 +133,18 @@ pub(crate) async fn serve(
     if request.method == "OPTIONS" {
         return Ok(Answer::new(200).header("dav", "1, 2").header("allow", ALLOW).header("ms-author-via", "DAV"));
     }
+    if let Some(header) = request.if_header.as_deref() {
+        let about = condition::About {
+            who: who.name(),
+            key: &key,
+            destination: request.destination.as_deref(),
+            prefix: config.prefix(),
+            host: request.host.as_deref(),
+        };
+        if !condition::holds(&dav.locks, header, &about, now) {
+            return Ok(Answer::text(412, "the condition of the If header is not true"));
+        }
+    }
     if !reading && !matches!(&*request.method, "LOCK" | "UNLOCK") && locked(config, dav, who, &request, &key, now)? {
         return Ok(Answer::text(423, "this resource is locked. Send its lock token in the If header"));
     }
@@ -137,11 +153,11 @@ pub(crate) async fn serve(
         "PROPFIND" => read::propfind(files, config, who, &request, &key).await,
         // No property of a client is kept.
         "PROPPATCH" => Ok(Answer::text(403, "properties cannot be changed")),
-        "PUT" => write::put(files, config, dav, who, body, &key, now).await,
+        "PUT" => write::put(files, config, dav, who, body, (&key, request.if_header.as_deref()), now).await,
         "DELETE" => write::delete(files, who, &key).await,
         "MKCOL" => write::mkcol(files, who, &request, &key).await,
-        "LOCK" => Ok(locks::lock(&dav.locks, &who.tenant, &request, &key, now)),
-        "UNLOCK" => Ok(locks::unlock(&dav.locks, &who.tenant, &request, &key, now)),
+        "LOCK" => Ok(locks::lock(&dav.locks, who.name(), &request, &key, now)),
+        "UNLOCK" => Ok(locks::unlock(&dav.locks, who.name(), &request, &key, now)),
         _ => write::copy_or_move(files, config, dav, who, &request, &key, now).await,
     }
 }
@@ -152,7 +168,7 @@ pub(crate) async fn serve(
 fn locked(config: &Config, dav: &Dav, who: &Caller, request: &Request, key: &str, now: u64) -> Result<bool, Error> {
     let header = request.if_header.as_deref();
     let tree = matches!(&*request.method, "DELETE" | "MOVE");
-    if dav.locks.blocks(&who.tenant, key, header, now, tree) {
+    if dav.locks.blocks(who.name(), key, header, now, tree) {
         return Ok(true);
     }
     if !matches!(&*request.method, "COPY" | "MOVE") {
@@ -160,5 +176,5 @@ fn locked(config: &Config, dav: &Dav, who: &Caller, request: &Request, key: &str
     }
     let Some(target) = request.destination.as_deref() else { return Ok(false) };
     let target = path::key_of(config.prefix(), target, request.host.as_deref())?;
-    Ok(dav.locks.blocks(&who.tenant, &target, header, now, true))
+    Ok(dav.locks.blocks(who.name(), &target, header, now, true))
 }

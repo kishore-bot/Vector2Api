@@ -72,6 +72,8 @@ mod os {
                 b'\n' | b'\r' => return text(line),
                 3 => return Err(io::Error::other("stopped with Ctrl+C")),
                 4 if line.is_empty() => break,
+                // Ctrl+D in the middle of a line is no part of the secret.
+                4 => {}
                 8 | 127 => {
                     // One character may be several bytes.
                     while line.pop().is_some_and(|byte| byte & 0xC0 == 0x80) {}
@@ -171,6 +173,14 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::strip_break;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_that_ends_the_input_is_no_part_of_the_secret() {
+        let read = |keys: &[u8]| super::os::read(&mut { keys });
+        assert_eq!(read(b"se\x04cret\n").expect("a line"), "secret");
+        assert!(read(b"\x04").is_err());
+    }
 
     #[test]
     fn one_line_break_is_removed() {

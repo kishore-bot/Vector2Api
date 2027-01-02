@@ -3,6 +3,7 @@
 
 mod contracts;
 mod flavors;
+mod lazy;
 mod modules;
 mod replacing;
 mod roles;

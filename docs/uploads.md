@@ -48,8 +48,9 @@ new tus.Upload(file, {
 
 The server reads a part as it arrives, so a chunk size is not needed: the whole
 file may come in one `PATCH`. It is stored in segments of 8 MiB, and after a cut
-the client goes on where the last stored byte is. Over HTTP/1.1 and HTTP/2 one
-connection lives 15 minutes at most; a longer upload is cut there and resumed.
+the client goes on where the last stored byte is. A connection
+of HTTP/1.1 or HTTP/2 takes no new request after 15 minutes; an upload that runs then
+goes on to its end.
 
 ## Settings
 
@@ -73,8 +74,16 @@ connection lives 15 minutes at most; a longer upload is cut there and resumed.
 - `[limits] max_body_bytes` does not apply to these requests: `max_size` does.
 - With the module `files`, the `[files] quota` counts uploads too: an upload that
   would pass it is refused with 507 when it starts. The declared lengths of the
-  user's other open uploads count.
+  user's other open uploads count. It is asked again for each part that is
+  stored, so users of one tenant do not pass it together: the later `PATCH` gets
+  507.
+  What one worker writes at the same moment counts too. Parts that other workers or
+  WebDAV write in that moment are seen when they are stored, so the sum can pass the
+  quota by those.
 - One user may send 4 uploads at the same moment; another is refused with 429.
+- Two requests for the same upload at the same moment, as after a lost connection: the
+  newer one goes on, and the older one stores nothing more and gets 409. This counts in
+  one worker. Clients of tus ask with `HEAD` and go on by themselves.
 - `finished` makes one file of the parts. It happens inside the request of your
   handler, so a very large file must be joined within `request_deadline`
   (30 seconds): raise it for big files.
@@ -85,6 +94,9 @@ connection lives 15 minutes at most; a longer upload is cut there and resumed.
   control character, which no login gives.
 - The parts lie in the folder `_uploads` of the tenant's storage. Your own
   `Storage.list_files("")` shows them.
+- The last 1000 finished uploads of a user are remembered, so `finished` may be
+  asked again for them. Older ones are forgotten before their `hours`; the files
+  stay.
 - `max_open` holds also for requests at the same moment: the uploads are counted
   again after each is written down.
 - A browser on another origin needs `[cors]` to expose `Location`,

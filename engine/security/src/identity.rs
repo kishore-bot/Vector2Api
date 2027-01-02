@@ -46,6 +46,8 @@ pub struct Identity {
     full: bool,
     /// Made from what was stored with background work, not from a token.
     work: bool,
+    /// A fixed token of `tokens=`, which only `dev` takes.
+    fixed: bool,
     /// When the person last proved who they are (`auth_time`), in seconds since
     /// 1970. `None`: not known, so never recent.
     authenticated: Option<i64>,
@@ -77,6 +79,7 @@ impl Identity {
             cap,
             full: false,
             work: false,
+            fixed: false,
             authenticated: None,
             binding: Binding::Free,
             counted,
@@ -101,6 +104,11 @@ impl Identity {
         self
     }
 
+    /// When the person last proved who they are, in seconds since 1970.
+    pub fn authenticated(&self) -> Option<i64> {
+        self.authenticated
+    }
+
     /// Whether the login was at most `max_age` seconds before `now`. A time far
     /// ahead of `now` is not believed.
     pub fn logged_in_within(&self, max_age: u32, now: i64) -> bool {
@@ -123,6 +131,17 @@ impl Identity {
     pub fn of_full_account(mut self) -> Self {
         self.full = true;
         self
+    }
+
+    /// The caller of a fixed token: what it stores for itself would stay when the
+    /// token is gone.
+    pub fn of_fixed(mut self) -> Self {
+        self.fixed = true;
+        self
+    }
+
+    pub fn fixed(&self) -> bool {
+        self.fixed
     }
 
     /// The names were stored with background work. They may hold what a role
@@ -237,6 +256,9 @@ impl Verified {
 pub enum Refusal {
     /// Not a caller. The client gets a 401.
     Unknown,
+    /// A good token whose time ran out, and nothing else. The client gets the same 401; an
+    /// answer that it began before may be sent to its end.
+    RanOut,
     /// Cannot be judged now. The client gets a 503, never a 401 and never a yes.
     Unavailable,
 }

@@ -18,7 +18,7 @@ mod vary;
 mod writes;
 
 pub use access::{Access, AccessTable, Roles, names};
-pub use adaptive::{Adaptive, AdaptiveLimit, AdaptivePermit, LatencySample};
+pub use adaptive::{Adaptive, AdaptiveLimit, AdaptivePermit, BodyArrival, LatencySample};
 pub use auth::{Authenticator, Caller, StaticTokens, bearer_token, dpop_token};
 pub use cache::{KEEP, TokenCache, TokenKey, token_key};
 pub use cookies::{CookieLogin, guarded_name};

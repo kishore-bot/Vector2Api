@@ -59,6 +59,15 @@ impl Parts {
         self
     }
 
+    /// Asks `stop` before each part; `true` breaks the answer off. It is polled like a
+    /// future, so it may hold a timer.
+    #[must_use]
+    pub fn unless(mut self, mut stop: impl FnMut(&mut Context<'_>) -> bool + Send + 'static) -> Self {
+        let mut source = self.source;
+        self.source = Box::new(move |cx| if stop(cx) { Poll::Ready(Some(Err(Broken))) } else { source(cx) });
+        self
+    }
+
     /// The trailers, once the source has ended. HTTP/2 and 3 carry them.
     pub fn trailers(&mut self) -> Option<HeaderMap> {
         self.end.take()?.get().cloned()

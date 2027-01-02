@@ -65,6 +65,11 @@ vector2 jobs sagas retry ID              # the same job again, with the same id
 Outside dev add `--confirm ID`. `jobs retry` and `jobs drop` refuse the job of a
 saga that has not ended.
 
+An erase of a person (module `userdata`) keeps a saga of that person that has not
+ended. A stopped undo runs again each time the erase comes back. While it cannot
+end, the erase is not done; a saga stopped for another reason needs
+`vector2 jobs sagas retry`.
+
 ## Changed classes
 
 A saga keeps the names of its steps and undos. If they are renamed, moved, added

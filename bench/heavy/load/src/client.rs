@@ -104,13 +104,9 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(shared: Arc<Shared>, tenant: usize, at: usize) -> Self {
-        // Six of ten over HTTP/2, three over HTTP/1.1, one over HTTP/3.
-        let protocol = match at % 10 {
-            0 => Protocol::Http3,
-            1..=3 => Protocol::Http1,
-            _ => Protocol::Http2,
-        };
+    /// `each`: the connections of a quiet tenant.
+    pub fn new(shared: Arc<Shared>, tenant: usize, at: usize, each: usize) -> Self {
+        let protocol = protocol(tenant, at, each);
         let seed = (tenant as u64 * 1009 + at as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         Self { shared, tenant, loud: tenant == 0, protocol, connection: None, owned: Vec::new(), seed }
     }
@@ -216,4 +212,31 @@ where
         _ => Outcome::Wrong,
     };
     (outcome, answer.status, text())
+}
+
+/// Six of ten over HTTP/2, three over HTTP/1.1, one over HTTP/3.
+fn protocol(tenant: usize, at: usize, each: usize) -> Protocol {
+    // Numbered over the tenants: the four of one alone would never pass 3, and
+    // no quiet tenant would speak HTTP/2.
+    match (tenant * each + at) % 10 {
+        0 => Protocol::Http3,
+        1..=3 => Protocol::Http1,
+        _ => Protocol::Http2,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Protocol, protocol};
+
+    #[test]
+    fn the_quiet_tenants_have_the_mix_that_is_said() {
+        // Ten tenants with four connections each, as `run.sh` starts them.
+        let all: Vec<Protocol> =
+            (0..10).flat_map(|tenant| (0..4).map(move |at| protocol(tenant, at, 4))).collect();
+        let count = |wanted: fn(&Protocol) -> bool| all.iter().filter(|one| wanted(one)).count();
+        assert_eq!(count(|one| matches!(one, Protocol::Http2)), 24);
+        assert_eq!(count(|one| matches!(one, Protocol::Http1)), 12);
+        assert_eq!(count(|one| matches!(one, Protocol::Http3)), 4);
+    }
 }

@@ -8,6 +8,12 @@ set -euo pipefail
 export RUSTUP_HOME=/tools/rustup CARGO_HOME=/tools/cargo RUSTUP_AUTO_INSTALL=0 CARGO_BUILD_JOBS="${JOBS:-6}"
 export PATH=/opt/build/bin:/tools/cargo/bin:$PATH
 cd /src
+# The Pythons beside 3.15 that get an engine.
+OLDER="3.13 3.14"
+python_of() { # 3.13
+    local tag=cp${1/./}
+    if [ -x "/opt/python/$tag-$tag/bin/python" ]; then echo "/opt/python/$tag-$tag/bin/python"; else echo "python$1"; fi
+}
 
 # The same container paths and the same remaps in both builds, else the names of the
 # functions may differ and the counts are not found. No path of this computer stays.
@@ -50,7 +56,11 @@ setup)
     python=/opt/python/cp315-cp315/bin/python
     [ -x "$python" ] || python=$(command -v python3.15) || { echo "this image has no Python 3.15" >&2; exit 1; }
     "$python" -m venv /opt/build
-    /opt/build/bin/pip install -q maturin==1.16.0
+    # Only the engine is made for one Python; it needs their files, not their packages.
+    for one in $OLDER; do
+        command -v "$(python_of "$one")" >/dev/null || { echo "this image has no Python $one" >&2; exit 1; }
+    done
+    /opt/build/bin/pip install -q --require-hashes --only-binary :all: -r /src/bench/release/tools/maturin.txt
     ;;
 tools)
     lock=$(sha256sum Cargo.lock)
@@ -68,7 +78,10 @@ engine)
     flags "$2"
     export CARGO_NET_OFFLINE=true
     rm -f "$out"/vector2api-*.whl
-    maturin build --profile dist --compatibility "${MANYLINUX:?}" -i /opt/build/bin/python --out "$out"
+    # The training runs on the newest Python; its counts are used for the others too.
+    pythons=(-i /opt/build/bin/python)
+    [ "$2" = count ] || for one in $OLDER; do pythons+=(-i "$(python_of "$one")"); done
+    maturin build --profile dist --compatibility "${MANYLINUX:?}" "${pythons[@]}" --out "$out"
     ;;
 module)
     flags "$2"

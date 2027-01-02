@@ -1,6 +1,7 @@
 //! The instance, the start of the module, and the connection that is made again
 //! when it is lost.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -15,7 +16,7 @@ use crate::inbox;
 use crate::intake::Intake;
 use crate::link::{Driver, Link};
 use crate::settings::Config;
-use crate::{receive, send};
+use crate::{receive, send, sign};
 
 /// The places in `uses` of module.toml, after the four of the store.
 const OPEN: usize = 4;
@@ -86,6 +87,12 @@ impl<D: Driver> Core<D> {
         self.store.load().await
     }
 
+    /// The mark as the table holds it: services that share the table must not take
+    /// the mark of another one for theirs.
+    pub(crate) fn mark<'a>(&self, mark: &'a str) -> Cow<'a, str> {
+        sign::mark_of(self.config.service.as_deref(), mark)
+    }
+
     /// Runs `then` in one transaction with the mark, unless the mark is there.
     /// `then` gets the number of the transaction and gives what it made. A second
     /// caller with the same mark waits for the first to commit.
@@ -93,6 +100,8 @@ impl<D: Driver> Core<D> {
     /// # Errors
     /// Of the database or of `then`; nothing is stored then.
     pub async fn once(&self, mark: &str, then: impl AsyncFnOnce(i64) -> Result<String, Error>) -> Result<(), Error> {
+        let mark = self.mark(mark);
+        let mark = mark.as_ref();
         let transaction = self.store.begin().await?;
         let (_, new) = transaction.run(inbox::REMEMBER, None, &[mark.into()]).await?.put()?;
         if !new {
@@ -118,7 +127,7 @@ impl<D: Driver> Core<D> {
 }
 
 /// Ends the loops of one connection: the app stops, or the connection is lost.
-pub(crate) struct Halt(watch::Sender<bool>);
+pub(crate) struct Halt(pub(crate) watch::Sender<bool>);
 
 impl Halt {
     pub(crate) fn set(&self) {

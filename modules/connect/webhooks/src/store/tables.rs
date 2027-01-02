@@ -23,6 +23,8 @@ pub(crate) const PAUSED_UNTIL: Col = Col::time("paused_until").nullable();
 pub(crate) const LAST_ERROR: Col = Col::text("last_error");
 pub(crate) const MADE: Col = Col::time("made");
 pub(crate) const KIND: Col = Col::text("kind");
+/// The user that the event tells about, so that an erase finds it.
+pub(crate) const PERSON: Col = Col::text("person").nullable();
 pub(crate) const BODY: Col = Col::text("body");
 pub(crate) const ENDPOINT: Col = Col::text("endpoint");
 pub(crate) const EVENT: Col = Col::text("event");
@@ -55,8 +57,10 @@ pub(crate) fn tables() -> [Table; 5] {
         .column(TENANT)
         .column(KIND)
         .column(BODY)
+        .column(PERSON)
         .made_now(MADE)
-        .index(&[MADE]);
+        .index(&[MADE])
+        .index(&[TENANT, PERSON]);
     let deliveries = Table::new(DELIVERIES, Tenant::NoTenant)
         .key(ID)
         .column(TENANT)

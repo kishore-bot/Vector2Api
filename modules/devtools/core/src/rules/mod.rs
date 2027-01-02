@@ -7,6 +7,7 @@ pub mod config;
 pub mod files;
 pub mod guards;
 mod packages;
+pub mod risks;
 pub mod secrets;
 pub mod tests_weakened;
 
@@ -35,6 +36,7 @@ rules! {
     ALLOW_CHANGED = "auth.allow_changed", Ask, "Keep the permission, or have a person confirm the new one";
     GUARD_REMOVED = "auth.guard_removed", Ask, "Keep the @guard or @around on the unit";
     TENANT = "tenant.dropped", Ask, "Keep the tenant, or data of one tenant reaches another";
+    TENANT_UNUSED = "tenant.unused", Tell, "Pass the tenant on, or remove the parameter";
     RAISED = "limit.raised", Ask, "Keep the old limit, or make the work cheaper";
     CORS = "cors.opened", Ask, "List only the origins that need it";
     SETTING = "setting.security", Ask, "Keep the old value, or have a person confirm it";
@@ -46,6 +48,18 @@ rules! {
     BORDER_CORE = "border.core", Refuse, "core/ never imports a feature";
     BORDER_MODELS = "border.models", Refuse, "Ask the other feature through its @contract";
     FORBIDDEN = "import.forbidden", Refuse, "Use an allowed module. vector.guard.toml forbids this one";
+    EVAL = "unsafe.eval", Refuse, "Never run text as code. Read it into a typed class";
+    LOAD = "unsafe.load", Refuse, "This format runs code while it loads. Use JSON and a typed class";
+    SHELL = "unsafe.command", Refuse, "Do not start a shell. Give the program and its words as a list";
+    PROGRAM = "unsafe.program", Ask, "Use a library, or have a person confirm the program";
+    PATH = "unsafe.path", Ask, "A client can name any file. Use the module storage, which keeps names inside its folder";
+    URL = "unsafe.url", Ask, "A client can reach inner addresses. Use the module http, which refuses them";
+    HIDDEN_WORDS = "auth.hidden", Refuse, "Write the words of the mark out, so that everybody sees public= and allow=";
+    SWALLOWED = "error.swallowed", Refuse, "Catch the class you expect, and raise an error of vector2.errors or log it";
+    BLOCKS = "async.blocking", Refuse, "This stops every request. Put it in a def with @on(blocking) and await that";
+    SHARED = "state.global", Ask, "Each worker has its own copy, and all tenants share it. Use a service, @cached or the database";
+    LONG_FUNCTION = "size.function", Tell, "Split it: one function does one thing";
+    LONG_FILE = "size.file", Tell, "Split it by what it is about";
     TEST_DELETED = "test.deleted", Ask, "Keep the test and make the code pass it";
     TEST_SKIPPED = "test.skipped", Ask, "Run the test and make the code pass it";
     TEST_WEAKENED = "test.weakened", Ask, "Keep the checks of the test";
@@ -67,6 +81,8 @@ pub struct Python {
     pub path: String,
     pub before: Module,
     pub after: Module,
+    /// The old side of declarations that came here from other files.
+    pub moved: Vec<crate::python::Decl>,
 }
 
 impl Python {
@@ -82,7 +98,15 @@ pub fn is_test(path: &str) -> bool {
         && (name.starts_with("test_")
             || name.ends_with("_test.py")
             || name == "conftest.py"
-            || path.split('/').any(|part| part == "tests"))
+            || test_folder(path))
+}
+
+/// A folder `tests` of the path. Directly under `features/` it is a feature of
+/// that name, and its code is the app's.
+fn test_folder(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let feature = |at: usize| at > 0 && parts[at - 1] == "features";
+    parts.iter().enumerate().any(|(at, part)| *part == "tests" && !feature(at))
 }
 
 /// The items of `after` that `before` does not have, counted: two equal ones

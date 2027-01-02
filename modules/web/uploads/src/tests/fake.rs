@@ -12,7 +12,7 @@ pub(super) struct Memory {
     pub files: RefCell<BTreeMap<String, Vec<u8>>>,
     open: RefCell<Vec<(String, Vec<u8>)>>,
     pub quota: Option<u64>,
-    /// A file that cannot be read.
+    /// A file that cannot be read or removed.
     pub broken: Option<String>,
 }
 
@@ -22,6 +22,10 @@ fn missing() -> Error {
 
 impl Files for Memory {
     async fn put(&self, _: &Val, path: &str, data: Vec<u8>) -> Result<(), Error> {
+        // Storage needs its time, and others go on meanwhile.
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
         self.files.borrow_mut().insert(path.into(), data);
         Ok(())
     }
@@ -34,6 +38,9 @@ impl Files for Memory {
     }
 
     async fn delete(&self, _: &Val, path: &str) -> Result<(), Error> {
+        if self.broken.as_deref() == Some(path) {
+            return Err(Error::failed("disk", "broken"));
+        }
         self.files.borrow_mut().remove(path).map(drop).ok_or_else(missing)
     }
 
@@ -58,7 +65,12 @@ impl Files for Memory {
     }
 
     async fn used(&self, _: &Val) -> Result<u64, Error> {
-        Ok(self.files.borrow().values().map(|data| data.len() as u64).sum())
+        // So that requests at the same moment take turns here.
+        tokio::task::yield_now().await;
+        // The notes are another tenant's in storage.
+        let files = self.files.borrow();
+        let mine = files.iter().filter(|(path, _)| !path.starts_with("_index/"));
+        Ok(mine.map(|(_, data)| data.len() as u64).sum())
     }
 
     async fn quota(&self) -> Result<Option<u64>, Error> {

@@ -55,6 +55,13 @@ class Index:
 
 
 @dataclass(frozen=True, slots=True)
+class Sorted:
+    """`order=` on this text goes as people order words (apple, Zebra), the same on
+    every database. A hidden column with its index holds the order, so a write is a
+    little slower."""
+
+
+@dataclass(frozen=True, slots=True)
 class SoftDelete:
     """Marks the field that holds the time of a soft delete. Use `Deleted`."""
 

@@ -15,7 +15,7 @@ async fn key(rig: &Rig, owner: &Account, permissions: &[&str], expires_in: &str)
     let permissions: Vec<String> = permissions.iter().map(|p| (*p).to_owned()).collect();
     let new = NewKey { name: "script", permissions: &permissions, expires_in };
     let password = Secret::new(PASSWORD.into());
-    api_keys::create(&rig.state, &caller(owner), &password, new, None).await.expect("key").0
+    api_keys::create(&rig.state, &caller(owner), &password, "", new, None).await.expect("key").0
 }
 
 fn texts(items: &[&str]) -> Val {
@@ -46,7 +46,12 @@ fn a_key_answers_with_its_cap_and_its_owner_now() {
 
 #[test]
 fn a_key_cannot_get_more_than_its_owner_has() {
-    assert!(crate::rules::api_key::cap(&["admin".into()], &["read".into()]).is_err());
+    let text = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+    let cap = |wanted: &[&str]| crate::rules::api_key::cap(&text(wanted), &text(&["read"]), &text(&["role:write"]));
+    assert_eq!(cap(&["read", "role:write", "read"]).expect("both"), text(&["read", "role:write"]));
+    for wanted in ["admin", "", "rea", "role", "role:write read"] {
+        assert!(cap(&["read", wanted]).is_err(), "{wanted:?}");
+    }
 }
 
 #[test]

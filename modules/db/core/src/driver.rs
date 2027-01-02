@@ -84,6 +84,21 @@ pub struct Begin {
 
 pub type ReplicaWatch = Pin<Box<dyn Future<Output = ()> + 'static>>;
 
+/// What the compiler has to know of a database.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Habits {
+    /// [`Driver::locks_while_reading`].
+    pub one_lock: bool,
+    /// [`Driver::loose_links`].
+    pub loose_links: bool,
+}
+
+impl Habits {
+    pub fn of<D: Driver>(driver: &D) -> Self {
+        Self { one_lock: driver.locks_while_reading(), loose_links: driver.loose_links() }
+    }
+}
+
 pub trait Driver: Send + Sync + 'static {
     /// An [`Op`] made ready: a text, a filter, the kinds of its values.
     type Prepared: Send + Sync + 'static;
@@ -133,6 +148,11 @@ pub trait Driver: Send + Sync + 'static {
         Ok(())
     }
 
+    /// The catalog of the app and behind its models those that no `@db` function
+    /// uses but that point to one that does. For a database without links of its
+    /// own, whose remove must look there too. No table is made for them.
+    fn referring(&self, _all: &Catalog) {}
+
     /// One trip on a connection of the request pool, that reads no schema and
     /// changes nothing: whether the database answers now (`db.alive/1`).
     fn alive(&self) -> impl Future<Output = Result<(), Fault>> + Send;
@@ -141,6 +161,12 @@ pub trait Driver: Send + Sync + 'static {
     /// reads their newest version and checks its `WHERE` again: PostgreSQL and
     /// MySQL at READ COMMITTED.
     fn locks_while_reading(&self) -> bool {
+        false
+    }
+
+    /// True when a link of text may point to a key that differs in the spaces at its
+    /// end: MySQL. The engine then looks for the exact key itself.
+    fn loose_links(&self) -> bool {
         false
     }
 

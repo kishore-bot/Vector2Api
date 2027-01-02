@@ -2,7 +2,7 @@
 
 use http::header::{RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderName, HeaderValue, StatusCode};
-use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyValueError};
+use pyo3::exceptions::{PyKeyboardInterrupt, PySystemExit, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyTypeMethods;
@@ -13,8 +13,10 @@ use v2_core::Response;
 use v2_runtime::Jar;
 use v2_security::Verified;
 
+use crate::bridge::cookie_session::CookieSession;
 use crate::bridge::encode::Encoder;
 use crate::declare::check_header;
+use super::server::By;
 use super::faults;
 use super::once::Stored;
 use super::out;
@@ -33,7 +35,8 @@ impl Server {
         };
         let result = task.call_method0(intern!(py, "result"));
         let handler = &self.handlers[waiting.handler];
-        self.end(py, handler, result, waiting.output, waiting.who.as_ref(), waiting.jar.as_deref())
+        let by = (waiting.who.as_ref(), waiting.depth);
+        self.end(py, handler, result, waiting.output, by, waiting.jar.as_deref())
     }
 
     /// The answer. One of `once` is encoded already.
@@ -65,8 +68,8 @@ impl Server {
         handler: &Handler,
         result: PyResult<Bound<'_, PyAny>>,
         output: Output,
-        // Kept only for a route with `@on_error` or `@on_success`.
-        who: Option<&Verified>,
+        // Who asked, kept only for a route with `@on_error` or `@on_success`.
+        by: By<'_>,
         jar: Option<&Jar>,
     ) -> PyResult<()> {
         // A failure writes no cookie, also not the answer of an `@on_error` method.
@@ -76,7 +79,7 @@ impl Server {
             jar.end(false);
         }
         match (result, output) {
-            (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value, who) {
+            (Ok(value), Output::Once(reply)) => match self.answer_of(handler, &value, by.0) {
                 Ok(answer) => {
                     // After the commit: what the method saved goes out with the answer.
                     if let Some(jar) = jar {
@@ -89,9 +92,9 @@ impl Server {
                     }
                     // A repeated `once=True` request ran nothing, so none hears of it.
                     match value.cast::<Stored>() {
-                        Err(_) => self.succeed(py, handler, &out::heard(handler, value)?, who),
+                        Err(_) => self.succeed(py, handler, &out::heard(handler, value)?, by),
                         Ok(stored) => match &stored.get().first {
-                            Some(first) => self.succeed(py, handler, first.bind(py), who),
+                            Some(first) => self.succeed(py, handler, first.bind(py), by),
                             None => Ok(()),
                         },
                     }
@@ -100,10 +103,10 @@ impl Server {
                     if let Some(jar) = jar {
                         jar.end(false);
                     }
-                    self.fail(py, handler, error, reply, who)
+                    self.fail(py, handler, given_back(&value, error), reply, by)
                 }
             },
-            (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply, who),
+            (Err(error), Output::Once(reply)) => self.fail(py, handler, error, reply, by),
             (Ok(_), Output::Stream(sink)) => {
                 sink.get().finish();
                 Ok(())
@@ -112,7 +115,7 @@ impl Server {
                 let sink = sink.get();
                 // Before the first item a failure is an ordinary answer.
                 if let Some(reply) = sink.unopened() {
-                    return self.fail(py, handler, error, reply, who);
+                    return self.fail(py, handler, error, reply, by);
                 }
                 sink.break_off();
                 if self.is_cancelled(py, &error) {
@@ -129,7 +132,7 @@ impl Server {
         handler: &Handler,
         error: PyErr,
         reply: oneshot::Sender<Answer>,
-        who: Option<&Verified>,
+        by: By<'_>,
     ) -> PyResult<()> {
         if reply.is_closed() && self.is_cancelled(py, &error) {
             // The client left, so the cancelled task is the expected end.
@@ -142,7 +145,7 @@ impl Server {
         {
             self.report(py, &handler.operation.name, broken)?;
         }
-        let Some((error, reply)) = self.catch(py, handler, error, reply, who)? else {
+        let Some((error, reply)) = self.catch(py, handler, error, reply, by)? else {
             return Ok(());
         };
         if error.is_instance(py, self.event_loop.public_error.bind(py)) {
@@ -247,6 +250,18 @@ impl Server {
         }
         sink.map_or(Ok(()), |sink| sink.get().has_room(py))
     }
+}
+
+/// Why a value is no answer. A `CookieSession` that came back is said as what it
+/// is: the words of the encoder would be about its missing fields.
+fn given_back(value: &Bound<'_, PyAny>, error: PyErr) -> PyErr {
+    if value.cast::<CookieSession>().is_err() {
+        return error;
+    }
+    PyTypeError::new_err(
+        "the method returned its CookieSession, which is what keeps the data, not an answer. Call .save(...) or \
+         .clear() on it, and return what the method is declared to return, such as its .data or None",
+    )
 }
 
 /// The answer that a `VectorError` describes, with its `fields`, `details` and

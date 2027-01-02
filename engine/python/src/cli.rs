@@ -6,10 +6,12 @@ mod advise;
 mod call;
 mod check;
 mod child;
+mod debugging;
 pub(crate) mod commands;
 mod explain;
 mod jobs;
 mod load;
+mod pointer;
 mod loaded;
 mod scaffold;
 #[cfg(target_os = "linux")]
@@ -31,6 +33,7 @@ use self::child::child_process;
 use self::commands::{before_serving, help_text, named_command};
 use self::explain::explain_app;
 use self::load::load;
+use self::pointer::Pointer;
 use self::scaffold::{container_command, feature_command, new_command, reshape_command};
 use crate::checking;
 use crate::circles::import_circle;
@@ -97,7 +100,7 @@ pub(crate) fn main(py: Python<'_>) -> i32 {
         Command::Template(_) => Err(Failed::Say("this system has no templates".into())),
         Command::New(asked) => new_command(py, &asked),
         Command::NewFeature(asked) => feature_command(py, &asked),
-        Command::NewContainer(target) => container_command(&target),
+        Command::NewContainer(target) => container_command(py, &target),
         Command::Reshape(asked) => reshape_command(py, &asked),
         Command::Modules(job) => return modules_command(py, &job),
         Command::Secrets(action) => return secrets_command(&action),
@@ -143,8 +146,10 @@ fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {
     let python: String = py.import("sys")?.getattr("executable")?.extract()?;
     let file: String = py.import("vector2")?.getattr("__file__")?.extract()?;
     let package = PathBuf::from(file).parent().map(Path::to_path_buf).unwrap_or_default();
+    let version = py.version_info();
     Ok(v2_cli::ModuleEnv {
         python,
+        version: (version.major, version.minor),
         folder: std::env::current_dir()?,
         package,
     })
@@ -153,9 +158,8 @@ fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {
 /// `vector2 doctor`: hands over what only this Python knows.
 fn doctor_command(py: Python<'_>, asked: &v2_cli::Doctor) -> i32 {
     let facts = module_env(py).map(|env| {
-        let version = py.version_info();
         v2_cli::Facts {
-            python: (version.major, version.minor),
+            python: env.version,
             uvloop: py.import("uvloop").map(drop).map_err(|error| error.to_string()),
             package: env.package,
         }
@@ -286,7 +290,9 @@ fn raised(py: Python<'_>, error: PyErr, folder: Option<&Path>) -> i32 {
         return code.unwrap_or(0);
     }
     if error.is_instance_of::<StartupError>(py) {
-        eprintln!("error: {}", error.value(py));
+        let text = error.value(py).to_string();
+        let spot = folder.and_then(|folder| Pointer::new(py, Some(&error), folder, &[]).find(&text));
+        eprintln!("{}", spot.map_or_else(|| format!("error: {text}"), |spot| spot.drawn(&text)));
         return 1;
     }
     print_trace(py, &error, folder);
@@ -363,6 +369,9 @@ fn run(py: Python<'_>, serve: Serve) -> Outcome {
 
 /// `vector2 dev`: the parent. It only runs the supervisor, without the GIL.
 fn dev(py: Python<'_>, serve: Serve) -> Outcome {
+    if serve.debug.is_some() {
+        debugging::installed(py)?;
+    }
     let python: String = py.import("sys")?.getattr("executable")?.extract()?;
     let plan = v2_cli::Plan {
         python,
@@ -373,6 +382,7 @@ fn dev(py: Python<'_>, serve: Serve) -> Outcome {
         service: None,
         features: Vec::new(),
         full: serve.full,
+        debug: serve.debug,
     };
     let code = py.detach(move || v2_cli::dev::run(plan));
     // The supervisor has taken Ctrl+C and stopped. The signal also reached the

@@ -29,6 +29,7 @@ pub(crate) use self::quic::{BidiStream, ClientGone};
 use self::shared::{Shared, watch_memory};
 use crate::addresses::OpenAddresses;
 use crate::group::{Seat, SeatIds};
+use crate::session::Sessions;
 use crate::{Limits, Phase, Report, Running, Tls, Transport};
 
 type Stream = RequestStream<BidiStream<Bytes>, Bytes>;
@@ -94,6 +95,7 @@ impl Transport for Http3 {
         let shared = Arc::new(Shared {
             service,
             pulse,
+            authenticated: Arc::new(Sessions::of_requests(&limits)),
             limits,
             event_sessions: OnceLock::new(),
             in_flight: AtomicUsize::new(0),

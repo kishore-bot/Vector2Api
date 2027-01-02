@@ -92,7 +92,7 @@ fn word_of(target: &Target) -> Result<Option<String>, String> {
 }
 
 /// Reads the app of the folder `root` as far as the files need it.
-fn read_app(root: &Path, target: &Target, left: &mut Vec<String>) -> Result<Setup, String> {
+fn read_app(root: &Path, target: &Target, python: (u8, u8), left: &mut Vec<String>) -> Result<Setup, String> {
     let config = root.join("vector.toml");
     let text = match write::is_file(&config)? {
         true => file::read_optional(&config)?.unwrap_or_default(),
@@ -104,7 +104,7 @@ fn read_app(root: &Path, target: &Target, left: &mut Vec<String>) -> Result<Setu
     let folder = root.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let given = table.get("app").and_then(|app| app.get("name")?.as_str()).unwrap_or_default();
     let image = [given, folder].into_iter().find(|name| image_name(name)).unwrap_or("app");
-    let mut setup = Setup::new_app(image, false);
+    let mut setup = Setup::new_app(image, false, python);
     setup.services = service_names(&table)?;
     setup.target = word_of(target)?;
     let server = release(&table, "server");
@@ -144,7 +144,7 @@ fn read_app(root: &Path, target: &Target, left: &mut Vec<String>) -> Result<Setu
 /// # Errors
 /// There is no app, a value cannot stand in the files (then nothing was
 /// written), or a write failed.
-pub fn new_container(root: &Path, target: &Target) -> Result<Added, String> {
+pub fn new_container(root: &Path, target: &Target, python: (u8, u8)) -> Result<Added, String> {
     let app = root.join(Path::new(&target.source).file_name().unwrap_or_default());
     if target.is_file() && !write::is_file(&app)? {
         return Err(format!(
@@ -153,7 +153,7 @@ pub fn new_container(root: &Path, target: &Target) -> Result<Added, String> {
         ));
     }
     let mut left = Vec::new();
-    let setup = read_app(root, target, &mut left)?;
+    let setup = read_app(root, target, python, &mut left)?;
     let mut new = Vec::new();
     for (path, text) in files(&setup) {
         if write::is_file(&root.join(&path))? {

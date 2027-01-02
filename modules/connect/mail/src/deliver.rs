@@ -7,6 +7,7 @@ use crate::encode::{END, dot_stuff};
 use crate::fault::{Fault, Kind, from_reply};
 use crate::wire::Wire;
 
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Envelope {
     pub(crate) sender: String,
     pub(crate) recipients: Vec<String>,

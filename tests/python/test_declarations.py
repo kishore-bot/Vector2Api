@@ -1,12 +1,14 @@
 """Handler declarations: every mistake is found when the app is made, and the
 message says what to change. A correct declaration gives the right routes."""
 
+import builtins
 from dataclasses import dataclass
-from typing import AsyncIterator
+from typing import AsyncIterator, Protocol
 
 import pytest
 
-from vector2 import App, Inject, Rate, StartupError, command, on_start, query, stream, unit
+from vector2.errors import VectorError
+from vector2 import App, provider, Inject, Rate, StartupError, command, on_start, query, stream, unit
 from conftest import TCP
 
 
@@ -79,6 +81,48 @@ def test_handler_returning_a_plain_dict_is_refused():
             return {}
 
     _refused(Plain, "Return a dataclass")
+
+
+class _Plain:
+    secret = "x"
+
+
+class _Shown(Protocol):
+    name: str
+
+
+@dataclass
+class _Holds:
+    one: _Plain
+
+
+@pytest.mark.parametrize("returned", [_Plain, _Shown, list[_Plain], _Holds, Item | _Plain, VectorError, Item | VectorError])
+def test_a_return_type_that_is_no_dataclass_is_refused(returned):
+    @unit
+    class Plain:
+        @query(public=True)
+        def value(self):
+            return None
+
+    Plain.value.__annotations__["return"] = returned
+    _refused(Plain, "Return a dataclass")
+
+
+@pytest.mark.skipif(not hasattr(builtins, "sentinel"), reason="Python 3.15 has sentinel()")
+def test_a_sentinel_in_the_type_of_an_answer_field_is_refused():
+    missing = builtins.sentinel("MISSING")
+
+    @dataclass
+    class Out:
+        v: int | missing = missing
+
+    @unit
+    class Times:
+        @query(public=True)
+        def value(self) -> Out:
+            return Out()
+
+    _refused(Times, "sentinel")
 
 
 def test_unsupported_parameter_type_is_named():
@@ -249,3 +293,26 @@ def test_a_path_as_the_method_of_raw_says_to_write_the_method():
 
     assert "test_declarations.py:" in str(refused.value)
     assert 'Write @raw("POST", "/cart/{item}")' in str(refused.value)
+
+
+async def test_a_client_cannot_send_what_an_alias_of_inject_gives(serving):
+    @dataclass
+    class Cart:
+        owner: str = "server"
+
+    @provider
+    def make() -> Cart:
+        return Cart()
+
+    type Given = Inject[Cart]
+
+    @unit
+    class Shop:
+        @command(public=True)
+        def own(self, cart: Given) -> str:
+            return cart.owner
+
+    async with serving(App(Shop, provide=[make], config=TCP)) as (client, _):
+        reply = await client.call("POST", "/shop/own", {"owner": "client"})
+        assert "client" not in reply.text, reply.text
+        assert (await client.call("POST", "/shop/own")).json == "server"

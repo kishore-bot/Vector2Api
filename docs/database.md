@@ -28,7 +28,48 @@ class Note(Model, tenant=True):
 - `key()`, `now()` and `version()` are filled by the database.
 - With `tenant=True` the engine adds the tenant of the request to every
   statement. A request without a tenant is refused.
-- `Ref`, `Unique`, `Index`, `Searchable`, `Deleted` stand in `Annotated`.
+- `Ref`, `Unique`, `Index`, `Searchable`, `Deleted`, [`Sorted`](#text-in-the-order-of-people-sorted) stand in `Annotated`.
+
+## Text in the order of people: `Sorted()`
+
+```python
+class Task(Model, tenant=True):
+    id: UUID = key()
+    tenant_id: str
+    title: Annotated[str, Sorted()]
+```
+
+`order=Task.title`, in `find`, `page`, `take` and children of a row, then gives
+apple, Äpfel, banana, Zebra: the same on all five databases. `where=`, `==`, `<`
+and search stay on the text itself, and a `group` cannot be ordered by it.
+
+The engine stores the order in a hidden column `title_sorted1` with an index,
+which no answer, log or export shows. On a table that exists, `vector2 migrate`
+asks for a yes and fills the column for the rows that are there:
+
+```
+[review] tasks.title: sorted as people do. Adds a hidden column and its index, and fills it for the old rows.
+```
+
+- One more column and index: writes are a little slower.
+- One order for all languages (the Unicode root order). Numbers in a text are
+  compared digit by digit, so `"10"` comes before `"9"`.
+- Only the beginning of a long text counts, about the first 100 Latin letters.
+  Texts that agree there stand in the order of their key.
+- Another program that writes the title writes no order: run `vector2 migrate`
+  after it. The same makes the column again when a new version of the engine
+  orders otherwise.
+- `Sorted()` suits a plain `str` or `str | None`: no key, tenant, `Ref` or
+  `Encrypted()`.
+- Each `vector2 migrate` reads the tables with such a field once, to find what
+  differs. During a rolling update old workers still write no order: run
+  `vector2 migrate` again when the last one is gone.
+- With `row_security` on PostgreSQL, `migrate` cannot see the rows of the
+  tenants. It says which tables it did not fill: their old rows stand
+  where rows without a title do, until their title is saved again. New rows are
+  right.
+
+Fields without `Sorted()` keep the order of their database.
 
 ## Keys and relations
 
@@ -63,12 +104,15 @@ class Seller(Model, tenant=True, unique=[("shop", "number")]):
     number: int
 ```
 
-- A customer that does not exist, or belongs to another tenant, is "not found" (404)
-  and nothing is stored.
+- A customer that does not exist, belongs to another tenant or was removed (with a
+  `Deleted` field) is "not found" (404) and nothing is stored.
 - `on_delete` says what happens to the orders when the customer is removed: `restrict`
   (the default: the customer stays, 409), `cascade` (they go too) or `set_null` (the field
   is emptied, so its type needs `| None`).
 - A model that comes later in the file is named as text: `Ref("Seller")`.
+- MongoDB has no links of its own, so the engine applies `on_delete` itself. It also
+  looks at a model of the app that no `@db` function uses. It cannot see the model of
+  another app that shares the database: rows there keep pointing to a removed one.
 - Two fields that are only together unique are `unique=[("shop", "number")]`. A primary
   key of two fields does not exist.
 - One to many: the rows that point here come with `Children`, their number with `Count`.
@@ -90,7 +134,8 @@ class Notes:
 
 Call them from `async def` code: `await self.titled("a")`. The words are `get`,
 `find`, `page`, `load`, `group`, `count`, `add`, `save`, `change`, `remove` and `check`.
-In a `@command` the calls of one database share one transaction.
+In a `@command` the calls of one database share one transaction. [queries.md](queries.md) shows
+each of them in one app.
 
 ## PostgreSQL on the same computer
 
@@ -104,6 +149,24 @@ host = "/run/postgresql"
 ```
 
 In containers, share that folder with the app as a volume.
+
+## How long a transaction may run
+
+```toml
+[db]
+transaction_timeout = "10"   # seconds, the default
+long_transaction = "1"       # seconds, the default
+```
+
+- After `transaction_timeout`, a PostgreSQL or MySQL transaction takes no more
+  statement and is not committed: the call answers 503. A statement that runs at
+  that moment is limited by `statement_timeout`, not stopped by this. MongoDB has
+  the key too.
+- A PostgreSQL or MongoDB transaction that was open longer than
+  `long_transaction` writes a warning to the log when it ends.
+- On PostgreSQL a relative `ca` path starts at the folder of the app.
+- A PostgreSQL connection of the pool is replaced after 30 to 35 minutes, when it
+  is not in use.
 
 ## Settings of PostgreSQL: what we measured
 
@@ -158,6 +221,30 @@ It is one `get`, then one read for each list and number. On PostgreSQL a
 function that writes and locks nothing sends them as ONE statement, without a
 transaction; `statement_timeout` then limits the whole load. MySQL, SQLite,
 MongoDB and Neo4j run the reads one after another.
+
+### The cursor of a page
+
+`next` holds the values of the `order=` fields and of the key, of the last row
+shown. It is plain text in base64: the client can read what it sorts by.
+
+When the answer leaves out one of these fields (also the key), the cursor is
+sealed with `db.encryption_key`, and without a key the app does not start:
+
+```
+Shop.list sorts by "score", but the answer leaves it out, so the cursor would show it.
+Add score to the answer, sort by another field, or set db.encryption_key.
+```
+
+A sealed cursor is another text each time, opens only on the same function and
+tenant, and old keys still open it. Any other text is refused with 422, as a
+made-up cursor is.
+
+A route that answers a `Page[Task]` as a `Page[Title]` leaves fields out too.
+That is only guessed from the promised types: with a key the cursor is sealed,
+without one the app starts with a warning. Read such a page with `into=`.
+
+A client that can write rows can still learn the order of a hidden field from
+where its own rows come.
 
 ## Functions that write
 
@@ -468,6 +555,18 @@ database yourself. Where "none" stands, every row of the tenant is compared.
 engine has an SQLite of its own, and two of them in one process break each
 other's locks: rows can get lost. Another program may read the file.
 
+## Where the databases differ
+
+The same `@db` function can give another answer on another database:
+
+| What | Which database does what |
+| --- | --- |
+| Spaces at the end of a text | `==`, `!=`, `in_` and links keep `"ann"` and `"ann "` apart everywhere. A key and a unique rule of MySQL and MariaDB do not: the second of the two is a conflict there, and `<`, `group` and the order take both as equal |
+| Order and `<` of text | PostgreSQL sorts by the locale of the database; SQLite, MySQL, MariaDB and MongoDB sort by bytes |
+| A `Decimal` in an answer | `1.50` comes back as `1.50` from PostgreSQL and as `1.5` from MySQL, MariaDB and SQLite. MySQL and MariaDB refuse more than 10 decimal places |
+| A long `str` | MySQL and MariaDB hold 255 characters in a column with a key, unique rule or index, and 64 KiB in another; a longer text is refused with 422 there |
+| A `datetime` | MongoDB keeps milliseconds and cuts the rest; the others keep microseconds |
+
 ## Rows a user may see: `only`
 
 A rule of a permission can say which rows of a model it sees. It counts for the
@@ -507,11 +606,39 @@ What happens to a table when you add or change a field of its class:
 | --- | --- |
 | `vector2 dev` | Safe changes are written and applied. Others are named and not done. |
 | `vector2 migrate` | Every connected database. `dev` writes and applies; `uat` and `release` apply the reviewed files. |
-| `vector2 run` | Looks once. A database that is behind stops the start. |
+| `vector2 run` | Looks once. A database that is behind stops the start. One that a newer release has changed, also only half, gives a warning: so the release before it can be put back. |
 | `vector2 db status` / `inspect` / `generate` / `apply` / `rollback` | The details, for one database. |
 
 A change that can lose data needs `--approve DIGEST`, which `inspect` shows.
 `--rename table.old=new` says that a column got a new name.
+
+`rollback` drops only tables and fields that are empty. Stop the app first on
+MySQL, MariaDB and MongoDB, which run a rollback in no transaction:
+
+- A table that goes is first renamed to `vector2_side_NAME_...` and looked at
+  there. When a row is in it, it gets its name back and the rollback is refused.
+- In that moment the app finds no such table: MySQL and MariaDB answer its calls
+  with an error. MongoDB reads nothing, and a write makes the collection again;
+  those documents stay, and the next `vector2 migrate` says what to do with them
+  when both hold some.
+- A run that stopped in between is repaired by the next `migrate` or `rollback`.
+- A migration that stopped half way can be finished by `migrate` or undone by
+  `rollback`, also there only where nothing is lost. The very first one and one that
+  renames something can only be finished.
+- A single field that goes cannot be guarded so: a value that the app writes
+  after the look is lost.
+
+On Neo4j a `Ref` is also a relationship. `vector2 migrate` and `apply` keep them
+with the models, and can be run again without harm:
+
+- A field that became a `Ref` gets the relationships of its old rows. Rows whose
+  value names nothing are listed and stay as they are. `migrate --plan` says how
+  many would be made.
+- A field that is no `Ref` any more, was renamed, or points to another model
+  keeps its old relationships, and a remove of their target fails. Removing them
+  needs `--approve DIGEST`, which the command shows.
+- It looks at every row of such a model. `vector2 run` does not do this, also not
+  with `--migrate`.
 
 A database that already has tables but no history is taken over. Nothing is
 deleted or converted then, also not with `--approve`. On PostgreSQL, MongoDB and

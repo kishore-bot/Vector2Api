@@ -5,7 +5,7 @@ import dataclasses
 from vector2._engine import StartupError, error_extras
 
 __all__ = [
-    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "KeyReused", "NotFound", "Problem", "RateLimited", "SessionClosed",
+    "Conflict", "DeadlineExceeded", "Forbidden", "Invalid", "KeyReused", "NotFound", "Problem", "RateLimited", "SessionClosed", "SessionFull",
     "StartupError", "TooLarge", "Unauthorized", "Unavailable", "Uncertain", "VectorError",
 ]
 
@@ -142,6 +142,14 @@ class RateLimited(VectorError):
 
     status = 429
     code = "E_RATE_LIMIT"
+
+
+class SessionFull(VectorError, ValueError):
+    """A `CookieSession` has no room for what `save` was given. The cookie keeps
+    what it had."""
+
+    status = 422
+    code = "E_SESSION_FULL"
 
 
 class SessionClosed(VectorError):

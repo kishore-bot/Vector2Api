@@ -9,6 +9,7 @@ use pyo3::types::{PyTuple, PyType};
 use super::contract::travel;
 use super::tools::{Parameter, Tools, type_name};
 use crate::errors::stop;
+use crate::bridge::promise::Promise;
 use crate::flows::FlowTypes;
 
 const MARK: &str = "__vector2_state__";
@@ -24,6 +25,8 @@ pub(crate) struct StateMethod {
     pub shared: bool,
     /// The least seconds between two runs.
     pub at_most: f64,
+    /// What its readers get of the value.
+    pub promise: Option<Promise>,
 }
 
 /// The `@state` methods of `class` and its bases, read and checked.
@@ -97,6 +100,7 @@ fn read<'py>(
     if answer.is_none() {
         stop!("{place}: a state answers a value");
     }
+    let promise = Promise::of(tools, &answer, place)?;
     answers.push(answer.unbind());
     let on = mark.getattr("on")?;
     let events: Vec<Bound<'py, PyAny>> = match on.cast::<PyTuple>() {
@@ -123,5 +127,5 @@ fn read<'py>(
         stop!("{place}: at_most is the least seconds between two runs, above 0 and up to {MOST_PAUSE}");
     }
     let shared = mark.getattr("shared")?.is_truthy()?;
-    Ok(StateMethod { name, function: function.unbind(), on: read, shared, at_most })
+    Ok(StateMethod { name, function: function.unbind(), on: read, shared, at_most, promise })
 }

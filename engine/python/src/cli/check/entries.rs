@@ -4,7 +4,7 @@
 use v2_studio_format::{Explain, Level, Problem};
 
 use super::{Found, plain};
-use crate::checking::{at, problem};
+use crate::checking::{self, at, problem};
 
 fn placed(mut one: Problem, place: Option<&v2_studio_format::Place>) -> Problem {
     if let Some(place) = place {
@@ -15,7 +15,8 @@ fn placed(mut one: Problem, place: Option<&v2_studio_format::Place>) -> Problem 
 
 pub(super) fn of(atlas: &Explain) -> Vec<Found> {
     let mut found = Vec::new();
-    if let Some(error) = &atlas.error {
+    // A problem that `check` has said already is not said again.
+    if let Some(error) = atlas.error.as_ref().filter(|error| !error.ends_with(checking::REPORTED)) {
         let text = format!("the ways into the app could not all be read: {error}");
         let mut one = problem("explain.failed", text);
         one.level = Level::Warning;

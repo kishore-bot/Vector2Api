@@ -74,8 +74,8 @@ impl App {
                             Some(identity)
                         }
                         Err(Refusal::Unavailable) => return Err(Error::CallerUnchecked.into()),
-                        Err(Refusal::Unknown) if route.optional => None,
-                        Err(Refusal::Unknown) => return Err(offered(Error::UnknownCaller.into())),
+                        Err(Refusal::Unknown | Refusal::RanOut) if route.optional => None,
+                        Err(Refusal::Unknown | Refusal::RanOut) => return Err(offered(Error::UnknownCaller.into())),
                     },
                     Err(_) if route.optional => None,
                     Err(error) => return Err(offered(error.into())),
@@ -101,6 +101,18 @@ impl App {
         // After the credentials, so a request without them still gets its 401.
         self.check_write(&self.routes[grant.route], head.method, head.headers)?;
         Ok(grant)
+    }
+}
+
+impl App {
+    /// What is wrong with the token of a refused head. `None`: nothing, so something else
+    /// was asked for, such as a login that is not so old.
+    pub(crate) fn token_fault(&self, route: &Route, head: &Head<'_>) -> Option<Refusal> {
+        let Some(Bearer::Identity(auth)) = &route.auth else { return Some(Refusal::Unknown) };
+        match token_of(route, head, self.dpop.is_some()) {
+            Ok((token, _)) => auth.verify(token).err(),
+            Err(_) => Some(Refusal::Unknown),
+        }
     }
 }
 

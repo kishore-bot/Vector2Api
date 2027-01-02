@@ -4,6 +4,9 @@ Both run only when you run them. Nothing of them is in a served app.
 
 ## Audit: known faults in your packages
 
+Libraries that your app uses can have security holes that became known after you
+installed them. `audit` finds those that are published:
+
 ```
 vector2 audit                      # asks api.osv.dev
 vector2 audit --save answer.json   # and keeps the answer
@@ -34,7 +37,7 @@ version that the file does not hold is "not checked".
 vector2 doctor [--flavor uat] [--app shop/app.py] [--json]
 ```
 
-It looks at Python, the engine, uvloop, every module library and its contract,
+It looks at Python, the engine, the event loop, every module library and its contract,
 `vector.toml`, the port, the certificate dates, each database (a connection
 within 3 seconds, no login), free disk and the open file limit. It changes
 nothing and does not import the app; `vector2 check` does that. One line each:

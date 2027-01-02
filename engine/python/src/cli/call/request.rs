@@ -9,12 +9,13 @@ use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use http::Uri;
 use v2_dpop::ClientKey;
-use v2_studio_format::{Call as Answer, FORMAT, Header};
+use v2_runtime::WAY;
+use v2_studio_format::{Call as Answer, FORMAT, Header, Step};
 
 use super::dpop;
 
-/// How long the whole request may take.
-const LIMIT: Duration = Duration::from_secs(60);
+/// How long the whole request may take, without `--wait`.
+const LIMIT: u32 = 60;
 /// The most bytes that are read of an answer, and that are shown of it.
 const MOST_READ: usize = 8 << 20;
 const MOST_SHOWN: usize = 1 << 20;
@@ -32,6 +33,8 @@ pub(super) struct Request {
     pub key: Option<ClientKey>,
     /// Those of `--header` and `--cookie`.
     pub headers: Vec<(String, String)>,
+    /// `--wait`, in seconds.
+    pub wait: Option<u32>,
 }
 
 fn encoded(text: &str, keep_slash: bool) -> String {
@@ -120,7 +123,7 @@ fn address(url: &str, path: &str) -> Result<Uri, String> {
 
 fn build(url: &str, request: &Request, nonce: Option<&str>) -> Result<http::Request<Bytes>, String> {
     let uri = address(url, &request.path)?;
-    let mut builder = http::Request::builder().method(request.method.as_str()).uri(uri.clone());
+    let mut builder = http::Request::builder().method(request.method.as_str()).uri(uri.clone()).header(WAY, "1");
     if let Some(key) = &request.key {
         let token = request.token.as_deref();
         let proof = dpop::proof(key, &request.method, &uri.to_string(), token, nonce)?;
@@ -178,15 +181,17 @@ pub(super) fn send(url: &str, request: &Request) -> Result<Answer, String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
+    let seconds = request.wait.unwrap_or(LIMIT);
+    let limit = Duration::from_secs(seconds.into());
     let start = Instant::now();
     let exchange = |made| {
         runtime
-            .block_on(v2_transport::call_bounded(made, Some(ca), LIMIT, MOST_READ))
+            .block_on(v2_transport::call_bounded(made, Some(ca), limit, MOST_READ))
             .map_err(|error| match error.kind() {
                 ErrorKind::TimedOut => format!(
                     "no whole answer within {} s. Is the server running at {url}? A stream that \
                      never ends cannot be read by call",
-                    LIMIT.as_secs()
+                    seconds
                 ),
                 _ => format!("no answer: {error}"),
             })
@@ -202,7 +207,11 @@ pub(super) fn send(url: &str, request: &Request) -> Result<Answer, String> {
     }
     let time_ms = start.elapsed().as_secs_f64() * 1000.0;
     let token = request.token.as_deref();
-    let headers = response.headers().iter().map(|(name, value)| Header {
+    // The app never put it there: it is told apart from the answer.
+    let way = response.headers().get(WAY).and_then(|way| serde_json::from_slice::<Vec<Step>>(way.as_bytes()).ok());
+    let way = way.unwrap_or_default().into_iter();
+    let way = way.map(|step| Step { said: shown(step.said.as_bytes(), token).0, ..step }).collect();
+    let headers = response.headers().iter().filter(|(name, _)| **name != WAY).map(|(name, value)| Header {
         name: name.as_str().to_owned(),
         value: shown(value.as_bytes(), token).0,
     });
@@ -216,6 +225,7 @@ pub(super) fn send(url: &str, request: &Request) -> Result<Answer, String> {
         headers,
         body,
         cut,
+        way,
     })
 }
 

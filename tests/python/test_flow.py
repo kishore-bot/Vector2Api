@@ -280,6 +280,9 @@ def test_a_wrong_event_does_not_start(units, text):
 def test_several_workers_need_local_events():
     with pytest.raises(StartupError, match="local=True"):
         App(Open, config=TCP + "workers = 2\n")._enforce()
+    # `serve` asks the same rules as `run`.
+    with pytest.raises(StartupError, match="workers"):
+        App(Open, config=TCP + "workers = 2\n").serve(port=0)
 
 
 async def test_one_request_holds_1024_events_at_most(serving):

@@ -48,7 +48,7 @@ fn asks_for_json_and_for_both_answers() {
     let config = config(&[("tools", r#"["Orders.get"]"#)]).expect("settings");
     let auth = Auth::new(&config);
     assert_eq!(auth.unknown, "Bearer");
-    assert!(auth.metadata.is_none());
+    assert!(!auth.metadata);
     let code = |headers: &[(&str, &str)]| check(&config, &auth, &request(headers, "")).err().map(|web| status(&web));
     assert_eq!(code(&[("accept", "application/json, text/event-stream")]), Some(415));
     assert_eq!(code(&[("content-type", "application/json"), ("accept", "application/json")]), Some(406));
@@ -65,8 +65,9 @@ fn an_allowed_origin_passes_and_the_metadata_names_the_server() {
     allowed.caller = Some(super::fixtures::caller(&["mcp.use"]));
     assert!(check(&config, &auth, &allowed).is_ok());
 
-    let document: serde_json::Value = serde_json::from_slice(&auth.metadata.expect("set")).expect("JSON");
+    let document: serde_json::Value = serde_json::from_slice(&crate::http::metadata(&config, &["orders:read", "mcp.use", "orders:read"])).expect("JSON");
     assert_eq!(document["resource"], "https://api.example/mcp");
     assert_eq!(document["authorization_servers"][0], "https://id.example");
-    assert_eq!(document["scopes_supported"][0], "mcp.use");
+    assert!(auth.metadata);
+    assert_eq!(document["scopes_supported"], serde_json::json!(["mcp.use", "orders:read"]));
 }

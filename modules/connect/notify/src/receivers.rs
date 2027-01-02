@@ -19,6 +19,22 @@ pub(crate) fn phone(number: &str) -> Result<(), Error> {
     if ok { Ok(()) } else { Err(invalid("pass phone= in E.164 form: + and 7 to 15 digits")) }
 }
 
+/// The address of a mail: the same rule as of the mail module, asked at once.
+pub(crate) fn address(address: &str) -> Result<(), Error> {
+    let part = |text: &str| !text.starts_with('.') && !text.ends_with('.') && !text.contains("..");
+    let ok = !address.chars().any(char::is_control)
+        && address.trim().len() <= 254
+        && address.trim().split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && local.bytes().all(|b| b.is_ascii_graphic() && !b"<>,;:\"()[]\\@".contains(&b))
+                && domain.contains('.')
+                && domain.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
+                && part(local)
+                && part(domain)
+        });
+    if ok { Ok(()) } else { Err(invalid("pass address= as a plain address such as name@example.com")) }
+}
+
 pub(crate) fn device(token: &str) -> Result<(), Error> {
     let ok = !token.is_empty()
         && token.len() <= 4096
@@ -39,5 +55,19 @@ pub(crate) fn push_length(title: &str, text: &str) -> Result<(), Error> {
         Ok(())
     } else {
         Err(invalid(format!("this user gets push for this kind; title and text may have {MAX_PUSH_BYTES} bytes")))
+    }
+}
+
+#[cfg(test)]
+mod addresses {
+    use super::address;
+
+    #[test]
+    fn an_address_that_the_mail_would_refuse_is_refused_at_once() {
+        assert!(address("ann@example.com").is_ok());
+        assert!(address(" ann@example.com ").is_ok());
+        for bad in ["ann", "ann@host", "a b@example.com", "ann@example.com\r\nBcc: x@example.com", "a..b@example.com", "@example.com"] {
+            assert!(address(bad).is_err(), "{bad:?}");
+        }
     }
 }

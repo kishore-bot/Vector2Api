@@ -21,6 +21,17 @@ impl<'py> Tools<'py> {
         }
     }
 
+    /// Like [`Tools::check_answer`] for an `@on_error` method, which may also
+    /// name the error that it returns.
+    pub fn check_caught_answer(&self, hints: &Bound<'py, PyDict>, place: &str) -> PyResult<()> {
+        // What stands in `seen` is allowed where it is named.
+        let errors = self.py.get_type::<pyo3::exceptions::PyBaseException>().into_any();
+        match hints.get_item("return")? {
+            Some(hint) => self.answer(&hint, place, &mut vec![errors]),
+            None => self.check_answer(hints, place),
+        }
+    }
+
     /// The type of an `@event`, whose fields go to clients as an answer does.
     pub fn check_value(&self, hint: &Bound<'py, PyAny>, place: &str) -> PyResult<()> {
         self.answer(hint, place, &mut Vec::new())
@@ -72,6 +83,10 @@ impl<'py> Tools<'py> {
             );
         }
         let Ok(class) = base.cast::<PyType>() else {
+            // `sentinel()` of Python 3.15, and that of typing_extensions.
+            if matches!(&*base.get_type().name()?.to_cow()?, "sentinel" | "Sentinel") {
+                stop!("{here} has the sentinel {}. An answer cannot hold it: use None.", base.repr()?);
+            }
             return Ok(());
         };
         let is = |name: &str| class.is_subclass(&self.abc.getattr(name)?);
@@ -95,6 +110,10 @@ impl<'py> Tools<'py> {
         {
             stop!("{here} returns {}. A set holds single values; return a list of classes.", type_name(hint));
         }
+        let allowed = || seen.iter().any(|one| one.cast::<PyType>().is_ok_and(|one| class.is_subclass(one).unwrap_or(false)));
+        if !built_in && !self.is_dataclass(base)? && !self.is_written(class)? && !allowed() {
+            stop!("{here} returns {}, which is no dataclass. {USE_A_CLASS}.", type_name(hint));
+        }
         // An async generator also names what it is sent, which no client sees.
         let shown = if streams { 1 } else { inner.len() };
         for member in inner.iter().take(shown) {
@@ -110,5 +129,21 @@ impl<'py> Tools<'py> {
             }
         }
         Ok(())
+    }
+
+    /// A class of the standard kinds, or one that comes from them.
+    fn is_written(&self, class: &Bound<'py, PyType>) -> PyResult<bool> {
+        let builtins = self.py.import("builtins")?;
+        for name in ["str", "int", "float", "bytes", "bytearray", "memoryview", "list", "tuple", "set", "frozenset"] {
+            if class.is_subclass(&builtins.getattr(name)?)? {
+                return Ok(true);
+            }
+        }
+        for known in [&self.date, &self.time, &self.timedelta, &self.uuid, &self.decimal, &self.enum_class] {
+            if class.is_subclass(known)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }

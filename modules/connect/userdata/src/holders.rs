@@ -19,9 +19,9 @@ const FIRST: usize = 11;
 
 /// The modules that hold persons, in the order of an erase: the account first, so
 /// that nothing new comes while the rest goes.
-const MODULES: [&str; 9] = ["login", "roles", "jobs", "agents", "rag", "notify", "payments", "uploads", "flags"];
+const MODULES: [&str; 11] =
+    ["login", "oauth", "roles", "jobs", "agents", "rag", "notify", "payments", "uploads", "flags", "webhooks"];
 const EVENTS: usize = FIRST + 3 * MODULES.len();
-const WEBHOOKS: usize = EVENTS + 1;
 
 /// A module that holds persons.
 #[derive(Clone, Copy)]
@@ -35,6 +35,30 @@ pub(crate) struct Module {
 pub(crate) struct Modules {
     held: Vec<Module>,
     notes: Vec<String>,
+}
+
+/// What a report says of the stored data that no erase searches, by the modules
+/// of the app.
+pub(crate) fn unsearched(notify: bool, events: bool, webhooks: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if notify {
+        notes.push(
+            "notify: a mail job from before the update keeps its address and text, with no user, until [jobs] \
+             removes it (keep, keep_dead). It is not sent after this erase.",
+        );
+    }
+    if events {
+        notes.push("events: stored event bodies name no user field, so they are not searched.");
+    }
+    if webhooks && notify {
+        notes.push(
+            "webhooks: the events of notices are erased. Those from before the update name no user; they stay until \
+             they are older than [webhooks] keep_days (30 by default). Events that the app sends itself are not searched.",
+        );
+    } else if webhooks {
+        notes.push("webhooks: events that the app sends itself name no user, so they are not searched.");
+    }
+    notes.into_iter().map(str::to_owned).collect()
 }
 
 pub(crate) fn modules(uses: Uses) -> Result<Modules, Error> {
@@ -58,15 +82,10 @@ pub(crate) fn modules(uses: Uses) -> Result<Modules, Error> {
             _ => {}
         }
     }
-    if held.iter().any(|one| one.name == "notify") {
-        notes.push("notify: a mail that still waits keeps its address and text in a job with no user.".into());
-    }
-    if uses.maybe_ask(EVENTS)?.is_some() {
-        notes.push("events: stored event bodies name no user field, so they are not searched.".into());
-    }
-    if uses.maybe_ask(WEBHOOKS)?.is_some() {
-        notes.push("webhooks: stored bodies name no user field, so they are not searched.".into());
-    }
+    let notify = held.iter().any(|one| one.name == "notify");
+    let webhooks = held.iter().any(|one| one.name == "webhooks");
+    let events = uses.maybe_ask(EVENTS)?.is_some();
+    notes.extend(unsearched(notify, events, webhooks));
     Ok(Modules { held, notes })
 }
 

@@ -9,11 +9,12 @@ use v2_db_use::Time;
 use crate::incoming::declare::Declared;
 use crate::incoming::plan::{Hook, Source};
 use crate::incoming::receive::{Answer, belongs, receive};
+use crate::seal::Sealer;
 use crate::incoming::scheme::{Encoding, Headers, Key, Own, Scheme};
 use crate::incoming::shape;
 use crate::repo::Sender;
 use crate::sign;
-use crate::tests::fake::{Fake, NOW, sealer};
+use crate::tests::fake::{Fake, NOW, sealer, KEY};
 
 const SECRET: &str = "whsec_new_0123456789abcdef";
 const OLD: &str = "whsec_old_0123456789abcdef";
@@ -230,6 +231,12 @@ async fn a_stored_sender_has_its_own_secret_and_tenant() {
     let known = receive(&fake, &sealer(), &hook, STORED, &given, BODY, NOW).await.unwrap();
     assert_eq!(known, Answer::Taken);
     assert_eq!(fake.taken.borrow()[0].tenant, "globex");
+    // With a new `data` and the key above as `previous_data`, a good call moves the secret.
+    let changed = Sealer::new("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", KEY).unwrap();
+    receive(&fake, &changed, &hook, STORED, &given, BODY, NOW).await.unwrap();
+    let moved = fake.sender.borrow().clone().unwrap().secret;
+    let alone = Sealer::new("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "").unwrap();
+    assert!(alone.open(&moved, &belongs("globex", STORED)).is_ok());
 }
 
 /// `int | str | None`, and an object or nothing.

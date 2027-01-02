@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use v2_studio_format::Advise;
 
+use super::ai::Bound;
 use super::{Event, Server};
 use crate::features::suggestions::key;
 use crate::project::argv;
 use crate::run::live::{Live, Told};
 use crate::run::tool::Done;
-use crate::safety::token::Token;
 use crate::studio::chat::{controls, frame, live, talk};
 use crate::studio::html::Html;
 
@@ -62,7 +62,7 @@ impl Chat {
 
 impl Server {
     /// `show`: print what would be sent, and send nothing.
-    pub(super) fn chat_ask(&mut self, question: &str, show: bool, secret: Option<Token>) {
+    pub(super) fn chat_ask(&mut self, question: &str, show: bool, secret: Option<Bound>) {
         let question = question.trim();
         if self.chat.running() || question.is_empty() || question.len() > 4000 {
             return;
@@ -73,7 +73,7 @@ impl Server {
             return;
         };
         let talk = json!({
-            "key": secret.as_ref().map(Token::secret),
+            "key": secret.as_ref().map(Bound::input),
             "talk": self.chat.turns,
             "question": question,
         });

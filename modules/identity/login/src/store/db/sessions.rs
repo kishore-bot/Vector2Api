@@ -8,6 +8,7 @@ pub(super) const ADD_SESSION: Fun = Fun("add_session");
 pub(super) const ROTATE: Fun = Fun("rotate");
 pub(super) const SESSION_DIGEST: Fun = Fun("session_digest");
 pub(super) const END_SESSION: Fun = Fun("end_session");
+pub(super) const NOTE_ENDED: Fun = Fun("note_ended");
 pub(super) const PRUNE_SESSIONS: Fun = Fun("prune_sessions");
 pub(super) const ENDED_AFTER: Fun = Fun("ended_after");
 pub(super) const ENDED_SESSIONS_AFTER: Fun = Fun("ended_sessions_after");
@@ -58,6 +59,8 @@ pub(super) fn functions() -> Vec<Function> {
         Function::new(END_SESSION, &[SESSION, NAMED, KEPT])
             .then(remove(SESSIONS).when(ID.eq(SESSION)).named("changed"))
             .then(check(counted("changed"), Sign::Greater, 0, "E_CONFLICT", "no such session"))
+            .then(put(ENDED_SESSIONS, &[ID]).set(ID.set(NAMED)).set(UNTIL.set(KEPT)).update(UNTIL.set(KEPT))),
+        Function::new(NOTE_ENDED, &[NAMED, KEPT])
             .then(put(ENDED_SESSIONS, &[ID]).set(ID.set(NAMED)).set(UNTIL.set(KEPT)).update(UNTIL.set(KEPT))),
         one(PRUNE_SESSIONS, &[WHO, NOW], remove(SESSIONS).when(USER_ID.eq(WHO)).when(EXPIRES.le(NOW))),
         Function::new(ENDED_AFTER, &[AFTER, NOW, MOST])

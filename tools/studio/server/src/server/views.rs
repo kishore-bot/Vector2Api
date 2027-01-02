@@ -63,7 +63,10 @@ impl Server {
         };
         match event {
             ViewEvent::App { what } => match what.as_str() {
-                "run" => self.run_app(),
+                "run" => {
+                    self.without_debugger();
+                    self.run_app();
+                }
                 "stop" => self.stop_app(false),
                 "restart" => self.stop_app(true),
                 _ => {}

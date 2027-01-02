@@ -81,8 +81,10 @@ The last answer:
 
 URLs are HTTPS, or HTTP to this computer. The body of a request is at most
 262144 bytes. With `authorization_servers`, a client finds them at
-`/.well-known/oauth-protected-resource/mcp`; the tokens are checked as on every
-route ([oidc.md](oidc.md), [login.md](login.md)).
+`/.well-known/oauth-protected-resource/mcp`, with the permissions of your tools as the
+scopes to ask for; the tokens are checked as on every route ([oidc.md](oidc.md),
+[login.md](login.md)). With the module [`oauth`](oauth.md#ai-agents-mcp) this app is that
+server itself.
 
 ## Who may call
 

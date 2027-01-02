@@ -245,7 +245,7 @@ fn a_real_server_needs_a_certificate() {
     assert_eq!(
         error,
         "cannot start uat, a rule is broken: server.cert: set cert and key in [server]. Only dev \
-         makes its own certificate (vector.toml line 1)"
+         makes its own certificate. To try the app here: vector2 dev (vector.toml line 1)"
     );
     let release = open("release");
     assert_eq!(

@@ -1,8 +1,10 @@
-//! Anthropic Messages. Request shape from the Messages reference of 2026: `max_tokens`
-//! is required, `system` is a string, `tools` take `input_schema`, and a stream has
-//! `message_start`, `content_block_*`, `message_delta` and `message_stop` events.
-//! The `anthropic-version` header is `2023-06-01`, as in 1.0.0; it is not on the
-//! fetched page, so it is checked against the live API before a release.
+//! Anthropic Messages. `max_tokens` is required, `system` is a string or text blocks,
+//! `tools` take `input_schema`, a typed answer is `output_config.format`, and a stream
+//! has `message_start`, `content_block_*`, `message_delta` and `message_stop` events.
+//! The `anthropic-version` header is `2026-10-21`
+//! (platform.claude.com/docs/en/api/migration-2026-10-21, read 1 January 2027): it
+//! refuses `temperature`, and of what else it changes nothing is sent or read here.
+//! Not yet run against the live API.
 
 use serde_json::{Value, json};
 use v2_sdk::Error;
@@ -12,10 +14,14 @@ use crate::{Built, Event, Reply, Usage, auth, body, parse_answer};
 use crate::error::{refused, unavailable};
 use crate::plan::{Call, Item, Plan, Role};
 use crate::Endpoint;
+use crate::anthropic_schema::fitted;
+
+/// Why an anthropic call with a `temperature` does not leave.
+pub const NO_TEMPERATURE: &str = "anthropic models take no temperature; leave temperature out, or use an openai or gemini profile";
 
 pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) -> Result<Built, Error> {
-    if plan.schema.is_some() {
-        return Err(refused("E_VALIDATION", "typed answers need provider openai or gemini; anthropic does not take a schema here"));
+    if plan.temperature.is_some() {
+        return Err(refused("E_VALIDATION", NO_TEMPERATURE));
     }
     let mut request = json!({
         "model": route.model,
@@ -23,19 +29,23 @@ pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) ->
         "messages": messages(plan)?,
         "stream": stream,
     });
-    let system: Vec<&str> = plan
+    let system: Vec<(&str, bool)> = plan
         .items
         .iter()
         .filter_map(|item| match item {
-            Item::Text { role: Role::System, text, .. } => Some(text.as_str()),
+            Item::Text { role: Role::System, text, cache } => Some((text.as_str(), *cache)),
             _ => None,
         })
         .collect();
-    if !system.is_empty() {
-        request["system"] = json!(system.join("\n"));
+    if system.iter().any(|(_, cache)| *cache) {
+        // Blocks, because only a block can carry the mark of the cache.
+        request["system"] = system.iter().map(|(text, cache)| text_block(text, *cache)).collect();
+    } else if !system.is_empty() {
+        let texts: Vec<&str> = system.iter().map(|(text, _)| *text).collect();
+        request["system"] = json!(texts.join("\n"));
     }
-    if let Some(temperature) = plan.temperature {
-        request["temperature"] = json!(temperature);
+    if let Some(text) = &plan.schema {
+        request["output_config"] = json!({"format": {"type": "json_schema", "schema": fitted(schema(text)?)}});
     }
     if !plan.tools.is_empty() {
         request["tools"] = plan
@@ -46,12 +56,21 @@ pub fn chat(route: &Endpoint<'_>, plan: &Plan, max_output: u64, stream: bool) ->
             .into();
     }
     let mut headers = auth(route, "x-api-key", str::to_owned)?;
-    headers.push(("anthropic-version", "2023-06-01".to_owned()));
+    headers.push(("anthropic-version", "2026-10-21".to_owned()));
     Ok(Built { path: "/messages".to_owned(), body: body(&request)?, auth: headers })
 }
 
 fn schema(text: &str) -> Result<Value, Error> {
     serde_json::from_str(text).map_err(|_| refused("E_VALIDATION", "a schema must be JSON Schema text"))
+}
+
+/// `cache`: the provider keeps everything up to this block for the next request.
+fn text_block(text: &str, cache: bool) -> Value {
+    let mut block = json!({"type": "text", "text": text});
+    if cache {
+        block["cache_control"] = json!({"type": "ephemeral"});
+    }
+    block
 }
 
 /// The Anthropic messages. Consecutive turns of one role are merged, as the API asks.
@@ -67,11 +86,7 @@ fn messages(plan: &Plan) -> Result<Vec<Value>, Error> {
             Item::Text { role: Role::System, .. } => {}
             Item::Text { role, text, cache } => {
                 let role = if *role == Role::Assistant { "assistant" } else { "user" };
-                let mut block = json!({"type": "text", "text": text});
-                if *cache {
-                    block["cache_control"] = json!({"type": "ephemeral"});
-                }
-                push(role, block);
+                push(role, text_block(text, *cache));
             }
             Item::Calls(calls) => {
                 for call in calls {
@@ -109,6 +124,10 @@ pub fn read(bytes: &[u8]) -> Result<Reply, Error> {
         }
     }
     let stop = value.get("stop_reason").and_then(Value::as_str).unwrap_or("unknown").to_owned();
+    // The API says to use nothing of an answer that missed its schema, tool calls included.
+    if stop == "schema_enforcement_failed" {
+        return Err(unavailable());
+    }
     let usage = value.get("usage").map(|usage| counts(usage, 0)).unwrap_or_default();
     Ok(Reply { text, calls, usage, stop })
 }
@@ -178,4 +197,59 @@ pub fn event(state: &mut Partial, value: &Value, out: &mut Vec<Event>) -> Result
         _ => {}
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kind::Kind;
+
+    type Headers = Vec<(&'static str, String)>;
+
+    fn sent(plan: &Plan) -> Result<(Value, Headers), Error> {
+        let route = Endpoint {
+            kind: Kind::Anthropic,
+            base: Kind::Anthropic.default_base(),
+            key: Some("k"),
+            model: "m",
+            plain: false,
+            effort: None,
+        };
+        let built = chat(&route, plan, 100, false)?;
+        Ok((serde_json::from_slice(&built.body).expect("JSON"), built.auth))
+    }
+
+    fn asked() -> Plan {
+        Plan { items: vec![Item::Text { role: Role::User, text: "hi".into(), cache: false }], ..Plan::default() }
+    }
+
+    #[test]
+    fn the_request_names_the_api_version_of_2026_10_21() {
+        let (body, headers) = sent(&asked()).expect("built");
+        assert!(headers.contains(&("anthropic-version", "2026-10-21".to_owned())), "{headers:?}");
+        assert!(body.get("output_config").is_none() && body.get("temperature").is_none(), "{body}");
+    }
+
+    #[test]
+    fn a_temperature_is_refused_before_anything_is_sent() {
+        for value in [0.0, 0.5, 1.0] {
+            let error = sent(&Plan { temperature: Some(value), ..asked() }).expect_err("refused");
+            assert!(format!("{error:?}").contains("leave temperature out"), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_typed_answer_asks_for_its_schema() {
+        let schema = r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#;
+        let (body, _) = sent(&Plan { schema: Some(schema.into()), ..asked() }).expect("built");
+        let wanted: Value = serde_json::from_str(schema).expect("JSON");
+        assert_eq!(body["output_config"], json!({"format": {"type": "json_schema", "schema": wanted}}));
+    }
+
+    #[test]
+    fn an_answer_that_missed_its_schema_is_not_used() {
+        let missed = br#"{"content":[{"type":"text","text":"{"}],"stop_reason":"schema_enforcement_failed"}"#;
+        assert!(read(missed).is_err());
+        assert!(read(br#"{"content":[],"stop_reason":"end_turn"}"#).is_ok());
+    }
 }

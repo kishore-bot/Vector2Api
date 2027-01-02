@@ -15,6 +15,7 @@ use crate::{health, wire};
 const ROUTES: usize = 0;
 const CALL: usize = 1;
 const OPEN: usize = 2;
+const MAY_CALL: usize = 3;
 
 /// The plan of the app.
 pub(crate) struct Ready {
@@ -29,6 +30,8 @@ pub struct State {
     routes: Ask,
     pub(crate) call: Ask,
     pub(crate) open: Reader,
+    /// `engine.may_call/1`: the login, asked before a message is read.
+    pub(crate) may_call: Ask,
     /// Set by `prepare`. `Err` says why gRPC cannot be served.
     pub(crate) ready: OnceLock<Result<Arc<Ready>, String>>,
 }
@@ -42,20 +45,25 @@ impl State {
             routes: uses.ask(ROUTES)?,
             call: uses.ask(CALL)?,
             open: uses.reader(OPEN)?,
+            may_call: uses.ask(MAY_CALL)?,
             ready: OnceLock::new(),
         })
     }
 
-    /// The routes of the app as `engine.routes/1` lists them.
-    pub(crate) async fn routes(&self) -> Result<Vec<Route>, Error> {
+    /// The routes of the app as `engine.routes/1` lists them. With `callable`
+    /// only those that `engine.call/1` can run.
+    pub(crate) async fn routes(&self, callable: bool) -> Result<Vec<Route>, Error> {
         let odd = || Error::failed("routes", "engine.routes/1 answered in an unknown form. Update vector2api.");
-        match self.routes.ask(Val::list([])).await? {
+        let asked = callable.then(|| Val::from("callable"));
+        match self.routes.ask(Val::list(asked)).await? {
             Reply::Value(Val::List(rows)) => rows.into_iter().map(|row| route(row).ok_or_else(odd)).collect(),
             _ => Err(odd()),
         }
     }
 
-    fn plan(&self, routes: &[Route]) -> Result<Ready, String> {
+    /// `every` also has the routes that no call can run: a file that was written
+    /// while they were offered still fits.
+    fn plan(&self, routes: &[Route], every: &[Route]) -> Result<Ready, String> {
         let (api, left_out) = model::build(routes)?;
         for name in left_out {
             self.host.log(Level::Warn, &format!("grpc: {name} has no gRPC name, so it is not offered over gRPC"));
@@ -67,7 +75,8 @@ impl State {
         let old = numbers::parse(&text).map_err(|why| {
             format!("{}: {why}. Take the last committed file back, then run vector2 grpc proto.", self.config.proto)
         })?;
-        if numbers::merge(&api, &self.config.package, &old) != old {
+        let fits = |api: &model::Api| numbers::merge(api, &self.config.package, &old) == old;
+        if !fits(&api) && !model::build(every).is_ok_and(|(every, _)| fits(&every)) {
             return Err(format!("{} does not fit the app. {again}", self.config.proto));
         }
         let package = &self.config.package;
@@ -85,15 +94,15 @@ impl State {
 fn route(row: Val) -> Option<Route> {
     let Val::List(cells) = row else { return None };
     let cells: [Val; 11] = cells.try_into().ok()?;
-    let [number, name, _, _, _, stream, _, _, _, input, output] = cells;
-    match (number, name, stream, input, output) {
-        (Val::Int(number), Val::Text(name), Val::Bool(stream), Val::Text(input), output) => {
+    let [number, name, _, _, _, stream, public, _, _, input, output] = cells;
+    match (number, name, stream, public, input, output) {
+        (Val::Int(number), Val::Text(name), Val::Bool(stream), Val::Bool(public), Val::Text(input), output) => {
             let output = match output {
                 Val::Text(text) => Some(text),
                 Val::Null => None,
                 _ => return None,
             };
-            Some(Route { number, name, stream, input, output })
+            Some(Route { number, name, stream, public, input, output })
         }
         _ => None,
     }
@@ -104,8 +113,8 @@ fn route(row: Val) -> Option<Route> {
 pub(crate) fn prepare(call: Call<State>) -> Work {
     Box::pin(async move {
         let state = call.instance();
-        let routes = state.routes().await?;
-        let _ = state.ready.set(state.plan(&routes).map(Arc::new));
+        let (routes, every) = (state.routes(true).await?, state.routes(false).await?);
+        let _ = state.ready.set(state.plan(&routes, &every).map(Arc::new));
         Ok(Reply::Nothing)
     })
 }

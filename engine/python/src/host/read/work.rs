@@ -69,6 +69,7 @@ pub(super) fn works<'py>(
             calls,
             sets: None,
             carry: None,
+            late: Default::default(),
         })
     };
     let works = drafts_of_work.into_iter().map(runnable).collect::<PyResult<Vec<_>>>()?;
@@ -139,7 +140,7 @@ pub(super) fn afters(
             };
             let calls = Reach::of(world, &plan.start, this, &method.needs)?.contract;
             let makers = makers(world, &method.needs.steps, None)?;
-            Ok(Runnable { method: Arc::new(method), makers, calls, sets: None, carry: None })
+            Ok(Runnable { method: Arc::new(method), makers, calls, sets: None, carry: None, late: Default::default() })
         })
         .collect::<PyResult<Vec<Runnable>>>()?;
     let taken: Vec<&str> = afters.iter().map(|one| one.method.info.name.as_str()).collect();

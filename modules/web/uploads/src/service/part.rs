@@ -6,9 +6,11 @@ use v2_sdk::Error;
 use crate::body::Body;
 use crate::caller::Caller;
 use crate::date;
+use crate::flying::Flight;
 use crate::layout::{Found, MOST_PARTS};
 use crate::store::Files;
 use crate::tus::{self, Answer, Asked};
+use crate::writers::Writer;
 
 /// The bytes of one part in storage. With `MOST_PARTS` it holds 8 GiB.
 pub(crate) const SEGMENT: usize = 8 << 20;
@@ -40,28 +42,42 @@ struct Writing<'a, F> {
     /// The bytes that are stored.
     at: u64,
     parts: usize,
+    writer: &'a Writer,
+    /// The info file, which the quota did not count at the start.
+    info: String,
+}
+
+/// Whether the bytes that fly now fit the quota of `[files]` beside what is stored. At the
+/// start every user of a tenant is told the same room, so it is asked again for each part.
+async fn fits(files: &impl Files, who: &Caller, info: &str, flying: u64) -> Result<bool, Error> {
+    let Some(quota) = files.quota().await? else { return Ok(true) };
+    let noted = files.size(&who.asker, info).await?.unwrap_or(0);
+    Ok(files.used(&who.asker).await?.saturating_sub(noted).saturating_add(flying) <= quota)
 }
 
 impl<F: Files> Writing<'_, F> {
-    /// Stores `data` as the next part. `false`: the upload has too many parts.
-    async fn store(&mut self, data: Vec<u8>) -> Result<bool, Error> {
+    /// Stores `data` as the next part. `Some`: why it was not stored.
+    async fn store(&mut self, data: Vec<u8>) -> Result<Option<Answer>, Error> {
         if data.is_empty() {
-            return Ok(true);
+            return Ok(None);
         }
         if self.parts >= MOST_PARTS {
-            return Ok(false);
+            return Ok(Some(Answer::refuse(413, "too many parts. Send bigger ones")));
         }
+        let Some(_storing) = self.writer.store().await else {
+            return Ok(Some(Answer::refuse(409, "a newer request writes this upload. Ask with HEAD where it stands")));
+        };
         let size = data.len() as u64;
+        let (_flight, flying) = Flight::begin(self.files, &self.who.tenant, size);
+        if !fits(self.files, self.who, &self.info, flying).await? {
+            return Ok(Some(super::create::no_room()));
+        }
         let path = format!("{}/p{}.{size}", self.folder, self.at);
         self.files.put(&self.who.asker, &path, data).await?;
         self.at += size;
         self.parts += 1;
-        Ok(true)
+        Ok(None)
     }
-}
-
-fn too_many() -> Answer {
-    Answer::refuse(413, "too many parts. Send bigger ones")
 }
 
 #[allow(clippy::too_many_arguments)] // The request, the upload and where it stands.
@@ -71,8 +87,8 @@ pub(super) async fn patch(
     found: &Found,
     asked: Asked,
     body: &mut impl Body,
-    expires: u64,
-    length: u64,
+    writer: &Writer,
+    (expires, length): (u64, u64),
 ) -> Result<Answer, Error> {
     if asked.content_type.as_deref() != Some(tus::PART_TYPE) {
         return Ok(Answer::refuse(415, "send Content-Type: application/offset+octet-stream"));
@@ -84,7 +100,8 @@ pub(super) async fn patch(
     }
     let folder = found.files.first().and_then(|path| path.rsplit_once('/')).map(|(folder, _)| folder);
     let folder = folder.ok_or_else(|| Error::failed("storage", "an upload has no folder"))?;
-    let mut writing = Writing { files, who, folder, at: offset, parts: found.parts.len() };
+    let info = format!("{folder}/i{expires}.{length}");
+    let mut writing = Writing { files, who, folder, at: offset, parts: found.parts.len(), writer, info };
     let mut held = Vec::new();
     loop {
         let piece = match body.next().await {
@@ -104,12 +121,14 @@ pub(super) async fn patch(
         } else {
             held.extend_from_slice(&piece);
         }
-        if held.len() >= SEGMENT && !writing.store(std::mem::take(&mut held)).await? {
-            return Ok(too_many());
+        if held.len() >= SEGMENT
+            && let Some(refused) = writing.store(std::mem::take(&mut held)).await?
+        {
+            return Ok(refused);
         }
     }
-    if !writing.store(held).await? {
-        return Ok(too_many());
+    if let Some(refused) = writing.store(held).await? {
+        return Ok(refused);
     }
     Ok(Answer::new(204).header("upload-offset", writing.at).header("upload-expires", date::http(expires)))
 }

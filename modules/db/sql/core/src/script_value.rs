@@ -42,7 +42,15 @@ pub(crate) fn put_value(
                 Math::Sub => "-",
                 Math::Mul => "*",
             };
-            Ok(format!("({l} {sign} {r})"))
+            let sum = format!("({l} {sign} {r})");
+            // SQLite makes a number with a point of a whole number that is too
+            // large, and Infinity of a float, and keeps both: the functions
+            // refuse them, as PostgreSQL does.
+            Ok(match (d.engine(), kind) {
+                (Engine::Sqlite, Kind::Int | Kind::Duration) => format!("vector2_int{sum}"),
+                (Engine::Sqlite, Kind::Float) => format!("vector2_float{sum}"),
+                _ => sum,
+            })
         }
     }
 }

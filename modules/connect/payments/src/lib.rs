@@ -26,6 +26,7 @@ mod request;
 mod service;
 mod settings;
 mod store;
+mod stuck;
 mod tickets;
 mod wire;
 mod work;

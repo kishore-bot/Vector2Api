@@ -54,12 +54,13 @@ def environment(tool):
     return env
 
 
-@pytest.mark.parametrize("tool", ["uv", "pip"])
-def test_from_the_index_to_an_answer(index, tmp_path, tool):
+# The engine is another file for each Python; pip takes the Python that runs this.
+@pytest.mark.parametrize("tool, python", [("uv", "3.13"), ("uv", "3.14"), ("uv", "3.15"), ("pip", None)])
+def test_from_the_index_to_an_answer(index, tmp_path, tool, python):
     env = environment(tool)
     version = next(pathlib.Path(PUBLISHED, "index").glob("*.whl")).name.split("-")[1]
     if tool == "uv":
-        run("uv", "venv", "-q", "--python", "3.15", "env", cwd=tmp_path, env=env)
+        run("uv", "venv", "-q", "--python", python, "env", cwd=tmp_path, env=env)
         run("uv", "pip", "install", "-q", "--python", tmp_path / "env" / BIN / f"python{END}", f"vector2api=={version}", cwd=tmp_path, env=env)
     else:
         run(sys.executable, "-m", "venv", "env", cwd=tmp_path, env=env)
@@ -90,7 +91,7 @@ def test_from_the_index_to_an_answer(index, tmp_path, tool):
     # A good package with other content, from the right address, is refused: nothing changes.
     for wheel in index.glob("vector2api_csv-*"):
         with zipfile.ZipFile(wheel, "a") as archive:
-            archive.writestr(f"vector2/csv/more_{tool}.py", "print('not ours')")
+            archive.writestr(f"vector2/csv/more_{tool}_{python}.py", "print('not ours')")
     with pytest.raises(AssertionError, match="(?i)hash"):
         run(vector2, "install", "csv", cwd=shop, env=env)
     assert (shop / "pyproject.toml").read_text("utf-8") == project

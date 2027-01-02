@@ -22,7 +22,7 @@ impl Target {
         }
     }
 
-    fn of(triple: &str) -> Result<Self, String> {
+    pub(crate) fn of(triple: &str) -> Result<Self, String> {
         let os = [("windows", "windows"), ("linux", "linux"), ("darwin", "macos")]
             .into_iter()
             .find_map(|(part, os)| triple.split('-').any(|one| one == part).then_some(os))
@@ -39,6 +39,11 @@ impl Target {
     /// Whether the C compiler is the one of Visual Studio.
     pub fn is_msvc(&self) -> bool {
         self.folder.as_ref().map_or(cfg!(target_env = "msvc"), |triple| triple.ends_with("-msvc"))
+    }
+
+    /// Whether the C library is musl.
+    pub fn is_musl(&self) -> bool {
+        self.folder.as_ref().map_or(cfg!(target_env = "musl"), |triple| triple.contains("musl"))
     }
 
     /// The end of the name of a program.

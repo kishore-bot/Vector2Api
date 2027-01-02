@@ -77,6 +77,26 @@ async fn a_file_opens_in_wal_and_a_reader_reads_it() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// The last connection removes the `-wal` by its name when it closes. Late, that would be
+/// the one of a new database with the same name, such as the one of the next test, whose
+/// readers then fail with "disk I/O error".
+#[tokio::test]
+async fn nothing_of_a_closed_database_is_still_open() {
+    let path = scratch_file("closed.db");
+    for round in 0..40 {
+        let lane = |reader| Arc::new(Lane::new(Target::File(path.clone()), reader, 2, Duration::from_secs(2)));
+        let (writer, readers) = (lane(false), lane(true));
+        let made = scalar(&writer, "CREATE TABLE IF NOT EXISTS t (a) RETURNING 1").await;
+        assert!(made.starts_with("error"), "no row comes back: {made}");
+        scalar(&writer, "INSERT INTO t VALUES (1) RETURNING a").await;
+        let (one, two) = (readers.lease().await.expect("one"), readers.lease().await.expect("two"));
+        drop((one, two));
+        assert!(path.with_extension("db-wal").exists());
+        drop((readers, writer));
+        assert!(!path.with_extension("db-wal").exists(), "round {round}: a connection is still open");
+    }
+}
+
 #[tokio::test]
 async fn a_statement_over_its_limit_is_too_slow() {
     let lane = memory();
@@ -113,4 +133,24 @@ fn a_memory_entry_takes_no_readers_setting() {
     let pairs = vec![("kind".to_owned(), "sqlite".to_owned()), ("name".to_owned(), ":memory:".to_owned())];
     let config = Config::parse("", &pairs, std::path::Path::new("/app")).expect("valid");
     assert_eq!(config.target, Target::Memory);
+}
+
+#[tokio::test]
+async fn a_connection_that_a_cancelled_read_left_busy_is_not_the_next_one() {
+    let file = Target::File(scratch_file("busy.db"));
+    let lane = Arc::new(Lane::new(file, false, 2, Duration::from_secs(2)));
+    let first = lane.lease().await.expect("one");
+    let second = lane.lease().await.expect("two");
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let call = second.worker().call(move |_| held.recv_timeout(Duration::from_secs(5)).is_ok());
+    // The caller leaves while the statement runs.
+    assert!(tokio::time::timeout(Duration::from_millis(20), call).await.is_err());
+    drop(first);
+    drop(second);
+    for _ in 0..3 {
+        let lease = lane.lease().await.expect("a free one");
+        let answer = tokio::time::timeout(Duration::from_millis(500), lease.worker().call(|_| 1)).await;
+        assert!(answer.is_ok(), "it waits behind the statement that was left");
+    }
+    release.send(()).expect("the statement still waits");
 }

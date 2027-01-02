@@ -1,6 +1,8 @@
 //! An app with the modules `events` and `sqlite` on a database file. A broker of
 //! `[events] forward` takes and finishes, so a test decides every end itself.
 
+#![allow(dead_code)] // each test file uses a part
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -123,19 +125,56 @@ pub fn open(data: &Path) -> App {
 pub fn open_on(data: &Path, kind: &str, entry: Section, made: bool) -> App {
     let app = unmade(data, kind, entry);
     // Once: two processes must not make the same tables at one time.
-    if !made {
-        // PostgreSQL makes tables without a migration only in a database of its own.
-        let words = [text(if kind == "sqlite" { "create" } else { "migrate" })];
-        let folder = data.display().to_string();
-        let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
-        app.call("db.command/1", &args).expect("makes the tables");
-    }
-    app.call("events.ready/1", &[]).expect("ready");
+    // PostgreSQL makes tables without a migration only in a database of its own.
+    let word = if kind == "sqlite" { "create" } else { "migrate" };
+    ready(data, &app, if made { "" } else { word });
     app
 }
 
 /// The app before its tables are made and before `ready`.
 pub fn unmade(data: &Path, kind: &str, entry: Section) -> App {
+    let mut events = Section::empty();
+    events.set("poll", Setting::Text("50ms".into()));
+    events.set("forward", Setting::List(vec![Setting::Text(BROKER.into())]));
+    unmade_with(data, kind, entry, events)
+}
+
+/// The app on its SQLite file as it is, with these lines of `[events]`.
+pub fn reopen(data: &Path, events: Section) -> App {
+    let mut entry = Section::empty();
+    entry.set("kind", Setting::Text("sqlite".into()));
+    entry.set("name", Setting::Text("events.db".into()));
+    let app = unmade_with(data, "sqlite", entry, events);
+    app.call("events.ready/1", &[]).expect("ready");
+    app
+}
+
+/// The app of one service of a split app, on the SQLite file that they share.
+pub fn service(data: &Path, name: &str) -> App {
+    let mut entry = Section::empty();
+    entry.set("kind", Setting::Text("sqlite".into()));
+    entry.set("name", Setting::Text("events.db".into()));
+    let mut events = Section::empty();
+    events.set("poll", Setting::Text("50ms".into()));
+    events.set("forward", Setting::List(vec![Setting::Text(BROKER.into())]));
+    events.set("service", Setting::Text(name.into()));
+    let made = data.join("events.db").exists();
+    let app = unmade_with(data, "sqlite", entry, events);
+    ready(data, &app, if made { "" } else { "create" });
+    app
+}
+
+/// Makes the tables with this word of `vector2 db`, if there is one, and starts.
+fn ready(data: &Path, app: &App, word: &str) {
+    if !word.is_empty() {
+        let (folder, words) = (data.display().to_string(), [text(word)]);
+        let args = [text(""), text(&folder), Cell::list(&words).expect("short"), text("dev")];
+        app.call("db.command/1", &args).expect("makes the tables");
+    }
+    app.call("events.ready/1", &[]).expect("ready");
+}
+
+fn unmade_with(data: &Path, kind: &str, entry: Section, events: Section) -> App {
     let root = TempDir::new().expect("temp");
     let db = "[module]\nname = \"db\"\nabout = \"x\"\nstate = \"trial\"\nlibrary = false\n";
     install(root.path(), "db", db, false);
@@ -150,9 +189,6 @@ pub fn unmade(data: &Path, kind: &str, entry: Section) -> App {
     let mut database = Section::empty();
     database.set("folder", Setting::Text(data.display().to_string()));
     database.add_entry("", entry);
-    let mut events = Section::empty();
-    events.set("poll", Setting::Text("50ms".into()));
-    events.set("forward", Setting::List(vec![Setting::Text(BROKER.into())]));
     let kinds = vec![KindEntry { entry: String::new(), module: kind.into(), section: "db".into() }];
     let sections = [(kind.into(), database), ("events".into(), events)];
     let set = Arc::new(Set::open(&loaded, &sections, kinds, 64).expect("opens"));
@@ -171,10 +207,19 @@ impl App {
 
     /// Stores an event of the tenant "acme" with `number` as its data.
     pub fn publish(&self, key: &str, number: i64) {
+        self.publish_as("acme", key, number);
+    }
+
+    pub fn publish_as(&self, tenant: &str, key: &str, number: i64) {
+        self.try_publish(tenant, key, number).expect("stored");
+    }
+
+    /// The code of the refusal, when the event was not stored.
+    pub fn try_publish(&self, tenant: &str, key: &str, number: i64) -> Result<(), String> {
         let data = number.to_string();
         let data = Cell::bytes(data.as_bytes()).expect("short");
-        let args = [text("Paid"), data, text(key), text("acme"), Cell::NULL];
-        self.call("events.publish/1", &args).expect("stored");
+        let args = [text("Paid"), data, text(key), text(tenant), Cell::NULL];
+        self.call("events.publish/1", &args).map(drop).map_err(|error| error.code.to_string())
     }
 
     pub fn take(&self) -> Vec<Taken> {
@@ -221,6 +266,12 @@ impl App {
             },
             Err(error) => Err(error.code.to_string()),
         }
+    }
+
+    /// `events.finish/1` with "dead".
+    pub fn die(&self, one: &Taken) {
+        let args = [text(&one.id), text(&one.token), text("dead"), text("broken"), text("no")];
+        self.call("events.finish/1", &args).expect("ended");
     }
 
     /// All ends at one time: the database is held until every one of them waits.

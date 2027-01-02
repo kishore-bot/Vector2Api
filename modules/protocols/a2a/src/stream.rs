@@ -59,7 +59,7 @@ pub(crate) fn send(state: Arc<State>, caller: Caller, id: Id<'_>, raw: &str) -> 
     let sent = params::send(raw)?;
     state.config.takes(&sent)?;
     let open = state.streams.enter(&caller.tenant, &caller.user, state.config.streams)?;
-    let running = state.running.enter(&caller.tenant, &caller.user, state.config.running)?;
+    let running = state.running.answering(&caller.tenant, &caller.user, state.config.running)?;
     let id = id.raw().to_owned();
     Ok(Reply::with_flow(head(), move |mut out| {
         Box::pin(async move {

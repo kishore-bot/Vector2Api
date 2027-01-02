@@ -86,3 +86,19 @@ fn a_replacement_must_match_exactly_one() {
     let wanted = "replace=fake matches 2 providers of Base: A at app:2, B at app:3. It must";
     assert!(error.starts_with(wanted), "{error}");
 }
+
+#[test]
+fn a_replacement_takes_after_the_provider_of_the_flavor_in_use() {
+    let mut app = app();
+    let base = app.ty("Store", &[]);
+    let middle = app.ty("SqlStore", &[base]);
+    let release = app.function("release_store", base, &[]);
+    app.flavors(release, &["release"]);
+    let dev = app.function("dev_store", middle, &[]);
+    app.flavors(dev, &["dev"]);
+    let below = app.ty("FakeStore", &[middle]);
+    let fake = app.source("FakeStore", Kind::Class, below, &[]);
+    let unit = app.unit("Shop", &[want("store", middle)]);
+    let start = app.start_with(&[unit], &[], &[fake]);
+    assert_eq!(start, ["FakeStore", "Shop store=FakeStore"]);
+}

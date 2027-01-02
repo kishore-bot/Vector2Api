@@ -11,6 +11,7 @@
 //! api_keys = true
 //! totp = true                    # needs the secret login.data
 //! passkeys = "shop.example.com"
+//! change_mails = true            # tell the owner when the login changes
 //! reset_url = "https://shop.example.com/reset"      # needs mail
 //! confirm_mail = true            # with confirm_url; needs mail
 //! access = "15m"
@@ -100,7 +101,14 @@ impl Module for Login {
         Service::later("login.person_export/1", services::person::person_export),
         Service::later("login.person_erase/1", services::person::person_erase),
         Service::later("login.remove_keys/1", services::app::remove_keys),
+        Service::later("login.stop_two_step/1", services::app::stop_two_step),
+        Service::later("login.remove_passkeys/1", services::app::remove_passkeys),
         Service::later("login.passkeys/1", services::app::passkeys),
+        Service::later("login.oauth/1", services::outside::told),
+        Service::later("login.oauth_account/1", services::outside::account),
+        Service::later("login.oauth_token/1", services::outside::token),
+        Service::later("login.oauth_program/1", services::outside::program),
+        Service::later("login.oauth_end/1", services::outside::end),
     ];
 
     fn open(settings: Config, host: &Host) -> Result<Arc<State>, Error> {

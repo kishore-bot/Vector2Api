@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use v2_db::model::Catalog;
-use v2_sql::MySql;
+use v2_sql::{Dialect, MySql};
 
 use crate::apply::Report;
 use crate::database::{Database, Work};
@@ -24,7 +24,7 @@ use crate::history::Revision;
 use crate::snapshot::Snapshot;
 use crate::sql::Sql;
 use crate::state::exec;
-use crate::step::Step;
+use crate::step::{Risk, Step};
 use crate::stepped::{self, Stepped};
 
 /// The name is of the database, because the names of `GET_LOCK` are of the server.
@@ -32,6 +32,8 @@ const LOCK: &str = "SELECT GET_LOCK(CONCAT('vector2:', LEFT(DATABASE(), 56)), ?)
 const UNLOCK: &str = "SELECT RELEASE_LOCK(CONCAT('vector2:', LEFT(DATABASE(), 56)))";
 const PRESENT: &str = "SELECT COUNT(*) FROM information_schema.tables \
     WHERE table_schema = DATABASE() AND table_name = ?";
+const SIDES: &str = "SELECT table_name FROM information_schema.tables \
+    WHERE table_schema = DATABASE() AND table_name LIKE 'vector2\\_side\\_%'";
 const HISTORY: &str = "vector2_migrations";
 const JOURNAL: &str = "vector2_migration_steps";
 const CREATE_HISTORY: &str = "CREATE TABLE IF NOT EXISTS vector2_migrations (\
@@ -107,6 +109,10 @@ impl Database for MySql {
         Ok(())
     }
 
+    async fn repair<S: Sql>(&self, sql: &mut S, names: &BTreeSet<String>) -> Result<(), Error> {
+        crate::aside::repair(self, sql, names).await
+    }
+
     async fn apply<S: Sql>(&self, sql: &mut S, work: Work<'_>) -> Result<Report, Error> {
         stepped::apply(self, sql, work).await
     }
@@ -153,6 +159,39 @@ impl Stepped for MySql {
         run::forget(sql, version, steps).await?;
         run::steps(sql, version, steps, names, previous).await?;
         run::finished(sql, version).await
+    }
+
+    const ASIDE: bool = true;
+
+    async fn exists<S: Sql>(&self, sql: &mut S, table: &str) -> Result<bool, Error> {
+        present(sql, table).await
+    }
+
+    async fn sides<S: Sql>(&self, sql: &mut S) -> Result<Vec<String>, Error> {
+        Ok(exec(sql, SIDES, &[]).await?.into_iter().flatten().collect())
+    }
+
+    async fn rename<S: Sql>(&self, sql: &mut S, from: &str, to: &str) -> Result<(), Error> {
+        // The links that point to the table follow its name.
+        let statement = format!("RENAME TABLE {} TO {}", MySql.quote(from), MySql.quote(to));
+        run::patient(sql, &statement).await
+    }
+
+    fn drop_steps(&self, tables: &[String]) -> Vec<Step> {
+        // In one statement, so their links between each other are no obstacle.
+        let names: Vec<String> = tables.iter().map(|table| MySql.quote(table)).collect();
+        vec![Step::new(format!("DROP TABLE {}", names.join(", ")), Risk::Destructive, "drops the empty tables")]
+    }
+
+    async fn drop_empty<S: Sql>(&self, sql: &mut S, steps: &[Step]) -> Result<(), Error> {
+        for step in steps {
+            exec(sql, &step.sql, &[]).await?;
+        }
+        Ok(())
+    }
+
+    fn own_link(&self, step: &Step, table: &str) -> bool {
+        step.sql.starts_with(&format!("ALTER TABLE {} DROP FOREIGN KEY ", MySql.quote(table)))
     }
 
     async fn occupied<S: Sql>(&self, sql: &mut S, table: &str, column: Option<&str>) -> Result<bool, Error> {

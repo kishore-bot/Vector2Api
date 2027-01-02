@@ -9,7 +9,7 @@ Every error has one shape:
 With `errors = "problem"` in `[server]` it is RFC 9457
 (`application/problem+json`), with `code`, for wrong input `fields`, and
 `details` when the error has them. A dataclass that an `@on_error` method gives
-goes out as it is.
+is the body in both shapes.
 
 ## All codes
 
@@ -26,6 +26,7 @@ goes out as it is.
 | 415 | `E_MEDIA_TYPE` | The body is not sent as `application/json`, or a [form](forms.md) not as one. |
 | 422 | `E_VALIDATION` | The request was read and a value breaks a type or a rule. `Invalid`. |
 | 422 | `E_IDEMPOTENCY_KEY` | The `Idempotency-Key` belongs to another request. `KeyReused`. |
+| 422 | `E_SESSION_FULL` | The session is full: `CookieSession.save` had no room, such as for a cart that the client keeps filling. `SessionFull`, see [cookie_sessions.md](cookie_sessions.md#size). |
 | 429 | `E_RATE_LIMIT` | Too many requests. `RateLimited`. |
 | 500 | `E_INTERNAL` | A fault of the app. The reason is in the log, never in the answer; `X-Request-Id` names the line. |
 | 502 | `E_UNCERTAIN` | Nobody knows whether it was done. `Uncertain`. |
@@ -160,7 +161,8 @@ raise SoldOut("sold out", details=Stock(left=0), headers={"Retry-After": "60"})
 {"error":{"code":"E_SOLD_OUT","message":"sold out","details":{"left":0}}}
 ```
 
-`details` is an object of a dataclass of your own. `headers` are checked: a name
+`details` is an object of a dataclass of your own, with only what the client may see: a
+row of a table is refused, because all of its columns would go out. `headers` are checked: a name
 or value with a character that a header may not have is refused, and so are the
 headers that the engine writes itself (`Content-Length`, `Content-Type`,
 `Connection`, `Set-Cookie`, `Cookie`, `Host`, `Date`, `Sec-...` and the others of
@@ -226,7 +228,9 @@ handler, the method, the path, the caller), `caller: Caller | None` and values a
 injected that needs a caller: an error can happen without one.
 
 It gives back a `VectorError`. With `status=` it may give a dataclass of your own,
-which is the whole body:
+which is the whole body. Only the fields of the class in the return type go out
+([DTO out](answers.md#dto-out)), so the return type must name it, such as
+`-> Own` or `-> Own | VectorError`. Otherwise the start stops.
 
 ```python
 @on_error(KeyError, status=418)
@@ -301,6 +305,9 @@ too long or a number out of range, and a check only by its name: give it the nam
 PostgreSQL would give, `table_column_check`. SQLite does so too. MySQL and MariaDB
 name the column. MongoDB and Neo4j name unique rules and links. No SQL is ever
 sent; the text of the database is in the log.
+
+A sum, difference or product of whole numbers that passes 64 bits, such as
+`change(T, n=T.n + by)`, is `422 E_VALIDATION` and nothing is stored.
 
 ## A 500 and its id
 

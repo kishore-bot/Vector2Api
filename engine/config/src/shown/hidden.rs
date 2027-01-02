@@ -43,6 +43,15 @@ fn secret_number_name(path: &str) -> bool {
     })
 }
 
+/// A part of an address that no person wrote: long, with digits between letters.
+fn looks_random(part: &str) -> bool {
+    let count = |kind: fn(&u8) -> bool| part.as_bytes().iter().filter(|byte| kind(byte)).count();
+    let digits = count(u8::is_ascii_digit);
+    let (upper, lower) = (count(u8::is_ascii_uppercase), count(u8::is_ascii_lowercase));
+    let signs = part.len() - digits - upper - lower;
+    part.len() >= 16 && digits > 0 && (upper > 0 && lower > 0 || signs == 0 && digits >= 4 && upper + lower > 0)
+}
+
 /// `scheme://user:password@host`, `user:password@host`, `...?token=...` and the like.
 fn carries_a_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
@@ -50,7 +59,8 @@ fn carries_a_secret(text: &str) -> bool {
         return true;
     }
     if let Some((_, rest)) = text.split_once("://") {
-        return rest.contains('@');
+        // Some services put the secret into the path: `https://hooks.host/T0/B0/x7Kq...`.
+        return rest.contains('@') || rest.split(['/', '?', '#', '&', '=', ':']).skip(1).any(looks_random);
     }
     text.rsplit_once('@').is_some_and(|(before, _)| before.contains(':'))
 }
@@ -122,7 +132,8 @@ mod tests {
         for text in [
             "postgres://app:hunter2@db:5432/shop", "redis://:hunter2@cache", "https://tok3n@host/path",
             "app:hunter2@db", "host=db password=hunter2", "https://host/?token=hunter2", "Bearer abc.def",
-            "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN PRIVATE KEY-----", "https://hooks.host/services/T0AB/B0CD/x7KqPz2LmN8vRt4W",
+            "https://api.host/bot123456:AAF-x7KqPz2LmN8vRt4W/send", "https://host/in/9f86d081884c7d659a2feaa0c55ad015",
         ] {
             assert_eq!(shown("shop.address", &json!(text)), "<REDACTED>", "{text}");
         }

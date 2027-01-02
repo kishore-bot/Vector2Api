@@ -52,6 +52,7 @@ pub(crate) struct Provider {
     pub(crate) parties: Vec<String>,
     pub(crate) tenant: TenantRule,
     pub(crate) user: ClaimName,
+    pub(crate) require_email_verified: bool,
     pub(crate) permissions: ClaimName,
     pub(crate) login: Option<LoginSettings>,
     pub(crate) dpop: Dpop,
@@ -71,6 +72,7 @@ impl Provider {
             permissions: self.permissions.clone(),
             // Two providers never share a user: `sub` is unique only at one issuer.
             user_prefix: if self.name.is_empty() { String::new() } else { format!("{}:", self.name) },
+            require_email_verified: self.require_email_verified,
         }
     }
 
@@ -117,6 +119,7 @@ impl Provider {
             None => TenantRule::Claim { name: tenant_claim.unwrap_or_else(|| ClaimName::flat("tenant")), only },
         };
         let user = claim(&mut pairs, "user_claim")?.unwrap_or_else(|| ClaimName::flat("sub"));
+        let require_email_verified = pairs.flag("require_email_verified", true)?;
         let permissions = claim(&mut pairs, "permissions_claim")?.unwrap_or_else(|| ClaimName::flat("permissions"));
 
         let login = Self::login(&mut pairs, &place, dev)?;
@@ -151,6 +154,7 @@ impl Provider {
             parties: pairs.texts("authorized_parties")?.unwrap_or_default(),
             tenant,
             user,
+            require_email_verified,
             permissions,
             login,
             dpop,
@@ -159,7 +163,8 @@ impl Provider {
             None => Ok(provider),
             Some(key) => Err(fail(&format!(
                 "has {key}, which is not a setting. Use issuer, audience, algorithms, jwks_uri, ca, clock_skew, \
-                 refresh_interval, max_age, tenant, tenant_claim, tenants, user_claim, permissions_claim, \
+                 refresh_interval, max_age, tenant, tenant_claim, tenants, user_claim, require_email_verified, \
+                 permissions_claim, \
                  authorized_parties, client_id, redirect_uri, scopes or dpop; client_secret and client_key are secrets."
             ))),
         }

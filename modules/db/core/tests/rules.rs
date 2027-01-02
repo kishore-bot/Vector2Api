@@ -141,11 +141,13 @@ fn an_item_outside_each_is_refused() {
         "Tasks.add",
         vec![Step::Add {
             model: ModelId(2),
-            values: vec![(FieldId(1), Value::Item { path: Vec::new() })],
+            // Both fields, so nothing is missing: only the item is wrong.
+            values: vec![(FieldId(1), Value::Item { path: Vec::new() }), (FieldId(2), Value::Const(Datum::Text("1".into())))],
             each: None,
         }],
     );
-    assert!(open(Fake::default(), &[plan]).is_err());
+    let refused = open(Fake::default(), &[plan]).err().expect("refused");
+    assert!(refused.message.contains("Item is only for each="), "{}", refused.message);
 }
 
 #[test]
@@ -253,6 +255,23 @@ fn a_write_between_counts_splits_them() {
     let ops = ops_of(&plan);
     let counts = ops.iter().filter(|op| matches!(op, Op::Counts { .. })).count();
     assert_eq!(counts, 2, "a count after a write is its own statement");
+}
+
+/// A write to another model counts too: it can remove rows of this one by a link, and
+/// a condition can look into it.
+#[test]
+fn a_write_to_another_model_between_counts_splits_them() {
+    let count = || Step::Count { model: ModelId(0), wheres: Vec::new() };
+    let plan = quiet("Tasks.counts", vec![count(), Step::Remove { model: ModelId(1), wheres: Vec::new() }, count(), count()]);
+    let ops = ops_of(&plan);
+    let counts: Vec<usize> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Counts { marks, .. } => Some(marks.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, [1, 2], "one before the write, and the two after it together");
 }
 
 #[test]

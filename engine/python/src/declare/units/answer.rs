@@ -54,15 +54,17 @@ impl<'py> Handler<'_, 'py> {
             _ => None,
         };
         let passes = passed.is_some() && !tools.is_async_generator(function)?;
+        // A flow with an operator has items of its own, which are checked as they go out.
+        let fixed = passes && !operates(function);
         match &passed {
             Some(item) => {
                 let value = item.is_instance_of::<PyType>() && is_value(item);
                 let event = own(item, "__vector2_event__")?.is_some();
-                if passes && !value && !event && tools.is_dataclass(item)? {
+                if fixed && !value && !event && tools.is_dataclass(item)? {
                     // Checked against the `@state` methods once all are read.
                     let passed = (place.to_string(), item.clone().unbind());
                     graph.world().flows.passed.push(passed);
-                } else if passes && !value && !event {
+                } else if fixed && !value && !event {
                     stop!(
                         "{place} returns Flow[{0}]. A flow that is passed on holds an @event of the \
                          app, or str, int or bool from a module. Loop over it and yield.",
@@ -103,26 +105,19 @@ impl<'py> Handler<'_, 'py> {
         {
             stop!("{place}: success=NoContent() has no body. Remove it, or return None.");
         }
-        // Of a stream the type is `AsyncIterator[T]`: the promise is that of `T`.
         if let (Some(out), Some(said)) = (out, &answers)
             && (out.file || out.redirect)
             && matches!(said.success.status, http::StatusCode::CREATED | http::StatusCode::ACCEPTED)
         {
             stop!("{place}: a File and a Redirect have statuses of their own. Remove Created or Accepted.");
         }
-        let promised = match hints.get_item("return")? {
-            Some(hint) if streams => match tools.origin(&hint)? {
-                Some(_) => tools.args(&hint)?.into_iter().next(),
-                None => None,
-            },
-            Some(hint) if !mark.session => Some(hint),
-            _ => None,
-        };
+        let promised = hints.get_item("return")?.filter(|_| !mark.session);
         // What goes in is named by now: the answer is collected apart.
         let taken = tools.names.seen.take();
         let promise = match promised {
-            Some(hint) if !mark.session => tools.edge(|| Promise::of(tools, &hint, place))?.map(Arc::new),
-            _ => None,
+            Some(hint) if streams => tools.edge(|| Promise::of_item(tools, &hint, place))?.map(Arc::new),
+            Some(hint) => tools.edge(|| Promise::of(tools, &hint, place))?.map(Arc::new),
+            None => None,
         };
         let answered = tools.names.seen.replace(taken);
         let sent_names = Renames::of(&tools.names.seen.borrow());
@@ -161,4 +156,11 @@ impl<'py> Handler<'_, 'py> {
 /// What a flow of a module can pass on to a client.
 fn is_value(item: &Bound<'_, PyAny>) -> bool {
     is_class::<PyString>(item) || is_class::<PyInt>(item) || is_class::<PyBool>(item)
+}
+
+/// Whether the method names an operator of flows, such as `self.placed.map(...)`.
+fn operates(function: &Bound<'_, PyAny>) -> bool {
+    let names = || function.getattr("__code__")?.getattr("co_names")?.extract::<Vec<String>>();
+    let ours = ["map", "filter", "debounce", "merge", "combine"];
+    names().is_ok_and(|names| names.iter().any(|name| ours.contains(&name.as_str())))
 }

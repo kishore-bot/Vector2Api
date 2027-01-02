@@ -47,7 +47,8 @@ impl<W: World> Graph<'_, W> {
         let mut active = found.clone();
         active.retain(|node| self.nodes[*node].used_in(&self.flavor));
         // Providers of other flavors only: none is used now, so none has to go.
-        let Some(first) = found.first().filter(|_| active.len() < 2) else {
+        // The one it stands for is the one in use, not the first that was found.
+        let Some(first) = active.first().or(found.first()).filter(|_| active.len() < 2) else {
             let titles: Vec<_> = active
                 .iter()
                 .map(|node| self.nodes[*node].title())

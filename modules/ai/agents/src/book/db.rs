@@ -157,4 +157,8 @@ impl Book for DbBook {
     async fn settle(&self, tenant: &str, day: i64, who: &str, change: i64) -> Result<(), Error> {
         self.count(tenant, SETTLE, &[who.into(), day.into(), change.into()]).await.map(drop)
     }
+
+    async fn release(&self, tenant: &str, day: i64, who: &str, tokens: i64) -> Result<(), Error> {
+        self.count(tenant, RELEASE, &[who.into(), day.into(), (-tokens).into()]).await.map(drop)
+    }
 }

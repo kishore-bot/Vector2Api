@@ -220,7 +220,7 @@ fn tell(around: &Around, ticket: i64, response: &Response) -> Option<Pending> {
 }
 
 fn cell_of(answer: &Answer) -> Option<Value<'_>> {
-    (answer.shape == shape::CELL).then(|| answer.cell())
+    (answer.shape() == shape::CELL).then(|| answer.cell())
 }
 
 /// Tells `after` how the handler ended. A step that fails gives no result away.

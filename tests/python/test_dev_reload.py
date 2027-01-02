@@ -119,8 +119,9 @@ def dev(folder: Path, *words: str, wait: str = "ready  "):
         running.until(wait)
         yield running
     finally:
+        # On Windows the version ends by itself when its parent is gone.
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(running.process.pid, signal.SIGKILL)
+            os.killpg(running.process.pid, signal.SIGKILL) if os.name == "posix" else running.process.kill()
         running.process.wait()
 
 
@@ -185,10 +186,100 @@ def test_a_syntax_error_keeps_the_old_version_until_it_is_repaired(project):
         run.edit("features/orders/service.py", service("2"))
         time.sleep(0.6)
         (project / "features/orders/service.py").write_text("def value(:\n")
-        run.until("still running")
+        run.until("still serves")
         assert run.get() == "2"
         run.edit("features/orders/service.py", service("3"))
         assert run.get() == "3"
+
+
+HOOKED = """
+import asyncio
+from pathlib import Path
+
+from vector2 import App, on_start, on_stop, query, unit
+
+VERSION = "{version}"
+LOG = Path(__file__).with_name("hooks.log")
+
+
+def note(text: str) -> None:
+    with LOG.open("a") as log:
+        log.write(text + VERSION + " ")
+
+
+@unit(path="/orders")
+class Orders:
+    @on_start{options}
+    async def warm_up(self) -> None:
+        {work}
+        note("start")
+
+    @on_stop
+    async def leave(self) -> None:
+        note("stop")
+
+    @query(public=True)
+    async def value(self) -> str:
+        return VERSION
+
+
+app = App(Orders)
+"""
+
+
+def hooked(version: str, work: str = "await asyncio.sleep(0)", options: str = "") -> str:
+    return HOOKED.format(version=version, work=work, options=options)
+
+
+DOWN = 'raise ConnectionRefusedError("the database is down")'
+
+
+@pytest.fixture
+def one_file(tmp_path: Path) -> Path:
+    write(tmp_path, {"app.py": hooked("1"), "vector.toml": "[server]\nhttp_tcp = true\n"})
+    return tmp_path
+
+
+@pytest.mark.parametrize("words", [(), ("--full",)])
+def test_a_start_hook_that_fails_leaves_the_old_version_serving(one_file, words):
+    with dev(one_file, *words) as run:
+        time.sleep(0.6)
+        (one_file / "app.py").write_text(hooked("2", DOWN))
+        line = run.until("still serves", "Nothing is running")
+        assert "The version of " in line and "@on_start(alone=True)" in line, "\n".join(run.said)
+        assert any("the database is down" in said for said in run.said), "\n".join(run.said)
+        assert run.get() == "1"
+        run.edit("app.py", hooked("3"))
+        assert run.get() == "3"
+        # The new one has started before the old one stops; the one that failed did neither.
+        assert (one_file / "hooks.log").read_text().split() == ["start1", "start3", "stop1"]
+
+
+def test_the_old_version_answers_while_a_start_hook_runs(one_file):
+    with dev(one_file) as run:
+        time.sleep(0.6)
+        (one_file / "app.py").write_text(hooked("2", "note('enter'); await asyncio.sleep(3)"))
+        end = time.monotonic() + 20
+        while "enter2" not in (one_file / "hooks.log").read_text() and time.monotonic() < end:
+            time.sleep(0.05)
+        assert run.get() == "1"
+        # A change during the hook: that version is given up and never serves.
+        (one_file / "app.py").write_text(hooked("3"))
+        run.served()
+        assert run.get() == "3"
+        assert "start2" not in (one_file / "hooks.log").read_text()
+
+
+def test_a_hook_that_is_alone_waits_for_the_old_version_to_end(one_file):
+    with dev(one_file) as run:
+        run.edit("app.py", hooked("2", options="(alone=True)"))
+        assert run.get() == "2"
+        assert (one_file / "hooks.log").read_text().split() == ["start1", "stop1", "start2"]
+        time.sleep(0.6)
+        (one_file / "app.py").write_text(hooked("3", DOWN, options="(alone=True)"))
+        run.until("Nothing is running")
+        run.edit("app.py", hooked("4", options="(alone=True)"))
+        assert run.get() == "4"
 
 
 @linux
@@ -209,7 +300,7 @@ def test_a_new_a_renamed_and_a_deleted_file(project):
         assert run.get() == "5"
         time.sleep(0.6)
         (project / "features/orders/more.py").rename(project / "features/orders/other.py")
-        run.until("still running")
+        run.until("still serves")
         run.edit("features/orders/service.py", service("6"))
         assert run.get() == "6"
         (project / "features/orders/other.py").unlink()
@@ -309,3 +400,144 @@ def test_a_killed_parent_takes_every_process_with_it(project):
         time.sleep(1.5)
         os.kill(run.process.pid, signal.SIGKILL)
         assert gone(run.process.pid)
+
+
+def test_a_class_is_declared_without_turning_its_line_into_text_in_python(monkeypatch):
+    """A Ctrl+C that fell into `str()` of the line number was printed as "Exception
+    ignored in: 7" and was then gone. Here `str()` of the line is that interrupt."""
+    from vector2 import App, query, unit
+
+    class Line(int):
+        def __str__(self) -> str:
+            raise KeyboardInterrupt
+
+    @unit
+    class Lined:
+        @query(public=True)
+        async def value(self) -> int:
+            return 1
+
+    Lined.__firstlineno__ = Line(7)
+    lost: list[object] = []
+    monkeypatch.setattr(sys, "unraisablehook", lost.append)
+    App(Lined, config="[server]\nhttp_tcp = true\n")
+    assert not lost, lost
+
+
+@linux
+def test_a_ctrl_c_at_any_moment_of_the_declaration_is_never_lost(monkeypatch):
+    """The interrupt falls a little later in each round, so over all rounds it meets every
+    step of `App(...)`. It must come out as an error each time it fired."""
+    from dataclasses import dataclass
+    from typing import Annotated
+
+    from vector2 import App, Feature, MaxLen, VectorError, command, query, service, unit
+
+    class Gone(VectorError):
+        status = 410
+        code = "E_GONE"
+        message = "gone"
+
+    @dataclass
+    class Order:
+        id: int
+        text: Annotated[str, MaxLen(10)] = "tea"
+
+    @service
+    class Prices:
+        def of(self, order: int) -> int:
+            return order
+
+    @unit
+    class Orders:
+        prices: Prices
+
+        @query(public=True, errors=[Gone])
+        async def every(self, limit: int = 5) -> list[Order]:
+            return []
+
+        @command(public=True)
+        async def put(self, order: Order) -> Order:
+            return order
+
+    def declare():
+        App(Feature(Orders, name="orders"), provide=[Prices], config="[server]\nhttp_tcp = true\n")
+
+    declare()
+    began = time.perf_counter()
+    for _ in range(20):
+        declare()
+    once = (time.perf_counter() - began) / 20
+
+    swallowed: list[object] = []
+    monkeypatch.setattr(sys, "unraisablehook", swallowed.append)
+    met = 0
+    with _interrupts() as after:
+        for turn in range(1500):
+            came = False
+            try:
+                after(max(once * (turn % 300) / 300, 1e-6))
+                declare()
+                # Not fired yet: it comes here. In short steps, because another thread may
+                # get the signal, which then does not wake this one.
+                for _ in range(5000):
+                    time.sleep(0.001)
+            except KeyboardInterrupt:
+                came = True
+            except Exception as error:  # noqa: BLE001
+                pytest.fail(f"round {turn}: the interrupt became {error!r}")
+            met += came
+            assert came, (turn, swallowed)
+    assert met == 1500 and not swallowed
+
+
+def test_the_first_ctrl_c_waits_for_the_declaration_and_a_second_one_does_not():
+    from vector2 import App, service
+
+    @service
+    class Prices:
+        pass
+
+    seen: list[int] = []
+
+    def provided(times: int):
+        for turn in range(times):
+            signal.raise_signal(signal.SIGINT)
+            seen.append(turn)
+        yield Prices
+
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        for times, reached in [(1, [0]), (3, [0])]:
+            seen.clear()
+            with pytest.raises(KeyboardInterrupt):
+                App(provide=provided(times), config="[server]\nhttp_tcp = true\n")
+            assert seen == reached
+            assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+@contextlib.contextmanager
+def _interrupts():
+    """`after(seconds)` sends this process one SIGINT, as Ctrl+C does, from a timer of the
+    kernel: no other thread of Python has to run for it."""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    timer = ctypes.c_void_p()
+    # struct sigevent: a value (8 bytes), the signal, SIGEV_SIGNAL (0), up to 64 bytes.
+    event = (ctypes.c_int * 16)(0, 0, signal.SIGINT, 0)
+    assert libc.timer_create(time.CLOCK_MONOTONIC, event, ctypes.byref(timer)) == 0
+
+    def after(seconds: float) -> None:
+        times = (ctypes.c_long * 4)(0, 0, 0, max(int(seconds * 1e9), 1))
+        assert libc.timer_settime(timer, 0, times, None) == 0
+
+    # A shell that runs the tests in the background has switched Ctrl+C off.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield after
+    finally:
+        libc.timer_delete(timer)
+        signal.signal(signal.SIGINT, before)

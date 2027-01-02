@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use neo4rs::{BoltString, BoltType, Query, Row};
 use v2_db::datum::Datum;
 use v2_db::driver::Fault;
+use v2_db::model::OnDelete;
 
 use crate::cypher::delete::{Delete, Label, empty_link};
 use crate::cypher::read::lock_of;
@@ -74,43 +75,50 @@ pub(super) async fn delete(tx: &mut NeoTx, plan: &Delete, values: &[Datum]) -> R
     Ok(NeoRows::counted(count))
 }
 
+/// What happens to a row that refers to a removed one. The model of the running app
+/// decides; `stored`, the word on the relationship, is from the day when it was made,
+/// and says only that Vector2API made it.
+fn rule_of(model: Option<&Label>, label: &str, field: &str, stored: &str) -> Result<OnDelete, Fault> {
+    let link = model.and_then(|model| model.refs.iter().find(|(name, _)| **name == *field));
+    if let Some((_, rule)) = link {
+        return Ok(*rule);
+    }
+    // Nobody says now what may happen to the row, so nothing does.
+    if stored == "restrict" {
+        return Err(Fault::InUse { rule: label.into() });
+    }
+    Err(Fault::Broken(match model {
+        Some(_) => format!("{label} has no link {field:?}, but a relationship names it"),
+        None => format!(
+            "a {label} row refers to this row, but no @db function of this database uses its model; \
+             use it in one, so its rules are known"
+        ),
+    }))
+}
+
 /// One row that refers to a removed node.
 fn visit(plan: &Delete, row: &Row, walk: &mut Walk, next: &mut Vec<String>) -> Result<(), Fault> {
     let child = super::text(row, "c0")?;
     let label = super::text(row, "c1")?;
     // A relationship without the rule was not made by Vector2API: nothing says what
     // may happen to it, so the row stays in use.
-    let Ok(rule) = row.get::<String>("c2") else {
+    let Ok(stored) = row.get::<String>("c2") else {
         return Err(Fault::InUse { rule: label });
     };
-    if rule == "restrict" {
-        return Err(Fault::InUse { rule: label });
-    }
     let found = |name: &str| plan.labels.iter().find(|known| *known.table == *name);
-    let Some(model) = found(&label) else {
-        return Err(Fault::Broken(format!(
-            "a {label} row refers to this row, but no @db function of this database uses its model; \
-             use it in one, so its rules are known"
-        )));
+    let field = row.get::<String>("c3").unwrap_or_default();
+    let model = found(&label);
+    let rule = rule_of(model, &label, &field, &stored)?;
+    let (Some(model), true) = (model, rule != OnDelete::Restrict) else {
+        return Err(Fault::InUse { rule: label });
     };
     let parent = super::text(row, "c5")?;
     same_tenant(row, model, found(&parent))?;
-    match rule.as_str() {
-        "cascade" => {
-            if walk.seen.insert(child.clone()) {
-                walk.all.push(child.clone());
-                next.push(child);
-            }
-        }
-        "set_null" => {
-            let field = super::text(row, "c3")?;
-            // The name comes from the database, so it must be a link of the model.
-            let Some(field) = model.refs.iter().find(|name| ***name == *field) else {
-                return Err(Fault::Broken(format!("{label} has no link {field:?}, but a relationship names it")));
-            };
-            walk.empty.entry((model.table.clone(), field.clone())).or_default().push(child);
-        }
-        other => return Err(Fault::Broken(format!("a relationship has the unknown rule {other:?}"))),
+    if rule == OnDelete::SetNull {
+        walk.empty.entry((model.table.clone(), field.into())).or_default().push(child);
+    } else if walk.seen.insert(child.clone()) {
+        walk.all.push(child.clone());
+        next.push(child);
     }
     Ok(())
 }
@@ -130,5 +138,34 @@ fn same_tenant(row: &Row, child: &Label, parent: Option<&Label>) -> Result<(), F
         Ok(())
     } else {
         Err(Fault::Broken("a reference crosses tenants, so the delete is refused".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(rule: OnDelete) -> Label {
+        Label { table: "task".into(), tenant: None, refs: vec![("project".into(), rule)] }
+    }
+
+    #[test]
+    fn the_model_of_now_decides_and_not_the_word_of_an_old_relationship() {
+        for rule in [OnDelete::Restrict, OnDelete::Cascade, OnDelete::SetNull] {
+            for stored in ["restrict", "cascade", "set_null", "a word of tomorrow"] {
+                assert_eq!(rule_of(Some(&task(rule)), "task", "project", stored).ok(), Some(rule), "{stored}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_that_no_model_has_deletes_nothing() {
+        let known = task(OnDelete::Cascade);
+        for model in [None, Some(&known)] {
+            assert!(matches!(rule_of(model, "task", "old", "restrict"), Err(Fault::InUse { .. })));
+            for stored in ["cascade", "set_null"] {
+                assert!(matches!(rule_of(model, "task", "old", stored), Err(Fault::Broken(_))), "{stored}");
+            }
+        }
     }
 }

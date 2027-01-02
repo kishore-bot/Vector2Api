@@ -14,7 +14,7 @@ use v2_sdk::{Args, Call, Error, Reply, Val, Work};
 
 use crate::core::Core;
 use crate::ids;
-use crate::store::{ADD_EVENT, FORWARD_OF, PENDING_OF, UNPLACED_OF};
+use crate::store::{ADD_EVENT, PENDING_OF, UNPLACED_OF, WAITING_FOR};
 
 /// The most bytes of one event, as the engine limits it too.
 const MOST_DATA: usize = 64 * 1024;
@@ -63,18 +63,26 @@ async fn store(core: &Core, event: New) -> Result<String, Error> {
     let data = String::from_utf8(event.data).ok().filter(|text| !text.contains('\0'));
     let data = data.ok_or_else(|| refused("the data of an event is JSON text"))?;
     let transaction = event.transaction;
-    let tenant = [event.tenant.as_str().into()];
+    let tenant = || event.tenant.as_str().into();
     // Counted before the add, so adds at the same moment may pass it by a few.
-    let unplaced = core.run_in(transaction, UNPLACED_OF, &tenant).await?.count()?;
-    let pending = core.run_in(transaction, PENDING_OF, &tenant).await?.count()?;
+    let unplaced = core.run_in(transaction, UNPLACED_OF, &[tenant(), core.service()]).await?.count()?;
+    let mut pending = core.run_in(transaction, PENDING_OF, &[tenant()]).await?.count()?;
     // The second count only when the first one could refuse, so it costs nothing
     // while all is well.
     let least = core.settings.max_waiting.min(core.settings.max_forward);
+    // What waits for a receiver that the app no longer has does not count. Looked
+    // at only near the limit; before the app runs, all of it counts.
+    if unplaced + pending >= least
+        && let Ok(registry) = core.registry().await
+    {
+        let args = [event.tenant.as_str().into(), registry.receivers(&core.settings.forward).into()];
+        pending = core.run_in(transaction, WAITING_FOR, &args).await?.count()?;
+    }
     let forward = if core.settings.forward.is_empty() || unplaced + pending < least {
         0
     } else {
         let args = [event.tenant.as_str().into(), core.settings.forward.clone().into()];
-        core.run_in(transaction, FORWARD_OF, &args).await?.count()?
+        core.run_in(transaction, WAITING_FOR, &args).await?.count()?
     };
     if forward >= core.settings.max_forward {
         return Err(Error::refused(
@@ -101,6 +109,7 @@ async fn store(core: &Core, event: New) -> Result<String, Error> {
         event.key.into(),
         data.into(),
         event.depth.into(),
+        core.service(),
     ];
     core.run_in(transaction, ADD_EVENT, &values).await?;
     core.stored.notify_one();

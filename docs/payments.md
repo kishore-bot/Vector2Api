@@ -45,7 +45,8 @@ POST /answers
 The engine asks the module before the handler and tells it after. A request is checked
 first, so a wrong one costs nothing. Every way to the route passes this step: a call of
 a module, such as a tool of an agent, has no payment header and is answered with 402.
-A `@paid` route cannot be a stream or have `etag=True`. Without `rate=` of its own it
+A `@paid` route cannot be a stream, answer a `File` or a `Download`, or have
+`etag=True`: to sell a file, answer a link to it. Without `rate=` of its own it
 takes 600 requests a minute from one caller, and a body of at most 64 KiB. The handler
 has `work_seconds` to end; a slower one is not settled.
 
@@ -88,7 +89,7 @@ method runs. It belongs to one method, caller and body. Send the same one again:
 | --- | --- |
 | settled | the same answer and `PAYMENT-RESPONSE` again (only with a token or the same `Idempotency-Key`, else 409) |
 | in use, or cut off by a crash | 409: do not pay again |
-| settlement not confirmed | 503: do not pay again, check it on the network |
+| settlement running at this moment, or not confirmed | 503 `E_PAYMENT_UNKNOWN`: do not pay again, send the same again in a moment or check it on the network |
 | method failed, or settlement refused | 402: sign a new payment |
 | used for another call, another body or another signature | 409: do not pay again |
 
@@ -102,12 +103,26 @@ answers 400 or more is not settled. Its database writes are committed before the
 money is settled, so a refused settlement does not take them back.
 
 Rows in `v2_payments` with state `unknown` or `settling` (older than some
-minutes) need a look on the network. There are no automatic refunds. Do not
+minutes) need a look on the network; the log names them too. There are no automatic refunds. Do not
 delete rows: they are what stops a second use, and your record of charges.
+
+A crash can leave a row `claimed` (the method may have run), `ran` (it ran,
+nothing was asked to settle) or `settling` (the money may have moved). Nothing
+settles or frees it by itself. The log names such rows (id, state and age, at most
+20) after the start and then once an hour. For each one:
+
+1. Find the row by its `id`, and look on the network whether its `payer` paid its
+   `amount` at about the time `made`: the same payer may pay the same price often.
+2. Paid: set `state` to `settled`. Not paid: set it to `failed`, but only once the
+   authorization can no longer be settled (its `validBefore`, which the client
+   chose, has passed), because `failed` asks the client to sign a new payment.
+3. With `claimed`, check also what the method changed. Where it changed something
+   that was not paid, undo it or charge in your own way.
 
 ## Forgetting who paid
 
-A payment is a record of charges: an erase of `userdata` removes nothing. Set how
+A payment is a record of charges: an export of `userdata` shows it, with the stored
+answer of a settled payment, and an erase removes nothing. Set how
 long the names must be kept:
 
 ```toml

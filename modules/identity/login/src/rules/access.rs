@@ -38,6 +38,47 @@ pub(crate) struct Claims {
     /// The key that the token is bound to (RFC 7800, RFC 9449).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cnf: Option<Confirmation>,
+    /// From here on only in a token for another program (RFC 9068). There `permissions`
+    /// is what the account AND the scope have, so a reader that knows only that name
+    /// never gives too much.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) jti: Option<String>,
+    /// With a space between the names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scope: Option<String>,
+    /// The most that the token may do, whatever a role gives the person.
+    #[serde(rename = "v2_cap", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cap: Option<Vec<String>>,
+    /// All names of the account, for our own check: a role is found by its name.
+    #[serde(rename = "v2_held", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) held: Option<Vec<String>>,
+}
+
+impl Claims {
+    /// A token for another program has its cap. One with only a part of this is none of
+    /// ours: it must never count as the session of the person.
+    fn whole(&self) -> bool {
+        let parts = [self.client_id.is_some(), self.cap.is_some(), self.held.is_some()];
+        parts == [true; 3] || parts == [false; 3]
+    }
+}
+
+/// The claims of an ID token (OpenID Connect Core, section 2).
+#[derive(Serialize)]
+struct PersonClaims<'a> {
+    iss: &'a str,
+    sub: &'a str,
+    aud: &'a str,
+    iat: i64,
+    exp: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth_time: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nonce: Option<&'a str>,
+    tenant: &'a str,
+    preferred_username: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -63,6 +104,22 @@ pub(crate) struct Subject<'a> {
     pub(crate) sid: &'a str,
     pub(crate) authenticated: Option<i64>,
     pub(crate) key: Option<&'a str>,
+    /// For another program, and not for the person's own session.
+    pub(crate) client: Option<Client<'a>>,
+}
+
+/// The program that gets the token, and what it may do at most.
+#[derive(Clone, Copy)]
+pub(crate) struct Client<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) scope: &'a [String],
+}
+
+/// Who signed in, for an ID token.
+pub(crate) struct Person<'a> {
+    pub(crate) user: &'a str,
+    pub(crate) tenant: &'a str,
+    pub(crate) username: &'a str,
 }
 
 /// The keys of the settings, and the ring over them and the changes.
@@ -121,9 +178,12 @@ impl Signer {
     }
 
     pub(crate) fn sign(&self, who: &Subject<'_>, now: i64, seconds: i64) -> Result<Secret, Fault> {
-        let ring = self.ring();
-        let (kid, key) = ring.signing(now).ok_or_else(|| Fault::internal("there is no key that signs now"))?;
-        let header = Header { alg: "ES256".into(), typ: "at+jwt".into(), kid: kid.to_owned() };
+        let mut permissions = who.permissions.to_vec();
+        let mut jti = None;
+        if let Some(client) = who.client {
+            permissions.retain(|name| client.scope.contains(name));
+            jti = Some(crypto::random_id::<16>()?);
+        }
         let claims = Claims {
             iss: self.issuer.clone(),
             aud: self.audience.clone(),
@@ -134,13 +194,50 @@ impl Signer {
             iat: now,
             exp: now + seconds,
             auth_time: who.authenticated,
-            permissions: who.permissions.to_vec(),
+            permissions,
             cnf: who.key.map(|jkt| Confirmation { jkt: jkt.into() }),
+            client_id: who.client.map(|client| client.id.into()),
+            jti,
+            scope: who.client.map(|client| client.scope.join(" ")),
+            cap: who.client.map(|client| client.scope.to_vec()),
+            held: who.client.map(|_| who.permissions.to_vec()),
         };
+        self.written("at+jwt", &claims, now)
+    }
+
+    /// An ID token: it says to `client` who signed in, and opens nothing here, because
+    /// its `typ` is another one.
+    pub(crate) fn sign_person(
+        &self,
+        who: &Person<'_>,
+        client: &str,
+        auth_time: Option<i64>,
+        nonce: Option<&str>,
+        now: i64,
+        seconds: i64,
+    ) -> Result<Secret, Fault> {
+        let claims = PersonClaims {
+            iss: &self.issuer,
+            sub: who.user,
+            aud: client,
+            iat: now,
+            exp: now + seconds,
+            auth_time,
+            nonce,
+            tenant: who.tenant,
+            preferred_username: who.username,
+        };
+        self.written("JWT", &claims, now)
+    }
+
+    fn written(&self, typ: &str, claims: &impl Serialize, now: i64) -> Result<Secret, Fault> {
+        let ring = self.ring();
+        let (kid, key) = ring.signing(now).ok_or_else(|| Fault::internal("there is no key that signs now"))?;
+        let header = Header { alg: "ES256".into(), typ: typ.into(), kid: kid.to_owned() };
         let part = |bytes: serde_json::Result<Vec<u8>>| {
             bytes.map(|b| crypto::b64(&b)).map_err(|_| Fault::internal("a token could not be written"))
         };
-        let signed = format!("{}.{}", part(serde_json::to_vec(&header))?, part(serde_json::to_vec(&claims))?);
+        let signed = format!("{}.{}", part(serde_json::to_vec(&header))?, part(serde_json::to_vec(claims))?);
         let signature = key
             .sign(&SystemRandom::new(), signed.as_bytes())
             .map_err(|_| Fault::internal("signing failed"))?;
@@ -148,7 +245,13 @@ impl Signer {
     }
 
     /// The claims of a token of ours that counts now. `None` for every reason.
+    #[cfg(test)]
     pub(crate) fn verify(&self, token: &str, now: i64) -> Option<Claims> {
+        self.read(token, now).filter(|claims| claims.exp > now)
+    }
+
+    /// The claims of a token of ours, also when its time is over: the caller looks at `exp`.
+    pub(crate) fn read(&self, token: &str, now: i64) -> Option<Claims> {
         if token.len() > MOST_TOKEN {
             return None;
         }
@@ -166,8 +269,33 @@ impl Signer {
         let claims: Claims = serde_json::from_slice(&crypto::unb64(claims)?).ok()?;
         let good = claims.iss == self.issuer
             && claims.aud == self.audience
-            && claims.exp > now
+            && claims.whole()
             && claims.iat <= now + SKEW;
         good.then_some(claims)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Claims;
+
+    /// A cap that got lost on the way must not make a full account of a program.
+    #[test]
+    fn a_part_of_the_claims_of_a_program_is_no_session() {
+        let read = |more: &str| -> Claims {
+            let text = r#"{"iss":"i","aud":"a","sub":"u","tenant":"t","epoch":0,"sid":"s","iat":0,"exp":9,"permissions":[]"#;
+            serde_json::from_str(&format!("{text}{more}}}")).expect("claims")
+        };
+        assert!(read("").whole());
+        assert!(read(r#","client_id":"phone","v2_cap":[],"v2_held":[]"#).whole());
+        for part in [
+            r#","client_id":"phone""#,
+            r#","v2_cap":[]"#,
+            r#","v2_held":["admin"]"#,
+            r#","client_id":"phone","v2_held":["admin"]"#,
+            r#","client_id":"phone","v2_cap":null,"v2_held":["admin"]"#,
+        ] {
+            assert!(!read(part).whole(), "{part}");
+        }
     }
 }

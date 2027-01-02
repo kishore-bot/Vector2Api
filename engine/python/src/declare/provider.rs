@@ -53,6 +53,7 @@ impl<'py> PyWorld<'_, 'py> {
                 stop!("{name}: use only one of @unit, @service, @repo and @provider");
             }
         }
+        let mut lazy = false;
         let mut role = Role::Plain;
         let mut scope = Scope::App;
         let (mut label, mut flavors, mut gives) = (None, None, None);
@@ -61,6 +62,7 @@ impl<'py> PyWorld<'_, 'py> {
                 "repo" => Role::Repo,
                 _ => Role::Service,
             };
+            lazy = part.lazy;
             // A ready object is used where it is listed.
             flavors = part.flavor.filter(|_| class).map(Flavors::names);
         }
@@ -77,21 +79,15 @@ impl<'py> PyWorld<'_, 'py> {
             {
                 stop!("{name}: the name of a provider is a text, not empty");
             }
+            lazy = mark.lazy;
+            if lazy {
+                can_wait(&name, function, scope)?;
+            }
             label = mark.name;
             flavors = mark.flavor.map(Flavors::names);
             gives = mark.gives;
         }
-        if let Some(names) = &flavors
-            && (names.is_empty()
-                || names
-                    .iter()
-                    .any(|one| !v2_config::FLAVORS.contains(&&**one)))
-        {
-            stop!(
-                "{name}: flavor is one of {}, or a tuple of them",
-                v2_config::FLAVORS.join(", ")
-            );
-        }
+        known_flavors(&name, flavors.as_deref())?;
         if let Some(gives) = &gives {
             match class {
                 true => self.check_gives(source, gives)?,
@@ -149,15 +145,23 @@ impl<'py> PyWorld<'_, 'py> {
                 .and_then(|code| code.getattr("co_firstlineno"))
                 .ok(),
         };
+        // As a number of Rust: `to_string()` would call `str()` in Python, which takes a
+        // pending Ctrl+C and prints it as "Exception ignored in".
+        let line = line.and_then(|line| line.extract::<u32>().ok());
         let line = line.map_or_else(|| "?".into(), |line| line.to_string());
         let feature = match class || function {
             true => self.features.of(source, &module),
             false => self.features.of(named.as_any(), &module),
         };
+        let source = self.source_id(source, how);
+        // An object that the app gives is made already.
+        if lazy && class {
+            self.lazy.insert(source);
+        }
         Ok(Provider {
             role,
             feature,
-            source: self.source_id(source, how),
+            source,
             name,
             kind,
             gives: self.type_id(&gives),
@@ -230,4 +234,26 @@ impl<'py> PyWorld<'_, 'py> {
         }
         Ok(class)
     }
+}
+
+/// `lazy=True` needs a class: only then there is an empty object to fill later.
+fn can_wait(name: &str, function: bool, scope: Scope) -> PyResult<()> {
+    if function {
+        stop!(
+            "{name}: lazy=True goes on a class. What a function gives is not known before it runs. Write a class, \
+             and load in its __init__ or @on_start."
+        );
+    }
+    if scope == Scope::Request {
+        stop!("{name}: lazy=True does not go with scope='request': it is made for each request already");
+    }
+    Ok(())
+}
+
+fn known_flavors(name: &str, flavors: Option<&[String]>) -> PyResult<()> {
+    let Some(names) = flavors else { return Ok(()) };
+    if names.is_empty() || names.iter().any(|one| !v2_config::FLAVORS.contains(&&**one)) {
+        stop!("{name}: flavor is one of {}, or a tuple of them", v2_config::FLAVORS.join(", "));
+    }
+    Ok(())
 }

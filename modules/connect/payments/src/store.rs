@@ -111,5 +111,6 @@ pub(crate) fn functions() -> Vec<Function> {
     ];
     all.extend(crate::person::functions());
     all.extend(crate::retention::functions());
+    all.extend(crate::stuck::functions());
     all
 }

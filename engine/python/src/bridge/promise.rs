@@ -23,6 +23,72 @@ pub(crate) enum Promise {
     Union(Vec<Promise>),
 }
 
+impl Promise {
+    /// Whether a dataclass stands here, alone or beside other types.
+    pub(crate) fn names_class(&self) -> bool {
+        match self {
+            Self::Class(_) => true,
+            Self::Union(members) => members.iter().any(|one| matches!(one, Self::Class(_))),
+            _ => false,
+        }
+    }
+
+    /// Whether all that is written as `self` may stand where `wanted` is declared.
+    pub(crate) fn fits(&self, py: Python<'_>, wanted: &Self) -> bool {
+        fits(py, self, wanted, &mut Vec::new())
+    }
+
+    /// The type for a message.
+    pub(crate) fn name(&self, py: Python<'_>) -> String {
+        match self {
+            Self::Bare => "a plain value".into(),
+            Self::Class(one) => one.class.bind(py).name().map_or_else(|_| "a class".into(), |name| name.to_string()),
+            Self::List(item) => format!("list[{}]", item.name(py)),
+            Self::Tuple(_) => "a tuple".into(),
+            Self::Union(members) => members.iter().map(|one| one.name(py)).collect::<Vec<_>>().join(" | "),
+        }
+    }
+}
+
+/// `seen`: the pairs of classes that are compared already, as a class may hold itself.
+fn fits(py: Python<'_>, made: &Promise, wanted: &Promise, seen: &mut Vec<(*const Class, *const Class)>) -> bool {
+    use Promise::{Bare, Class, List, Tuple, Union};
+    let inner = |made: &Option<Promise>, wanted: &Option<Promise>, seen: &mut Vec<_>| match (made, wanted) {
+        (_, None) => true,
+        (Some(made), Some(wanted)) => fits(py, made, wanted, seen),
+        (None, Some(_)) => false,
+    };
+    match (made, wanted) {
+        (Bare, _) => true,
+        (Union(made), _) => made.iter().all(|one| fits(py, one, wanted, seen)),
+        (_, Union(wanted)) => wanted.iter().any(|one| fits(py, made, one, seen)),
+        (Class(made), Class(wanted)) => {
+            let pair = (Arc::as_ptr(made), Arc::as_ptr(wanted));
+            if seen.contains(&pair) {
+                return true;
+            }
+            let before = seen.len();
+            seen.push(pair);
+            let fields = |class: &self::Class| class.fields.get().map_or(0, Vec::len);
+            let same = made.class.bind(py).is(wanted.class.bind(py)) && fields(made) == fields(wanted) && {
+                let pairs = made.fields.get().into_iter().flatten().zip(wanted.fields.get().into_iter().flatten());
+                pairs.into_iter().all(|(one, other)| inner(&one.inner, &other.inner, seen))
+            };
+            // What was taken as true on the way counts only when the whole is.
+            if !same {
+                seen.truncate(before);
+            }
+            same
+        }
+        (List(made), List(wanted)) => fits(py, made, wanted, seen),
+        (Tuple(made), List(wanted)) => made.iter().all(|one| one.as_ref().is_some_and(|one| fits(py, one, wanted, seen))),
+        (Tuple(made), Tuple(wanted)) => {
+            made.len() == wanted.len() && made.iter().zip(wanted).all(|(one, other)| inner(one, other, seen))
+        }
+        _ => false,
+    }
+}
+
 pub(crate) struct Class {
     pub(crate) class: Py<PyType>,
     /// Filled after the class is known, so a class may hold itself.
@@ -82,17 +148,14 @@ impl Encoder {
                 });
                 match found {
                     Some(member) => self.promised::<MAX>(out, value, member, depth)?,
-                    // A member without a dataclass, such as `str`. An answer is never a
-                    // dict, which could hold anything.
-                    None if !is_object(value)? => self.write_value::<MAX>(out, value, depth)?,
+                    // A member without a dataclass, such as `str`. No dict and no
+                    // dataclass goes out here, also not inside a list.
+                    None if !is_object(value)? => self
+                        .write_bare::<MAX>(out, value, depth)
+                        .map_err(|error| none_of(value, Some(&error)))?,
                     None => match members.as_slice() {
                         [only @ Promise::Class(_)] => self.promised::<MAX>(out, value, only, depth)?,
-                        _ => {
-                            return Err(PyValueError::new_err(format!(
-                                "a {} is none of the types that the route promises",
-                                ty.name()?
-                            )));
-                        }
+                        _ => return Err(none_of(value, None)),
                     },
                 }
             }
@@ -193,6 +256,13 @@ impl Encoder {
         out.push(b'}');
         Ok(())
     }
+}
+
+/// The error of a value that fits no member of a union. `why`: what stopped writing it.
+fn none_of(value: &Bound<'_, PyAny>, why: Option<&PyErr>) -> PyErr {
+    let name = value.get_type().name().map_or_else(|_| "value".into(), |name| name.to_string());
+    let why = why.map_or_else(String::new, |why| format!(": {}", why.value(value.py())));
+    PyValueError::new_err(format!("a {name} is none of the types that the route promises{why}"))
 }
 
 /// A dict or a dataclass: it has fields of its own.

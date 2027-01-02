@@ -84,9 +84,27 @@ pub fn read(folder: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+/// On Windows the folder of a person belongs to that person alone, unless they
+/// opened it: who else may read there is not looked at. Links are refused.
 #[cfg(not(unix))]
 pub fn read(folder: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
-    let _ = (MOST_BYTES, folder.join(name));
-    let _: fn(&mut std::fs::File, &mut Vec<u8>) -> io::Result<usize> = |f, out| f.read_to_end(out);
-    Err(io::Error::other("the guard state needs Linux or macOS. Use WSL on Windows"))
+    let path = folder.join(name);
+    let damaged = |why: &str| {
+        io::Error::other(format!("{}: {why}. Remove it; open grants and the task are lost", path.display()))
+    };
+    let info = match std::fs::symlink_metadata(&path) {
+        Ok(info) => info,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(damaged("cannot be looked at")),
+    };
+    let dir = std::fs::symlink_metadata(folder)?;
+    if !info.is_file() || info.is_symlink() || !dir.is_dir() || dir.is_symlink() {
+        return Err(damaged("is not a plain file in a plain folder"));
+    }
+    if info.len() > MOST_BYTES {
+        return Err(damaged("is too large"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)?.take(MOST_BYTES).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }

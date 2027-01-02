@@ -2,13 +2,15 @@
 //! statement. After a failed statement only a rollback is sent: COMMIT is never
 //! sent, and a closed transaction takes no statement.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::future::{join, join_all};
 use v2_db::datum::Datum;
 use v2_db::driver::{Begin, Fault};
+use v2_db::long_tx::LongTransaction;
 
-use crate::conn::{Conn, exec};
+use crate::conn::{Conn, exec, stale, STOP_TIMEOUT};
+use crate::error::AFTER_FAILED;
 use crate::pool::Lease;
 use crate::rows::PgRows;
 use crate::statement::Prepared;
@@ -36,6 +38,17 @@ impl State {
     }
 }
 
+/// The fault of a statement inside a transaction with no fault seen before it.
+/// tokio-postgres can lose a statement timeout that comes at the end of `prepare`
+/// (rust-postgres issue 1394); the next statement then only hears that the
+/// transaction is over.
+fn unseen(fault: Fault) -> Fault {
+    match fault {
+        Fault::Broken(message) if message.starts_with(AFTER_FAILED) => Fault::TooSlow,
+        other => other,
+    }
+}
+
 /// One open transaction. Dropped without `commit` or `rollback`, its connection
 /// is closed, and the server rolls the transaction back.
 pub struct PgTx {
@@ -50,6 +63,10 @@ pub struct PgTx {
     early: Option<u64>,
     pub(crate) replica: Option<usize>,
     tenant: Option<String>,
+    /// `transaction_timeout`: nothing runs or is committed after it.
+    deadline: Option<Instant>,
+    /// Says at the end that it was long.
+    long: Option<LongTransaction>,
 }
 
 impl PgTx {
@@ -63,14 +80,22 @@ impl PgTx {
             early: None,
             replica: None,
             tenant: None,
+            deadline: None,
+            long: None,
         }
+    }
+
+    /// The limits of a transaction of the app, from now on.
+    pub(crate) fn limit(&mut self, longest: Duration, long: Option<LongTransaction>) {
+        self.deadline = Some(Instant::now() + longest);
+        self.long = long;
     }
 
     /// Several reads without a transaction. Each statement has the time limit of
     /// the entry, which every connection is opened with, and a dropped call still
     /// closes the connection and cancels what runs (`pool::Lease`).
     pub(crate) fn reads(lease: Lease) -> Self {
-        Self { lease: Some(lease), begin: None, plain: true, state: State::Open, early: None, replica: None, tenant: None }
+        Self { lease: Some(lease), begin: None, plain: true, state: State::Open, early: None, replica: None, tenant: None, deadline: None, long: None }
     }
 
     /// The lock of `lock=` goes with `BEGIN`. The server ends that text, and so
@@ -99,7 +124,8 @@ impl PgTx {
                 number = value.to_string();
                 &number
             }
-            Datum::Null => "",
+            // The policy would hide every row, and the call would succeed.
+            Datum::Null => return Err(Fault::Broken("a table with a tenant is used and no tenant is bound".into())),
             _ => return Err(Fault::Form("the tenant must be text, UUID or an integer".into())),
         };
         if let Some(bound) = &self.tenant {
@@ -119,16 +145,23 @@ impl PgTx {
         if let Some(begin) = self.begin.take() {
             let (began, bound) = conn.control_and_run(&begin, crate::rls::BIND, &values).await;
             began?;
-            bound?;
+            bound.map_err(unseen)?;
         } else {
-            conn.run(crate::rls::BIND, &values).await?;
+            conn.run(crate::rls::BIND, &values).await.map_err(unseen)?;
         }
         self.tenant = Some(text.to_owned());
         self.state.leave();
         Ok(())
     }
 
+    fn late(&self) -> bool {
+        self.deadline.is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
     fn check_open(&self) -> Result<(), Fault> {
+        if self.state == State::Open && self.late() {
+            return Err(Fault::TooSlow);
+        }
         match self.state {
             State::Open => Ok(()),
             State::Faulted => Err(Fault::Broken(
@@ -154,7 +187,7 @@ impl PgTx {
         let begin = self.begin.take();
         let answer = match self.lease.as_mut() {
             None => Err(Fault::Closed),
-            Some(lease) => one(lease.conn(), begin, &prepared.sql, values).await,
+            Some(lease) => one(lease.conn(), begin, &prepared.sql, values).await.map_err(unseen),
         };
         if answer.is_ok() {
             self.state.leave();
@@ -174,7 +207,10 @@ impl PgTx {
         let begin = self.begin.take();
         let answer = match self.lease.as_mut() {
             None => (Vec::new(), Some((0, Fault::Closed))),
-            Some(lease) => all(lease.conn(), begin, ops).await,
+            Some(lease) => {
+                let (rows, fault) = all(lease.conn(), begin, ops).await;
+                (rows, fault.map(|(at, fault)| (at, unseen(fault))))
+            }
         };
         if answer.1.is_none() {
             self.state.leave();
@@ -194,6 +230,10 @@ impl PgTx {
             return Err(Fault::Closed);
         };
         self.state = State::Done;
+        if !faulted && !unsent && self.late() {
+            end(&mut lease, "ROLLBACK").await?;
+            return Err(Fault::TooSlow);
+        }
         if faulted && self.plain {
             lease.discard().await;
             return Err(Fault::Broken("a statement failed".into()));
@@ -257,8 +297,16 @@ fn take_lock(begin: &mut String, key: i64, early: bool) {
 
 /// Sends the end of the transaction. The connection goes back when the answer
 /// is clean; otherwise it is closed and the fault is the answer.
-async fn end(lease: &mut Lease, sql: &str) -> Result<(), Fault> {
-    match lease.conn().batch(sql).await {
+pub(crate) async fn end(lease: &mut Lease, sql: &str) -> Result<(), Fault> {
+    // A rollback has a limit: on a lost connection it would wait without end, and
+    // the sweep of the idle transactions with it. A COMMIT is never given up.
+    let done = match sql {
+        "ROLLBACK" => tokio::time::timeout(STOP_TIMEOUT, lease.conn().batch(sql))
+            .await
+            .unwrap_or(Err(Fault::TooSlow)),
+        _ => lease.conn().batch(sql).await,
+    };
+    match done {
         Ok(()) => {
             lease.release_ref().await;
             Ok(())
@@ -279,9 +327,20 @@ async fn one(
 ) -> Result<PgRows, Fault> {
     match begin {
         Some(begin) => {
+            let known = conn.knows(sql);
             let (began, answer) = conn.control_and_run(&begin, sql, values).await;
             began?;
-            answer
+            match answer {
+                // Nothing else has run in this transaction: it starts again.
+                Err(fault) if known && stale(&fault) => {
+                    conn.forget(sql);
+                    conn.batch("ROLLBACK").await?;
+                    let (began, answer) = conn.control_and_run(&begin, sql, values).await;
+                    began?;
+                    answer
+                }
+                answer => answer,
+            }
         }
         None => conn.run(sql, values).await,
     }
@@ -290,8 +349,28 @@ async fn one(
 /// The answers before the first fault, and that fault with its statement.
 pub(crate) type Answers = (Vec<PgRows>, Option<(usize, Fault)>);
 
-/// `BEGIN` (when still unsent) and all statements, sent together.
+/// `BEGIN` (when still unsent) and all statements, sent together. When a plan no
+/// longer fits its table, the statements are prepared anew; a transaction that
+/// began with this call starts again.
 async fn all(conn: &mut Conn, begin: Option<String>, ops: &[(&Prepared, &[Datum])]) -> Answers {
+    let known = ops.iter().any(|(prepared, _)| conn.knows(&prepared.sql));
+    let answer = sent(conn, begin.as_deref(), ops).await;
+    if !matches!(&answer.1, Some((_, fault)) if stale(fault)) {
+        return answer;
+    }
+    for (prepared, _) in ops {
+        conn.forget(&prepared.sql);
+    }
+    if !known || begin.is_none() {
+        return answer;
+    }
+    if let Err(fault) = conn.batch("ROLLBACK").await {
+        return (Vec::new(), Some((0, fault)));
+    }
+    sent(conn, begin.as_deref(), ops).await
+}
+
+async fn sent(conn: &mut Conn, begin: Option<&str>, ops: &[(&Prepared, &[Datum])]) -> Answers {
     let mut statements = Vec::with_capacity(ops.len());
     for (index, (prepared, _)) in ops.iter().enumerate() {
         match conn.prepare(&prepared.sql).await {
@@ -300,14 +379,14 @@ async fn all(conn: &mut Conn, begin: Option<String>, ops: &[(&Prepared, &[Datum]
         }
     }
     let conn: &Conn = conn;
-    let sent = join_all(
+    let answers = join_all(
         ops.iter()
             .zip(&statements)
             .map(|((_, values), statement)| exec(conn.client(), statement, values)),
     );
     let (began, answers) = match begin {
-        Some(begin) => join(conn.batch(&begin), sent).await,
-        None => (Ok(()), sent.await),
+        Some(begin) => join(conn.batch(begin), answers).await,
+        None => (Ok(()), answers.await),
     };
     if let Err(fault) = began {
         return (Vec::new(), Some((0, fault)));
@@ -350,6 +429,15 @@ mod tests {
         let mut early = String::from("BEGIN");
         take_lock(&mut early, 7, true);
         assert_eq!(early, "BEGIN; SET LOCAL synchronous_commit = off; SELECT pg_advisory_xact_lock('7'::bigint)");
+    }
+
+    #[test]
+    fn an_ended_transaction_nobody_saw_end_is_too_slow() {
+        let lost = Fault::Broken(format!("{}: current transaction is aborted", crate::error::AFTER_FAILED));
+        assert_eq!(unseen(lost), Fault::TooSlow);
+        for other in [Fault::Broken("0A000: cached plan".into()), Fault::Form("x".into())] {
+            assert_eq!(unseen(other.clone()), other);
+        }
     }
 
     #[test]

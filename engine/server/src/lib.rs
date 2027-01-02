@@ -17,6 +17,8 @@ pub mod seats;
 mod signals;
 mod site;
 #[cfg(unix)]
+pub mod last_end;
+#[cfg(unix)]
 pub mod workers;
 
 pub use host::{Host, OpenReader, StatsReader};

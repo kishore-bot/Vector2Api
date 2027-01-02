@@ -65,6 +65,7 @@ fn field(field: &Field) -> Val {
             Made::Key => "key",
             Made::Now => "now",
             Made::Version => "version",
+            Made::Sorted => "sorted",
         })
     };
     list([

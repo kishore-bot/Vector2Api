@@ -20,6 +20,7 @@ mod core;
 mod declare;
 mod decide;
 mod errors;
+mod fit;
 mod memo;
 mod memory;
 mod model;

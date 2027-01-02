@@ -11,5 +11,6 @@ pub(crate) use close::{AWAY, End, INVALID, OVERLOADED, PATIENCE, PROTOCOL, TOO_B
 pub(crate) use close::code_of;
 #[cfg(test)]
 pub(crate) use drive::{Driven, drive};
+pub(crate) use drive::UNJUDGED;
 pub(crate) use open::{Opening, admit, run};
 pub(crate) use wire::{Got, Lost, Wire};

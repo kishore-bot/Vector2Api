@@ -29,7 +29,7 @@ async fn note<S: Sql>(sql: &mut S, version: &str, step: &Step) -> Result<String,
     Ok(digest)
 }
 
-async fn patient<S: Sql>(sql: &mut S, statement: &str) -> Result<(), Error> {
+pub(super) async fn patient<S: Sql>(sql: &mut S, statement: &str) -> Result<(), Error> {
     let mut pause = FIRST_PAUSE;
     for tries in 0.. {
         match sql.rows(statement, &[]).await {

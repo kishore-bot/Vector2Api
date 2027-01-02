@@ -83,7 +83,7 @@ fn for_producer(config: &Config) -> ClientConfig {
 
 fn for_consumer(config: &Config) -> ClientConfig {
     let mut made = common(config);
-    made.set("group.id", config.extra("group", "vector2"))
+    made.set("group.id", config.reader("group"))
         .set("enable.auto.commit", "false")
         .set("auto.offset.reset", "earliest")
         // What the library reads ahead, in memory.
@@ -194,6 +194,10 @@ impl Link for KafkaLink {
     async fn ack(&self, token: Token, _poison: bool) -> Result<(), Fault> {
         self.done.borrow_mut().insert((token.topic, token.partition), token.offset + 1);
         Ok(())
+    }
+
+    fn lane(&self, token: &Token) -> Option<(Arc<str>, i32)> {
+        Some((Arc::clone(&token.topic), token.partition))
     }
 
     /// Each partition goes back to its first record that was not stored.

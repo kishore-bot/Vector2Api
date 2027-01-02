@@ -50,7 +50,7 @@ fn each_end_refuses_the_older_tokens_here_and_elsewhere() {
                 2 => admin::delete(&rig.state, "acme", &account.id).await.expect("gone"),
                 _ => {
                     let (old, new) = (Secret::new(PASSWORD.into()), Secret::new("another long password".into()));
-                    let fresh = sign_in::change_password(&rig.state, &caller(&account), &old, &new, None, None)
+                    let fresh = sign_in::change_password(&rig.state, &caller(&account), &old, &new, "", None, None)
                         .await
                         .expect("changed");
                     assert!(good(&rig, &fresh.access), "the new token counts");
@@ -80,7 +80,7 @@ fn a_failed_read_keeps_what_is_known() {
 #[test]
 fn a_token_without_an_epoch_is_refused() {
     let rig = rig(&[]);
-    let who = Subject { user: "u", tenant: "acme", permissions: &[], epoch: 0, sid: "s", authenticated: None, key: None };
+    let who = Subject { user: "u", tenant: "acme", permissions: &[], epoch: 0, sid: "s", authenticated: None, key: None, client: None };
     let token = rig.state.signer.sign(&who, START, 60).expect("token");
     let mut parts: Vec<&str> = token.expose().split('.').collect();
     let claims = String::from_utf8(crate::crypto::unb64(parts[1]).expect("b64")).expect("text");
@@ -98,9 +98,9 @@ fn a_change_of_password_says_how_many_keys_stay() {
         let ann = rig.account("ann", &[]).await;
         let password = Secret::new(PASSWORD.into());
         let new = api_keys::NewKey { name: "script", permissions: &[], expires_in: "" };
-        api_keys::create(&rig.state, &caller(&ann), &password, new, None).await.expect("key");
+        api_keys::create(&rig.state, &caller(&ann), &password, "", new, None).await.expect("key");
         let next = Secret::new("another long password".into());
-        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &password, &next, None, None).await;
+        let tokens = sign_in::change_password(&rig.state, &caller(&ann), &password, &next, "", None, None).await;
         assert_eq!(tokens.expect("changed").api_keys, Some(1));
         assert_eq!(api_keys::remove_all(&rig.state, &caller(&ann)).await, Ok(1));
         assert!(rig.store.data().keys.is_empty());
@@ -193,5 +193,22 @@ fn direct_rights_are_those_of_today() {
         assert_eq!(now("acme", ann.id.clone()).await, Some(Vec::new()));
         admin::delete(&rig.state, "acme", &ann.id).await.expect("gone");
         assert_eq!(now("acme", ann.id.clone()).await, None);
+    });
+}
+
+/// The engine lets an answer go on whose token only ran out, so a logout must be told
+/// apart from it, also later.
+#[test]
+fn a_logout_counts_also_after_the_end_of_the_token() {
+    run(async {
+        let rig = rig(&[]);
+        let ann = rig.account("ann", &[]).await;
+        let token = rig.log_in("ann").await.access;
+        let code = || judge(&rig.state, token.expose(), Instant::now()).err().map(|error| error.code().to_owned());
+        assert_eq!(code(), None);
+        rig.pass(3600);
+        assert_eq!(code().as_deref(), Some("E_RAN_OUT"));
+        session::log_out_all(&rig.state, &caller(&ann)).await.expect("out");
+        assert_eq!(code().as_deref(), Some("E_UNAUTHENTICATED"));
     });
 }

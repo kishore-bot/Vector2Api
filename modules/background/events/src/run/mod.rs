@@ -18,7 +18,7 @@ pub(crate) use tick::move_on;
 
 use crate::core::Core;
 use crate::sequence::{COUNTER_ROW, place};
-use crate::store::MARK;
+use crate::store::{MARK, NEW};
 
 /// The pause right after an event was stored: it is seen when its transaction
 /// commits.
@@ -69,7 +69,12 @@ async fn places(core: Arc<Core>, host: AsyncHost) {
 
 /// One cheap read. The `Err` says what to do about tables that cannot be read.
 pub(crate) async fn tables(core: &Core) -> Result<(), Error> {
-    core.run(MARK, &[COUNTER_ROW.into()]).await.map(drop).map_err(|error| {
+    let look = async {
+        core.run(MARK, &[COUNTER_ROW.into()]).await?;
+        // The newest column: without it the app would start and then refuse every event.
+        core.run(NEW, &[1.into(), core.service()]).await.map(drop)
+    };
+    look.await.map_err(|error| {
         let what = match reason(&error) {
             Reason::Busy => "the database cannot be reached; check that it runs and the [db] settings",
             _ => "the tables cannot be read; run `vector2 migrate` to make them",

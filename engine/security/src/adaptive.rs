@@ -1,7 +1,7 @@
 //! A gate that opens and closes with the latency of its route.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Bounds and latency goal of a route's worker-local adaptive gate.
@@ -75,6 +75,7 @@ impl Adaptive {
             gate: self.clone(),
             start: Instant::now(),
             answered: false,
+            body: None,
         }
     }
 
@@ -122,13 +123,39 @@ pub struct LatencySample {
     gate: Arc<Adaptive>,
     start: Instant,
     answered: bool,
+    /// Set for a route that reads its body while it runs.
+    body: Option<BodyArrival>,
+}
+
+/// Says when a body that is read in pieces has fully arrived.
+#[derive(Clone, Debug, Default)]
+pub struct BodyArrival(Arc<OnceLock<Instant>>);
+
+impl BodyArrival {
+    pub fn arrived(&self) {
+        let _ = self.0.set(Instant::now());
+    }
 }
 
 impl LatencySample {
+    /// The clock starts when the body has arrived, so a slow client is not slow
+    /// work. Without that moment there is no sample.
+    pub fn after_body(&mut self) -> BodyArrival {
+        self.body.get_or_insert_default().clone()
+    }
+
+    fn since(&self) -> Option<Instant> {
+        match &self.body {
+            None => Some(self.start),
+            Some(body) => body.0.get().copied(),
+        }
+    }
+
     pub fn answered(mut self, success: bool) {
         self.answered = true;
+        let Some(start) = self.since() else { return };
         let now = Instant::now();
-        let elapsed = now - self.start;
+        let elapsed = now - start;
         if success || elapsed >= self.gate.config.target {
             self.gate.observe(elapsed, now);
         }
@@ -137,8 +164,9 @@ impl LatencySample {
 
 impl Drop for LatencySample {
     fn drop(&mut self) {
+        let Some(start) = self.since() else { return };
         let now = Instant::now();
-        let elapsed = now - self.start;
+        let elapsed = now - start;
         if !self.answered && elapsed >= self.gate.config.target {
             self.gate.observe(elapsed, now);
         }

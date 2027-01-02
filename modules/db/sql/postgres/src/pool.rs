@@ -13,6 +13,17 @@ use crate::conn::Conn;
 use crate::connector::Connector;
 use crate::settings::Settings;
 
+/// A connection lives this long, plus a random part up to `SPREAD`: a busy one is
+/// else never closed, and keeps the buffers of its largest answer for ever.
+const LIFE: Duration = Duration::from_secs(30 * 60);
+const SPREAD: Duration = Duration::from_secs(5 * 60);
+
+/// How long a new connection lives; `random` spreads them, so not all end at once.
+pub(crate) fn life(random: u64) -> Duration {
+    let spread = u64::try_from(SPREAD.as_millis()).unwrap_or(u64::MAX);
+    LIFE + Duration::from_millis(random % spread)
+}
+
 /// A free connection stays this long at most. The 1.0.0 limit.
 const IDLE: Duration = Duration::from_secs(300);
 
@@ -86,20 +97,23 @@ impl Pool {
                 .map_err(|_| Fault::Unavailable("no free connection in time".into()))?
                 .map_err(|_| Fault::Broken("the pool is closed".into()))?,
         };
-        // Connections that stayed idle too long are stopped here, before one is taken.
+        // Connections that stayed idle too long are taken out here, and closed beside
+        // the request: a lost one takes its whole time limit.
         let now = Instant::now();
         let stale: Vec<Conn> = {
             let mut idle = self.shared.idle();
             let old = idle.partition_point(|(_, since)| *since + IDLE <= now);
             idle.drain(..old).map(|(conn, _)| conn).collect()
         };
+        // Never more than the pool holds, and each ends within its limits.
         for conn in stale {
-            conn.stop().await;
+            tokio::spawn(conn.stop());
         }
         let taken = loop {
             let next = self.shared.idle().pop();
             match next {
-                Some((conn, _)) if conn.is_open() => break conn,
+                Some((conn, _)) if conn.is_open() && !conn.past_life() => break conn,
+                // Dropped, it says goodbye by itself.
                 Some(_) => continue,
                 None => break self.shared.connector.connect().await.map_err(Fault::Unavailable)?,
             }
@@ -156,6 +170,10 @@ impl Lease {
         } else {
             true
         };
+        if conn.past_life() {
+            // Dropped, it says goodbye by itself: nothing runs on it now.
+            return;
+        }
         let kept = {
             let mut idle = self.shared.idle();
             if clean && idle.len() < self.shared.size {
@@ -166,13 +184,21 @@ impl Lease {
             }
         };
         if let Some(conn) = kept {
-            conn.stop().await;
+            self.close(conn);
         }
     }
 
     pub(crate) async fn discard_ref(&mut self) {
         if let Some(conn) = self.conn.take() {
-            conn.stop().await;
+            self.close(conn);
+        }
+    }
+
+    /// Closes beside the request. The place in the pool is free when it is closed.
+    fn close(&mut self, conn: Conn) {
+        match self.permit.take() {
+            Some(permit) => detach(conn, permit, close_conn),
+            None => drop(tokio::spawn(conn.stop())),
         }
     }
 }
@@ -218,6 +244,173 @@ mod tests {
 
     fn close_number(_: u32) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(async {})
+    }
+
+    #[test]
+    fn a_life_is_30_minutes_and_at_most_5_more() {
+        assert_eq!(life(0), Duration::from_secs(1800));
+        assert_eq!(life(299_999), Duration::from_millis(1_800_000 + 299_999));
+        assert_eq!(life(300_000), Duration::from_secs(1800));
+        assert!(life(u64::MAX) < Duration::from_secs(2100));
+    }
+
+    /// `VECTOR_TEST_PG` names a server, as for the tests in `tests/`.
+    #[tokio::test]
+    #[ignore = "needs VECTOR_TEST_PG"]
+    async fn a_connection_past_its_life_is_not_used_again() {
+        let text = std::env::var("VECTOR_TEST_PG").expect("settings");
+        let mut pairs: Vec<(String, String)> = text
+            .split_whitespace()
+            .filter_map(|part| part.split_once('='))
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect();
+        pairs.retain(|(name, _)| name != "pool");
+        pairs.push(("pool".into(), "1".into()));
+        let pool = Pool::new(&Settings::parse("", &pairs).expect("an entry")).expect("a pool");
+        async fn number(lease: &mut Lease) -> i64 {
+            let found = lease.conn().run("SELECT pg_backend_pid()::bigint", &[]).await.expect("a number");
+            v2_db::driver::Rows::get(&found, 0, 0).map(|datum| match datum {
+                v2_db::datum::Datum::Int(value) => value,
+                other => panic!("not a number: {other:?}"),
+            }).expect("a cell")
+        }
+        let mut lease = pool.lease().await.expect("a connection");
+        let first = number(&mut lease).await;
+        lease.release().await;
+        let mut lease = pool.lease().await.expect("the same");
+        assert_eq!(number(&mut lease).await, first);
+        // Over in the middle of a lease: it stays until it is given back.
+        lease.conn().end_at(Instant::now());
+        assert_eq!(number(&mut lease).await, first);
+        lease.release().await;
+        assert_eq!(pool.shared.idle().len(), 0);
+        let mut lease = pool.lease().await.expect("a new one");
+        let second = number(&mut lease).await;
+        assert_ne!(second, first);
+        // Over while it is free: it is not taken.
+        lease.conn().end_at(Instant::now() + Duration::from_millis(20));
+        lease.release().await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let mut lease = pool.lease().await.expect("another");
+        assert_ne!(number(&mut lease).await, second);
+    }
+
+    /// A way to the server that can be lost: connections stay open, new ones are
+    /// taken too, and nothing more goes through any of them.
+    struct Way {
+        port: u16,
+        epoch: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Way {
+        fn to(server: String) -> Self {
+            use std::io::{Read, Write};
+            use std::net::{TcpListener, TcpStream};
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+            let port = listener.local_addr().expect("an address").port();
+            let epoch = Arc::new(AtomicUsize::new(0));
+            let now = epoch.clone();
+            std::thread::spawn(move || {
+                for client in listener.incoming().flatten() {
+                    let upstream = TcpStream::connect(&server).expect("the server");
+                    // A connection made after the loss is dead from its start.
+                    let born = 0;
+                    let pairs = [
+                        (client.try_clone().expect("a socket"), upstream.try_clone().expect("a socket")),
+                        (upstream, client),
+                    ];
+                    for (mut from, mut to) in pairs {
+                        let now = now.clone();
+                        std::thread::spawn(move || {
+                            let mut held = [0_u8; 4096];
+                            while let Ok(count @ 1..) = from.read(&mut held) {
+                                if now.load(Ordering::SeqCst) == born && to.write_all(&held[..count]).is_err() {
+                                    break;
+                                }
+                            }
+                            // A lost connection says nothing, also not that it ended.
+                            if now.load(Ordering::SeqCst) == born {
+                                let _ = to.shutdown(std::net::Shutdown::Write);
+                            } else {
+                                std::thread::park_timeout(Duration::from_secs(60));
+                            }
+                        });
+                    }
+                }
+            });
+            Self { port, epoch }
+        }
+
+        fn lose(&self) {
+            self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A pool of two whose connections go through a [`Way`].
+    fn pool_on_a_way() -> (Pool, Way) {
+        let text = std::env::var("VECTOR_TEST_PG").expect("settings");
+        let mut pairs: Vec<(String, String)> = text
+            .split_whitespace()
+            .filter_map(|part| part.split_once('='))
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .collect();
+        let named = |pairs: &[(String, String)], name: &str| {
+            pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone()).expect("host and port")
+        };
+        let way = Way::to(format!("{}:{}", named(&pairs, "host"), named(&pairs, "port")));
+        pairs.retain(|(name, _)| !matches!(name.as_str(), "pool" | "host" | "port"));
+        for (name, value) in [("pool", "2".into()), ("host", "127.0.0.1".into()), ("port", way.port.to_string())] {
+            pairs.push((name.into(), value));
+        }
+        (Pool::new(&Settings::parse("", &pairs).expect("an entry")).expect("a pool"), way)
+    }
+
+    /// The time that closing may take from a request.
+    const AT_ONCE: Duration = Duration::from_secs(1);
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs VECTOR_TEST_PG"]
+    async fn idle_connections_that_close_slowly_do_not_hold_the_request_that_finds_them() {
+        let (pool, _way) = pool_on_a_way();
+        let mut first = pool.lease().await.expect("one");
+        let second = pool.lease().await.expect("two");
+        first.conn().never_ends();
+        first.release().await;
+        second.release().await;
+        // The first is too old; the second is taken, so no new one is made.
+        let old = Instant::now().checked_sub(IDLE + Duration::from_secs(1)).expect("a time");
+        pool.shared.idle()[0].1 = old;
+        let asked = Instant::now();
+        let lease = pool.lease().await.expect("the second");
+        assert!(asked.elapsed() < AT_ONCE, "{:?}", asked.elapsed());
+        drop(lease);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs VECTOR_TEST_PG"]
+    async fn a_connection_is_closed_outside_the_request_and_keeps_its_place_until_then() {
+        let (pool, _way) = pool_on_a_way();
+        let mut lease = pool.lease().await.expect("one");
+        lease.conn().never_ends();
+        let asked = Instant::now();
+        lease.discard().await;
+        assert!(asked.elapsed() < AT_ONCE, "{:?}", asked.elapsed());
+        assert_eq!(pool.shared.permits.available_permits(), 1, "the place is taken until the close ends");
+        tokio::time::sleep(crate::conn::STOP_TIMEOUT + AT_ONCE).await;
+        assert_eq!(pool.shared.permits.available_permits(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs VECTOR_TEST_PG"]
+    async fn a_rollback_on_a_lost_connection_ends_in_time() {
+        let (pool, way) = pool_on_a_way();
+        let mut lease = pool.lease().await.expect("one");
+        lease.conn().batch("BEGIN").await.expect("begins");
+        way.lose();
+        let limit = crate::conn::STOP_TIMEOUT + AT_ONCE;
+        let ended = tokio::time::timeout(limit, crate::tx::end(&mut lease, "ROLLBACK")).await;
+        assert!(matches!(ended, Ok(Err(_))), "{ended:?}");
     }
 
     #[test]

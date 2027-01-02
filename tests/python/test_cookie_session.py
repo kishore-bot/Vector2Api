@@ -14,7 +14,7 @@ from typing import Annotated, Protocol
 
 import pytest
 
-from conftest import _TLS, TCP, Reply as Answer, file_app, make_tables
+from conftest import _TLS, TCP, Reply as Answer, curl_ways, file_app, make_tables
 from vector2 import (
     App, Caller, Cookie, CookieSession, Created, File, Forbidden, Form, MaxLen, NoContent, Redirect, Reply, Request,
     Secret, SetCookie, StartupError, Wrapped, command, contract, on_error, on_success, query, raw, service, session,
@@ -141,8 +141,13 @@ class Shop:
         try:
             cart.save(value)
         except (TypeError, ValueError) as error:
-            return str(error)
+            return " ".join([str(error), *getattr(error, "__notes__", [])])
         return "saved"
+
+    @command(path="/fill/{size}", public=True)
+    async def fill(self, size: int, cart: CookieSession[Cart]) -> int:
+        cart.save(Cart(items=[size], note="x" * size))
+        return size
 
     @command(path="/service/{item}", public=True)
     async def through_a_service(self, item: int, cart: CookieSession[Cart]) -> Seen:
@@ -328,6 +333,17 @@ async def test_save_checks_what_it_takes(serving):
         assert said.count("a GET or a @query only reads") == 2, said
 
 
+async def test_a_session_that_the_client_filled_is_refused_and_keeps_what_it_had(serving):
+    async with serving(shop()) as (client, _):
+        browser = Browser(client)
+        assert (await browser.call("POST", "/s/fill/10")).status == 200
+        full = await browser.call("POST", "/s/fill/5000")
+        assert full.status == 422, full.text
+        assert full.json == {"error": {"code": "E_SESSION_FULL", "message": "the session is full"}}
+        assert "set-cookie" not in full.headers, full.headers
+        assert (await browser.call("GET", "/s/see")).json == {"items": [10]}
+
+
 async def test_a_write_with_the_cookie_needs_a_website_that_may(serving):
     async with serving(shop('[cors]\norigins = ["https://app.example"]\n')) as (client, _):
         browser = Browser(client)
@@ -384,7 +400,7 @@ async def test_a_file_answer_keeps_the_cookie(serving, tmp_path):
             cart.save(Cart(items=[1]))
             return File.at("docs", name)
 
-    text = config(f'[answers]\nfolders = {{ docs = "{tmp_path}" }}\n')
+    text = config(f'[answers]\nfolders = {{ docs = "{tmp_path.as_posix()}" }}\n')
     async with serving(App(Files, config=text)) as (client, _):
         found = await client.call("POST", "/f/get/a.txt")
         assert found.body == b"hello" and CART in found.headers["set-cookie"], (found.status, found.text)
@@ -781,7 +797,7 @@ async def test_full_cookies_and_a_login_pass_over_every_protocol():
             assert done.returncode == 0, done.stderr
             return done.stdout
 
-        for version in ("--http1.1", "--http2", "--http3-only"):
+        for version in curl_ways():
             filled = await asyncio.to_thread(curl, version, f"{url}/fill")
             lines = re.findall(r"(?im)^set-cookie: (.*?)\r?$", filled)
             assert len(lines) == 4 and all(1900 < len(line) <= 2048 for line in lines), [len(x) for x in lines]
@@ -793,3 +809,32 @@ async def test_full_cookies_and_a_login_pass_over_every_protocol():
             body = said.split("\r\n\r\n")[-1] if "\r\n\r\n" in said else said.split("\n\n")[-1]
             text, status = body.rsplit("\n", 1)
             assert status == "200" and min(json.loads(text)) > 1000, (version, said[-300:])
+
+
+@unit(path="/back")
+class Back:
+    """Methods that give back what keeps the data, not what they promise."""
+
+    @command(path="/shape", public=True)
+    async def shape(self, cart: CookieSession[Cart]) -> Seen:
+        return cart
+
+    @command(path="/text", public=True)
+    async def text(self, cart: CookieSession[Cart]) -> str:
+        return cart
+
+    @command(path="/nothing", public=True)
+    async def nothing(self, cart: CookieSession[Cart]) -> None:
+        cart.save(Cart(items=[1]))
+        return cart
+
+
+async def test_a_session_given_back_as_the_answer_is_said_to_the_developer(serving, caplog):
+    async with serving(App(Back, config=config())) as (client, _):
+        for name in ("shape", "text", "nothing"):
+            caplog.clear()
+            found = await client.call("POST", f"/back/{name}")
+            assert found.status == 500 and "set-cookie" not in found.headers, (name, found.text)
+            assert "CookieSession" not in found.text, found.text
+            said = "".join(f"{one.getMessage()} {one.exc_info[1] if one.exc_info else ''}" for one in caplog.records)
+            assert f"Back.{name} failed" in said and "returned its CookieSession" in said, said

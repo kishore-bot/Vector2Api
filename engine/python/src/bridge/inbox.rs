@@ -13,7 +13,7 @@ use tokio::sync::{Notify, oneshot};
 use v2_core::pulse::Trace;
 use v2_core::Response;
 use v2_core::request_id::RequestId;
-use v2_runtime::{Jar, Call, SessionLink, RawRequest};
+use v2_runtime::{Jar, Call, SessionLink, RawRequest, Way};
 use v2_schema::{Data, Value};
 use v2_security::Verified;
 
@@ -61,6 +61,8 @@ pub(crate) struct Job {
     pub jar: Option<Arc<Jar>>,
     /// What Pulse records of the request; None without Pulse.
     pub trace: Option<Arc<Trace>>,
+    /// In dev, for a caller who asks what its request passed.
+    pub way: Option<Arc<Way>>,
     /// The id of its log lines, shared with the side that sends the answer.
     pub request: Arc<RequestId>,
     /// When it was queued.
@@ -253,6 +255,7 @@ impl Inbox {
             until: call.until,
             jar: call.jar,
             trace: call.trace,
+            way: call.way,
             request: request.clone(),
             since: Instant::now(),
             reply,

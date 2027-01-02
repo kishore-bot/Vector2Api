@@ -8,6 +8,10 @@ from vector2._engine import module_ask
 from vector2.errors import Conflict, Invalid
 
 
+# Releases of locks whose caller left while they were taken: held here until done.
+_returning: set = set()
+
+
 class LeaseLost(Conflict):
     """The lease ended before the protected work finished."""
 
@@ -24,7 +28,7 @@ class Held:
 class Locks:
     """Inject by type into a unit. Enter the returned context in a signed-in route."""
 
-    def hold(self, name: str, *, seconds: int = 30, wait: int = 0) -> _Hold:
+    def hold(self, name: str, *, seconds: int = 30, wait: int = 0) -> "_Hold":
         """Acquire a lock, waiting up to `wait` seconds if it is held."""
         if type(wait) is not int or not 0 <= wait <= 60:
             raise Invalid("lock wait must be a whole number of seconds from 0 to 60")
@@ -55,9 +59,15 @@ class _Hold:
         loop = asyncio.get_running_loop()
         started = loop.time()
         who = _loop.asker.get()
-        token, fence, waited_ms = await module_ask(
+        asked = asyncio.ensure_future(module_ask(
             "locks.acquire/1", (who, self._name, self._seconds, self._wait * 1000), None, "",
-        )
+        ))
+        try:
+            token, fence, waited_ms = await asyncio.shield(asked)
+        except asyncio.CancelledError:
+            # The database may take the lock although nobody waits for it any more.
+            asked.add_done_callback(lambda done: self._give_back(who, done))
+            raise
         self._values = (who, self._name, token, fence)
         self._until = started + waited_ms / 1000 + self._seconds
         if loop.time() >= self._until:
@@ -66,6 +76,15 @@ class _Hold:
         self._others = self._owner.cancelling()
         self._watching = asyncio.create_task(self._watch())
         return Held(fence)
+
+    def _give_back(self, who, asked: asyncio.Future) -> None:
+        if asked.cancelled() or asked.exception() is not None:
+            return
+        token, fence, _ = asked.result()
+        self._values = (who, self._name, token, fence)
+        releasing = asyncio.ensure_future(self._release())
+        _returning.add(releasing)
+        releasing.add_done_callback(_returning.discard)
 
     async def _watch(self) -> None:
         loop = asyncio.get_running_loop()

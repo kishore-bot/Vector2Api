@@ -51,6 +51,8 @@ pub struct Inner {
     pub hold_once: AtomicBool,
     /// Each commit waits once before it answers.
     pub hold_commit: AtomicBool,
+    /// Set: no rollback ends, as on a lost connection.
+    pub lost_rollbacks: AtomicBool,
     /// The next commit fails with this fault, once.
     pub fail_commit: Mutex<Option<Fault>>,
     /// Set: several reads are taken as one statement, of this many parts.
@@ -333,6 +335,9 @@ impl Driver for Fake {
     async fn rollback(&self, _tx: ()) -> Result<(), Fault> {
         self.0.rollbacks.fetch_add(1, Ordering::SeqCst);
         self.crash();
+        while self.0.lost_rollbacks.load(Ordering::SeqCst) {
+            YieldOnce(false).await;
+        }
         Ok(())
     }
 }

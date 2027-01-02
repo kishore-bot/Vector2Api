@@ -2,7 +2,7 @@
 
 use crate::crypto;
 use crate::fault::Fault;
-use crate::flows::reset::{send_link, spawn_behind};
+use crate::flows::reset::{not_used, send_link, spawn_behind};
 use crate::flows::session::{self, Tokens};
 use crate::rules::lockout::Policy;
 use crate::rules::{password, username};
@@ -101,7 +101,10 @@ pub(crate) async fn confirm(state: &State, code: &str, password: &Secret) -> Res
     let once = take(state, code, Purpose::Confirm).await?.ok_or(BAD_CODE)?;
     let account = state.store.account(&once.user).await?.filter(|a| a.epoch == once.epoch);
     let account = account.ok_or(BAD_CODE)?;
-    let checked = state.hashing.check(password, Some(&account.password), state.cost()).await?;
+    let checked = match state.hashing.check(password, Some(&account.password), state.cost()).await {
+        Ok(checked) => checked,
+        Err(fault) => return Err(not_used(state, &once, fault).await),
+    };
     if !checked.matches || !state.store.set_confirmed(&account.id).await? {
         return Err(BAD_CODE);
     }

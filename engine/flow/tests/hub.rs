@@ -3,7 +3,7 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Wake, Waker};
+use std::task::{Context, Poll, Wake, Waker};
 
 use common::{block_on, counter};
 use v2_flow::{Fault, Hub, Producer, Reader, Refused, SendError, Setting};
@@ -52,8 +52,15 @@ fn the_key_unused_longest_goes_first_and_used_ones_never() {
     hub.send(&2, 2).unwrap();
     hub.send(&3, 3).unwrap();
     assert_eq!(hub.keys(), 2);
-    let _two = hub.join(&2).unwrap();
-    let _three = hub.join(&3).unwrap();
+    // 1 was thrown out: 2 and 3 still have their kept items. A key that had to be
+    // made again would have nothing to give.
+    let (_, waker) = counter();
+    let mut context = Context::from_waker(&waker);
+    let (mut two, mut three) = (hub.join(&2).unwrap(), hub.join(&3).unwrap());
+    for (reader, item) in [(&mut two, 2), (&mut three, 3)] {
+        let got = std::pin::pin!(reader.next()).poll(&mut context);
+        assert!(matches!(&got, Poll::Ready(Ok(Some(found))) if **found == item), "kept item {item}");
+    }
     assert_eq!(hub.join(&4).err(), Some(Refused::Keys(2)));
     assert_eq!(hub.send(&4, 4), Err(Refused::Keys(2)));
 }

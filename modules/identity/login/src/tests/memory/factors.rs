@@ -50,14 +50,24 @@ impl FactorStore for Memory {
         })
     }
 
+    fn reseal_totp<'a>(&'a self, user: &'a str, old: &'a str, new: &'a str) -> Step<'a, bool> {
+        self.step(move |d| match d.totp.get_mut(user) {
+            Some(row) if row.sealed == old => {
+                row.sealed = new.to_owned();
+                true
+            }
+            _ => false,
+        })
+    }
+
     fn use_recovery<'a>(&'a self, user: &'a str, id: &'a str) -> Step<'a, bool> {
         self.step(move |d| d.recovery.remove(&(user.to_owned(), id.to_owned())))
     }
 
-    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, ()> {
+    fn remove_totp<'a>(&'a self, user: &'a str, epoch: i64) -> Step<'a, bool> {
         self.guarded(user, epoch, move |d| {
-            d.totp.remove(user);
             d.recovery.retain(|(u, _)| u != user);
+            d.totp.remove(user).is_some()
         })
     }
 
@@ -80,7 +90,18 @@ impl FactorStore for Memory {
     }
 
     fn take_code<'a>(&'a self, id: &'a str, now: i64) -> Step<'a, Option<Once>> {
-        self.step(move |d| d.codes.remove(id).filter(|c| c.expires > now))
+        self.step(move |d| {
+            let code = d.codes.remove(id).filter(|c| c.expires > now)?;
+            d.used_codes.insert(id.to_owned(), code.clone());
+            Some(code)
+        })
+    }
+
+    fn give_back_code<'a>(&'a self, id: &'a str) -> Step<'a, bool> {
+        self.step(move |d| match d.used_codes.remove(id) {
+            Some(code) => d.codes.insert(id.to_owned(), code).is_none(),
+            None => false,
+        })
     }
 
     fn add_passkey<'a>(&'a self, passkey: &'a Passkey, epoch: i64, most: i64) -> Step<'a, Added> {

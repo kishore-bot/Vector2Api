@@ -129,9 +129,21 @@ workers = 1                  # 1 to 64 processes on one port
 # key = "certs/server.key"
 http_tcp = false             # also serve HTTP/1.1 and HTTP/2 over TCP
 errors = "vector"            # or "problem" (RFC 9457)
-loop = "uvloop"              # or "asyncio"
+loop = "vector2loop"         # or "uvloop", "asyncio", see below
 log = "text"                 # or "json": one object per line, see logs.md
 ```
+
+**`loop`** says what runs your `async` code. You need not set it:
+
+| Value | What it is | Default on |
+| --- | --- | --- |
+| `vector2loop` | Our own, part of the engine: asyncio's loop with its hot parts in Rust | Linux, Windows, macOS |
+| `uvloop` | The package uvloop; on Windows Python's own runs instead | - |
+| `asyncio` | The one of Python, the slowest | - |
+
+The same code runs on all three. Choose another one when a library has trouble with
+the default, and [tell us](report.md). `VECTOR_LOOP=uvloop` tries it once without a
+change of the file.
 
 ```toml
 [limits]
@@ -163,6 +175,17 @@ slow_step = 0.1              # calls that block longer are logged; 0 turns this 
 ```
 
 `max_memory`, `tenant_inflight` and `tenant_rate` have no default: they are off.
+
+```toml
+[pools]
+blocking = 32                # threads of @on(blocking), see threads.md
+cpu = 8                      # and of @on(cpu); the default is the number of cores
+```
+
+```toml
+[imports]
+lazy = ["pandas"]            # libraries that are loaded at their first use, see injection.md
+```
 
 ```toml
 [security]
@@ -245,7 +268,7 @@ vector2 secrets init --flavor dev
 ```
 
 ```text
-made the key for dev: /home/you/shop/.vector/keys/dev.key
+made the key for dev: /srv/shop/.vector/keys/dev.key
 Keep a copy in a safe place: without it the secrets of dev are lost. Never commit it
 ```
 
@@ -266,6 +289,20 @@ stored mail.password for dev in secrets.toml
 
 `vector2 secrets list` shows the names, never the values. `vector2 secrets
 remove mail.password` takes one out. Without `--flavor` each of them uses `dev`.
+
+A key that leaked, or one that is more than a year old (the start says so, and still
+starts), gets a new one:
+
+```bash
+vector2 secrets rotate --flavor release   # a new key, every secret sealed again
+vector2 secrets retire --flavor release   # later: removes the old key
+```
+
+`rotate` keeps the old key beside the new one, in `.vector/keys/release.retired`, so
+nothing stops half way. Bring both files and `secrets.toml` to every server, start each
+again, then run `retire` and remove the `.retired` file on the servers too. The new key
+does not undo a leak: whoever has the old key and an old `secrets.toml` can read the
+values in it, so change those passwords as well.
 
 A missing secret stops the app before it serves, with the command to run:
 

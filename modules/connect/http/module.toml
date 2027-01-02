@@ -6,5 +6,5 @@ needs = []
 gives = ["http.request/1", "http.answer/1", "http.sent/1"]
 # For the module `testing`: the answers of a test and the calls it held back.
 private = ["http.answer/1", "http.sent/1"]
-secrets = ["bearer"]
+secrets = ["bearer", "client_secret"]
 entries = true

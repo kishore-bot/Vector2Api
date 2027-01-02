@@ -8,7 +8,7 @@ use crate::tools::Project;
 use crate::{decisions, index, protocol, search, tools};
 
 fn ask(message: Value) -> Option<Value> {
-    let project = Project { root: "/nowhere".into(), home: "/nowhere".into(), asked: Asked::off() };
+    let project = Project { root: "/nowhere".into(), app: "/nowhere".into(), home: "/nowhere".into(), asked: Asked::off() };
     let answer = protocol::answer(&project, message.to_string().as_bytes())?;
     serde_json::from_slice(&answer).ok()
 }
@@ -23,7 +23,7 @@ fn both_eras_of_the_protocol() {
     let answer = ask(modern("server/discover")).expect("answer");
     assert_eq!(answer["result"]["resultType"], "complete");
     let answer = ask(modern("tools/list")).expect("answer");
-    assert_eq!(answer["result"]["tools"].as_array().map(Vec::len), Some(9));
+    assert_eq!(answer["result"]["tools"].as_array().map(Vec::len), Some(11));
     let old = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": { "protocolVersion": "2025-06-18" } });
     assert_eq!(ask(old).expect("answer")["result"]["protocolVersion"], "2025-06-18");
@@ -88,8 +88,8 @@ fn dates() {
 fn a_tool_call_is_noted_without_its_words() {
     let app = tempfile::tempdir().expect("app");
     std::fs::write(app.path().join("vector.toml"), "").expect("file");
-    let asked = Asked::new(app.path(), app.path());
-    let project = Project { root: app.path().into(), home: app.path().into(), asked };
+    let asked = Asked::new(Some(app.path()));
+    let project = Project { root: app.path().into(), app: app.path().into(), home: app.path().into(), asked };
     let call = |name: &str, words: &str| tools::call(&project, name, &json!({ "words": words }));
     assert!(call("decisions", "MARK-words").is_some());
     assert!(call("MARK-tool", "x").is_none());
@@ -105,7 +105,43 @@ fn the_app_in_a_folder_below_is_found() {
     let app = root.path().join("services/shop");
     std::fs::create_dir_all(&app).expect("folders");
     std::fs::write(app.join("vector.toml"), "").expect("file");
-    let asked = Asked::new(root.path(), root.path());
+    let asked = Asked::new(crate::asked::app_of(root.path(), root.path()).as_deref());
     asked.done("map", asked.start(), true);
     assert_eq!(v2_agent_journal::read(&app, true).coding.len(), 1);
+}
+
+#[test]
+fn the_guide_finds_the_page_the_section_and_an_example() {
+    let jobs = crate::guide::answer("jobs");
+    assert!(jobs.starts_with("From docs/jobs.md") && jobs.contains("@job("), "{jobs}");
+    let passkey = crate::guide::answer("somebody is locked out of login");
+    assert!(passkey.contains("stop_two_step"), "{passkey}");
+    assert!(crate::guide::answer("slow plain code in threads").contains("@on(blocking)"));
+    assert!(crate::guide::answer("qwertyuiop").starts_with("No page speaks of that"));
+    assert!(crate::guide::answer(" ").contains("Pages: "));
+}
+
+#[test]
+fn finish_runs_the_tests_of_what_changed() {
+    let at = tempfile::tempdir().expect("a folder");
+    let app = at.path().join("shop");
+    for file in ["features/orders/unit.py", "features/orders/test_orders.py", "features/pay/test_pay.py", "tests/test_orders_flow.py",
+                 "core/clock.py", ".venv/lib/test_other.py"] {
+        let path = app.join(file);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+        std::fs::write(path, "").expect("written");
+    }
+    std::fs::write(app.join("vector.toml"), "").expect("written");
+    let names = |changed: &[&str]| -> Vec<String> {
+        let changed: Vec<String> = changed.iter().map(|one| (*one).to_owned()).collect();
+        let found = crate::finish::tests_of(at.path(), &app, &changed);
+        found.iter().map(|one| one.file_name().expect("a name").to_string_lossy().into_owned()).collect()
+    };
+    assert_eq!(names(&["shop/features/orders/unit.py"]), ["test_orders.py", "test_orders_flow.py"]);
+    assert_eq!(names(&["shop/core/clock.py"]).len(), 3);
+    assert!(names(&["README.md", "other/x.py"]).is_empty());
+    // Found from inside, and from the top when it is the only one.
+    let app = crate::asked::real(&app);
+    assert_eq!(crate::asked::app_of(&app.join("features/orders"), at.path()).as_ref(), Some(&app));
+    assert_eq!(crate::asked::app_of(at.path(), at.path()), Some(app));
 }

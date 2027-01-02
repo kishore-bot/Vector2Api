@@ -8,7 +8,7 @@ mod text;
 use std::collections::BTreeSet;
 
 use crate::fixed::DdlStep;
-use crate::model::{BLIND, Catalog, ModelId, OnDelete};
+use crate::model::{BLIND, Catalog, Made, ModelId, OnDelete};
 use crate::plan::{Plan, Step};
 
 pub use text::{LIST, PRESENT, Table, grant, verify};
@@ -75,6 +75,9 @@ pub fn build(
             model.fields.iter().filter(|field| keep(field)).map(|field| field.name.to_string()).collect::<Vec<_>>().join(",")
         };
         let hidden = names(&|field| {
+            if field.made == Some(Made::Sorted) {
+                return true;
+            }
             let base = field.name.strip_suffix(BLIND);
             base.is_some_and(|base| model.fields.iter().any(|one| one.encrypted && *one.name == *base))
         });

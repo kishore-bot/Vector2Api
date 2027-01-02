@@ -19,8 +19,45 @@ pub(crate) trait Files {
     async fn begin(&self, who: &Val, path: &str) -> Result<i64, Error>;
     async fn write(&self, who: &Val, upload: i64, data: Vec<u8>) -> Result<(), Error>;
     async fn end(&self, who: &Val, upload: i64, keep: bool) -> Result<(), Error>;
+    /// Throws an upload away from where nothing can wait: a call that is dropped.
+    fn abandon(&self, who: &Val, upload: i64);
     /// Copies a file piece by piece.
     async fn copy(&self, who: &Val, from: &str, to: &str) -> Result<(), Error>;
+}
+
+/// An upload that is open. Dropped before it ends, as when the client leaves and
+/// the call is cancelled, it is thrown away at once: its place of the tenant is
+/// not held until storage finds it idle.
+pub(crate) struct Open<'a, F: Files> {
+    files: &'a F,
+    who: &'a Val,
+    upload: i64,
+    ended: bool,
+}
+
+impl<'a, F: Files> Open<'a, F> {
+    pub(crate) async fn begin(files: &'a F, who: &'a Val, path: &str) -> Result<Self, Error> {
+        let upload = files.begin(who, path).await?;
+        Ok(Self { files, who, upload, ended: false })
+    }
+
+    pub(crate) fn number(&self) -> i64 {
+        self.upload
+    }
+
+    pub(crate) async fn end(mut self, keep: bool) -> Result<(), Error> {
+        let done = self.files.end(self.who, self.upload, keep).await;
+        self.ended = true;
+        done
+    }
+}
+
+impl<F: Files> Drop for Open<'_, F> {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.files.abandon(self.who, self.upload);
+        }
+    }
 }
 
 /// The storage module of the app, on the entry of the settings.
@@ -189,9 +226,17 @@ impl Files for Storage {
         self.end.ask(self.args(who, [Val::Int(upload), Val::Bool(keep)])).await.map(drop)
     }
 
+    /// A task of its own, on the thread of the instance, where the asks are made.
+    fn abandon(&self, who: &Val, upload: i64) {
+        let (end, args) = (self.end, self.args(who, [Val::Int(upload), Val::Bool(false)]));
+        // Storage may have ended it already; there is nobody left to tell.
+        drop(tokio::task::spawn_local(async move { drop(end.ask(args).await) }));
+    }
+
     async fn copy(&self, who: &Val, from: &str, to: &str) -> Result<(), Error> {
         let mut flow = self.stream(who, from, None).await?;
-        let upload = self.begin(who, to).await?;
+        let open = Open::begin(self, who, to).await?;
+        let upload = open.number();
         let written: Result<(), Error> = async {
             while let Some(block) = flow.next().await? {
                 for piece in pieces(block.values())? {
@@ -201,7 +246,7 @@ impl Files for Storage {
             Ok(())
         }
         .await;
-        let end = self.end(who, upload, written.is_ok()).await;
+        let end = open.end(written.is_ok()).await;
         // The first error is the one to tell.
         written?;
         end

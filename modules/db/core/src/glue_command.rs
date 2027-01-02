@@ -48,6 +48,10 @@ impl<B: Backend> Glue<B> {
         let caches = self.caches_of(&entry);
         let settings = Arc::clone(&self.inner.settings);
         let host = self.inner.host;
+        // The words that apply revisions: the rows that were there get their keys.
+        let applies = matches!(words.first().map(String::as_str), Some("migrate" | "apply"))
+            && !words.iter().any(|word| word == "--plan");
+        let filled = entry.clone();
         let job = tokio::task::spawn_blocking(move || {
             // A command may change anything. Inside the job, which outlives a
             // cancelled call: the answers go when the command is really over.
@@ -63,7 +67,12 @@ impl<B: Backend> Glue<B> {
         .await;
         let outcome = job.map_err(|_| Error::failed("E_INTERNAL", "the database command stopped unexpectedly"))?;
         match outcome {
-            Ok((exit, out)) => Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(out)]))),
+            Ok((mut exit, mut out)) => {
+                if applies && exit == 0 && !self.fill_sorted(&filled, &mut out).await {
+                    exit = 1;
+                }
+                Ok(Reply::Value(Val::list([Val::Int(exit), Val::Text(out)])))
+            }
             Err(error) => {
                 if let Some(detail) = &error.detail {
                     host.log(Level::Error, detail);
@@ -105,6 +114,39 @@ impl<B: Backend> Glue<B> {
         }
         let out = format!("{removed} old idempotency keys removed\n");
         Ok(Reply::Value(Val::list([Val::Int(0), Val::Text(out)])))
+    }
+
+    /// The sort keys of `Sorted()` texts, after the steps of a migration. Those are
+    /// done, so a failure here is a line under them and never takes their place.
+    async fn fill_sorted(&self, entry: &str, out: &mut String) -> bool {
+        let databases: Vec<_> =
+            self.lock().loads.iter().filter(|load| load.entry == entry && !load.fixed).map(|load| Arc::clone(&load.db)).collect();
+        let note = |out: &mut String, text: &str| {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(text);
+        };
+        for db in databases {
+            match db.fill_sorted().await {
+                Ok(left) => {
+                    for table in left {
+                        note(out, &format!(
+                            "{table}: row security hides the rows of the tenants, so the order of old rows is not filled\n"
+                        ));
+                    }
+                }
+                Err(failure) => {
+                    let why = Error::from(failure);
+                    note(out, &format!(
+                        "the order of Sorted() texts is not filled: {}. The log says more. Run vector2 migrate again\n",
+                        why.message()
+                    ));
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// `vector2 db turn-key`: every owner of the entry seals its values again.

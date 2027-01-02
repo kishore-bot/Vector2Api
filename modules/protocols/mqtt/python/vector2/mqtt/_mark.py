@@ -1,11 +1,12 @@
 """The mark that `@on_message` leaves. The module checks the values when the app
 starts."""
 
-import annotationlib
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from vector2 import Caller, StartupError
+from vector2._hints import annotations_of
+from vector2.declare import starts_alone
 
 from vector2.mqtt._senders import Delivery, Sender, Signed
 
@@ -64,7 +65,7 @@ def on_message[F: Callable](
         place = fn.__qualname__
         if getattr(fn, "__vector_work__", None) is not None:
             raise StartupError(f"{place} has two marks for work. Keep one, and call a shared method from both")
-        hints = annotationlib.get_annotations(fn, format=annotationlib.Format.FORWARDREF)
+        hints = annotations_of(fn)
         hints.pop("return", None)
         if any(hint is Caller or hint == "Caller" for hint in hints.values()):
             raise StartupError(f"{place}: a message has no caller; the sender is who sends. Remove the Caller")
@@ -73,6 +74,6 @@ def on_message[F: Callable](
             raise StartupError(f"{place} takes one delivery: Delivery")
         options = MessageOptions(topic=topic, sender=name, delivery=delivery[0] if delivery else "")
         fn.__vector_work__ = ("mqtt", options)
-        return fn
+        return starts_alone("@on_message", fn)
 
     return leave

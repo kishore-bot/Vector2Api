@@ -5,7 +5,7 @@
 //! streams, read by a consumer group: a message is acknowledged after it was
 //! stored, and one of a process that died is claimed by another after a minute.
 //!
-//! `[redis]`: `group` ("vector2") and `maxlen` (the rough most entries of a
+//! `[redis]`: `group` ("vector2" in dev, else to be set by an app that reads) and `maxlen` (the rough most entries of a
 //! stream that is sent to; none without it) beside the settings of all brokers.
 
 mod link;
@@ -22,6 +22,7 @@ impl Driver for Redis {
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
     const INBOX: &'static str = "v2_redis_inbox";
     const KEYS: &'static [&'static str] = &["group", "maxlen"];
+    const GROUP: Option<&'static str> = Some("group");
     type Link = link::RedisLink;
 
     fn check(config: &Config) -> Result<(), Error> {

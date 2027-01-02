@@ -19,7 +19,7 @@ fn protections_that_are_taken_away() {
     assert_eq!(changed("rate=Rate(10)", "public=True, rate=Rate(10)"), ["auth.public"]);
     assert_eq!(changed("Rate(10)", "Rate(1000)"), ["limit.raised"]);
     assert_eq!(changed("(guards=(Owner,))", ""), ["auth.guard_removed"]);
-    assert_eq!(changed("of(tenant)", "of()"), Vec::<&str>::new(), "the parameter is still named");
+    assert_eq!(changed("of(tenant)", "of()"), ["tenant.unused"], "the parameter stays, its use is gone");
     let lost = ROUTE.replace(", tenant: str", "").replace("of(tenant)", "of()");
     assert_eq!(py(ROUTE, &lost), ["tenant.dropped"]);
 }
@@ -95,8 +95,23 @@ fn an_answer_holds_no_secret() {
         "password: str = \"hunter2hunter\"",
         "TOKEN=hunter2hunter",
         "url = \"postgres://me:hunter2hunter@db/x\"",
+        r#"{"password": "ab\"hunter2hunter"}"#,
+        r#"{\"password\": \"hunter2hunter\"}"#,
+        r#"{"path": "C:\\dir\\", "password": "hunter2hunter"}"#,
+        r#"{"password": "hunter2hunter\\"}"#,
+        r#"{"password": "hunter2hunter"#,
+        "Authorization: Bearer hunter2hunter",
+        r#"headers = {"Authorization": "Bearer hunter2hunter"}"#,
+        "Cookie: session=hunter2hunter; path=/",
     ] {
         let shown = crate::credentials::redact(line);
         assert!(!shown.contains("hunter2"), "{shown}");
+    }
+    for plain in [
+        "Authorization: bearer tokens only",
+        "def f(cookie: str, authorization: Header) -> None:",
+        r#"allow = "authorization", other = "kept""#,
+    ] {
+        assert_eq!(crate::credentials::redact(plain), plain);
     }
 }

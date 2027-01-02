@@ -9,7 +9,7 @@ use crate::state::{DEAD, DROPPED, HELD, READY, RUNNING, WAITING};
 use crate::store::tables::*;
 
 pub(crate) const PENDING_OF: Fun = Fun("pending_of");
-pub(crate) const FORWARD_OF: Fun = Fun("forward_of");
+pub(crate) const WAITING_FOR: Fun = Fun("waiting_for");
 pub(crate) const HEAD_TURN: Fun = Fun("head_turn");
 pub(crate) const LAST_TURN: Fun = Fun("last_turn");
 pub(crate) const BUSY_KEY: Fun = Fun("busy_key");
@@ -98,8 +98,8 @@ fn placing() -> Vec<Function> {
         Function::new(PENDING_OF, &[A_TENANT])
             .then(count(DELIVERIES).when(TENANT.eq(A_TENANT)).when(STATE.ne(DEAD)))
             .gives_count(),
-        // The part of them that waits for brokers.
-        Function::new(FORWARD_OF, &[A_TENANT, A_NAMES])
+        // The part of them that waits for these receivers.
+        Function::new(WAITING_FOR, &[A_TENANT, A_NAMES])
             .then(
                 count(DELIVERIES)
                     .when(TENANT.eq(A_TENANT))
@@ -164,8 +164,10 @@ fn running() -> Vec<Function> {
             .gives_count(),
         // A delivery that is done leaves the table.
         Function::new(DONE, &[A_ID, A_TOKEN]).then(mine(remove(DELIVERIES))).gives_count(),
+        // A dead one leaves the fair turns: before all of them, so the newest live
+        // turn of its tenant is found first.
         Function::new(DIE, &[A_ID, A_TOKEN, A_ERROR, A_MESSAGE])
-            .then(ended(mine(change(DELIVERIES))).set(STATE.set(DEAD)).set(FINISHED.set(clock())))
+            .then(ended(mine(change(DELIVERIES))).set(STATE.set(DEAD)).set(FINISHED.set(clock())).set(TURN.set(-1)))
             .gives_count(),
         // `tries_back` 1 gives the try back; `claims_back` 1 when nothing ran, so
         // the claim uses no free run either.
@@ -246,6 +248,8 @@ fn admin() -> Vec<Function> {
                     .when(ID.eq(A_ID))
                     .when(STATE.eq(DEAD))
                     .set(STATE.set(A_STATE))
+                    // A new try runs soon.
+                    .set(TURN.set(0))
                     .set(ATTEMPT.set(0))
                     .set(LEFT.set(TRIES))
                     .set(FINISHED.set(none()))

@@ -43,7 +43,9 @@ done = await self.notifier.send(
     address=email, phone="+15005550006", devices=tokens)
 ```
 
-Pass what the ways of the user need. `done.state` is `sent`, `again` (the same
+Pass what the ways of the user need. An `address` that is no plain address, and
+an empty title, are refused by `send` itself. A title of several lines is one line
+as the subject of a mail. `done.state` is `sent`, `again` (the same
 `key=` was used) or `limited` (nothing was stored). An SMS has the text only, at
 most 1600 characters. A push has title and text, at most 4000 bytes, to at most
 10 devices.
@@ -56,6 +58,9 @@ answer of the request; a command that rolls back sends nothing.
 A text message or a push goes out **at most once**. It is tried again (8 times)
 only when the provider surely did not take it. When the provider may have it
 (no answer, a server error, a stopped process) it is not sent again.
+
+A mail is the same, but for a stopped process: it is then sent again, with the same
+Message-ID, so a user can get it twice.
 
 ## Dead numbers and tokens
 
@@ -74,5 +79,7 @@ user from the verified caller.
 In the flavor `dev` only, `sms_url`, `push_url` and `push_token_url` may name a
 server on this computer. In every other flavor the addresses are fixed.
 
-A receiver, title and text stay in the database until the message has ended;
-then only a refused receiver stays. `userdata` exports and erases these rows.
+An address or receiver, title and text stay in the database until the message has
+ended; then only a refused receiver stays. The job holds only the id of the message.
+After an update, mails queued by the earlier release still go out, unless their
+notice is gone. Update all processes together: an older one cannot read the new jobs. `userdata` exports and erases these rows, and the webhook event of a notice.

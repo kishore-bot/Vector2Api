@@ -15,6 +15,10 @@ path = "src/main.rs"
 name = "v2-task"
 path = "src/task_main.rs"
 
+[[bin]]
+name = "v2-connect"
+path = "src/connect_main.rs"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

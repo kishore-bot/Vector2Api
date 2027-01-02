@@ -1,4 +1,6 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
 use http::header::{ACCEPT, ALLOW, AUTHORIZATION, WWW_AUTHENTICATE};
@@ -8,7 +10,8 @@ use v2_router::{Param, QuerySchema};
 use v2_runtime::native::{ListQuery, MemoryTable};
 use v2_runtime::{App, BuildError, Call, Head, InnerParts, Reply, Route, Service};
 use v2_schema::{Value, json};
-use v2_security::{Authenticator, Caller, Identity, IdentityAuthenticator, Refusal, StaticTokens};
+use v2_security::{AdaptiveLimit, Authenticator, Caller, Identity, IdentityAuthenticator, Refusal, StaticTokens};
+use v2_security::{RateCheck, RateRefusal, RateStore, RouteRate};
 
 fn text(s: &str) -> Value {
     Value::Text(s.into())
@@ -529,6 +532,29 @@ fn a_module_call_for_a_capped_caller_stays_inside_the_cap() {
 }
 
 #[test]
+fn an_idempotency_key_of_a_module_call_means_one_path() {
+    let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
+    let route = Route::new(Method::POST, "/orders/{a}/{b}", ok)
+        .path_params(vec![Param::text("a", 8), Param::text("b", 8)])
+        .keyed(true);
+    let app = App::new(vec![route]).unwrap();
+    let line = |a: &str, b: &str| {
+        let parts = InnerParts {
+            path: vec![a.into(), b.into()],
+            query: String::new(),
+            body: Vec::new(),
+            headers: vec![("idempotency-key".into(), "k1".into())],
+        };
+        let (call, _) = app.admit_inner(0, None, || Ok(parts)).unwrap();
+        call.key.expect("a key").request.to_string()
+    };
+    assert_eq!(line("1", "2"), "POST /orders/1/2?");
+    assert_ne!(line("1", "2"), line("1", "3"));
+    // A slash in a value cannot make two calls read as one.
+    assert_ne!(line("a/b", "c"), line("a", "b/c"));
+}
+
+#[test]
 fn a_stream_is_opened_only_as_a_stream_and_under_the_checks_of_a_call() {
     let route = |path: &str, streams| {
         let ok = |_, _| Reply::Now(Response::empty(http::StatusCode::OK));
@@ -608,4 +634,100 @@ fn a_fresh_route_asks_for_a_recent_login_from_a_request_and_from_a_module() {
     // A numbered caller stands for no login.
     let app = App::new(vec![route().bearer(Arc::new(Fixed)).fresh(300)]).unwrap();
     assert_eq!(send(&app, Method::GET, "/", "", &["Bearer x"]).status, 401);
+}
+
+/// Counts on another computer: here the answer is always no.
+struct Refusing;
+
+impl RateStore for Refusing {
+    fn take(&self, _: [u8; 32], _: RouteRate) -> Result<(), RateRefusal> {
+        Ok(())
+    }
+
+    fn ask(&self, _: [u8; 32], _: RouteRate) -> Result<Option<RateCheck>, RateRefusal> {
+        Ok(Some(Box::pin(async { Err(RateRefusal::Busy) })))
+    }
+}
+
+#[test]
+fn a_worded_refusal_waits_for_a_shared_rate() {
+    let made = Arc::new(AtomicUsize::new(0));
+    let seen = made.clone();
+    let route = Route::new(Method::POST, "/a", |_, _| Reply::Now(Response::empty(http::StatusCode::OK)))
+        .caller_rate(RouteRate::new(5, 60).unwrap(), Arc::new(Refusing))
+        .query(QuerySchema::new(vec![Param::int("n", 0, 9)]))
+        .json_body(Some(v2_schema::Type::Int { min: 0, max: 9 }))
+        .on_refused(Arc::new(move |_, _, response| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Reply::Now(response)
+        }));
+    let app = App::new(vec![route]).unwrap();
+    // A wrong query is refused at admission, a wrong body when it is read.
+    for (query, body) in [("n=x", "1"), ("n=1", "\"x\"")] {
+        let mut headers = HeaderMap::new();
+        headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        let head = Head { method: &Method::POST, path: "/a", query, headers: &headers, peer: None };
+        let call = app.admit(&head).unwrap_or_else(|no| panic!("assert {query}: {} {:?}", no.status, no.body));
+        let reply = app.run(call, Bytes::from(body));
+        assert_eq!(made.load(Ordering::SeqCst), 0, "{query} {body}: made before the count");
+        let Reply::Later(mut work) = reply else { panic!("the count is not done") };
+        let Poll::Ready(response) = work.as_mut().poll(&mut Context::from_waker(Waker::noop())) else {
+            panic!("the count is ready")
+        };
+        assert_eq!(response.status, 503);
+        assert_eq!(made.load(Ordering::SeqCst), 0, "{query} {body}: made for a refused count");
+    }
+}
+
+#[test]
+fn a_slow_body_does_not_shrink_the_adaptive_gate_but_slow_work_does() {
+    use std::time::Duration;
+    let body_ms = Arc::new(AtomicUsize::new(0));
+    let work_ms = Arc::new(AtomicUsize::new(0));
+    let waits = (body_ms.clone(), work_ms.clone());
+    let upload = move |call: Call, _| {
+        let arrived = call.body_arrived.clone().expect("the route reads its body in pieces");
+        let body = Duration::from_millis(waits.0.load(Ordering::Relaxed) as u64);
+        let work = Duration::from_millis(waits.1.load(Ordering::Relaxed) as u64);
+        Reply::Later(Box::pin(async move {
+            std::thread::sleep(body);
+            arrived.arrived();
+            std::thread::sleep(work);
+            Response::empty(http::StatusCode::OK)
+        }))
+    };
+    let limit = AdaptiveLimit::new(1, 2, Duration::from_millis(100)).unwrap();
+    let route = Route::new(Method::POST, "/up", upload).request(true).body_flow(true).adaptive_limit(limit);
+    let app = App::new(vec![route]).unwrap();
+    let parts = || Ok(InnerParts { path: Vec::new(), query: String::new(), body: Vec::new(), headers: Vec::new() });
+    let admit = || app.admit_inner(0, None, parts);
+    let eight = || {
+        std::thread::sleep(Duration::from_millis(110));
+        for _ in 0..8 {
+            let (call, body) = admit().expect("a place");
+            match app.run(call, body) {
+                Reply::Later(mut work) => {
+                    let ready = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+                    assert!(matches!(ready, Poll::Ready(response) if response.status == 200));
+                }
+                Reply::Now(response) => assert_eq!(response.status, 200),
+            }
+        }
+    };
+    let places = || {
+        let first = admit();
+        let second = admit();
+        usize::from(first.is_ok()) + usize::from(second.is_ok())
+    };
+    // Full once and fast after it: the gate grows to two.
+    assert_eq!(places(), 1);
+    eight();
+    assert_eq!(places(), 2);
+    body_ms.store(150, Ordering::Relaxed);
+    eight();
+    assert_eq!(places(), 2, "slow clients are not slow work");
+    body_ms.store(0, Ordering::Relaxed);
+    work_ms.store(150, Ordering::Relaxed);
+    eight();
+    assert_eq!(places(), 1, "slow work still shrinks it");
 }

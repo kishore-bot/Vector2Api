@@ -122,7 +122,7 @@ fn run(
 
 /// Nothing is 1000. A number is a close code that a module may use.
 fn close_code(answer: &Answer) -> u16 {
-    let code = match answer.shape {
+    let code = match answer.shape() {
         shape::NOTHING => Some(1000),
         shape::CELL => match answer.cell() {
             Value::Null => Some(1000),

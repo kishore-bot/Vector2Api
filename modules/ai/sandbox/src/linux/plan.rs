@@ -2,14 +2,16 @@
 //! process with threads, nothing may be allocated, so all texts are ready here.
 
 use std::ffi::{CString, c_char};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Seek, Write};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use v2_sdk::Error;
 
-use super::refused;
+use super::{refused, watch};
 use crate::outcome::Limits;
 
 /// The system folders that the interpreter needs, shown read-only.
@@ -46,6 +48,8 @@ pub(super) struct Plan {
     pub(super) uid_map: CString,
     pub(super) gid_map: CString,
     pub(super) python: CString,
+    /// The code, which the interpreter reads as its input.
+    pub(super) code: OwnedFd,
     _args: Vec<CString>,
     pub(super) argv: Vec<*const c_char>,
     pub(super) envp: Vec<*const c_char>,
@@ -65,6 +69,29 @@ fn path(path: &Path) -> Result<CString, Error> {
 fn inside(root: &Path, path: &Path) -> PathBuf {
     root.join(path.strip_prefix("/").unwrap_or(path))
 }
+
+/// The code as a file in memory that nobody can change. Not an argument: every
+/// user of the host can read the arguments of a process.
+fn script(code: &str) -> Result<OwnedFd, Error> {
+    // SAFETY: the name ends in NUL.
+    let fd = unsafe { libc::memfd_create(c"v2-code".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+    if fd < 0 {
+        return Err(refused("no file in memory for the code"));
+    }
+    // SAFETY: the descriptor was just made and nothing else owns it.
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    file.write_all(code.as_bytes()).and_then(|()| file.rewind()).map_err(|_| refused("no file in memory for the code"))?;
+    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+    // SAFETY: only adds seals to our own descriptor.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, seals) } < 0 {
+        return Err(refused("no file in memory for the code"));
+    }
+    watch::high(file.into_raw_fd())
+}
+
+/// Reads the code from the input and runs it. The bytes are made text first: text
+/// is compiled as it reads, also when a line of it names another coding.
+const LOADER: &str = "exec(compile(__import__('sys').stdin.buffer.read().decode(),'<string>','exec'))";
 
 /// The interpreter as a real path: the given one, the one of the server, or the
 /// first `python3` of PATH.
@@ -93,6 +120,15 @@ fn own_folders(python: &Path) -> Result<Vec<PathBuf>, Error> {
     let prefix = prefix.filter(|prefix| *prefix != Path::new("/"));
     let prefix = prefix.ok_or_else(|| refused("the interpreter is not in a folder PREFIX/bin"))?;
     Ok(["bin", "lib"].map(|one| prefix.join(one)).into_iter().filter(|one| one.is_dir()).collect())
+}
+
+/// Whether the folder that the server runs from can be a project with secrets,
+/// and not a part of the system that the code needs.
+fn is_project(current: &Path) -> bool {
+    const PARTS: [&str; 8] = ["bin", "sbin", "lib", "lib64", "libexec", "include", "share", "local"];
+    let part_of_usr = current.parent() == Some(Path::new("/usr"))
+        && PARTS.iter().any(|part| current.ends_with(part));
+    current.components().count() > 2 && !part_of_usr && !SYSTEM.iter().any(|system| Path::new(system) == current)
 }
 
 /// Where packages are installed below a `lib` folder.
@@ -141,8 +177,7 @@ impl Plan {
         hidden.extend(["/usr/src", "/usr/local/src", "/usr/local/etc"].map(PathBuf::from));
         // The server may run from the project while the app file lies deeper in it.
         if let Ok(current) = std::env::current_dir()
-            && !SYSTEM.iter().any(|system| Path::new(system) == current)
-            && current.components().count() > 3
+            && is_project(&current)
         {
             hidden.push(current);
         }
@@ -182,10 +217,9 @@ impl Plan {
 
         let masks = masked.iter().map(|one| path(&inside(&root, one))).collect::<Result<_, _>>()?;
         let mut args = vec![path(&python)?];
-        for arg in ["-I", "-S", "-B", "-c"] {
+        for arg in ["-I", "-S", "-B", "-c", LOADER] {
             args.push(text(arg.as_bytes())?);
         }
-        args.push(text(code.as_bytes())?);
         args.push(text(b"PYTHONIOENCODING=utf-8")?);
         let mut argv: Vec<*const c_char> = args[..args.len() - 1].iter().map(|one| one.as_ptr()).collect();
         argv.push(std::ptr::null());
@@ -203,6 +237,7 @@ impl Plan {
             uid_map: text(format!("1000 {uid} 1").as_bytes())?,
             gid_map: text(format!("1000 {gid} 1").as_bytes())?,
             python: path(&python)?,
+            code: script(code)?,
             _args: args,
             argv,
             envp,
@@ -211,5 +246,22 @@ impl Plan {
             cpu: limits.seconds + 1,
             _made: made,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::is_project;
+
+    #[test]
+    fn a_project_of_two_names_below_usr_is_hidden_and_the_system_is_not() {
+        for project in ["/usr/app", "/srv/app", "/usr/app/api"] {
+            assert!(is_project(Path::new(project)), "{project}");
+        }
+        for system in ["/", "/usr", "/lib", "/usr/local", "/usr/lib", "/usr/share", "/usr/lib64"] {
+            assert!(!is_project(Path::new(system)), "{system}");
+        }
     }
 }

@@ -112,8 +112,10 @@ pub(crate) enum Purpose {
     Confirm,
     /// A passkey login. Belongs to no user yet.
     Login,
-    /// A new passkey of a user.
+    /// A new passkey of a user without two-step login.
     Register,
+    /// A new passkey of a user who gave a code of two-step login for it.
+    RegisterCoded,
 }
 
 impl Purpose {
@@ -123,11 +125,13 @@ impl Purpose {
             Self::Confirm => "confirm",
             Self::Login => "login",
             Self::Register => "register",
+            Self::RegisterCoded => "register-coded",
         }
     }
 
     pub(crate) fn of(word: &str) -> Option<Self> {
-        [Self::Reset, Self::Confirm, Self::Login, Self::Register].into_iter().find(|p| p.word() == word)
+        let all = [Self::Reset, Self::Confirm, Self::Login, Self::Register, Self::RegisterCoded];
+        all.into_iter().find(|p| p.word() == word)
     }
 }
 
@@ -154,6 +158,21 @@ pub(crate) struct Ended {
     pub(crate) epoch: i64,
     /// Seconds since 1970. After this no older access token lives.
     pub(crate) until: i64,
+}
+
+/// What an admin who switched two-step login off did.
+pub(crate) struct Stopped {
+    /// The new epoch of the account.
+    pub(crate) epoch: i64,
+    /// It was on, and is off now.
+    pub(crate) was_on: bool,
+}
+
+/// What an admin who removed the passkeys of an account did.
+pub(crate) struct Cleared {
+    /// The new epoch of the account.
+    pub(crate) epoch: i64,
+    pub(crate) passkeys: i64,
 }
 
 /// What a password reset did.

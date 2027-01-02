@@ -7,10 +7,16 @@ pub(crate) struct Caller {
     /// The asker as it came, for the calls to storage.
     pub asker: Val,
     pub tenant: String,
+    pub user: String,
     pub permissions: Vec<String>,
 }
 
 impl Caller {
+    /// Tenant and user.
+    pub(crate) fn name(&self) -> (&str, &str) {
+        (&self.tenant, &self.user)
+    }
+
     /// Refuses a caller without `permission`.
     pub(crate) fn needs(&self, permission: &str) -> Result<(), Error> {
         if self.permissions.iter().any(|held| held == permission) {
@@ -37,5 +43,5 @@ pub(crate) fn of(args: &Args<'_>, index: usize) -> Result<Caller, Error> {
     for at in 0..held.len() {
         permissions.push(held.text(at)?.to_owned());
     }
-    Ok(Caller { asker: asker.to_val(), tenant, permissions })
+    Ok(Caller { asker: asker.to_val(), tenant, user: asker.text(2)?.to_owned(), permissions })
 }

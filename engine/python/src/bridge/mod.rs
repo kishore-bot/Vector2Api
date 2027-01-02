@@ -12,6 +12,7 @@ pub(crate) mod kinds;
 pub(crate) mod invoke;
 pub(crate) mod made;
 pub(crate) mod pipe;
+pub(crate) mod pools;
 pub(crate) mod session;
 pub(crate) mod shape;
 pub(crate) mod typed;

@@ -190,6 +190,26 @@ def test_a_header_of_the_engine_and_a_broken_one_are_refused():
         Conflict("no", details={"a": 1})
 
 
+def test_details_hold_no_row_of_a_table():
+    @dataclass
+    class Row:
+        name: str
+        secret: str
+
+    # The mark that `Model` of vector2.db sets on each table class.
+    Row.__vector_model__ = object()
+
+    @dataclass
+    class Shown:
+        what: str
+        rows: list
+
+    for wrong in (Row("a", "s"), Shown("x", [Row("a", "s")]), Shown("x", [(1, Shown("y", [Row("a", "s")]))])):
+        with pytest.raises(TypeError, match="would send all of its columns"):
+            Conflict("no", details=wrong)
+    assert Conflict("no", details=Shown("x", ["a", 1])).details.what == "x"
+
+
 @service
 class Net:
     @on_error(Exception)
@@ -470,7 +490,7 @@ def test_a_header_put_in_later_is_still_not_sent():
             reply = await Client(server.port).call("GET", "/late/it")
             assert (reply.status, "set-cookie" in reply.headers) == (500, False), reply.text
 
-    asyncio.run(ask())
+    asyncio.run(ask(), loop_factory=asyncio.SelectorEventLoop)
 
 
 def test_a_method_that_is_not_part_of_the_app_is_said(caplog):

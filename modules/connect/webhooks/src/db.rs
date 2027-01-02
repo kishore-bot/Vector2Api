@@ -7,6 +7,7 @@ use crate::core::Core;
 use crate::errors::odd;
 use crate::incoming::run;
 use crate::repo::{Delivery, Endpoint, Failure, Repo, Sender, Taken};
+use crate::seal::Renewed;
 use crate::sign;
 use crate::store::tables::*;
 use crate::store::{endpoints, inbox, outbox};
@@ -196,6 +197,16 @@ impl Repo for Core {
     async fn sender(&self, id: &str) -> Result<Option<Sender>, Error> {
         let found = self.run(inbox::SENDER_BY_ID, None, &[id.into()]).await?;
         found.rows()?.first().map(sender_of).transpose()
+    }
+
+    async fn renew_endpoint(&self, tenant: &str, id: &str, renewed: Renewed) -> Result<(), Error> {
+        let args = [id.into(), renewed.was.into(), renewed.secret.into(), renewed.old.into()];
+        self.store.run(endpoints::RENEW, None, Some(tenant), &args).await?.count().map(drop)
+    }
+
+    async fn renew_sender(&self, tenant: &str, id: &str, renewed: Renewed) -> Result<(), Error> {
+        let args = [tenant.into(), id.into(), renewed.was.into(), renewed.secret.into(), renewed.old.into()];
+        self.run(inbox::SENDER_RENEW, None, &args).await?.count().map(drop)
     }
 
     async fn take_once(&self, taken: &Taken<'_>) -> Result<bool, Error> {

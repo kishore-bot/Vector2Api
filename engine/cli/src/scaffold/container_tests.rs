@@ -30,7 +30,7 @@ fn instructions(text: &str) -> String {
 
 #[test]
 fn the_image_is_not_root_and_takes_vector2api_only_from_wheels() {
-    let setup = Setup::new_app("shop", false);
+    let setup = Setup::new_app("shop", false, (3, 15));
     let text = file(&setup, "Containerfile").expect("made");
     let lines = instructions(&text);
     assert!(lines.contains("USER 10001:10001"), "{text}");
@@ -61,7 +61,7 @@ fn the_image_is_not_root_and_takes_vector2api_only_from_wheels() {
 
 #[test]
 fn keys_env_files_databases_and_tests_are_held_back() {
-    let text = file(&Setup::new_app("shop", false), ".dockerignore").expect("made");
+    let text = file(&Setup::new_app("shop", false, (3, 15)), ".dockerignore").expect("made");
     let held = instructions(&text);
     let held: Vec<&str> = held.lines().collect();
     for line in [".git", "**/.venv", "**/.vector", "**/*.pem", "**/*.key", "**/.env", "**/*.db", "**/tests", "certs"] {
@@ -74,7 +74,7 @@ fn keys_env_files_databases_and_tests_are_held_back() {
 
 #[test]
 fn without_tcp_there_is_no_tcp_port_and_no_active_health_check() {
-    let mut setup = Setup::new_app("shop", false);
+    let mut setup = Setup::new_app("shop", false, (3, 15));
     setup.http_tcp = false;
     let text = file(&setup, "Containerfile").expect("made");
     assert!(!instructions(&text).contains("HEALTHCHECK") && !text.contains("8443/tcp"));
@@ -85,7 +85,7 @@ fn each_program_gets_its_two_commands_and_podman_comes_first() {
     assert_eq!(Program::pick(|_| true), Some(Program::Podman));
     assert_eq!(Program::pick(|name| name == "docker"), Some(Program::Docker));
     assert_eq!(Program::pick(|_| false), None);
-    let setup = Setup::new_app("shop", false);
+    let setup = Setup::new_app("shop", false, (3, 15));
     let podman = commands(Some(Program::Podman), &setup);
     assert_eq!(podman[0], "podman build -t shop .");
     assert!(podman[1].starts_with("podman run ") && podman[1].contains("-p 8443:8443/udp"));
@@ -99,7 +99,7 @@ fn each_program_gets_its_two_commands_and_podman_comes_first() {
 
 #[test]
 fn compose_publishes_one_service_and_never_the_key_of_the_authority() {
-    let mut setup = Setup::new_app("shop", true);
+    let mut setup = Setup::new_app("shop", true, (3, 15));
     setup.services = vec!["billing".into(), "main".into()];
     let text = file(&setup, "compose.yaml").expect("made");
     assert!(text.contains("command: [\"--service\", \"billing\"]"), "{text}");
@@ -115,6 +115,7 @@ fn new_app_writes_them_unless_it_is_told_not_to() {
         let root = folder(&format!("{}-{no_container}", shape.word()));
         let env = Env {
             python: "/no/such/python".into(),
+            version: (3, 15),
             folder: root.clone(),
             package: root.join("no-site/vector2"),
         };
@@ -138,7 +139,7 @@ fn new_app_writes_them_unless_it_is_told_not_to() {
 fn new_container_reads_the_app_and_overwrites_nothing() {
     let root = folder("there");
     let target = Target::parse("main.py:web");
-    assert!(new_container(&root, &target).is_err(), "no app");
+    assert!(new_container(&root, &target, (3, 14)).is_err(), "no app");
     fs::write(root.join("main.py"), "web = App()\n").expect("file");
     fs::write(root.join(".dockerignore"), "mine\n").expect("file");
     fs::write(
@@ -147,7 +148,7 @@ fn new_container_reads_the_app_and_overwrites_nothing() {
     )
     .expect("file");
     fs::write(root.join("secrets.toml"), "[release]\n\"a.b\" = \"x\"\n").expect("file");
-    let added = new_container(&root, &target).expect("made");
+    let added = new_container(&root, &target, (3, 14)).expect("made");
     assert_eq!(added.files, ["Containerfile"]);
     assert_eq!(fs::read_to_string(root.join(".dockerignore")).expect("read"), "mine\n");
     assert!(added.left.iter().any(|line| line.contains(".dockerignore")), "{:?}", added.left);
@@ -159,10 +160,10 @@ fn new_container_reads_the_app_and_overwrites_nothing() {
     assert!(text.contains("./certs/server.key:/srv/a.key:ro"), "{text}");
     assert!(text.contains("./.vector/keys/release.key:/run/secrets/vector.key:ro"));
     // A second time changes nothing.
-    assert!(new_container(&root, &target).expect("ok").files.is_empty());
+    assert!(new_container(&root, &target, (3, 14)).expect("ok").files.is_empty());
     fs::remove_file(root.join("Containerfile")).expect("removed");
     fs::write(root.join("vector.toml"), "[server]\ncert = \"a b\"\n").expect("file");
-    assert!(new_container(&root, &target).is_err());
+    assert!(new_container(&root, &target, (3, 14)).is_err());
     assert!(!root.join("Containerfile").exists());
     let _ = fs::remove_dir_all(&root);
 }

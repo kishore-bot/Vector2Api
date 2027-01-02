@@ -52,6 +52,7 @@ members = [
     "modules/connect/userdata/contract",
     "modules/connect/payments",
     "modules/db/core",
+    "modules/devtools/build",
     "modules/devtools/context",
     "modules/devtools/core",
     "modules/devtools/format",
@@ -69,6 +70,7 @@ members = [
     "modules/db/neo4j",
     "modules/identity/login",
     "modules/identity/core",
+    "modules/identity/oauth",
     "modules/identity/oidc",
     "modules/identity/roles",
     "modules/observe/wire",
@@ -127,7 +129,7 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 rust-version = "1.101"
-version = "2.0.0-beta.2"
+version = "2.0.0-beta.3"
 publish = false
 
 [profile.release]

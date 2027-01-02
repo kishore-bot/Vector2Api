@@ -38,7 +38,13 @@ impl Server {
     pub(super) fn command(&mut self, command: &str, argument: &Value) {
         let id = argument.as_str().unwrap_or_default();
         match command {
-            "vector2.run" => self.run_app(),
+            "vector2.run" => {
+                self.without_debugger();
+                self.run_app();
+            }
+            "vector2.debug" => {
+                self.debug(id);
+            }
             "vector2.stop" => self.stop_app(false),
             "vector2.restart" => self.stop_app(true),
             "vector2.check" => {

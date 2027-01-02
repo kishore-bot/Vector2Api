@@ -126,7 +126,7 @@ fn check_open_call_close_free() {
     assert_eq!(status, NOW);
     // SAFETY: a `NOW` answer means the engine wrote `answer`.
     let answer = unsafe { answer.assume_init() };
-    assert_eq!(answer.shape, shape::CELL);
+    assert_eq!(answer.shape(), shape::CELL);
     assert!(matches!(answer.cell(), Value::List(items) if items.len() == 2));
 
     let mut failed = MaybeUninit::<Answer>::uninit();

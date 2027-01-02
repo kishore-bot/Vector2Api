@@ -8,6 +8,7 @@ use std::ptr;
 use v2_abi::{Answer, Cell, Done, FAILED, LATER, NOT_FOUND, NOW, Text, level};
 
 use super::Core;
+use super::table::Table;
 use crate::answer::{CallError, Kind, failure};
 use crate::doors;
 use crate::flows;
@@ -40,16 +41,22 @@ pub(super) unsafe extern "C" fn done(this: *mut c_void, items: *mut Done, len: u
     if items.is_null() || len == 0 {
         return;
     }
-    // SAFETY: `this` is a `Core` (its host table).
-    let core = unsafe { &*this.cast::<Core>() };
     // SAFETY: the sender promises `len` items at `items`, and gives them away.
     let batch: Vec<Done> = (0..len).map(|at| unsafe { ptr::read(items.add(at)) }).collect();
+    // SAFETY: `this` is a table. Nobody waits for a freed instance: the answers are dropped.
+    let Some(inside) = (unsafe { Table::enter(this) }) else {
+        return;
+    };
+    let core = inside.core();
     guarded(core, (), || core.receive(batch));
 }
 
 pub(super) unsafe extern "C" fn log(this: *mut c_void, level: u32, message: Text) {
-    // SAFETY: `this` is a `Core`; the text is valid for the call.
-    let core = unsafe { &*this.cast::<Core>() };
+    // SAFETY: `this` is a table.
+    let Some(inside) = (unsafe { Table::enter(this) }) else {
+        return;
+    };
+    let core = inside.core();
     guarded(core, (), || {
         // SAFETY: the text is valid for this call.
         let text = unsafe { text_of(message) }.unwrap_or("(text that is not UTF-8)");
@@ -58,8 +65,11 @@ pub(super) unsafe extern "C" fn log(this: *mut c_void, level: u32, message: Text
 }
 
 pub(super) unsafe extern "C" fn find(this: *mut c_void, service: Text, entry: Text) -> u32 {
-    // SAFETY: `this` is a `Core`; the texts are valid for the call.
-    let core = unsafe { &*this.cast::<Core>() };
+    // SAFETY: `this` is a table.
+    let Some(inside) = (unsafe { Table::enter(this) }) else {
+        return NOT_FOUND;
+    };
+    let core = inside.core();
     guarded(core, NOT_FOUND, || {
         // SAFETY: the texts are valid for this call.
         let (Some(service), Some(entry)) = (unsafe { text_of(service) }, unsafe { text_of(entry) }) else {
@@ -75,7 +85,7 @@ pub(super) unsafe extern "C" fn find(this: *mut c_void, service: Text, entry: Te
             return number;
         }
         let found = core.registry.find(service, entry);
-        if let Some(problem) = core.registry.take_error() {
+        if let Some(problem) = core.registry.take_error_of(core.index as usize) {
             core.log(level::ERROR, &problem);
         }
         // A flow is read only through `uses`: there the SDK closes it with the
@@ -141,15 +151,23 @@ pub(super) unsafe extern "C" fn start(
     ticket: u64,
     out: *mut Answer,
 ) -> u32 {
-    // SAFETY: `this` is a `Core`, and `out` has room for one answer.
-    let asker = unsafe { &*this.cast::<Core>() };
-    let answer = guarded(asker, Some(failure(FAILED, "engine", "the engine failed; see the log")), || {
-        match ask(asker, target, ticket, args) {
+    // SAFETY: `this` is a table. `free` may still close its flows.
+    let inside = unsafe { Table::enter(this) }.filter(|inside| !inside.freeing || target == doors::FLOW_CLOSE);
+    let Some(inside) = inside else {
+        // SAFETY: the asker gave room for one answer.
+        unsafe { ptr::write(out, failure(FAILED, "closed", "the module is closed")) };
+        return NOW;
+    };
+    let asker = inside.core();
+    let answer = guarded(asker, None, || {
+        Some(match ask(asker, target, ticket, args) {
             Ok(Started::Later(_)) => None,
             Ok(Started::Now(answer, _)) => Some(answer),
             Err(error) => Some(failure(FAILED, &error.code, &error.message)),
-        }
+        })
     });
+    // Made only after a panic: every ask comes this way.
+    let answer = answer.unwrap_or_else(|| Some(failure(FAILED, "engine", "the engine failed; see the log")));
     match answer {
         None => LATER,
         Some(answer) => {
@@ -163,8 +181,11 @@ pub(super) unsafe extern "C" fn start(
 /// A hint, as the contract says: the answer still comes, and it goes to the asker
 /// as usual. Only the module that was asked hears the cancel.
 pub(super) unsafe extern "C" fn cancel(this: *mut c_void, ticket: u64) {
-    // SAFETY: `this` is a `Core`.
-    let asker = unsafe { &*this.cast::<Core>() };
+    // SAFETY: `this` is a table.
+    let Some(inside) = (unsafe { Table::enter(this) }) else {
+        return;
+    };
+    let asker = inside.core();
     guarded(asker, (), || {
         if let Some(switch) = asker.link_switch(ticket) {
             switch.cancel();

@@ -133,8 +133,9 @@ impl Instance {
             }
             Err(error) => {
                 // After a failed answer only `free` may follow, and only once its asks ended.
+                let quiet = core.freeing(CLOSE_LIMIT);
                 flows::end_module(&core.registry, core.index());
-                if core.asks_drained(CLOSE_LIMIT) {
+                if quiet && core.asks_drained(CLOSE_LIMIT) {
                     // SAFETY: the instance came from `open` and is freed once, here.
                     unsafe { (module.free)(instance) };
                 } else {
@@ -197,10 +198,12 @@ impl Instance {
                 return;
             }
         }
+        // Nothing new is asked from here on, also by a thread of the module.
+        let quiet = self.core.freeing(CLOSE_LIMIT);
         // Its flows end, those it reads and those it gives. An ask that waits for
         // an item gets its answer by this, so it does not hold up the free.
         flows::end_module(&self.core.registry, self.core.index());
-        if !self.core.asks_drained(CLOSE_LIMIT) {
+        if !quiet || !self.core.asks_drained(CLOSE_LIMIT) {
             self.core.log(level::ERROR, "has asks that did not end within the limit; not freed.");
             self.leave();
             return;
@@ -216,6 +219,10 @@ impl Instance {
         // instance kept, and the core is alive until after it. The modules that use
         // this one were closed before it and all of them are freed, so none calls it.
         unsafe { (self.module.free)(self.ptr) };
+        if !self.core.gone(CLOSE_LIMIT) {
+            self.leave();
+            return;
+        }
         drop(self);
     }
 

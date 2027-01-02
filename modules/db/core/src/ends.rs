@@ -3,12 +3,17 @@
 
 use std::time::Instant;
 
+use futures_util::StreamExt;
+
 use crate::lock::Turn;
 use crate::db::Db;
 use crate::driver::{Begin, Driver, Fault};
 use crate::failure::Failure;
 use crate::retry::Pause;
 use crate::tx::Open;
+
+/// How many rollbacks of one sweep run at the same time.
+const ROLLBACKS_AT_ONCE: usize = 16;
 
 impl<D: Driver, P: Pause> Db<D, P> {
     /// `db.begin/1`: a new transaction, for `async def` code. Idle ones are rolled back first.
@@ -107,10 +112,14 @@ impl<D: Driver, P: Pause> Db<D, P> {
         }
     }
 
-    /// Rolls back the transactions that were left idle too long.
+    /// Rolls back the transactions that were left idle too long, side by side: on a
+    /// lost connection a rollback takes its whole time limit.
     pub async fn sweep(&self) {
-        for open in self.sessions.expired(Instant::now()) {
-            let _ = self.driver.rollback(open.tx).await;
-        }
+        let expired = self.sessions.expired(Instant::now());
+        futures_util::stream::iter(expired)
+            .for_each_concurrent(ROLLBACKS_AT_ONCE, |open| async move {
+                let _ = self.driver.rollback(open.tx).await;
+            })
+            .await;
     }
 }

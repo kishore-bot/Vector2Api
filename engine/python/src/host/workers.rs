@@ -7,6 +7,7 @@ use std::net::{TcpListener, UdpSocket};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use pyo3::exceptions::{PyRuntimeError, PySystemExit};
 use pyo3::prelude::*;
@@ -150,6 +151,7 @@ pub(super) fn run_seat(
     server: &ServerSettings,
     rates: bool,
     replay: bool,
+    drain: Duration,
 ) -> PyResult<Option<Py<Shared>>> {
     if count < 2 {
         return Ok(None);
@@ -181,6 +183,7 @@ pub(super) fn run_seat(
         tcp: server.http_tcp,
         rates,
             replay,
+        drain,
         program: PathBuf::from(program),
         args: argv[1..].iter().map(OsString::from).collect(),
     };

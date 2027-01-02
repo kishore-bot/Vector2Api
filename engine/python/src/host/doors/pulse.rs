@@ -116,6 +116,10 @@ pub(crate) fn switched(config: &mut Config, module: &str, mut routes: Vec<WebRou
             "/healthz" | "/readyz" => settings.health,
             _ => true,
         });
+        // Then the module never hears that a caller is on this computer.
+        if !settings.local {
+            routes.iter_mut().for_each(|route| route.headers.retain(|name| name != super::web::LOCAL));
+        }
     }
     Ok(routes)
 }
@@ -281,6 +285,7 @@ mod tests {
             sets_cookies: false,
             client: false,
             dpop: false,
+            fresh: None,
             rate: None,
             session: None,
         };

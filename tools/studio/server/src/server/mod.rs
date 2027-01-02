@@ -11,6 +11,7 @@ mod app_tab;
 mod client;
 mod commands;
 mod connect;
+mod debugging;
 mod format;
 mod inspect;
 mod logs_tab;
@@ -56,7 +57,8 @@ pub enum Event {
     Advised(Done),
     /// The number tells a stopped question from the current one.
     Chat(u64, Told),
-    Called(Done, Option<Token>),
+    /// The answer of a call, and the route it was for.
+    Called(Done, Option<Token>, String),
     /// A round of `vector2 jobs`, and of which project.
     Jobs(u64, inspect::jobs::Ran),
     Slow(u64, Result<crate::studio::inspect::slow::Profile, String>),
@@ -75,7 +77,7 @@ pub enum Event {
 /// What waits for the answer to a question.
 pub enum Pending {
     Serve,
-    Call(Spec, Option<Token>),
+    Call(Spec, Option<Token>, String),
     /// The reason to ignore the problem with this key.
     Reason(String),
     /// Whether the editor made the change.
@@ -113,6 +115,7 @@ pub struct Server {
     /// Words this `vector2` does not have, with the text for the developer.
     missing: HashMap<&'static str, String>,
     serving: Serving,
+    debugging: debugging::Debugging,
     agents: agents::AgentsTab,
     tabs: tabs::Tabs,
     app_tab: app_tab::AppTab,
@@ -130,7 +133,8 @@ pub struct Server {
     /// Runs `advise`; a model may take minutes.
     advisor_program: Worker<Spec>,
     explainer: Worker<Spec>,
-    caller: Worker<(Spec, Option<Token>)>,
+    /// The last value: how many seconds it may take.
+    caller: Worker<(Spec, Option<Token>, String, u64)>,
 }
 
 fn worker(events: SyncSender<Event>, limit: u64, done: fn(Done) -> Event) -> Worker<Spec> {
@@ -150,14 +154,14 @@ impl Server {
     fn new(out: Box<dyn Write>, events: SyncSender<Event>) -> Self {
         let called = events.clone();
         let caller = Worker::new(
-            move |(spec, token): (Spec, Option<Token>), old: &dyn Fn() -> bool| {
-                let result = tool::to_end(&spec, Duration::from_secs(60), old);
+            move |(spec, token, route, limit): (Spec, Option<Token>, String, u64), old: &dyn Fn() -> bool| {
+                let result = tool::to_end(&spec, Duration::from_secs(limit), old);
                 let result = result.unwrap_or_else(|error| Done {
                     errors: error.to_string(),
                     ..Done::default()
                 });
                 if !result.dropped {
-                    let _ = called.send(Event::Called(result, token));
+                    let _ = called.send(Event::Called(result, token, route));
                 }
             },
         );
@@ -189,6 +193,7 @@ impl Server {
             marked: HashSet::new(),
             missing: HashMap::new(),
             serving: Serving::default(),
+            debugging: Default::default(),
             agents: Default::default(),
             tabs: Default::default(),
             app_tab: Default::default(),
@@ -234,7 +239,7 @@ impl Server {
             Event::Explained(done) => self.explained(&done),
             Event::Advised(done) => self.advise_done(&done),
             Event::Chat(number, told) => self.chat_told(number, told),
-            Event::Called(done, token) => self.called(&done, token.as_ref()),
+            Event::Called(done, token, route) => self.called(&done, token.as_ref(), &route),
             Event::Jobs(project, ran) => self.jobs_ran(project, ran),
             Event::Slow(project, ran) => self.slow_ran(project, ran),
             Event::Database(ticket, got) => self.database_ran(ticket, got),

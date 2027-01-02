@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyType};
 use v2_inject::{Kind, Provider, Step};
 
-use super::marks::{Flavors, HOOK, HookMark, PROVIDER, ProviderMark, ROLE, RoleMark, UNIT};
+use super::marks::{ALONE, Flavors, HOOK, HookMark, PROVIDER, ProviderMark, ROLE, RoleMark, UNIT};
 use super::tools::{Tools, own, type_name};
 use super::world::PyWorld;
 use crate::errors::stop;
@@ -23,6 +23,7 @@ pub(crate) struct Hook {
     pub name: String,
     pub starts: bool,
     pub timeout: f64,
+    pub alone: bool,
 }
 
 /// The class of the object that a provider gives, if the app writes it.
@@ -49,7 +50,7 @@ fn marked<'py>(class: &Bound<'py, PyAny>) -> PyResult<Vec<(String, Bound<'py, Py
     let mut found = Vec::new();
     for (name, member) in members.iter() {
         // Nothing else is looked into: no property of the app runs here.
-        let kind = member.get_type().name()?.to_string();
+        let kind = member.get_type().name()?.to_string_lossy().into_owned();
         let function = match &*kind {
             "function" => member.clone(),
             "staticmethod" | "classmethod" => member.getattr("__func__")?,
@@ -78,10 +79,14 @@ pub(crate) fn hooks_of_start<'py>(
             continue;
         }
         keep_made(&class)?;
-        for (method, member, HookMark { when, timeout }) in marked(&class)? {
+        for (method, member, HookMark { when, timeout, alone }) in marked(&class)? {
             let name = format!("{}.{method}", type_name(&class));
             if !tools.is_function(&member)? || !tools.is_coroutine(&member)? {
                 stop!("{name}: a start or stop hook is an `async def` method");
+            }
+            // The call of the engine gives nothing: said now, not at the stop.
+            if takes_value(tools, &class, &method)? {
+                stop!("{name}: a start or stop hook takes no value. Ask for what it needs in __init__ or as a field.");
             }
             if !(timeout > 0.0 && timeout <= MAX_TIMEOUT) {
                 stop!("{name}: timeout is a number of seconds from 0 to {MAX_TIMEOUT}, not {timeout}");
@@ -92,10 +97,26 @@ pub(crate) fn hooks_of_start<'py>(
                 name,
                 starts: when == "start",
                 timeout,
+                alone,
             });
         }
     }
     Ok(hooks)
+}
+
+/// Whether the method, as the engine calls it, needs an argument.
+fn takes_value(tools: &Tools<'_>, class: &Bound<'_, PyAny>, method: &str) -> PyResult<bool> {
+    let inspect = tools.py.import("inspect")?;
+    let found = inspect.call_method1("getattr_static", (class, method))?;
+    // `self` or `cls`; a static method has neither.
+    let given = usize::from(found.get_type().name()? != "staticmethod");
+    let function = match found.getattr_opt("__func__")? {
+        Some(function) => function,
+        None => found,
+    };
+    let signature = inspect.call_method1("signature", (function,))?;
+    let arguments = pyo3::types::PyTuple::new(tools.py, (0..given).map(|_| tools.py.None()).collect::<Vec<_>>())?;
+    Ok(signature.getattr("bind")?.call1(arguments).is_err())
 }
 
 /// Says that a mark of this class and of its bases has nothing to be refused
@@ -152,12 +173,15 @@ fn excused(class: &Bound<'_, PyAny>, made: &Bound<'_, PyAny>, flavor: &str) -> P
     Ok(false)
 }
 
-/// A method of a class of the app with a start or stop mark, or a marked function
-/// outside a class.
+/// A method of a class of the app that runs by itself: with a start or stop mark,
+/// or with work of a module that nobody calls. Or such a function outside a class.
 struct Marked<'py> {
     /// `Orders.warm_up`
     name: String,
-    when: String,
+    /// As the app writes it: `@on_start`, `@listen`.
+    mark: String,
+    /// `@on_start` or `@on_stop`, not work of a module.
+    hook: bool,
     /// `Orders` and the class; None outside a class.
     owner: Option<(String, Bound<'py, PyAny>)>,
 }
@@ -182,10 +206,13 @@ fn marked_in<'py>(py: Python<'py>, folder: &Path) -> PyResult<Vec<Marked<'py>>> 
         if !ours {
             continue;
         }
-        let Some(mark) = function.getattr_opt(HOOK)? else { continue };
-        let when = mark.extract::<HookMark>()?.when;
+        let (mark, hook) = match (function.getattr_opt(HOOK)?, function.getattr_opt(ALONE)?) {
+            (Some(hook), _) => (format!("@on_{}", hook.extract::<HookMark>()?.when), true),
+            (None, Some(alone)) => (alone.extract()?, false),
+            (None, None) => continue,
+        };
         let Some((owners, _)) = name.rsplit_once('.') else {
-            found.push(Marked { name, when, owner: None });
+            found.push(Marked { name, mark, hook, owner: None });
             continue;
         };
         let mut owner = Some(module);
@@ -197,7 +224,7 @@ fn marked_in<'py>(py: Python<'py>, folder: &Path) -> PyResult<Vec<Marked<'py>>> 
         }
         let Some(class) = owner.filter(|one| one.is_instance_of::<PyType>()) else { continue };
         let owners = owners.to_owned();
-        found.push(Marked { name, when, owner: Some((owners, class)) });
+        found.push(Marked { name, mark, hook, owner: Some((owners, class)) });
     }
     Ok(found)
 }
@@ -206,21 +233,25 @@ fn marked_in<'py>(py: Python<'py>, folder: &Path) -> PyResult<Vec<Marked<'py>>> 
 /// that no app of this process makes, or a function outside a class. Asked when
 /// the app starts and by `check`, after every `App(...)` of the module is read.
 /// Without `classes`, only functions outside a class are told: a class may then
-/// be left out on purpose.
-pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) -> PyResult<Vec<String>> {
+/// be left out on purpose. Work of modules counts with `work`: in a process of
+/// tests, a listener may belong to the app of another test.
+pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool, work: bool) -> PyResult<Vec<String>> {
     let made = py.import("vector2.declare")?.getattr("_made")?;
     let mut found = Vec::new();
-    for Marked { name, when, owner } in marked_in(py, folder)? {
+    for Marked { name, mark, owner, hook } in marked_in(py, folder)? {
+        if !hook && !work {
+            continue;
+        }
         let Some((owners, class)) = owner else {
             found.push(format!(
-                "{name} is marked @on_{when}, but is not a method of a class, so it never runs. \
+                "{name} is marked {mark}, but is not a method of a class, so it never runs. \
                  Move it into a @unit or a @service."
             ));
             continue;
         };
         if classes && !excused(&class, &made, flavor)? {
             found.push(format!(
-                "{name} is marked @on_{when}, but the app never makes {owners}, so it never runs. \
+                "{name} is marked {mark}, but the app never makes {owners}, so it never runs. \
                  Ask for {owners} in a unit or a service, list it in App(..., provide=[{owners}]) \
                  or in its Feature, or remove the mark. If a @provider function makes it, write \
                  {owners} as its return type."
@@ -232,16 +263,24 @@ pub(crate) fn unrun(py: Python<'_>, folder: &Path, flavor: &str, classes: bool) 
     Ok(found)
 }
 
+/// Stops for the first of them. `place`: folder, flavor and `classes`.
+pub(crate) fn refuse_unrun(py: Python<'_>, place: &(PathBuf, String, bool), work: bool) -> PyResult<()> {
+    match unrun(py, &place.0, &place.1, place.2, work)?.first() {
+        Some(first) => stop!("{first}"),
+        None => Ok(()),
+    }
+}
+
 /// Marks of a `@unit` that no `App(...)` lists. A unit may be left out on
 /// purpose, so the start goes on; `check` warns.
 pub(crate) fn unlisted(py: Python<'_>, folder: &Path) -> PyResult<Vec<String>> {
     let made = py.import("vector2.declare")?.getattr("_made")?;
     let mut found = Vec::new();
-    for Marked { name, when, owner } in marked_in(py, folder)? {
+    for Marked { name, mark, owner, .. } in marked_in(py, folder)? {
         let Some((owners, class)) = owner else { continue };
         if own(&class, UNIT)?.is_some() && !made_or_below(&class, &made)? {
             found.push(format!(
-                "{name} is marked @on_{when}, but no App(...) lists the unit {owners}, so it never runs. \
+                "{name} is marked {mark}, but no App(...) lists the unit {owners}, so it never runs. \
                  List {owners} in App(...) or in its Feature, or remove the mark."
             ));
         }

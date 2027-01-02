@@ -65,11 +65,16 @@ In `module.toml`:
   `[[routes]]`, without `mount`. It may read `engine.routes/1` and `engine.works/1` in `prepare`.
 - `[[sessions]]`: a live session (WebSocket) that a service of the module serves.
   See [sessions_live.md](sessions_live.md#sessions-of-modules).
+- `fresh = "5m"` on a route without `public`: the login of the caller is at most this
+  old, or the engine answers 401 as for `fresh=` of a handler ([login.md](login.md#a-fresh-login-for-dangerous-routes)).
 - `trailers = true` on a route: the last item of its body flow may be
   `[[name, value], ...]`, sent as trailers over HTTP/2 and HTTP/3. For a complete
   body the answer is `[status, headers, BYTES, [[name, value], ...]]`.
 - `engine.open/1` in `uses`: `[route, asker handle or NULL, input]` gives a `@stream`
   route as a flow, after the checks of the route. First the status, then one JSON
   item (BYTES) each; after a refusal its body. Ending the flow ends the handler.
+- `engine.may_call/1` in `uses`: the arguments of `engine.call/1`, without reading the input and without
+  running anything. NULL when the caller may call the route (login, `allow=`, the age of the login; not
+  guards), else the `[status, body]` of the refusal. Ask it before you read a large or costly message.
 
 Back to [start.md](start.md).

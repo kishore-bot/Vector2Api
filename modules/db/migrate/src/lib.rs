@@ -9,6 +9,7 @@
 
 mod advice;
 mod apply;
+mod aside;
 mod database;
 mod postgres_db;
 mod sqlite;
@@ -36,6 +37,7 @@ mod plan_rename;
 mod postgres;
 mod rollback;
 mod snapshot;
+mod sorted_step;
 mod sql;
 mod state;
 mod step;
@@ -46,7 +48,7 @@ pub use state::Open;
 pub use command::{Action, CommandCall, Words, parse as parse_words, precheck, quiet_start, run as run_command};
 pub use desired::build as desired;
 pub use error::Error;
-pub use history::{Body, Revision, append, checksum, file_name, read_dir, reverse_renames};
+pub use history::{Body, Revision, append, checksum, digest_parts, file_name, read_dir, reverse_renames};
 pub use introspect::read as live;
 pub use mongo::{index_entry as mongo_index, mongo};
 pub use neo4j::{neo4j, rule_entry as neo4j_rule};

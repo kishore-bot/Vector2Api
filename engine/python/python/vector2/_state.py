@@ -15,15 +15,15 @@ log = logging.getLogger("vector2")
 # How long cancelled computations may clean up.
 _CLEANUP = 5
 # Kept so that no task is collected while it runs.
-_tasks: set = set()
+_tasks: dict = {}
 
 
 def start(run):
     """One computation for all readers of a key. It starts with an empty context:
     nothing of the request of its first reader goes with it."""
     task = asyncio.get_running_loop().create_task(_follow(run), context=contextvars.Context())
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    _tasks[task] = run
+    task.add_done_callback(_tasks.pop)
 
 
 def ended(task):
@@ -32,11 +32,12 @@ def ended(task):
 
 
 async def stop():
-    """At the stop of the app, before the providers and modules close."""
-    for task in _tasks:
-        task.cancel()
-    if _tasks:
-        await asyncio.wait(_tasks, timeout=_CLEANUP)
+    """At the stop of the app, before the providers and modules close. Its own
+    computations only: another app of this process goes on."""
+    if mine := [task for task, run in _tasks.items() if run.closed]:
+        for task in mine:
+            task.cancel()
+        await asyncio.wait(mine, timeout=_CLEANUP)
 
 
 async def _follow(run):

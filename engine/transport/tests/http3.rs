@@ -227,6 +227,27 @@ async fn bodies_follow_the_rules() {
     assert_eq!(client.get("/ping").await.unwrap().status, 200);
 }
 
+/// RFC 9114, section 4.2: fields about one connection make a request malformed.
+#[tokio::test]
+async fn a_field_about_the_connection_is_refused() {
+    let server = serve(vec![ping()], Limits::default());
+    let client = Client::connect(&server).await;
+    for (name, value, status) in [
+        ("connection", "close", 400),
+        ("connection", "x-forwarded-for", 400),
+        ("keep-alive", "timeout=5", 400),
+        ("proxy-connection", "keep-alive", 400),
+        ("transfer-encoding", "chunked", 400),
+        ("upgrade", "websocket", 400),
+        ("te", "gzip", 400),
+        ("te", "trailers", 200),
+    ] {
+        let get = request("GET", "/ping").header(name, value).body(()).unwrap();
+        let got = client.send(get, b"").await.unwrap();
+        assert_eq!(got.status, status, "{name}: {value}");
+    }
+}
+
 #[tokio::test]
 async fn oversized_headers_get_431() {
     let server = serve(vec![ping()], Limits::default());
@@ -1013,5 +1034,50 @@ async fn connections_are_limited_per_address() {
     assert_eq!(server.running.stats().refused_connections, 1);
     for client in [&first, &second] {
         assert_eq!(client.get("/ping").await.unwrap().status, 200);
+    }
+}
+
+/// The access of a caller ends while an answer is sent: it is broken off, and the source
+/// is dropped. A token that only ran out lets it go on.
+#[tokio::test]
+async fn an_answer_ends_with_the_access_of_its_caller() {
+    use v2_security::{Identity as Caller, IdentityAuthenticator, Refusal};
+
+    struct Says(Arc<Mutex<Option<Refusal>>>);
+    impl IdentityAuthenticator for Says {
+        fn verify(&self, _: &[u8]) -> Result<Arc<Caller>, Refusal> {
+            match *self.0.lock().unwrap() {
+                None => Ok(Arc::new(Caller::new("t".into(), "u".into(), Vec::new(), None))),
+                Some(refusal) => Err(refusal),
+            }
+        }
+    }
+
+    for (refusal, ends) in [(Refusal::Unknown, true), (Refusal::RanOut, false)] {
+        let says = Arc::new(Mutex::new(None));
+        let (route, sender) = feed(Method::GET);
+        let server = serve(vec![route.identity_bearer(Arc::new(Says(says.clone())))], Limits::default());
+        // The client would leave after 2 s without a word.
+        let ping = Some(Duration::from_secs(1));
+        let client = Client::connect_pinging(server.running.addr(), &server.cert, ping).await.unwrap();
+        let head = request("GET", "/feed").header("authorization", "Bearer t").body(()).unwrap();
+        let mut stream = client.open(head).await.unwrap();
+        stream.finish().await.unwrap();
+        assert_eq!(soon(stream.recv_response()).await.unwrap().status(), 200);
+        *says.lock().unwrap() = Some(refusal);
+        let started = Instant::now();
+        let cut = tokio::time::timeout(Duration::from_secs(7), sender.closed()).await.is_ok();
+        assert!(started.elapsed() > Duration::from_secs(4), "{refusal:?}: not by the check");
+        assert_eq!(cut, ends, "{refusal:?}");
+        if ends {
+            // Signs of life may come first, and never a normal end.
+            while let Ok(part) = soon(stream.recv_data()).await {
+                assert!(part.is_some(), "it looks complete");
+            }
+        } else {
+            sender.send(Ok(Bytes::from_static(b"more"))).unwrap();
+            let mut got = soon(stream.recv_data()).await.unwrap().unwrap();
+            assert_eq!(got.copy_to_bytes(got.remaining()), "more");
+        }
     }
 }

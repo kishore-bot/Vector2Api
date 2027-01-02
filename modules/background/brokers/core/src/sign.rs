@@ -2,6 +2,8 @@
 //! So a tenant in a header is believed only when this app, or one that has the
 //! same secret, wrote it.
 
+use std::borrow::Cow;
+
 use aws_lc_rs::{digest, hmac};
 
 fn hex(bytes: &[u8]) -> String {
@@ -55,6 +57,12 @@ pub fn fingerprint(parts: &[&str]) -> String {
     hex(digest::digest(&digest::SHA256, &joined(&parts)).as_ref())
 }
 
+/// The mark of a message as the service of a split app keeps it. In an app that is
+/// not split it is the mark itself, so what is stored stays known.
+pub(crate) fn mark_of<'a>(service: Option<&str>, mark: &'a str) -> Cow<'a, str> {
+    service.map_or(Cow::Borrowed(mark), |service| Cow::Owned(fingerprint(&["service", service, mark])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +77,12 @@ mod tests {
         assert!(!good(&secret, "acme", "", b"[]", &made));
         assert!(!good(&secret, "acme", "", b"{}", "zz"));
         assert_ne!(fingerprint(&["a", "bc"]), fingerprint(&["ab", "c"]));
+    }
+
+    #[test]
+    fn a_mark_belongs_to_one_service_and_stays_as_it_was_without_one() {
+        assert_eq!(mark_of(None, "m"), "m");
+        assert_eq!(mark_of(Some("orders"), "m"), mark_of(Some("orders"), "m"));
+        assert_ne!(mark_of(Some("orders"), "m"), mark_of(Some("billing"), "m"));
     }
 }

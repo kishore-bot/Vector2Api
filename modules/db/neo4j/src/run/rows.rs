@@ -99,7 +99,7 @@ impl Rows for NeoRows {
             (_, Cell::Bool(flag)) => write_value(out, &Value::Bool(flag)),
             (_, Cell::Int(number)) => write_value(out, &Value::Int(number)),
             (_, Cell::Float(number)) if number.is_finite() => write_value(out, &Value::Float(number)),
-            (_, Cell::Float(_)) => return Err(Fault::Broken("NaN and infinity have no JSON form".into())),
+            (_, Cell::Float(_)) => return Err(Fault::Form("NaN and infinity have no JSON form".into())),
             // The stored text has always six digits; `isoformat()` leaves out zero ones.
             (Kind::Time, Cell::Text(text)) => {
                 write_str(out, &time_text(time::parse(text).map_err(Fault::Form)?)?);

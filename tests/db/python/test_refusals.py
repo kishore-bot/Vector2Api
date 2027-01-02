@@ -1,13 +1,14 @@
 """What used to be dropped or ignored in silence is a startup error now: the place, the
 reason and what to write instead. Also the group types (P1). Traced, not run."""
 
+import typing
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, NewType
 
 import pytest
 from helpers import refused
 from models import Project, Task
-from vector2.db import CountRows, Model, Sum, add, check, find, get, group, key
+from vector2.db import CountRows, Model, Sum, add, check, count, find, get, group, key, trace
 from vector2.db.lower import order
 from vector2.db.schema import spec_of
 from vector2.errors import Conflict, StartupError
@@ -56,6 +57,27 @@ def bad_count(self) -> list[BadCount]:
     return group(BadCount)
 
 
+def count_as_text(self) -> str:
+    return count(Task)
+
+
+def count_as_flag(self) -> bool:
+    return count(Task)
+
+
+def count_in_a_field(self) -> Point:
+    return Point(count(Task))
+
+
+@dataclass(frozen=True, slots=True)
+class Named:
+    total: str
+
+
+def count_in_a_text_field(self) -> Named:
+    return Named(count(Task))
+
+
 def nullable_sum(self) -> list[LineTotals]:
     return group(LineTotals)
 
@@ -92,11 +114,31 @@ def test_a_missing_return_annotation_is_refused() -> None:
 
 
 def test_a_return_annotation_that_does_not_match_is_refused() -> None:
-    assert "is annotated Project" in refused(wrong_annotation)
+    said = refused(wrong_annotation)
+    assert "is annotated Project" in said and "its answer is a row of Task" in said and "RowStand" not in said, said
+    assert "give the word a class with into=" in said, said
 
 
 def test_a_count_must_be_an_int() -> None:
     assert "counts rows" in refused(bad_count)
+
+
+@pytest.mark.parametrize("function", [count_as_text, count_as_flag, count_in_a_text_field])
+def test_a_returned_count_needs_a_number_in_the_hint(function) -> None:
+    assert "but its answer is a number" in refused(function) or "but the answer gives a number" in refused(function)
+
+
+@pytest.mark.parametrize("hint", [int, float, int | None, object, typing.Any, NewType("Total", int)])
+def test_a_returned_count_may_be_named_as_a_number(hint) -> None:
+    def total(self):
+        return count(Task)
+
+    total.__annotations__["return"] = hint
+    trace.trace(total, {})
+
+
+def test_a_count_in_a_number_field_is_taken() -> None:
+    trace.trace(count_in_a_field, {})
 
 
 def test_a_sum_of_a_nullable_column_needs_none_in_the_hint() -> None:

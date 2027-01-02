@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from vector2.declare import starts_alone
+
 
 @dataclass(frozen=True, slots=True)
 class JobOptions:
@@ -32,6 +34,8 @@ def mark(options: dict) -> Callable:
 
     def leave(fn):
         fn.__vector_work__ = ("jobs", declared)
-        return fn
+        # Without a schedule somebody asks for the job, and so for its class.
+        timed = declared.every is not None or declared.cron is not None
+        return starts_alone("@job with a schedule", fn) if timed else fn
 
     return leave

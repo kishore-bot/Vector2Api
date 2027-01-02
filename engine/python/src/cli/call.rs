@@ -102,7 +102,7 @@ fn answer(py: Python<'_>, asked: &Call) -> Result<Answer, Failed> {
     if !cookies.is_empty() {
         headers.push(("cookie".to_owned(), cookies.join("; ")));
     }
-    let request = Request { method, path, content_type, body, token, ca, key, headers };
+    let request = Request { method, path, content_type, body, token, ca, key, headers, wait: asked.wait };
     match (&asked.url, app) {
         (Some(url), _) => py.detach(|| send(url, &request)).map_err(Failed::Say),
         (None, Some(app)) => served(py, &app, request),
@@ -173,6 +173,10 @@ fn print_answer(py: Python<'_>, answer: &Answer, json: bool) -> Result<(), Faile
         return Ok(());
     }
     println!("{} in {:.1} ms", answer.status, answer.time_ms);
+    for step in answer.way.iter().filter(|_| answer.status >= 400) {
+        let mark = if step.ok { "ok" } else { "REFUSED" };
+        println!("  {:<11}{mark:<9}{}", step.step, step.said);
+    }
     for header in &answer.headers {
         println!("{}: {}", header.name, header.value);
     }

@@ -13,7 +13,7 @@ pub(crate) fn column(
     indexed: &[String],
 ) -> Result<String, String> {
     let name = &field.name;
-    if field.made.is_some() && field.nullable {
+    if field.made.is_some_and(|made| made != Gen::Sorted) && field.nullable {
         return Err(format!("field {name}: a key, now() or version() cannot be nullable"));
     }
     if field.made.is_some() && field.default.is_some() {
@@ -52,7 +52,7 @@ pub(crate) fn column(
             });
         }
         Some(Gen::Version) => out.push_str(" DEFAULT 1"),
-        Some(Gen::Key) | None => {}
+        Some(Gen::Key | Gen::Sorted) | None => {}
     }
     if let Some(text) = field.default.as_ref().map_or(Ok(None), |value| literal(field.kind, value, name))? {
         if expression {

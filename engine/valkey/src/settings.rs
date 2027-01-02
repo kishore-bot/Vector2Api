@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::{Log, Login, link::Link};
+use crate::{Log, Login, link::Link, redis};
 
 /// The keys of `[cache]`.
 const KEYS: [&str; 12] =
@@ -127,10 +127,17 @@ impl Settings {
     /// # Errors
     /// The certificate file cannot be read.
     pub fn link(&self, log: Log) -> Result<Link, String> {
+        Ok(Link::new(self.client()?, self.timeout, log))
+    }
+
+    /// A client of the server of these settings. Nothing is connected yet.
+    ///
+    /// # Errors
+    /// The certificate file cannot be read.
+    pub fn client(&self) -> Result<redis::Client, String> {
         let login = Login { user: self.user.as_deref(), password: self.password.as_deref() };
         let client = crate::client(&self.host, self.port, self.tls, &login, self.ca_file.as_deref());
-        let client = client.ok_or_else(|| "[cache] ca_file cannot be read".to_owned())?;
-        Ok(Link::new(client, self.timeout, log))
+        client.ok_or_else(|| "[cache] ca_file cannot be read".to_owned())
     }
 }
 

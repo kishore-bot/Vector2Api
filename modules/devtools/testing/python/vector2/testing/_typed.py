@@ -49,7 +49,9 @@ def _build(hint, value):
             return tuple(_build(parts[0], item) for item in value)
         return tuple(_build(part, item) for part, item in zip(parts, value, strict=True))
     if origin is dict:
-        return {key: _build(parts[1], item) for key, item in value.items()}
+        # JSON has only text as keys.
+        key_of = int if parts[0] is int else lambda key: _build(parts[0], key)
+        return {key_of(key): _build(parts[1], item) for key, item in value.items()}
     if not isinstance(hint, type):
         raise _unsupported(hint)
     return _instance(hint, value)

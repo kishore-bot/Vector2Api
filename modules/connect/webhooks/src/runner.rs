@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use tokio::task::JoinSet;
 use v2_db_use::Time;
-use v2_sdk::{Error, Reply, Val};
+use v2_sdk::{Error, Growing, Reply, Val};
 
 use crate::core::{Core, Shared};
 use crate::db::{self, DELIVER, HANDLE};
@@ -16,6 +16,7 @@ use crate::incoming::run::{self, End};
 /// Seconds of a lease: far more than the longest delivery, which is 30.
 const LEASE: i64 = 120;
 const IDLE: Duration = Duration::from_secs(1);
+/// The longest wait after a fault of the database.
 const AFTER_FAULT: Duration = Duration::from_secs(30);
 const CLEAN_EVERY: Duration = Duration::from_secs(3600);
 
@@ -115,6 +116,7 @@ pub(crate) async fn serve(core: Shared, queue: Queue, stop: impl Future<Output =
     tokio::pin!(stop);
     let mut running = JoinSet::new();
     let mut cleaned: Option<Instant> = None;
+    let mut faults = Growing::up_to(AFTER_FAULT);
     loop {
         // Looked at between the takes, never during one.
         tokio::select! {
@@ -136,7 +138,11 @@ pub(crate) async fn serve(core: Shared, queue: Queue, stop: impl Future<Output =
                 _ = running.join_next() => continue,
             }
         }
-        match take(&core, queue, free).await {
+        let found = take(&core, queue, free).await;
+        if found.is_ok() {
+            faults.reset();
+        }
+        match found {
             Ok(found) if found.is_empty() => tokio::select! {
                 () = &mut stop => break,
                 () = tokio::time::sleep(IDLE) => {}
@@ -150,7 +156,7 @@ pub(crate) async fn serve(core: Shared, queue: Queue, stop: impl Future<Output =
                 core.warn(&format!("webhooks: jobs cannot be taken ({})", error.code()));
                 tokio::select! {
                     () = &mut stop => break,
-                    () = tokio::time::sleep(AFTER_FAULT) => {}
+                    () = tokio::time::sleep(faults.after_fault()) => {}
                 }
             }
         }

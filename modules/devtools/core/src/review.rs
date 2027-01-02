@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::change::{self, Change, FileChange, Side};
 use crate::finding::{Finding, Level};
 use crate::git;
+use crate::moved;
 use crate::policy;
 use crate::python::{self, Module};
 use crate::rules::{self, Python};
@@ -80,7 +81,7 @@ pub(crate) fn check(
     let mut python = Vec::new();
     for file in &change.files {
         // A new decision is what `context` writes while a task runs.
-        let decision = file.before.is_none() && file.path.starts_with("docs/decisions/");
+        let decision = file.before.is_none() && decision_file(&file.path);
         if let Some(task) = task
             && !decision
             && !task.allows(&file.path)
@@ -94,21 +95,27 @@ pub(crate) fn check(
             python.extend(parsed(file, &mut out));
         }
     }
-    let paths: Vec<String> = change.files.iter().map(|file| file.path.clone()).collect();
+    let mut paths: Vec<String> = change.files.iter().map(|file| file.path.clone()).collect();
+    // The disk may lack a feature or a package that the commit still holds.
+    if change.staged {
+        paths.extend(git::tracked(root));
+    }
     let parts = project_parts(root, &paths);
     for file in &mut python {
         python::own_marks(&mut file.before, &|name| parts.contains(name));
         python::own_marks(&mut file.after, &|name| parts.contains(name));
     }
-    pair_moved(&mut python);
+    moved::follow(&mut python);
     let areas = rules::borders::areas(root, &paths);
     for file in &python {
         rules::secrets::code(file, policy, &mut out);
         rules::code::protections(file, &mut out);
         rules::code::calls(file, &mut out);
         rules::code::sql(file, &mut out);
+        rules::risks::check(file, &mut out);
         // The `vector.toml` of the app that holds the file says its shape.
-        let apart = shape(&root.join(rules::borders::app_of(&file.path))) != Some("monolith".to_owned());
+        let shape = shape(root, &rules::borders::app_of(&file.path), change.staged);
+        let apart = shape.as_deref() != Some("monolith");
         rules::borders::check(file, &areas, apart, policy, &mut out);
     }
     let (tests, others): (Vec<&Python>, Vec<&Python>) =
@@ -116,6 +123,14 @@ pub(crate) fn check(
     rules::guards::calls(&others, &mut out);
     rules::tests_weakened::check(&tests, &mut out);
     out
+}
+
+/// `docs/decisions/0001-some-words.md`, as `context` names a decision.
+fn decision_file(path: &str) -> bool {
+    let name = path.strip_prefix("docs/decisions/").and_then(|name| name.strip_suffix(".md"));
+    let Some((number, words)) = name.and_then(|name| name.split_once('-')) else { return false };
+    let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    number.len() == 4 && number.bytes().all(|byte| byte.is_ascii_digit()) && words.chars().all(word)
 }
 
 /// The first names a module of this project can have: the usual folders, those
@@ -144,9 +159,17 @@ fn project_parts(root: &Path, paths: &[String]) -> BTreeSet<String> {
     parts
 }
 
-fn shape(root: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(root.join("vector.toml")).ok()?;
-    let table: toml::Table = text.parse().ok()?;
+fn shape(root: &Path, app: &str, staged: bool) -> Option<String> {
+    let file = match app {
+        "" => "vector.toml".to_owned(),
+        app => format!("{app}/vector.toml"),
+    };
+    // With no commit named, git reads the path from the index.
+    let bytes = match staged {
+        true => git::file_of(root, "", &file)?,
+        false => std::fs::read(root.join(&file)).ok()?,
+    };
+    let table: toml::Table = std::str::from_utf8(&bytes).ok()?.parse().ok()?;
     Some(table.get("shape")?.get("kind")?.as_str()?.to_owned())
 }
 
@@ -168,35 +191,5 @@ fn parsed(file: &FileChange, out: &mut Vec<Finding>) -> Option<Python> {
     // A broken old side counts as empty, so everything in it is new.
     let before = file.before.as_ref().and_then(Side::text).map(python::read);
     let before = before.and_then(Result::ok).unwrap_or_default();
-    Some(Python { path: file.path.clone(), before, after })
-}
-
-/// A file that was moved and changed is one deleted and one new file. Pair them
-/// by their classes and functions, so that what was lost on the way is seen.
-fn pair_moved(files: &mut Vec<Python>) {
-    let empty = |module: &Module| module.decls.is_empty() && module.imports.is_empty();
-    let shared = |a: &Module, b: &Module| {
-        a.decls.iter().filter(|d| b.decls.iter().any(|other| other.name == d.name)).count()
-    };
-    let mut at = 0;
-    while at < files.len() {
-        if !empty(&files[at].after) || files[at].before.decls.is_empty() || files[at].is_test() {
-            at += 1;
-            continue;
-        }
-        let gone = &files[at].before;
-        let new = files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| empty(&file.before) && shared(gone, &file.after) > 0)
-            .max_by_key(|(_, file)| shared(gone, &file.after))
-            .map(|(index, _)| index);
-        match new {
-            Some(new) => {
-                files[new].before = files[at].before.clone();
-                files.remove(at);
-            }
-            None => at += 1,
-        }
-    }
+    Some(Python { path: file.path.clone(), before, after, moved: Vec::new() })
 }

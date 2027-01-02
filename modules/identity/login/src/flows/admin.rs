@@ -2,9 +2,12 @@
 //! The tenant is the one of the request that runs, or given by the app outside a
 //! request. Nothing here trusts a value of a client.
 
+use std::sync::Arc;
+
 use crate::fault::Fault;
 use crate::flows::api_keys::renew;
 use crate::flows::ended::{ended, keep_until};
+use crate::flows::notices::{self, Change};
 use crate::flows::sign_up::account;
 use crate::flows::{Caller, full_account};
 use crate::rules::{password, permission, tenant, username};
@@ -77,6 +80,20 @@ pub(crate) async fn passkeys(state: &State, tenant: &str, id: &str) -> Result<Ve
     Ok(state.store.passkeys_of(&account.id).await?)
 }
 
+/// Every passkey of an account, such as one that a thief added. Ends every session
+/// too: one of them may have begun with it. Gives how many there were. Works with
+/// `passkeys` off in the settings, for those that were added before.
+pub(crate) async fn remove_passkeys(state: &Arc<State>, tenant: &str, id: &str) -> Result<i64, Fault> {
+    let account = user(state, tenant, id).await?;
+    let gone = state.store.remove_passkeys(tenant, &account.id, keep_until(state)).await?;
+    let gone = gone.ok_or(Fault::NotFound)?;
+    ended(state, &account.id, gone.epoch);
+    if gone.passkeys > 0 {
+        notices::changed(state, &account, Change::PasskeysRemovedByAdmin);
+    }
+    Ok(gone.passkeys)
+}
+
 /// Counts for tokens issued from now on, and for API keys within 5 seconds.
 pub(crate) async fn set_permissions(
     state: &State,
@@ -114,5 +131,21 @@ pub(crate) async fn delete(state: &State, tenant: &str, id: &str) -> Result<(), 
     }
     ended(state, id, i64::MAX);
     renew(state).await;
+    Ok(())
+}
+
+/// Switches two-step login off for a person who is locked out, or whose secret a
+/// thief made.
+/// Ends every session too, so whoever switched it on is out. API keys and
+/// passkeys stay. Not an error when it was off already. Works with `totp = false`,
+/// for those who turned it on before.
+pub(crate) async fn stop_two_step(state: &Arc<State>, tenant: &str, id: &str) -> Result<(), Fault> {
+    let account = user(state, tenant, id).await?;
+    let stopped = state.store.stop_two_step(tenant, &account.id, keep_until(state)).await?;
+    let stopped = stopped.ok_or(Fault::NotFound)?;
+    ended(state, &account.id, stopped.epoch);
+    if stopped.was_on {
+        notices::changed(state, &account, Change::TwoStepOffByAdmin);
+    }
     Ok(())
 }

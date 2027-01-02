@@ -127,7 +127,7 @@ checking it. `share_link` needs the permission `files:share`.
 | 403 | `E_FORBIDDEN` | no tenant, no `files:share`, a forged or old link |
 | 404 | `E_NOT_FOUND` | no such file |
 | 413 | `E_TOO_LARGE` | over `max_size`; nothing is stored |
-| 503 | `E_UNAVAILABLE` | a tenant has 8 uploads or 16 reads open |
+| 503 | `E_UNAVAILABLE` | a tenant has 8 uploads or 16 reads open, or 128 reads through its links |
 | 500 | `E_INTERNAL` | a fault of disk or provider, or no `signing_key` |
 | 502 | `E_UNCERTAIN` | nobody knows if a change was done: check first |
 
@@ -143,3 +143,12 @@ they are.
 - `list_files` gives at most 10000 files, in one list.
 - `local` does not sync to disk: after a power cut the newest files may be gone.
 - A link cannot be taken back before its time.
+- `local` takes a path of at most 31 folders: a deeper file would not be listed or
+  counted. A temporary file that a killed process left is removed by a listing a
+  day later.
+- A link is for the storage entry that made it, also where two entries share one
+  key. Links of an earlier release stay valid until they expire. While old and new
+  workers run side by side, an old one refuses a link of a new one.
+- An unfinished upload that the provider does not cancel is tried 5 times and then
+  named in the log. Give the bucket a lifecycle rule that removes unfinished uploads,
+  so nothing is paid for parts that stay.

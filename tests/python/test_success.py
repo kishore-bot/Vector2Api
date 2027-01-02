@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from conftest import file_app, make_tables
+from conftest import TCP, file_app, make_tables
 from vector2 import Accepted, App, Caller, Created, Header, NoContent, Ok, command, query, unit
 from vector2.errors import NotFound, StartupError, VectorError
 
@@ -258,3 +258,21 @@ def test_errors_takes_only_error_classes():
 
     with pytest.raises(StartupError, match="VectorError"):
         App(Wrong, config="[server]\nhttp_tcp = true\n")
+
+
+@dataclass
+class Made:
+    task_id: int
+
+
+@unit(path="/renamed")
+class Renamed:
+    @command(public=True, success=Created("/renamed/{task_id}"))
+    def make(self) -> Made:
+        return Made(7)
+
+
+async def test_a_location_finds_a_field_that_is_renamed_outside(serving):
+    async with serving(App(Renamed, config=TCP, json_names="camel")) as (client, _):
+        reply = await client.call("POST", "/renamed/make")
+        assert (reply.status, reply.json, reply.headers["location"]) == (201, {"taskId": 7}, "/renamed/7")

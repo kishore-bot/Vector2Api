@@ -65,7 +65,8 @@ pub struct Running {
     pub taken: tokio::sync::Mutex<mpsc::Receiver<Item>>,
     /// The flows that this service gives.
     pub flows: FlowTable,
-    /// Flows whose reader left. No bound of its own: each open flow is named once.
+    /// Flows whose reader left and calls whose peer left. No bound of its own:
+    /// each one that was taken in is named once at most.
     pub cancels: mpsc::UnboundedSender<u64>,
     pub cancelled: tokio::sync::Mutex<mpsc::UnboundedReceiver<u64>>,
     answers: Mutex<HashMap<u64, oneshot::Sender<Outcome>>>,

@@ -10,6 +10,8 @@ use crate::edit::{file, project};
 /// The Python that runs the command, from `sys.executable`, and the app folder.
 pub struct Env {
     pub python: String,
+    /// Of that Python: major and minor.
+    pub version: (u8, u8),
     pub folder: PathBuf,
     /// The `vector2` folder of the running Python (its parent is site-packages).
     pub package: PathBuf,
@@ -50,10 +52,9 @@ impl Env {
     /// The names in `vector.toml` under `[modules] use`.
     pub fn in_use(&self) -> Result<Vec<String>, String> {
         let text = file::read_optional(&self.config())?;
-        match text {
-            Some(text) => project::items(&text, &project::USE),
-            None => Ok(Vec::new()),
-        }
+        let lists = text.map(|text| project::module_lists(&text)).transpose()?;
+        let base = lists.into_iter().flatten().find(|(table, _)| table == "modules");
+        Ok(base.map(|(_, names)| names).unwrap_or_default())
     }
 }
 

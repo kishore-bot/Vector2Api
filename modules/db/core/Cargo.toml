@@ -15,6 +15,8 @@ v2-personal = { path = "../../../engine/personal" }
 v2-valkey = { path = "../../../engine/valkey" }
 # The messages of the server.
 futures-util = "0.3"
+# The order of `Sorted()` texts, as people order words.
+icu_collator = "2.4.1"
 # Random bytes for a new UUID key.
 getrandom = "0.4"
 # sha256 of the schema steps of `db.fixed/1`.

@@ -27,6 +27,12 @@ impl Seat {
         lock(&shared).take_stream_seat(folder.as_deref())?;
         Ok(Self { shared, folder })
     }
+
+    fn of_link(shared: Shared, key: &Key) -> Result<Self, Error> {
+        let links = format!("link:{}", key.tenant_folder());
+        lock(&shared).take_link_seat(&links)?;
+        Ok(Self { shared, folder: Some(links) })
+    }
 }
 
 impl Drop for Seat {
@@ -65,9 +71,9 @@ impl<B: Backend> Storage<B> {
         let share_text = share_prefix(&named.settings);
         let is_share = text.strip_prefix(&share_text).is_some_and(|rest| rest.starts_with('?'));
         let target = if is_share {
-            share::read(secret, &share_text, text, now)?
+            share::read(secret, &named.name, &share_text, text, now)?
         } else {
-            link::read(secret, prefix, text, now)?
+            link::read(secret, &named.name, prefix, text, now)?
         };
         Ok((named, Key::in_folder(&target.folder, &target.path)?))
     }
@@ -80,8 +86,8 @@ impl<B: Backend> Storage<B> {
         Ok((stat, path))
     }
 
-    /// Opens the file of a link, whole or a range of it. A link has no tenant, so
-    /// its seat counts only in the total.
+    /// Opens the file of a link, whole or a range of it. Its seat counts for the
+    /// tenant whose file it is, apart from the reads of the signed-in callers.
     pub(crate) async fn read_link(
         &self,
         entry: &str,
@@ -89,7 +95,7 @@ impl<B: Backend> Storage<B> {
         range: Range,
     ) -> Result<(Seat, Box<dyn Reader>), Error> {
         let (named, key) = self.linked(entry, text)?;
-        let seat = Seat::take(self.shared(), None)?;
+        let seat = Seat::of_link(self.shared(), &key)?;
         self.sweep();
         let reader = named.backend.read(key, range).await?;
         Ok((seat, reader))

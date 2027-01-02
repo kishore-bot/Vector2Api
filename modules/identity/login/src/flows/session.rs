@@ -69,6 +69,7 @@ fn tokens(
         sid: &sid,
         authenticated: (authenticated > 0).then_some(authenticated),
         key,
+        client: None,
     };
     let access = state.signer.sign(&who, now, seconds)?;
     let bound = key.is_some();
@@ -79,12 +80,6 @@ fn tokens(
 /// the account, so a password change at the same moment ends it.
 pub(crate) async fn start(state: &State, account: &Account, key: Option<&str>) -> Result<Tokens, Fault> {
     open(state, account, state.now(), key).await
-}
-
-/// A new session that does not count as a recent login: not every proof that the
-/// account asks for was given.
-pub(crate) async fn start_unproven(state: &State, account: &Account, key: Option<&str>) -> Result<Tokens, Fault> {
-    open(state, account, 0, key).await
 }
 
 async fn open(state: &State, account: &Account, authenticated: i64, key: Option<&str>) -> Result<Tokens, Fault> {

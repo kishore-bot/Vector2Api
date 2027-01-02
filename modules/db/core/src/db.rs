@@ -67,8 +67,10 @@ pub struct Db<D: Driver, P: Pause> {
     pub(crate) statement: Duration,
     /// The keys of the encrypted fields. None when the entry has no key.
     pub(crate) keys: Option<Arc<Keys>>,
-    /// The plans of the app. Only its tables have a policy of row security: many
-    /// modules work for all tenants.
+    /// The name of the entry, "" for `[db]`.
+    pub(crate) entry: Arc<str>,
+    /// Plans over tables of the app. Only they have a policy of row security: many
+    /// modules work for all tenants. It follows from the names of the tables.
     pub(crate) own: bool,
 }
 
@@ -100,6 +102,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         let driver = Arc::new(driver);
         let cache = Cache::new(cache::DEFAULT_BYTES, limits.statement);
         let compiled = compiled(&*driver, &catalog, plans, rules, audit, &cache)?;
+        let own = crate::owners::of_app(&catalog);
         Ok(Self {
             cache,
             driver,
@@ -114,7 +117,8 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: limits.statement,
             keys: None,
-            own: false,
+            entry: "".into(),
+            own,
         })
     }
 
@@ -147,6 +151,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
         P: Clone,
     {
         let compiled = compiled(&*self.driver, &catalog, plans, rules, audit, &self.cache)?;
+        let own = crate::owners::of_app(&catalog);
         Ok(Self {
             cache: Arc::clone(&self.cache),
             driver: Arc::clone(&self.driver),
@@ -161,7 +166,8 @@ impl<D: Driver, P: Pause> Db<D, P> {
             rule_sets: rules.sets.clone(),
             statement: self.statement,
             keys: self.keys.clone(),
-            own: false,
+            entry: Arc::clone(&self.entry),
+            own,
         })
     }
 
@@ -214,11 +220,12 @@ impl<D: Driver, P: Pause> Db<D, P> {
     }
 
     /// The keys of the entry, for its encrypted fields.
-    pub fn set_keys(&mut self, keys: Keys) {
+    pub fn set_keys(&mut self, mut keys: Keys) {
+        keys.entry = Arc::clone(&self.entry);
         self.keys = Some(Arc::new(keys));
     }
 
-    /// Refuses a database with encrypted fields and no key.
+    /// Refuses a database with encrypted fields, or a sealed cursor, and no key.
     ///
     /// # Errors
     /// The text says which secret to set.
@@ -229,8 +236,53 @@ impl<D: Driver, P: Pause> Db<D, P> {
                 "{} has Encrypted() fields: store a key with `vector2 secrets set db.encryption_key` (db.NAME.encryption_key for another entry)",
                 model.name
             )),
-            _ => Ok(()),
+            _ => self.cursors_have_keys(),
         }
+    }
+
+    /// A page whose cursor would show a field that its answer leaves out needs a key.
+    fn cursors_have_keys(&self) -> Result<(), String> {
+        if self.keys.is_some() {
+            return Ok(());
+        }
+        let found = self.hidden_pages().find(|(_, hidden)| hidden.route.is_none());
+        let Some((name, hidden)) = found else { return Ok(()) };
+        let field = &hidden.field;
+        Err(format!(
+            "{name} sorts by \"{field}\", but the answer leaves it out, so the cursor would show it.\n\
+             Add {field} to the answer, sort by another field, or set {}.",
+            self.key_setting()
+        ))
+    }
+
+    /// Without a key: what to warn about at the start, where a route may leave a
+    /// sorted field out of its page.
+    pub(crate) fn unsealed_guesses(&self) -> Vec<String> {
+        if self.keys.is_some() {
+            return Vec::new();
+        }
+        let guesses = self.hidden_pages().filter_map(|(name, hidden)| {
+            let (class, field) = (hidden.route.as_ref()?, &hidden.field);
+            Some(format!(
+                "vector2: {name} sorts by \"{field}\", and a route promises {class}, which leaves it out, so the \
+                 cursor may show it. Read the page with into={class}, or set {}.",
+                self.key_setting()
+            ))
+        });
+        guesses.collect()
+    }
+
+    fn hidden_pages(&self) -> impl Iterator<Item = (&str, &crate::program::Hidden)> {
+        self.plans.iter().flat_map(|ready| {
+            let first = ready.variants.made().next();
+            let pages = first.map(|variant| variant.program.reply.hidden()).unwrap_or_default();
+            pages.into_iter().map(|hidden| (&*ready.name, hidden))
+        })
+    }
+
+    fn key_setting(&self) -> String {
+        let dot = if self.entry.is_empty() { "" } else { "." };
+        format!("db.{}{dot}encryption_key", self.entry)
     }
 
     /// `[db] cache_bytes`: the room for the answers of `@cached`. Call it before
@@ -280,6 +332,9 @@ fn compiled<D: Driver>(
 ) -> Res<Vec<Ready<D>>> {
     check_catalog::check(catalog)?;
     driver.joined(catalog).map_err(|why| Error::new("database", why))?;
+    if let Some(all) = &rules.referring {
+        driver.referring(all);
+    }
     rules.check(catalog)?;
     let mut room = ready::MAX_PROGRAMS;
     let built = plans.iter().map(|plan| ready::build(driver, catalog, plan, rules, audit, &mut room));

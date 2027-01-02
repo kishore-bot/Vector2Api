@@ -19,7 +19,7 @@ fn password() -> Secret {
 }
 
 fn refused<T>(result: Result<T, Fault>) {
-    assert!(matches!(result, Err(Fault::Forbidden("An API key cannot do this. Log in."))));
+    assert!(matches!(result, Err(Fault::Forbidden("An API key or another program cannot do this. Log in."))));
 }
 
 macro_rules! refuses {
@@ -36,13 +36,13 @@ macro_rules! refuses {
 
 refuses! {
     log_out_all: |rig, key| session::log_out_all(&rig.state, &key);
-    change_password: |rig, key| sign_in::change_password(&rig.state, &key, &password(), &password(), None, None);
+    change_password: |rig, key| sign_in::change_password(&rig.state, &key, &password(), &password(), "", None, None);
     create_a_key: |rig, key| api_keys::create(
-        &rig.state, &key, &password(), NewKey { name: "k", permissions: &[], expires_in: "" }, None);
+        &rig.state, &key, &password(), "", NewKey { name: "k", permissions: &[], expires_in: "" }, None);
     list_keys: |rig, key| api_keys::list(&rig.state, &key);
     remove_a_key: |rig, key| api_keys::remove(&rig.state, &key, "id");
     remove_all_keys: |rig, key| api_keys::remove_all(&rig.state, &key);
-    passkey_options: |rig, key| passkeys::register_options(&rig.state, &key, &password(), None);
+    passkey_options: |rig, key| passkeys::register_options(&rig.state, &key, &password(), "", None);
     add_a_passkey: |rig, key| passkeys::register(&rig.state, &key, "p", "", "");
     list_passkeys: |rig, key| passkeys::list(&rig.state, &key);
     remove_a_passkey: |rig, key| passkeys::remove(&rig.state, &key, "id");

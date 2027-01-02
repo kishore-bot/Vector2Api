@@ -71,6 +71,9 @@ fn varints_and_nested_messages_are_written_as_protobuf_does() {
 fn endpoint_and_headers_are_checked_and_no_value_is_shown() {
     assert!(settings::endpoint("https://collector:4318/").is_ok());
     assert!(settings::endpoint("http://127.0.0.1:4318").is_ok());
+    assert!(settings::endpoint("http://[::1]:4318/v1").is_ok() && settings::endpoint("http://[::1]").is_ok());
+    assert!(settings::endpoint("http://[::1]evil.test:4318").is_err());
+    assert!(settings::endpoint("http://localhost.evil.test").is_err());
     assert!(settings::endpoint("http://collector:4318").is_err());
     assert!(settings::endpoint("https://user@collector").is_err());
     assert_eq!(settings::headers("A=b=c, x-y = z").expect("valid").len(), 2);

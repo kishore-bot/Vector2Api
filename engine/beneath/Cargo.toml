@@ -11,5 +11,5 @@ rustix = { version = "1", features = ["time"] }
 
 [target.'cfg(windows)'.dependencies]
 # Opens each folder inside the one before it.
-cap-fs-ext = "3.4"
-cap-std = "3.4"
+cap-fs-ext = "4.0"
+cap-std = "4.0"

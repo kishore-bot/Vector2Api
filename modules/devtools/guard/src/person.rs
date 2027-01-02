@@ -28,3 +28,15 @@ pub fn ask(question: &str) -> io::Result<()> {
         false => Err(io::Error::other("not approved, nothing was changed")),
     }
 }
+
+/// A plain question for files that one can delete again: `y`, `yes`, or no.
+pub fn agreed(question: &str) -> io::Result<bool> {
+    if !terminal() {
+        return Err(io::Error::other(format!("{question} There is no terminal to ask in. Say it with --yes")));
+    }
+    eprint!("{question} [y/N] ");
+    io::stderr().flush()?;
+    let mut line = String::new();
+    io::stdin().lock().take(16).read_line(&mut line)?;
+    Ok(matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
+}

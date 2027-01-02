@@ -9,6 +9,7 @@ use pyo3::types::PyType;
 use v2_flow::{Hub, Setting};
 use v2_schema::Type;
 
+use crate::bridge::promise::Promise;
 use crate::declare::Builder;
 
 /// The most bytes of one event as JSON.
@@ -84,6 +85,8 @@ pub(crate) struct Event {
     pub name: String,
     pub durable: Option<Durable>,
     pub class: Py<PyType>,
+    /// What its JSON holds, also of an object of another class in a field.
+    pub promise: Option<Promise>,
     pub settings: Settings,
     /// Somebody injects `Send` of it.
     pub sent: AtomicBool,
@@ -94,11 +97,18 @@ pub(crate) struct Event {
 }
 
 impl Event {
-    pub fn new(name: String, class: Py<PyType>, settings: Settings, durable: Option<Durable>) -> Self {
+    pub fn new(
+        name: String,
+        class: Py<PyType>,
+        promise: Option<Promise>,
+        settings: Settings,
+        durable: Option<Durable>,
+    ) -> Self {
         Self {
             name,
             durable,
             class,
+            promise,
             settings,
             sent: AtomicBool::new(false),
             read: AtomicBool::new(false),

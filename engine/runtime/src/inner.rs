@@ -6,6 +6,7 @@
 //! same tenant, and a second one could wait for it. The rates count, else a loop in
 //! a module would go around them.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -13,13 +14,13 @@ use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use v2_core::error::{error_response, too_many};
 use v2_core::{Error, Response};
-use v2_security::Identity;
+use v2_security::{Access, Identity};
 
 use crate::admission::{Holds, assemble, body_type, pacing, values_or_refusal};
 use crate::app::App;
 use crate::grant::permitted;
 use crate::request::{Call, Head};
-use crate::route::Bearer;
+use crate::route::{Bearer, Route};
 
 /// The parts of the request that a module call makes from its input.
 pub struct InnerParts {
@@ -67,6 +68,37 @@ impl App {
         self.admit_module(index, identity, true, parts)
     }
 
+    /// Whether `identity` may call route `index`, as far as that is known without
+    /// input: the login, `allow=` and the age of the login, not guards. It counts
+    /// no rate and takes no place, so a module asks it before it reads a message.
+    ///
+    /// # Errors
+    /// The refusal that [`App::admit_inner`] would give.
+    pub fn may_call(&self, index: usize, identity: Option<Arc<Identity>>) -> Result<(), Response> {
+        let route = self.routes.get(index).ok_or_else(|| Response::from(Error::NotFound))?;
+        self.module_caller(route, identity).map(|_| ())
+    }
+
+    /// The caller of a module call, and its access.
+    fn module_caller(
+        &self,
+        route: &Route,
+        identity: Option<Arc<Identity>>,
+    ) -> Result<(Option<Arc<Identity>>, Option<Access>), Response> {
+        Ok(match (&route.auth, identity) {
+            (None, _) => (None, None),
+            (Some(Bearer::Identity(_)), Some(identity)) => {
+                let access = permitted(route, &identity, self.clock)?;
+                (Some(identity), access)
+            }
+            (Some(Bearer::Identity(_)), None) if route.optional => (None, None),
+            (Some(Bearer::Identity(_)), None) => return Err(Response::from(Error::UnknownCaller)),
+            (Some(Bearer::Fixed(_)), _) => {
+                return Err(refuse("a module cannot call a route that takes a numbered caller"));
+            }
+        })
+    }
+
     fn admit_module(
         &self,
         index: usize,
@@ -81,18 +113,7 @@ impl App {
                 false => "this route is a stream, which a module cannot call",
             }));
         }
-        let (identity, access) = match (&route.auth, identity) {
-            (None, _) => (None, None),
-            (Some(Bearer::Identity(_)), Some(identity)) => {
-                let access = permitted(route, &identity, self.clock)?;
-                (Some(identity), access)
-            }
-            (Some(Bearer::Identity(_)), None) if route.optional => (None, None),
-            (Some(Bearer::Identity(_)), None) => return Err(Response::from(Error::UnknownCaller)),
-            (Some(Bearer::Fixed(_)), _) => {
-                return Err(refuse("a module cannot call a route that takes a numbered caller"));
-            }
-        };
+        let (identity, access) = self.module_caller(route, identity)?;
         if let (Some(tenants), Some(identity)) = (&route.tenants, &identity) {
             tenants
                 .take_rate_named(&identity.tenant)
@@ -116,9 +137,14 @@ impl App {
             };
             headers.append(name, value);
         }
+        // An idempotency key means one request, so its line needs the values.
+        let path = match route.keyed && !parts.path.is_empty() {
+            true => Cow::Owned(filled(&route.path, &parts.path)),
+            false => Cow::Borrowed(&*route.path),
+        };
         let head = Head {
             method: &route.method,
-            path: &route.path,
+            path: &path,
             query: &parts.query,
             headers: &headers,
             peer: None,
@@ -150,6 +176,20 @@ impl App {
         let (methods, _) = self.router.find(path)?;
         methods.find(&method)
     }
+}
+
+/// `path` with the values where its `{name}` parts stand. What separates parts
+/// is encoded, so different values never give one text.
+fn filled(path: &str, values: &[Box<str>]) -> String {
+    let mut values = values.iter();
+    let filled = path.split('/').map(|part| match part.starts_with('{') {
+        true => values.next().map_or_else(
+            || part.to_owned(),
+            |value| value.replace('%', "%25").replace('/', "%2F").replace('?', "%3F"),
+        ),
+        false => part.to_owned(),
+    });
+    filled.collect::<Vec<_>>().join("/")
 }
 
 /// A refusal that the module may show: a 422 with the given words.

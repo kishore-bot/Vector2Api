@@ -14,7 +14,9 @@ import pytest
 if not os.environ.get("VECTOR2_TEST_GRAPHQL"):
     pytest.skip("VECTOR2_TEST_GRAPHQL is not set", allow_module_level=True)
 
-from vector2 import App, Call, Caller, Rate, Session, command, guard, query, session, stream, unit  # noqa: E402
+from vector2 import (  # noqa: E402
+    App, Call, Caller, CookieSession, Html, Rate, Session, command, guard, query, session, stream, unit,
+)
 from conftest import TCP  # noqa: E402
 from test_session import BINARY, Socket  # noqa: E402
 
@@ -140,6 +142,25 @@ async def test_a_field_passes_the_checks_of_its_route(serving):
         # A route that the app does not have has no field, and no name is suggested.
         unknown = await ask(client, "{secureReads}", "reader")
         assert unknown.status == 422 and "secureRead " not in unknown.text
+
+
+async def test_without_a_login_nothing_is_planned_when_no_field_is_public(serving):
+    async with serving(App(Vault, tokens=TOKENS, config=CONFIG)) as (client, _):
+        for text in ("{vaultGold", "{nothing}", "{__typename}"):
+            for token in (None, "forged"):
+                refused = await ask(client, text, token)
+                assert (refused.status, codes(refused)) == (401, ["E_UNAUTHORIZED"]), (text, token)
+        early = (await ask(client, "{vaultGold")).json["errors"][0]
+        assert (await ask(client, "{vaultGold", "reader")).status == 400
+        async with line(client) as one:
+            one.start("1", "{vaultGold")
+            heard = await one.hear()
+            assert (heard["type"], heard["payload"][0]["extensions"]["code"]) == ("error", "E_UNAUTHORIZED")
+    async with serving(app()) as (client, _):
+        # One field is public, so a document is still read, and the field says the same words.
+        assert (await ask(client, "{secureRead")).status == 400
+        field = (await ask(client, "{secureRead}")).json["errors"][0]
+        assert (field["message"], field["extensions"]["code"]) == (early["message"], early["extensions"]["code"])
 
 
 async def test_guards_hold_and_a_session_never_shows(serving):
@@ -354,3 +375,33 @@ async def test_an_error_in_the_middle_ends_the_subscription_without_its_words(se
             assert (await one.hear())["payload"] == {"data": {"feedBreaks": "one"}}
             said = await one.hear()
             assert refusal(said) == "E_INTERNAL" and "secret" not in json.dumps(said)
+
+
+@dataclass
+class Kept:
+    seen: int = 0
+
+
+@unit
+class Shown:
+    @query(public=True)
+    def plain(self) -> int:
+        return 1
+
+    @query(public=True)
+    def page(self) -> Html:
+        return Html("<p>hi</p>")
+
+    @command(public=True)
+    def keep(self, kept: CookieSession[Kept]) -> None:
+        pass
+
+
+async def test_what_only_an_http_client_can_use_is_no_field(serving):
+    extra = f'[graphql]\nintrospection = true\n[session]\nkey = "{"k" * 32}"\n'
+    async with serving(App(Shown, config=CONFIG + extra)) as (client, _):
+        shown = await ask(client, "{__schema{types{fields{name}}}}")
+        assert shown.status == 200 and "shownPlain" in shown.text, shown.text
+        assert "shownPage" not in shown.text and "shownKeep" not in shown.text, shown.text
+        assert (await ask(client, "{shownPage}")).status == 422
+        assert (await ask(client, "{shownPlain}")).json == {"data": {"shownPlain": 1}}

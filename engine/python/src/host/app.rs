@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-use v2_config::{Config, EventLoop, LimitSettings, ServerSettings, Shape};
+use v2_config::{Config, LimitSettings, PoolSettings, ServerSettings, Shape};
 use v2_security::AccessTable;
 
+use crate::bridge::pools;
 use crate::cli::commands::at_start_runs;
 use crate::declare::{StateMethod, StoredCode};
 
@@ -23,9 +24,10 @@ use super::web::Web;
 use super::work::Runnable;
 use crate::declare::Takes;
 use super::dpop;
+use super::late::{LatePlan, LateSet};
 use super::workers::{Shared, run_seat};
 use super::{read, start, starts};
-use crate::declare::{Hook, Operation, unlisted, unrun};
+use crate::declare::{Hook, Operation, refuse_unrun, unlisted, unrun};
 use crate::errors::{from_core, stop};
 use crate::flows::Events;
 use crate::values::Caller;
@@ -65,6 +67,8 @@ pub(crate) struct App {
     pub(super) flavor: String,
     pub(super) server: ServerSettings,
     pub(super) limits: LimitSettings,
+    pub(super) pools: PoolSettings,
+    pub(super) late: LatePlan,
     /// `[limits] rates = "redis"`.
     pub(super) shared_rates: Option<SharedRates>,
     pub(super) headers: Vec<(&'static str, String)>,
@@ -145,7 +149,8 @@ impl App {
         json_names: Option<&str>,
     ) -> PyResult<Self> {
         MADE.store(true, Relaxed);
-        read::app(units, provide, replace, tokens, config, (guards, around), answer, json_names)
+        let read = || read::app(units, provide, replace, tokens, config, (guards, around), answer, json_names);
+        crate::interrupt::after(units.py(), read)
     }
 
     /// Serves until the block ends: `async with app.serve() as server`. Port 0
@@ -158,10 +163,9 @@ impl App {
     ) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
         let app = slf.get();
-        // `vector2 run` does this before it calls `run`; `serve` has nobody before it.
         let runs = at_start_runs(py, &mut app.config.lock().unwrap_or_else(PoisonError::into_inner))?;
         if runs.is_empty() {
-            return py.import("vector2._loop")?.call_method1("serving", (slf, host, port));
+            return super::checks::said(py, app._enforce(py, false)?)?.call_method1("serving", (slf, host, port));
         }
         let (folder, flavor, _) = &app.unrun_in;
         let args = (slf, host, port, folder.display().to_string(), flavor, runs);
@@ -191,6 +195,8 @@ impl App {
                 one.rate.is_some() || one.door.as_ref().is_some_and(|gated| step_rate(&gated.module))
             });
         let server = app.settings(host.map(str::to_owned), port);
+        // Also a listener that nobody would ever run, which `serve` of a test lets pass.
+        refuse_unrun(py, &app.unrun_in, true)?;
         // Before a worker starts, so the supervisor says it.
         if let Some(events) = &app.flows
             && let Some(why) = events.refused_with(app.server.workers.into())
@@ -202,7 +208,7 @@ impl App {
             stop!("say which service to run: vector2 run --service NAME");
         }
         // With several workers this process is either a worker or the supervisor.
-        let shared = run_seat(py, app.server.workers, &server, rates, app.dpop.is_some())?;
+        let shared = run_seat(py, app.server.workers, &server, rates, app.dpop.is_some(), app.limits.drain)?;
         let glue = py.import("vector2._loop")?;
         // `ready` is not used here: the fifth argument is the seat.
         glue.call_method1("run", (slf, host, port, None::<()>, shared))
@@ -320,18 +326,18 @@ impl App {
         modules::late();
     }
 
-    /// Whether `[server] loop` asks for uvloop.
+    /// What `[server] loop` says, or the default of this system.
     #[getter]
-    fn _wants_uvloop(&self) -> bool {
-        self.server.event_loop == EventLoop::Uvloop
+    fn _loop_name(&self) -> &'static str {
+        self.server.event_loop.name()
     }
 
-    /// Refuses to start when a rule of the flavor is broken. Gives the warnings.
-    fn _enforce(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+    /// Refuses to start when a rule of the flavor is broken. Gives the warnings. `work`:
+    /// a real start, which a listener that nobody would ever run stops too.
+    #[pyo3(signature = (work = false))]
+    fn _enforce(&self, py: Python<'_>, work: bool) -> PyResult<Vec<String>> {
         // Here too, so `run --migrate` changes nothing before it is refused.
-        if let Some(first) = self.unrun(py)?.into_iter().next() {
-            stop!("{first}");
-        }
+        refuse_unrun(py, &self.unrun_in, work)?;
         let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
         let warnings = v2_config::rules::enforce(&mut config).map_err(from_core)?;
         let mut warnings = warnings;
@@ -362,7 +368,9 @@ impl App {
 
     /// The values that are made before the application serves.
     fn _steps(&self) -> Steps {
-        Steps::of_app(self.start.clone())
+        // Before a start hook, which may use them.
+        pools::open(self.pools);
+        LateSet::steps(&self.late, &self.start, &self.hooks)
     }
 
     /// The hooks as `(step, name, starts, timeout, call)`.
@@ -372,9 +380,7 @@ impl App {
         py: Python<'py>,
         steps: &Bound<'py, Steps>,
     ) -> PyResult<Vec<(usize, &str, bool, f64, Bound<'py, PyAny>)>> {
-        if let Some(first) = self.unrun(py)?.into_iter().next() {
-            stop!("{first}");
-        }
+        refuse_unrun(py, &self.unrun_in, false)?;
         let hooks = self.hooks.iter();
         let hooks = hooks.map(|hook| {
             let made = steps.get().made()[hook.step].clone_ref(py);
@@ -418,9 +424,9 @@ impl App {
         }
     }
 
-    pub(crate) fn unrun(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+    pub(crate) fn unrun(&self, py: Python<'_>, work: bool) -> PyResult<Vec<String>> {
         let (folder, flavor, classes) = &self.unrun_in;
-        unrun(py, folder, flavor, *classes)
+        unrun(py, folder, flavor, *classes, work)
     }
 
     /// What `engine.routes/1`, `engine.works/1` and `engine.events/1` answer.
@@ -451,6 +457,7 @@ impl App {
         let mut found = v2_config::rules::check_all(&config);
         found.extend(self.flow_findings(&self.flavor));
         found.extend(self.session_finding(&self.flavor));
+        found.extend(self.late.findings(&self.flavor));
         found
     }
 

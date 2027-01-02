@@ -130,7 +130,8 @@ async def _whole_way(app: App) -> None:
         assert await send(body, {}) == 401
         assert await send(body + b" ", _signed(body)) == 401
         assert SEEN == []
-        assert await send(body, _signed(body)) == 200
+        # A sender that got no answer in time sends again, maybe many times at once.
+        assert set(await asyncio.gather(*[send(body, _signed(body)) for _ in range(30)])) == {200}
         assert await send(body, _signed(body)) == 200
         async with asyncio.timeout(20):
             while not SEEN:

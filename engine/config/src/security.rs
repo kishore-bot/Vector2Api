@@ -1,7 +1,7 @@
 //! `[security]`: headers on every answer, and the cookie that a foreign website
 //! may not write with.
 
-use v2_core::{StartupError, refuse};
+use v2_core::{StartupError, login_age, refuse};
 use v2_schema::Type;
 
 use crate::file::Config;
@@ -23,22 +23,6 @@ pub struct SecuritySettings {
     pub dpop_origins: Vec<String>,
     /// Every DPoP proof must hold a nonce of the server.
     pub dpop_nonce: bool,
-}
-
-/// `"30s"`, `"5m"`, `"12h"` or `"7d"` as seconds, for the age of a login.
-pub fn login_age(text: &str) -> Option<u32> {
-    let unit = match text.as_bytes().last()? {
-        b's' => 1,
-        b'm' => 60,
-        b'h' => 3600,
-        b'd' => 86_400,
-        _ => return None,
-    };
-    let digits = &text[..text.len() - 1];
-    if !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<u32>().ok()?.checked_mul(unit).filter(|s| (1..=30 * 86_400).contains(s))
 }
 
 impl Config {

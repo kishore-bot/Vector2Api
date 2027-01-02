@@ -55,7 +55,13 @@ pub struct Config {
     pub send_timeout: u64,
     /// Days that a received id is remembered.
     pub keep_days: i64,
+    /// The service of a split app that runs here. Services may share the database,
+    /// and each one is a reader of its own at the broker.
+    pub service: Option<String>,
+    /// The folder of the app.
+    pub folder: PathBuf,
     extra: HashMap<String, String>,
+    flavor: String,
 }
 
 impl Config {
@@ -63,6 +69,14 @@ impl Config {
     #[must_use]
     pub fn extra<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
         self.extra.get(key).map_or(default, String::as_str)
+    }
+
+    /// The name of the app at the broker, from the setting `key`: programs with one
+    /// name share the messages. Each service of a split app has its own.
+    #[must_use]
+    pub fn reader(&self, key: &str) -> String {
+        let name = self.extra(key, "vector2");
+        self.service.as_ref().map_or_else(|| name.to_owned(), |service| format!("{name}-{service}"))
     }
 
     /// The tenant that the map gives this source; the longest match counts.
@@ -77,6 +91,23 @@ impl Config {
             found.max_by_key(|(length, _)| *length).map(|(_, to)| to)
         };
         exact.map(|(_, to)| to.as_str()).or_else(prefix)
+    }
+
+    /// Outside `dev`, an app that reads names itself. Readers of one name share the
+    /// messages: two apps with the same default would each get only a part, and
+    /// neither would be told.
+    ///
+    /// # Errors
+    /// The app reads and has no name of its own; the text says what to write.
+    pub fn own_name(&self, key: &str, reads: bool) -> Result<(), Error> {
+        if !reads || self.flavor == "dev" || self.extra.contains_key(key) {
+            return Ok(());
+        }
+        Err(self.refuse(format!(
+            "reads messages, so set {key} to a name of this app, such as {key} = \"shop\". Programs with the same \
+             name share the messages, each gets only a part. It was \"vector2\" up to now: write {key} = \
+             \"vector2\" to go on where this app stopped, if no other app uses that name"
+        )))
     }
 
     fn refuse(&self, message: impl fmt::Display) -> Error {
@@ -106,7 +137,10 @@ impl Config {
             max_open: 16,
             send_timeout: 10,
             keep_days: 7,
+            service: None,
+            folder: PathBuf::new(),
             extra: HashMap::new(),
+            flavor: "dev".into(),
         }
     }
 
@@ -121,12 +155,12 @@ impl Config {
         pairs: Vec<(String, Val)>,
     ) -> Result<Self, Error> {
         let mut made = Self::empty(name);
-        let mut folder = PathBuf::new();
         for (key, value) in pairs {
             let key = key.as_str();
             match key {
-                "folder" => folder = PathBuf::from(settings::text(name, key, value)?),
-                "flavor" => {}
+                "folder" => made.folder = PathBuf::from(settings::text(name, key, value)?),
+                "flavor" => made.flavor = settings::text(name, key, value)?,
+                "service" => made.service = Some(settings::text(name, key, value)?),
                 // "" is `[db]`, as in `[events]`.
                 "database" => match value {
                     Val::Text(entry) => made.database = entry,
@@ -160,7 +194,7 @@ impl Config {
             }
         }
         if let Some(path) = made.ca_file.take() {
-            made.ca_file = Some(folder.join(path));
+            made.ca_file = Some(made.folder.join(path));
         }
         made.check()?;
         Ok(made)
@@ -237,5 +271,32 @@ mod tests {
         assert_eq!(config.tenant_of("orders.us"), Some("a"));
         assert_eq!(config.tenant_of("news"), Some(""));
         assert_eq!(config.tenant_of("other"), None);
+    }
+
+    #[test]
+    fn each_service_of_a_split_app_reads_under_its_own_name() {
+        assert_eq!(read(&[("group", Val::from("shop"))]).expect("good").reader("group"), "shop");
+        let split = read(&[("service", Val::from("billing"))]).expect("good");
+        assert_eq!(split.reader("group"), "vector2-billing");
+    }
+
+    #[test]
+    fn outside_dev_an_app_that_reads_names_itself() {
+        let made = |flavor: &str, group: Option<&str>| {
+            let mut pairs = vec![
+                ("servers".to_owned(), Val::list([Val::from("broker.example:9092")])),
+                ("flavor".to_owned(), Val::from(flavor)),
+            ];
+            pairs.extend(group.map(|name| ("group".to_owned(), Val::from(name))));
+            Config::from_pairs("kafka", &["group"], pairs).expect("good")
+        };
+        for flavor in ["uat", "release"] {
+            let error = made(flavor, None).own_name("group", true).expect_err("no name");
+            let text = error.message().to_owned();
+            assert!(text.contains("group = \"shop\"") && text.contains("group = \"vector2\""), "{text}");
+            assert!(made(flavor, None).own_name("group", false).is_ok(), "it only sends");
+            assert!(made(flavor, Some("vector2")).own_name("group", true).is_ok(), "said on purpose");
+        }
+        assert!(made("dev", None).own_name("group", true).is_ok());
     }
 }

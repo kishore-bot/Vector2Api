@@ -176,6 +176,7 @@ mod tests {
             sets_cookies: false,
             client: true,
             dpop: false,
+            fresh: None,
             rate: None,
             session: None,
         };

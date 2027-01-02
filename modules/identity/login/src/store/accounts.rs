@@ -4,7 +4,7 @@
 //! transaction. `until` is how long that row counts.
 
 use crate::members::Memberships;
-use super::{Account, Ended, EndedSession, Reset, Rotated, Session, Step};
+use super::{Account, Cleared, Ended, EndedSession, Reset, Rotated, Session, Step, Stopped};
 
 pub(crate) trait AccountStore {
     /// `false`: the name is taken.
@@ -50,6 +50,14 @@ pub(crate) trait AccountStore {
         members: Option<&'a dyn Memberships>,
     ) -> Step<'a, bool>;
 
+    /// An admin switches two-step login off, all or nothing: the secret and the
+    /// recovery codes go and the epoch goes up, also for an account that is off.
+    /// `None`: no such account of this tenant.
+    fn stop_two_step<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<Stopped>>;
+    /// An admin removes every passkey, all or nothing with the end of the
+    /// sessions. `None`: no such account of this tenant.
+    fn remove_passkeys<'a>(&'a self, tenant: &'a str, id: &'a str, until: i64) -> Step<'a, Option<Cleared>>;
+
     fn add_session<'a>(&'a self, session: &'a Session) -> Step<'a, ()>;
     /// The stored hash of the newest refresh token of a session, and after a point
     /// the key that the session is bound to (`flows/session.rs`).
@@ -67,6 +75,9 @@ pub(crate) trait AccountStore {
     /// Removes the session and, in the same transaction, notes `sid` as ended until
     /// `until`. `false`: there was no such session, and nothing is noted.
     fn end_session<'a>(&'a self, id: &'a str, sid: &'a str, until: i64) -> Step<'a, bool>;
+    /// Notes `sid` as ended until `until`, for a grant of the module `oauth`, whose row
+    /// is not here.
+    fn note_ended<'a>(&'a self, sid: &'a str, until: i64) -> Step<'a, ()>;
     fn prune_sessions<'a>(&'a self, user: &'a str, now: i64) -> Step<'a, ()>;
 
     /// The ended accounts that still count, by user id after `after`.

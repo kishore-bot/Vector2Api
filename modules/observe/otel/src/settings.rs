@@ -55,8 +55,12 @@ pub(crate) fn endpoint(text: &str) -> Result<String, Error> {
     let trimmed = text.trim_end_matches('/');
     let rest = trimmed.strip_prefix("https://").or_else(|| {
         let rest = trimmed.strip_prefix("http://")?;
-        let host = rest.split(['/', ':']).next().unwrap_or("");
-        let local = host == "localhost" || host == "127.0.0.1" || rest.starts_with("[::1]");
+        let host = match rest.strip_prefix("[::1]") {
+            // What follows the bracket must not be more of a name.
+            Some(after) if after.is_empty() || after.starts_with(['/', ':']) => "localhost",
+            _ => rest.split(['/', ':']).next().unwrap_or(""),
+        };
+        let local = host == "localhost" || host == "127.0.0.1";
         local.then_some(rest)
     });
     let plain = rest.is_some_and(|rest| !rest.is_empty() && !rest.contains(['@', '?', '#', ' ']));

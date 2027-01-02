@@ -10,8 +10,11 @@ use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration};
 use pyo3::prelude::*;
 use v2_flow::{Fault, Got, Reader};
 
-use super::event::{Item, Why};
+use super::derived::{self, FlowOf};
+use super::event::{Event, Item, Why};
 use super::read::{BLOCK, Flow, stored};
+use crate::bridge::promise::Promise;
+use crate::declare::StateMethod;
 
 pub(super) struct State {
     pub(super) reader: Option<Reader<Item, Why>>,
@@ -28,15 +31,33 @@ pub(super) struct State {
     last: Option<Box<str>>,
 }
 
+/// What the items of a flow were written as.
+pub(super) enum Of {
+    Event(Arc<Event>),
+    State(Arc<StateMethod>),
+}
+
+impl Of {
+    pub(super) fn promise(&self) -> Option<&Promise> {
+        match self {
+            Self::Event(event) => event.promise.as_ref(),
+            Self::State(state) => state.promise.as_ref(),
+        }
+    }
+}
+
 /// One reader of a flow. Leaving its loop and dropping it closes it.
 #[pyclass(frozen, module = "vector2._engine")]
 pub(crate) struct FlowReading {
     state: Mutex<State>,
+    /// None: only in tests.
+    pub(super) of: Option<Of>,
 }
 
 impl FlowReading {
-    pub(super) fn new(reader: Option<Reader<Item, Why>>, durable: bool) -> Self {
+    pub(super) fn new(reader: Option<Reader<Item, Why>>, durable: bool, of: Option<Of>) -> Self {
         Self {
+            of,
             state: Mutex::new(State {
                 reader,
                 ready: VecDeque::new(),
@@ -149,6 +170,21 @@ pub(super) fn calling(event_loop: Bound<'_, PyAny>, function: Bound<'_, PyAny>, 
 
 #[pymethods]
 impl FlowReading {
+    /// Each item as `function(item)`.
+    fn map(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::map(slf.as_any(), function)
+    }
+
+    /// Only the items for which `function(item)` is true.
+    fn filter(slf: &Bound<'_, Self>, function: &Bound<'_, PyAny>) -> PyResult<FlowOf> {
+        derived::filter(slf.as_any(), function)
+    }
+
+    /// An item only after this many seconds without a newer one.
+    fn debounce(slf: &Bound<'_, Self>, seconds: f64) -> PyResult<FlowOf> {
+        derived::debounce(slf.as_any(), seconds)
+    }
+
     fn __aiter__(slf: Py<Self>) -> Py<Self> {
         slf
     }
@@ -288,7 +324,7 @@ mod tests {
     #[test]
     fn a_stored_event_is_given_once_and_never_after_a_gap() {
         let hub: Hub<u8, Item, super::Why> = Hub::new(Setting::default().buffer(2), 1);
-        let reading = FlowReading::new(Some(hub.join(&0).expect("room")), true);
+        let reading = FlowReading::new(Some(hub.join(&0).expect("room")), true, None);
         reading.lock().past = 1;
         for place in 1..=2 {
             hub.send(&0, item(place)).expect("open");

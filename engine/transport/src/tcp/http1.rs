@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use http::{HeaderValue, Request, Response, StatusCode, header};
 use hyper::body::Incoming;
@@ -15,16 +15,16 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_rustls::server::TlsStream;
 use v2_security::edge::add_missing;
 
 use super::body::TcpBody;
 use super::io::{WriteDeadline, replay};
-use super::{CONNECTION_LIFETIME, State};
-use crate::h1_head::{read_head, rejection_bytes};
+use super::State;
+use crate::h1_head::{one_host, read_head, rejection_bytes};
 use crate::live::Opening;
-use crate::websocket;
+use crate::websocket::{self, has_token};
 
 /// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
 const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
@@ -72,21 +72,20 @@ pub(super) async fn h1_connection(
             let (state, sender, served) = (state.clone(), sender.clone(), served.clone());
             async move {
                 let number = served.fetch_add(1, Relaxed) + 1;
+                // The first request was checked on its bytes.
+                if number > 1 && !one_host(request.version(), request.headers()) {
+                    let mut reply = refused(state.service.format_error(v2_core::Error::BadRequest.into()));
+                    add_missing(reply.headers_mut(), state.service.default_headers());
+                    reply.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+                    return Ok(reply);
+                }
                 let mut reply = match &state.requests {
-                    Some(requests) if !request.headers().contains_key(header::UPGRADE) => {
+                    // Another protocol, such as h2c, is only offered: the request is
+                    // answered as it came (RFC 9110, section 7.8).
+                    Some(requests) if !has_token(request.headers(), header::UPGRADE, "websocket") => {
                         requests.respond(request, peer).await
                     }
-                    _ => {
-                        let upgrade = sender.lock().unwrap().take();
-                        match upgrade {
-                            Some(upgrade) => upgrade_answer(request, &state, upgrade, peer),
-                            None => {
-                                let mut reply = refused(v2_core::Error::BadRequest.into());
-                                add_missing(reply.headers_mut(), state.service.default_headers());
-                                reply
-                            }
-                        }
-                    }
+                    _ => upgrade_answer(request, &state, &sender, peer),
                 };
                 if number >= MAX_REQUESTS_PER_CONNECTION
                     && reply.status() != StatusCode::SWITCHING_PROTOCOLS
@@ -102,9 +101,9 @@ pub(super) async fn h1_connection(
     });
     // Between requests, the wait for the next request head is `idle_timeout`
     // (Hyper arms its header timer whenever it waits for a head). Zero turns
-    // idle off, so the connection lives until `CONNECTION_LIFETIME`.
+    // idle off, so the connection lives until `connection_lifetime`.
     let head_wait = match limits.idle_timeout {
-        idle if idle.is_zero() => CONNECTION_LIFETIME,
+        idle if idle.is_zero() => limits.connection_lifetime,
         idle => idle,
     };
     let mut builder = http1::Builder::new();
@@ -121,11 +120,16 @@ pub(super) async fn h1_connection(
         let mut conn = pin!(conn);
         let mut stop = state.stop.clone();
         let mut draining = false;
+        let mut lifetime = pin!(sleep(limits.connection_lifetime));
         loop {
             tokio::select! {
                 result = conn.as_mut() => break result,
                 // A drain lets the current request finish, then closes.
                 _ = stop.changed(), if !draining => {
+                    draining = true;
+                    conn.as_mut().graceful_shutdown();
+                }
+                () = lifetime.as_mut(), if !draining => {
                     draining = true;
                     conn.as_mut().graceful_shutdown();
                 }
@@ -157,7 +161,7 @@ pub(super) async fn live(leaving: Leaving, state: &State) {
 fn upgrade_answer(
     request: Request<Incoming>,
     state: &State,
-    leaving: oneshot::Sender<Leaving>,
+    leaving: &Waiting,
     peer: IpAddr,
 ) -> Response<TcpBody> {
     let mut reply = match upgrade(request, state, leaving, peer) {
@@ -171,19 +175,25 @@ fn upgrade_answer(
     reply
 }
 
+/// Where the connection goes when it leaves HTTP, once.
+type Waiting = Mutex<Option<oneshot::Sender<Leaving>>>;
+
 type Headers = Vec<(header::HeaderName, HeaderValue)>;
 
 fn upgrade(
     mut request: Request<Incoming>,
     state: &State,
-    leaving: oneshot::Sender<Leaving>,
+    leaving: &Waiting,
     peer: IpAddr,
 ) -> Result<Headers, v2_core::Response> {
     let io = hyper::upgrade::on(&mut request);
     let (head, _) = request.into_parts();
     let (headers, session) =
         websocket::open(&state.service, &state.sessions, &state.limits, head, peer)?;
+    // Taken only now: after a refusal the client may try again on this connection.
+    let leaving = leaving.lock().unwrap_or_else(PoisonError::into_inner).take();
     leaving
+        .ok_or(v2_core::Error::BadRequest)?
         .send(Leaving { io, session })
         .map_err(|_| v2_core::Error::Internal)?;
     Ok(headers)

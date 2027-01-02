@@ -15,13 +15,43 @@ pub(crate) fn folder(app: &Path) -> PathBuf {
     app.join(".vector").join("pulse").join("agents")
 }
 
+/// The user that this process runs as.
+#[cfg(target_os = "linux")]
+fn me() -> io::Result<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::metadata("/proc/self")?.uid())
+}
+
+/// A Unix without `/proc`, such as macOS.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn me() -> io::Result<u32> {
+    static ME: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    match ME.get() {
+        Some(found) => Ok(*found),
+        None => owner_of_a_new_file().map(|found| *ME.get_or_init(|| found)),
+    }
+}
+
+/// The owner of a file that this process makes: its user. The file is new, so a
+/// name that somebody else holds is an error and no answer.
+#[cfg(all(unix, any(not(target_os = "linux"), test)))]
+fn owner_of_a_new_file() -> io::Result<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let path = std::env::temp_dir().join(format!(".v2-me-{}-{nanos}", std::process::id()));
+    let file = new_file(&path)?;
+    let found = file.metadata();
+    let _ = fs::remove_file(&path);
+    Ok(found?.uid())
+}
+
 /// A real folder, on Unix one of this user that nobody else can write to.
 fn private(path: &Path) -> io::Result<()> {
     let found = fs::symlink_metadata(path)?;
     #[cfg(unix)]
     let open = {
         use std::os::unix::fs::MetadataExt;
-        found.uid() != fs::metadata("/proc/self")?.uid() || found.mode() & 0o022 != 0
+        found.uid() != me()? || found.mode() & 0o022 != 0
     };
     #[cfg(not(unix))]
     let open = false;
@@ -110,4 +140,14 @@ pub(crate) fn all(app: &Path) -> Vec<AgentsView> {
     let Ok(folder) = checked(app) else { return Vec::new() };
     let found = listed(&folder).into_iter().take(2 * MOST_FILES);
     found.filter_map(|(_, path)| one(&path)).filter(|view| view.format == crate::FORMAT).collect()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{me, owner_of_a_new_file};
+
+    #[test]
+    fn the_user_is_also_known_without_proc() {
+        assert_eq!(owner_of_a_new_file().expect("a file"), me().expect("proc"));
+    }
 }

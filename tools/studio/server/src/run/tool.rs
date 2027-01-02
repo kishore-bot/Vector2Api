@@ -4,7 +4,9 @@
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 /// The guard's exit code when the program could not be started.
@@ -121,8 +123,8 @@ pub struct Done {
 pub fn to_end(spec: &Spec, limit: Duration, dropped: &dyn Fn() -> bool) -> io::Result<Done> {
     let started = std::time::SystemTime::now();
     let (mut running, out, errors) = Running::start(spec)?;
-    let out = keep_end(out);
-    let errors = keep_end(errors);
+    let out = Kept::of(out);
+    let errors = Kept::of(errors);
     let until = Instant::now() + limit;
     let mut done = Done {
         started: Some(started),
@@ -138,21 +140,78 @@ pub fn to_end(spec: &Spec, limit: Duration, dropped: &dyn Fn() -> bool) -> io::R
     }
     done.code = running.exit_code();
     running.finish();
-    done.out = out.join().unwrap_or_default();
-    done.errors = errors.join().unwrap_or_default();
+    let until = Instant::now() + LAST_WORDS;
+    done.out = out.take(until);
+    done.errors = errors.take(until);
     Ok(done)
 }
 
-fn keep_end(mut from: impl Read + Send + 'static) -> JoinHandle<String> {
-    thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut chunk = [0u8; 8192];
-        while let Ok(read @ 1..) = from.read(&mut chunk) {
-            kept.extend_from_slice(&chunk[..read]);
-            if kept.len() > 2 * MAX_OUTPUT {
-                kept.drain(..kept.len() - MAX_OUTPUT);
+/// How long the rest of the output may take after the program has ended. One
+/// that it started and left behind can hold the pipe open for ever.
+pub const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// The end of an output, read on a thread.
+struct Kept {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    ended: Receiver<()>,
+}
+
+impl Kept {
+    fn of(mut from: impl Read + Send + 'static) -> Self {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (end, ended) = mpsc::channel();
+        let into = Arc::clone(&bytes);
+        thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            while let Ok(read @ 1..) = from.read(&mut chunk) {
+                let mut kept = into.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.extend_from_slice(&chunk[..read]);
+                if kept.len() > 2 * MAX_OUTPUT {
+                    let over = kept.len() - MAX_OUTPUT;
+                    kept.drain(..over);
+                }
             }
-        }
+            let _ = end.send(());
+        });
+        Self { bytes, ended }
+    }
+
+    /// What was read, when the output ends or at the latest at `until`.
+    fn take(self, until: Instant) -> String {
+        let _ = self.ended.recv_timeout(until.saturating_duration_since(Instant::now()));
+        let kept = std::mem::take(&mut *self.bytes.lock().unwrap_or_else(PoisonError::into_inner));
         String::from_utf8_lossy(&kept).into_owned()
-    })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Read};
+    use std::time::{Duration, Instant};
+
+    use super::Kept;
+
+    /// Says a word and then stays open, as a program that was left behind.
+    struct Held(bool);
+
+    impl Read for Held {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            if std::mem::replace(&mut self.0, false) {
+                into[..4].copy_from_slice(b"said");
+                return Ok(4);
+            }
+            std::thread::sleep(Duration::from_secs(600));
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn an_output_that_stays_open_does_not_hold_the_answer() {
+        let (held, ended) = (Kept::of(Held(true)), Kept::of(&b"all"[..]));
+        let start = Instant::now();
+        let until = start + Duration::from_millis(200);
+        assert_eq!(held.take(until), "said");
+        assert_eq!(ended.take(until), "all");
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
 }

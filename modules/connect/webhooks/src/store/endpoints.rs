@@ -10,6 +10,7 @@ pub(crate) const ONE: Fun = Fun("endpoint_one");
 pub(crate) const ALL: Fun = Fun("endpoint_all");
 pub(crate) const CHANGE: Fun = Fun("endpoint_change");
 pub(crate) const ROTATE: Fun = Fun("endpoint_rotate");
+pub(crate) const RENEW: Fun = Fun("endpoint_renew");
 pub(crate) const REMOVE: Fun = Fun("endpoint_remove");
 pub(crate) const GOOD: Fun = Fun("endpoint_good");
 pub(crate) const BAD: Fun = Fun("endpoint_bad");
@@ -19,6 +20,8 @@ const A_ID: Arg = Arg::of("id", ID);
 const A_URL: Arg = Arg::of("url", URL);
 const A_TYPES: Arg = Arg::of("types", TYPES);
 const A_SECRET: Arg = Arg::of("secret", SECRET);
+const A_WAS: Arg = Arg::of("was", SECRET);
+const A_OLDER: Arg = Arg::of("older", OLD_SECRET).optional();
 const A_OLD: Arg = Arg::of("old_secret", OLD_SECRET);
 const A_UNTIL: Arg = Arg::of("old_until", OLD_UNTIL);
 const A_ACTIVE: Arg = Arg::of("active", ACTIVE);
@@ -72,6 +75,10 @@ pub(crate) fn functions() -> Vec<Function> {
                     .set(OLD_UNTIL.set(A_UNTIL))
                     .set(SECRET.set(A_SECRET)),
             )
+            .gives_count(),
+        // The same secrets under the key of today.
+        Function::new(RENEW, &[A_ID, A_WAS, A_SECRET, A_OLDER])
+            .then(change(ENDPOINTS).when(ID.eq(A_ID)).when(SECRET.eq(A_WAS)).set(SECRET.set(A_SECRET)).set(OLD_SECRET.set(A_OLDER)))
             .gives_count(),
         Function::new(REMOVE, &[A_ID]).then(remove(ENDPOINTS).when(ID.eq(A_ID))).gives_count(),
         Function::new(GOOD, &[A_ID])

@@ -103,6 +103,11 @@ where
         self.core.count.load(Ordering::SeqCst)
     }
 
+    /// Whether `close_all` was called.
+    pub fn is_closed(&self) -> bool {
+        lock(&self.core.table).stopped
+    }
+
     /// For the stop of the app: every reader gets what it holds, then the end.
     /// Later joins are refused. A later send reaches nobody: it is refused
     /// where the setting stores items, and dropped where it does not.

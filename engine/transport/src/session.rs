@@ -36,6 +36,10 @@ pub struct Sessions {
     total: usize,
     tenant: usize,
     caller: usize,
+    /// As long as fewer are taken, nobody is held to a share.
+    free: usize,
+    /// The share of a tenant while no other one is there.
+    alone: usize,
 }
 
 impl Default for Sessions {
@@ -53,12 +57,21 @@ impl Sessions {
         Self::with_limits(total, total.div_ceil(4), total.div_ceil(16))
     }
 
-    pub(crate) fn with_limits(total: usize, tenant: usize, caller: usize) -> Self {
+    fn with_limits(total: usize, tenant: usize, caller: usize) -> Self {
+        Self { counts: Mutex::default(), total, tenant, caller, free: 0, alone: tenant }
+    }
+
+    /// Places for the requests of callers that are known. A quiet server gives a caller all
+    /// it asks for. Once half of `max_inflight` is taken, a caller has an eighth and a
+    /// tenant a quarter; a tenant that is the only one has three quarters, so that an app
+    /// with one tenant is not held to a part of its server, and a second one finds room.
+    pub(crate) fn of_requests(limits: &Limits) -> Self {
+        let total = limits.max_inflight;
+        let part = |of: usize| (total / of).max(1);
         Self {
-            counts: Mutex::default(),
-            total,
-            tenant,
-            caller,
+            free: total / 2,
+            alone: (total - total / 4).max(1),
+            ..Self::with_limits(total, part(4), part(8))
         }
     }
 
@@ -109,8 +122,10 @@ impl Claim {
         if counts.total == sessions.total {
             return Err(Error::Busy.into());
         }
-        if counts.tenants.get(tenant).copied().unwrap_or(0) == sessions.tenant
-            || counts.callers.get(&owners).copied().unwrap_or(0) == sessions.caller
+        let mine = counts.tenants.get(tenant).copied().unwrap_or(0);
+        let share = if mine == counts.total { sessions.alone } else { sessions.tenant };
+        if counts.total >= sessions.free
+            && (mine >= share || counts.callers.get(&owners).copied().unwrap_or(0) >= sessions.caller)
         {
             return Err(Error::TooMany.into());
         }
@@ -202,6 +217,32 @@ mod tests {
         assert!(admit(&service, &sessions, "203.0.113.1", None).is_none());
         assert!(admit(&service, &sessions, "203.0.113.2", None).is_some());
         drop(held);
+    }
+
+    /// Requests of `64`: half are for who comes, then the shares count.
+    #[test]
+    fn a_share_of_the_requests_counts_only_on_a_busy_server() {
+        let limits = Limits { max_inflight: 64, ..Limits::default() };
+        let sessions = Arc::new(Sessions::of_requests(&limits));
+        let take = |tenant: &str, caller: usize| {
+            let named = |name: String| Owner::Named(name);
+            let owners = (named(tenant.into()), named(format!("{tenant}{caller}")));
+            Claim { sessions: sessions.clone(), owners }.take().map_err(|refusal| refusal.status.as_u16())
+        };
+        // One caller alone takes half, and no more.
+        let mut held: Vec<_> = (0..32).map(|_| take("a", 0).unwrap()).collect();
+        assert_eq!(take("a", 0).err(), Some(429));
+        // Others of the only tenant go on, up to three quarters.
+        held.extend((1..17).map(|caller| take("a", caller).unwrap()));
+        assert_eq!(take("a", 99).err(), Some(429));
+        // A second tenant has its quarter.
+        held.extend((0..16).map(|caller| take("b", caller).unwrap()));
+        assert_eq!(take("b", 99).err(), Some(503));
+        // Two tenants: the first is held to its quarter now.
+        held.truncate(47);
+        let second = take("b", 0).unwrap();
+        assert_eq!(take("a", 99).err(), Some(429));
+        drop(second);
     }
 
     #[test]

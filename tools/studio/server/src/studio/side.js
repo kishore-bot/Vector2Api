@@ -8,7 +8,8 @@ addEventListener("click", ({ target }) => {
   else api.postMessage({ file, line: Number(line) });
 });
 
-addEventListener("message", ({ data }) => {
+addEventListener("message", ({ data, origin }) => {
+  if (origin !== window.origin) return;
   if (data.side !== undefined) put(byId("side"), data.side);
 });
 

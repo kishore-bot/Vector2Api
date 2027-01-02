@@ -1,6 +1,7 @@
 //! One line of `[server] log = "json"`: one object, with the names of the
 //! OpenTelemetry and structlog fields. No value of the request is in it.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -88,9 +89,68 @@ pub(crate) fn json_line(
     ])
 }
 
+/// A line of a module as it may reach a log: without the values of `secrets.toml`.
+/// A value in it cannot forge a line or move a terminal: what is no text is
+/// written as its escape, such as `\n`.
+pub(super) fn sink_line(line: &str) -> Cow<'_, str> {
+    // Before escaping: a secret may hold a new line itself.
+    escaped(v2_config::redact::redact(line), breaks)
+}
+
+fn escaped(text: Cow<'_, str>, hidden: fn(char) -> bool) -> Cow<'_, str> {
+    if !text.chars().any(hidden) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for one in text.chars() {
+        match hidden(one) {
+            true => out.extend(one.escape_default()),
+            false => out.push(one),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// A record in the text form, whose traceback keeps its lines. Every line after
+/// the first is set further in, so that a new line inside the message of an error,
+/// which may hold text of a client, starts nothing that looks like a record. What
+/// is no text is written as its escape, so that it moves no terminal.
+#[pyfunction]
+pub(crate) fn printable(text: &str) -> Cow<'_, str> {
+    let text = escaped(Cow::Borrowed(text), |one| one != '\n' && breaks(one));
+    if !text.contains('\n') {
+        return text;
+    }
+    Cow::Owned(text.replace('\n', CONTINUES))
+}
+
+/// A new line of a record and how far the next one is set in.
+const CONTINUES: &str = "\n    ";
+
+/// Control characters but the tab, and the two Unicode line ends.
+fn breaks(one: char) -> bool {
+    (one.is_control() && one != '\t') || matches!(one, '\u{2028}' | '\u{2029}')
+}
+
 #[cfg(test)]
 mod tests {
-    use super::for_studio;
+    use super::{for_studio, sink_line};
+
+    /// A value with a new line must not start a line of its own, and an escape
+    /// must not reach the terminal of who reads the log.
+    #[test]
+    fn a_line_of_a_module_stays_one_line() {
+        let forged = "peer said: no\r\nERROR vector2: all is lost\u{1b}[2J\u{7f}\u{85}\u{2028}end";
+        assert_eq!(
+            sink_line(forged),
+            r"peer said: no\r\nERROR vector2: all is lost\u{1b}[2J\u{7f}\u{85}\u{2028}end"
+        );
+        let plain = "héllo\tworld, request 0123456789abcdef";
+        assert!(matches!(sink_line(plain), std::borrow::Cow::Borrowed(text) if text == plain));
+        // A secret that holds a new line is found before the line is escaped.
+        v2_config::redact::hide("first-half\nsecond-half");
+        assert_eq!(sink_line("key first-half\nsecond-half"), "key <REDACTED>");
+    }
 
     #[test]
     fn only_dev_listens_to_studio() {

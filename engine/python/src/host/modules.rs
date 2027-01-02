@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use v2_config::{Config, EntryKind};
 use v2_loader::{DoorSpec, KindEntry, Kinds, Loaded, Section, Set, Stopped, Value, WebRoute, load_all};
 
-use super::{database_named::databases_named, delivery, shared_cache::SharedCache};
+use super::{database_named::databases_named, delivery, own_keys::OwnKeys, shared_cache::SharedCache};
 use super::doors::{Engine, place_web, switched};
 use super::verify::MAX_AUTH_MODULES;
 use crate::declare::Provided;
@@ -87,6 +87,7 @@ impl Plan {
             .unwrap_or_else(|_| config.folder.clone())
             .display()
             .to_string();
+        let own_keys = OwnKeys::new(&app_folder, &config.flavor);
         let mut sections = Vec::with_capacity(names.len());
         let mut web = Vec::new();
         for (module, name) in loaded.iter().zip(&names) {
@@ -96,7 +97,7 @@ impl Plan {
                 sections.push((name.clone(), Section::empty()));
                 continue;
             }
-            let table = config.module_section(name);
+            let table = own_keys.table(config, &module.manifest)?;
             web.extend(place_web(name, switched(config, name, module.manifest.routes.clone())?, table.as_ref())?);
             // The values of such a section stand in its entries.
             let table = table.filter(|_| !module.manifest.entries);
@@ -106,15 +107,7 @@ impl Plan {
                     section.set(secret, Value::Text(value));
                 }
             }
-            // Every module gets the folder of the app and the flavor first, in every way
-            // it is opened. The user cannot replace them.
-            for key in ["folder", "flavor"] {
-                if section.has(key) {
-                    stop!("[{name}] has the key {key}. The engine sets {key} for every module, so rename it.");
-                }
-            }
-            section.prepend("flavor", Value::Text(config.flavor.clone()));
-            section.prepend("folder", Value::Text(app_folder.clone()));
+            own_keys.put(&mut section, name, module.manifest.service)?;
             sections.push((name.clone(), section));
         }
         for entry in &entries {
@@ -177,15 +170,12 @@ impl Plan {
             if !manifest.uses.iter().any(|used| used.service == "events.take/1") {
                 continue;
             }
-            let Some(section) = config.module_section(&manifest.name) else {
-                continue;
-            };
-            out |= section.contains_key("send") && forwarded.contains(&manifest.name.as_str());
-            into |= section.contains_key("receive");
+            out |= self.sets(&manifest.name, "send") && forwarded.contains(&manifest.name.as_str());
+            into |= self.sets(&manifest.name, "receive");
         }
         match () {
             () if sends && !out => Some("[events] forward = [\"nats/out\"] and send in the section of that broker"),
-            () if !sends && receives && !into => Some("receive in the section of a broker"),
+            () if !sends && receives && !into => Some("receive in the section of a broker (or [rabbitmq.receive_of])"),
             () => None,
         }
     }
@@ -266,17 +256,19 @@ impl Plan {
         found.manifest.door.as_ref()
     }
 
+    /// Whether the section of the module has this key, for the service that runs here.
+    fn sets(&self, module: &str, key: &str) -> bool {
+        self.sections.iter().any(|(name, section)| name == module && section.has(key))
+    }
+
     /// The brokers whose section says `receive`: what others publish there
     /// comes in as events.
-    pub(crate) fn receivers(&self, config: &mut Config) -> Vec<String> {
+    pub(crate) fn receivers(&self) -> Vec<String> {
         let brokers = self.loaded.iter().filter(|one| {
             one.manifest.uses.iter().any(|used| used.service == "events.take/1")
         });
         let names = brokers.map(|one| one.manifest.name.clone());
-        let received = |name: &String| {
-            config.module_section(name).is_some_and(|section| section.contains_key("receive"))
-        };
-        names.filter(received).collect()
+        names.filter(|name| self.sets(name, "receive")).collect()
     }
 
     /// `(module, service, gives)` of each module that makes paths at the start.
@@ -429,14 +421,14 @@ pub(crate) fn open_only(py: Python<'_>, plan: Option<&Plan>, names: &[String]) -
 }
 
 fn open_set(py: Python<'_>, plan: &Plan, loaded: &[Loaded]) -> PyResult<()> {
+    super::checks::alone(current().is_ok())?;
     v2_loader::set_sink(delivery::log_line);
     delivery::listen(&py.import("asyncio")?.call_method0("get_running_loop")?)?;
     delivery::open_log();
     v2_loader::set_test(super::testing::asked() && plan.uses("testing"));
-    let set = Set::open(loaded, &plan.sections, plan.kinds.clone(), CALLS);
+    let set = Set::open(loaded, &super::isolate::sections(&plan.sections)?, plan.kinds.clone(), CALLS);
     let set = set.map_err(|error| {
-        // Writes the lines that say why, and takes the reader away again.
-        close(py);
+        close(py); // Writes the lines that say why, and takes the reader away again.
         startup(error)
     })?;
     let engine = Arc::new(Engine::new());

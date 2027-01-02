@@ -11,6 +11,7 @@ pub(super) const ENABLE_TOTP: Fun = Fun("enable_totp");
 pub(super) const DROP_RECOVERY: Fun = Fun("drop_recovery");
 pub(super) const ADD_RECOVERY: Fun = Fun("add_recovery");
 pub(super) const USE_STEP: Fun = Fun("use_step");
+pub(super) const RESEAL_TOTP: Fun = Fun("reseal_totp");
 pub(super) const USE_RECOVERY: Fun = Fun("use_recovery");
 pub(super) const REMOVE_TOTP: Fun = Fun("remove_totp");
 pub(super) const ADD_PASSKEY: Fun = Fun("add_passkey");
@@ -23,6 +24,7 @@ const MOST: Arg = Arg::int("most");
 const WHICH: Arg = Arg::text("id");
 const CALLED: Arg = Arg::text("name");
 const BOX: Arg = Arg::text("sealed");
+const NEW_BOX: Arg = Arg::text("sealed_new");
 const STEP: Arg = Arg::int("step");
 const KIND: Arg = Arg::int("algorithm");
 const PUBLIC: Arg = Arg::text("public_key");
@@ -80,6 +82,7 @@ fn totp() -> Vec<Function> {
             &[WHO, STEP],
             change(TOTP).when(ID.eq(WHO)).when(ENABLED.eq(true)).when(LAST_STEP.lt(STEP)).set(LAST_STEP.set(STEP)),
         ),
+        one(RESEAL_TOTP, &[WHO, BOX, NEW_BOX], change(TOTP).when(ID.eq(WHO)).when(SEALED.eq(BOX)).set(SEALED.set(NEW_BOX))),
         one(USE_RECOVERY, &[WHO, WHICH], remove(RECOVERY).when(ID.eq(WHICH)).when(USER_ID.eq(WHO))),
         guarded(REMOVE_TOTP, &[WHO, AT])
             .then(remove(RECOVERY).when(USER_ID.eq(WHO)))

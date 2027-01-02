@@ -9,6 +9,7 @@ import secrets
 
 from vector2 import _engine, _loop, errors
 from vector2._engine import App
+from vector2._late import started
 
 # The module reads it when it opens: "open" guards the databases, "fresh" also
 # removes the SQLite files.
@@ -71,12 +72,19 @@ class Databases:
         app = self._app
         with marked("open"):
             app._open_modules()
+        failed = None
         try:
-            for entry, name in self._made:
-                await _engine.module_ask("testing.database/1", ("drop", entry, name), None, "")
-            self._made = []
+            # Each one is tried: one that cannot be dropped must not leave the rest.
+            for entry, name in list(self._made):
+                try:
+                    await _engine.module_ask("testing.database/1", ("drop", entry, name), None, "")
+                    self._made.remove((entry, name))
+                except Exception as error:
+                    failed = failed or error
         finally:
             app._close_modules()
+        if failed:
+            raise failed
 
     @contextlib.asynccontextmanager
     async def _opened(self):
@@ -100,7 +108,7 @@ class Databases:
         app = self._app
         if not entries:
             return
-        await _loop._started(app, "prepare")
+        await started(app, "prepare")
         app._use_rules()
         _loop.open_app(app)
         for entry in entries:

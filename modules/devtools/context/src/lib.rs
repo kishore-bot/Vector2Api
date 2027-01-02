@@ -1,6 +1,6 @@
 //! `vector2 context`: the MCP server over standard input and output for coding
 //! agents. It reads the files of the project and never runs them itself; only the
-//! tool `advise` starts `vector2 advise`, which imports the app. The one thing
+//! tools `advise` and `finish` start programs that import the app. The one thing
 //! it writes on request is a decision, in `docs/decisions/`; it also notes which
 //! tool was asked in `.vector/pulse/agents/` of the app.
 
@@ -13,7 +13,10 @@ mod advise;
 mod asked;
 mod cli;
 mod decisions;
+mod finish;
+mod guide;
 mod index;
+mod program;
 mod protocol;
 mod search;
 mod tools;
@@ -53,8 +56,10 @@ fn line(input: &mut impl BufRead) -> io::Result<Option<(Vec<u8>, bool)>> {
 fn serve() -> io::Result<()> {
     let from = std::env::current_dir()?;
     let root = git::root(&from)?;
-    let asked = asked::Asked::new(&from, &root);
-    let project = tools::Project { root, home: state::home()?, asked };
+    let found = asked::app_of(&from, &root);
+    let asked = asked::Asked::new(found.as_deref());
+    let app = found.unwrap_or_else(|| root.clone());
+    let project = tools::Project { root, app, home: state::home()?, asked };
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     while let Some((message, too_long)) = line(&mut input)? {

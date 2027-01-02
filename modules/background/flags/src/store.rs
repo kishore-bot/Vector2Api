@@ -113,8 +113,9 @@ impl DbStore {
         if let Some(value) = change.value {
             let exists = tx.run(EXISTS, None, &[key.as_str().into()]).await?.count()? > 0;
             let total = tx.run(TOTAL, None, &[ns.into()]).await?.count()?;
-            if !exists && total >= MAX_OVERRIDES as i64 {
-                return Err(invalid("the namespace has too many flag overrides. Clear one first"));
+            let own = tx.run(HELD, None, &[ns.into(), change.tenant.into()]).await?.count()?;
+            if !exists && !room(total, own) {
+                return Err(invalid("there are too many flag overrides. Clear one first"));
             }
             tx.run(SET, None, &[
                 key.into(), ns.into(), change.tenant.into(), change.user.into(), change.name.into(),
@@ -130,5 +131,40 @@ impl DbStore {
         ];
         tx.run(AUDIT, None, &args).await?;
         tx.commit().await
+    }
+}
+
+/// Whether a tenant that holds `own` of the `total` overrides may add one. It
+/// may not hold more than what is still free, so no tenant takes over half and
+/// the next one always finds places.
+fn room(total: i64, own: i64) -> bool {
+    own < MAX_OVERRIDES as i64 - total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_OVERRIDES, room};
+
+    /// How many new overrides a tenant gets in when `total` are taken.
+    fn filled(total: &mut i64) -> i64 {
+        let mut own = 0;
+        while room(*total, own) {
+            *total += 1;
+            own += 1;
+        }
+        own
+    }
+
+    #[test]
+    fn one_tenant_cannot_take_the_places_of_the_others() {
+        let mut total = 0;
+        let first = filled(&mut total);
+        assert_eq!(first, MAX_OVERRIDES as i64 / 2);
+        let second = filled(&mut total);
+        assert_eq!(second, MAX_OVERRIDES as i64 / 4);
+        for _ in 0..30 {
+            filled(&mut total);
+        }
+        assert!(total <= MAX_OVERRIDES as i64, "the total still holds");
     }
 }

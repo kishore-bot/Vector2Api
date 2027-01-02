@@ -74,6 +74,12 @@
         "icon": "$(play)"
       },
       {
+        "command": "vector2.debug",
+        "title": "Debug app",
+        "category": "Vector2API",
+        "icon": "$(debug-alt)"
+      },
+      {
         "command": "vector2.stop",
         "title": "Stop app",
         "category": "Vector2API",
@@ -239,6 +245,11 @@
         "key": "ctrl+k",
         "mac": "cmd+k",
         "when": "activeWebviewPanelId == 'vector2.studio'"
+      },
+      {
+        "command": "vector2.debug",
+        "key": "f5",
+        "when": "vector2.f5 && debugState == 'inactive'"
       }
     ]
   }

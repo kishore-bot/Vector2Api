@@ -122,9 +122,9 @@ impl<B: Backend> Storage<B> {
         let secret = signing(&named.settings)?;
         let expires = now_secs().saturating_add(ttl);
         if share {
-            share::make(secret, &share_prefix(&named.settings), key.tenant_folder(), &key.path(), expires)
+            share::make(secret, &named.name, &share_prefix(&named.settings), key.tenant_folder(), &key.path(), expires)
         } else {
-            link::make(secret, &named.settings.link_prefix, key.tenant_folder(), &key.path(), expires)
+            link::make(secret, &named.name, &named.settings.link_prefix, key.tenant_folder(), &key.path(), expires)
         }
     }
 }

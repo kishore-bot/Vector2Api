@@ -6,6 +6,7 @@ use std::time::Duration;
 use neo4rs::{Graph, Query, Row};
 use v2_migrate::Sql;
 
+#[derive(Clone)]
 pub(super) struct CommandSql {
     graph: Graph,
 }

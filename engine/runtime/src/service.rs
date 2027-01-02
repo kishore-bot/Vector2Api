@@ -23,6 +23,18 @@ pub enum Reply {
     Later(Pin<Box<dyn Future<Output = Response> + Send>>),
 }
 
+/// What became of the caller of an answer that is still being sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Still {
+    Allowed,
+    /// Only the time of the token is over. Nobody took the access away.
+    RanOut,
+    /// Logged out, switched off, or without the permission.
+    Ended,
+    /// It cannot be said now.
+    Unjudged,
+}
+
 /// What a transport needs from an application.
 pub trait Service: Send + Sync + 'static {
     /// Select the configured HTTP representation of a framework error.
@@ -53,6 +65,11 @@ pub trait Service: Send + Sync + 'static {
     /// with a valid token.
     fn still_allowed(&self, _head: &Head<'_>, _known: bool) -> Result<(), Response> {
         Ok(())
+    }
+    /// The caller of an answer that is still being sent. Takes no place and counts for
+    /// no rate. Asked only when the request had a caller.
+    fn still_served(&self, _head: &Head<'_>) -> Still {
+        Still::Allowed
     }
     /// Checks a head with a live trace. Services can add their own admission spans.
     fn admit_traced(

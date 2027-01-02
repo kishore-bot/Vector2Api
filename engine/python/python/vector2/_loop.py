@@ -11,8 +11,11 @@ import signal
 import sys
 
 from vector2 import _logs, _rights
-from vector2._engine import Flow, FlowReading, ModuleFlow
+from vector2._engine import Flow, FlowReading, ModuleFlow, alone
+from vector2._event_loop import chosen
 from vector2._flows import scope as sending
+from vector2._late import hooks as start_hooks
+from vector2._late import NotNeeded, ready, started, turn_of
 from vector2._scopes import allowed, gathering, plain, surrounded
 from vector2.errors import DeadlineExceeded, StartupError, VectorError
 from vector2.hooks import Call
@@ -21,8 +24,6 @@ log = logging.getLogger("vector2")
 
 # How long cancelled handlers may clean up.
 _CLEANUP = 5
-# How long a module has to answer its `prepare` or `ready` service.
-_MODULE_START = 30
 # The least time the modules get at a stop to end their own work.
 _STOP_LEAST = 2
 # A stream without an item for so long starts its answer, so the client knows.
@@ -124,8 +125,10 @@ async def scoped(steps, sink):
         hooks = steps.hooks
         if hooks is not None:
             call = Call(hooks.handler, hooks.method, hooks.path, steps.caller, *steps.sent)
-            # Before anything is made for the request.
             await allowed(hooks.guards, call, around if steps.wraps else (), steps.tenant, rights)
+            steps.let_in()  # Nothing was made for the request yet.
+        if (late := steps.late) is not None:
+            await ready(late)
         if sink is None and steps.plain and len(around) == 1:
             return await plain(steps, around[0](steps.tenant, steps.writes, rights))
         async with contextlib.AsyncExitStack() as stack:
@@ -166,10 +169,10 @@ async def scoped(steps, sink):
                 else:
                     if steps.is_async:
                         result = await result
-                    # A flow of another service: its items are built here, one by one.
+                    # A flow of another service or with an operator: its items are built here, one by one.
                     if passes and getattr(result, "remote", False):
                         passes = False
-                        result = await pump(result, sink)
+                        result = await pump(aiter(result), sink)
                 if keep is not None:
                     # Encoded and stored before the commit; the same bytes go out.
                     result = steps.stored(result, entry)
@@ -266,7 +269,7 @@ async def nested(call, enter, writes, check, flows=False):
     if writes and gathering.get():
         call.close()
         raise VectorError(
-            "together() takes reads: a @command of a contract has a transaction of its own, which would "
+            "together() and scope() take only reads: a @command of a contract has a transaction of its own, which would "
             "stay when another call fails. Await the command alone."
         )
     # A command of a contract commits for itself, so its events leave with it.
@@ -359,10 +362,12 @@ def failed(handler, error, request=None):
 
 
 @contextlib.asynccontextmanager
-async def serving(app, host=None, port=None, shared=None, listen=True):
+async def serving(app, host=None, port=None, shared=None, listen=True, turn=None):
     """Starts everything in order, serves while the block runs, and closes
     everything in reverse. `shared` is the seat of a worker, or None. With
-    `listen` False no port is opened: modules still run work and call routes."""
+    `listen` False no port is opened: modules still run work and call routes.
+    `turn` is of a version of `vector2 dev`: it gives the port when the version
+    before has ended."""
     loop = asyncio.get_running_loop()
     if _WINDOWS and not isinstance(loop, asyncio.SelectorEventLoop):
         raise StartupError("On Windows, use asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop).")
@@ -370,7 +375,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
         # Modules open first, so providers and start hooks can use them, and close last.
         app._open_modules()
         stack.callback(app._close_modules)
-        await _started(app, "prepare")
+        await started(app, "prepare")
         app._use_rules()
         open_app(app)
         steps = app._steps()
@@ -386,7 +391,10 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
             error.add_note(steps.note())
             raise
         stack.callback(own.begin)
-        await stack.enter_async_context(_hooks(app._hooks(steps)))
+        await stack.enter_async_context(start_hooks(app._hooks(steps), steps.lazies))
+        if turn is not None:
+            # Before `ready`: consumers and schedules never run twice.
+            port = await turn_of(turn)
         # Before the server takes the values of the app.
         part = app._part(steps) if listen else None
         server = app._server(steps, loop, loop.create_future(), host, port, shared, listen)
@@ -394,7 +402,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
         try:
             # Before `ready`, so a module can run work and call routes from there.
             loop.add_reader(server.fileno(), server.drain)
-            await _started(app, "ready")
+            await started(app, "ready")
             for begin in on_serve:
                 begin()
             if listen:
@@ -414,20 +422,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True):
                 await _end(app, server, loop)
             finally:
                 if remote is not None:
-                    remote.cancel()
-
-
-async def _started(app, kind):
-    """Calls the services that modules name as `prepare` or `ready`, one after the
-    other, in the order in which the modules were opened."""
-    for module, service in app._module_starts(kind):
-        try:
-            async with asyncio.timeout(_MODULE_START):
-                await app._module_start(module, service)
-        except TimeoutError as error:
-            raise StartupError(f"the module {module} did not answer {service} within {_MODULE_START}s") from error
-        except Exception as error:
-            raise StartupError(f"the module {module} cannot start: {error}") from error
+                    await _remote.stop(remote)
 
 
 async def _end(app, server, loop):
@@ -494,52 +489,18 @@ async def _drain_work(server):
             await asyncio.wait(late, timeout=_CLEANUP)
 
 
-@contextlib.asynccontextmanager
-async def _hooks(hooks):
-    """Runs the start hooks in order, and the stop hooks in reverse. When a start
-    hook fails, only what was made before it gets its stop hooks."""
-    ready = float("inf")
-    try:
-        for step, name, starts, timeout, call in hooks:
-            if not starts:
-                continue
-            try:
-                async with asyncio.timeout(timeout):
-                    with _rights.owned():
-                        await call()
-            except TimeoutError as error:
-                ready = step
-                raise StartupError(f"{name} did not finish starting within {timeout:g}s. "
-                                   "Make it faster or raise its timeout in @on_start.") from error
-            except Exception as error:
-                ready = step
-                raise StartupError(f"{name} failed while starting: {error}") from error
-        yield
-    finally:
-        for step, name, starts, timeout, call in reversed(hooks):
-            if starts or step >= ready:
-                continue
-            try:
-                async with asyncio.timeout(timeout):
-                    with _rights.owned():
-                        await call()
-            except TimeoutError:
-                log.error("%s did not finish stopping within %gs and was cut off", name, timeout)
-            except Exception:
-                log.error("%s failed while stopping", name, exc_info=True)
-
-
-def run(app, host=None, port=None, ready=None, shared=None):
-    """Serves until a signal. `ready` gets the server when its port is open.
+def run(app, host=None, port=None, ready=None, shared=None, turn=None):
+    """Serves until a signal. `ready` gets the server when its port is open. `turn`
+    is waited for after the start hooks, as `serving` says.
     `shared` is the seat of a worker: the supervisor prints the address then."""
-    for warning in app._enforce():
+    for warning in app._enforce(work=True):
         log.warning(warning)
 
     async def main():
-        async with serving(app, host, port, shared) as server:
+        async with serving(app, host, port, shared, turn=turn) as server:
             _on_signals(asyncio.get_running_loop(), server.stop, worker=shared is not None)
             if ready is None and shared is None:
-                print(f"listening on {server.url}", flush=True)
+                alone(server)
             elif ready is not None:
                 ready(server)
             cut_off = await server.finished()
@@ -550,7 +511,10 @@ def run(app, host=None, port=None, ready=None, shared=None):
             os._exit(1)
         return cut_off
 
-    cut_off = asyncio.run(main(), loop_factory=loop_factory(app))
+    try:
+        cut_off = asyncio.run(main(), loop_factory=loop_factory(app))
+    except NotNeeded:
+        return
     # A child of `vector2 dev` gets `ready`; its parent decides what a stop means.
     if ready is None:
         if shared is None or cut_off:
@@ -585,7 +549,7 @@ async def _command(app, jobs, folder, flavor):
         app._open_modules()
         stack.callback(app._close_modules)
         # An error here stops the command: to go on would look like success.
-        await _started(app, "prepare")
+        await started(app, "prepare")
         app._use_rules()
         open_app(app)
         await _ask(jobs, folder, flavor)
@@ -602,7 +566,7 @@ async def _routes(app, jobs, folder, flavor, modules):
     async with contextlib.AsyncExitStack() as stack:
         app._open_only(modules)
         stack.callback(app._close_modules)
-        await _started(app, "prepare")
+        await started(app, "prepare")
         await _ask(jobs, folder, flavor)
 
 
@@ -696,18 +660,14 @@ def _on_signals(loop, stop, worker=False):
     wake()
 
 
-def loop_factory(app):
-    """uvloop where it runs, unless `[server] loop` or VECTOR_LOOP says asyncio."""
-    wanted = os.environ.get("VECTOR_LOOP") or ("uvloop" if app._wants_uvloop else "asyncio")
-    if wanted not in ("uvloop", "asyncio"):
-        raise StartupError(f"Set VECTOR_LOOP to uvloop or asyncio, not {wanted!r}.")
-    if _WINDOWS:
-        return asyncio.SelectorEventLoop
-    if wanted == "asyncio":
-        return None
+def _uvloop():
     try:
         import uvloop
     except ImportError as error:
         print(f"vector2: uvloop cannot be imported ({error}); using the asyncio event loop.", file=sys.stderr)
         return None
     return uvloop.new_event_loop
+
+
+def loop_factory(app):
+    return chosen(app._loop_name, _uvloop)

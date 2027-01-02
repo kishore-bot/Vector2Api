@@ -63,9 +63,14 @@ fn a_shared_cache_that_cannot_be_reached_is_a_fault() {
 
 #[test]
 fn a_port_in_use_is_a_warning_for_udp_and_tcp() {
-    let udp = UdpSocket::bind("127.0.0.1:0").expect("udp");
-    let port = udp.local_addr().expect("address").port();
-    let _tcp = TcpListener::bind(("127.0.0.1", port)).expect("tcp");
+    // Another program may hold the same number for TCP: then the next one.
+    let (_udp, _tcp, port) = (0..50)
+        .find_map(|_| {
+            let udp = UdpSocket::bind("127.0.0.1:0").expect("udp");
+            let port = udp.local_addr().expect("address").port();
+            Some((udp, TcpListener::bind(("127.0.0.1", port)).ok()?, port))
+        })
+        .expect("a port that is free for both");
     let (report, _folder) = run(&format!("[server]\nport = {port}\nhttp_tcp = true\n"), "dev");
     assert_eq!(level(&report, &format!("port {port} UDP")), Level::Warning);
     assert_eq!(level(&report, &format!("port {port} TCP")), Level::Warning);

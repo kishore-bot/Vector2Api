@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 use ring::digest::{Context, SHA256};
@@ -196,13 +196,35 @@ pub fn append(
     fs::write(&temp, &encoded).map_err(|error| Error::Io(error.to_string()))?;
     let linked = fs::hard_link(&temp, &target);
     let _ = fs::remove_file(&temp);
-    linked.map_err(|_| {
-        Error::History(format!(
-            "{} already exists: another writer took this number, run it again",
-            file_name_of(&body)
-        ))
-    })?;
+    placed(linked, &target, &encoded)?;
     Ok(Revision { body, checksum })
+}
+
+/// What the hard link of a new revision led to. It puts the whole file there at
+/// once or not at all. Where links do not work (some network and removable
+/// disks) the file is made itself, which overwrites nothing either.
+fn placed(linked: io::Result<()>, target: &Path, encoded: &[u8]) -> Result<(), Error> {
+    let written = linked.or_else(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => Err(error),
+        _ => create(target, encoded),
+    });
+    written.map_err(|error| {
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        Error::History(match error.kind() {
+            io::ErrorKind::AlreadyExists => {
+                format!("{name} already exists: another writer took this number, run it again")
+            }
+            _ => format!("{name} cannot be written: {error}"),
+        })
+    })
+}
+
+fn create(target: &Path, encoded: &[u8]) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+    file.write_all(encoded).and_then(|()| file.sync_all()).inspect_err(|_| {
+        // A part of a revision would stop every later command.
+        let _ = fs::remove_file(target);
+    })
 }
 
 impl Revision {
@@ -229,4 +251,25 @@ pub fn reverse_renames(renames: &BTreeMap<String, String>) -> BTreeMap<String, S
         }
     }
     out
+}
+
+#[cfg(test)]
+mod placing_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_without_hard_links_still_gets_the_revision_and_overwrites_nothing() {
+        let folder = std::env::temp_dir().join(format!("v2-placed-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        let target = folder.join("0001_first.json");
+        let no_links = || Err(io::Error::from(io::ErrorKind::Unsupported));
+        placed(no_links(), &target, b"one").expect("written without a link");
+        assert_eq!(fs::read(&target).expect("read"), b"one");
+        let again = placed(no_links(), &target, b"two").expect_err("taken");
+        assert!(again.to_string().contains("0001_first.json already exists"), "{again}");
+        assert_eq!(fs::read(&target).expect("read"), b"one");
+        let other = placed(no_links(), &folder.join("gone/0002.json"), b"x").expect_err("no folder");
+        assert!(!other.to_string().contains("already exists"), "{other}");
+        fs::remove_dir_all(&folder).expect("cleaned");
+    }
 }

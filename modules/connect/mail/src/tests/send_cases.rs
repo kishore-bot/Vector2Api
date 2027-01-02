@@ -70,6 +70,7 @@ fn send_to(
             tls,
             host: None,
             kept: Default::default(),
+            places: Default::default(),
         };
         let result = run(mailer, id, envelope).await;
         let seen = relay.await.expect("the fake relay ends");
@@ -182,4 +183,37 @@ fn the_default_limit_of_attachments_fits_in_one_message_with_two_bodies() {
         data: vec![7; settings.max_attachment_bytes],
     });
     assert!(assemble(whole, None, &settings).is_ok());
+}
+
+#[test]
+fn sixteen_sends_run_at_once_and_a_cancelled_one_frees_its_place() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        // A relay that takes connections and never greets.
+        let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let mut settings = settings(relay.local_addr().expect("an address").port());
+        settings.timeout = Duration::from_secs(20);
+        let (id, envelope) = assemble(message(), None, &settings).expect("a valid message");
+        let mailer = Mailer {
+            settings: Arc::new(settings),
+            tls: None,
+            host: None,
+            kept: Default::default(),
+            places: Default::default(),
+        };
+        let sends: Vec<_> = (0..20)
+            .map(|_| tokio::spawn(run(mailer.clone(), id.clone(), envelope.clone())))
+            .collect();
+        let mut open = Vec::new();
+        while let Ok(Ok((socket, _))) = tokio::time::timeout(Duration::from_millis(300), relay.accept()).await {
+            open.push(socket);
+        }
+        assert_eq!(open.len(), 16);
+        // One that holds a place and one that waits give up: the next in line starts.
+        sends[19].abort();
+        sends[0].abort();
+        let next = tokio::time::timeout(Duration::from_secs(2), relay.accept()).await;
+        assert!(next.is_ok(), "the place was not freed");
+        sends.iter().for_each(tokio::task::JoinHandle::abort);
+    });
 }

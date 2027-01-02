@@ -97,6 +97,13 @@ pub trait Link: 'static {
     /// messages of the last `receive`, in their order.
     async fn later(&self, tokens: Vec<Self::Token>) -> Result<(), Fault>;
 
+    /// For a broker that records by place, such as an offset: the lane of this
+    /// message. Behind one that is given back, nothing of its lane is settled.
+    /// `None`: each message is settled by itself.
+    fn lane(&self, _token: &Self::Token) -> Option<(std::sync::Arc<str>, i32)> {
+        None
+    }
+
     /// Called after the messages of one `receive` were settled: a broker that
     /// records them together does it here.
     async fn flush(&self) -> Result<(), Fault> {
@@ -128,6 +135,8 @@ pub trait Driver: 'static {
 
     /// Checks what only this broker knows. Opens nothing.
     fn check(config: &Config) -> Result<(), Error>;
+    /// The setting that names this app among the readers, see [`Config::own_name`].
+    const GROUP: Option<&'static str> = None;
 
     fn connect(config: &Config) -> impl Future<Output = Result<Self::Link, Fault>>;
 

@@ -23,11 +23,13 @@ mod edit;
 pub mod modules;
 pub mod programs;
 pub mod scaffold;
+pub mod debug;
 pub mod dev;
 mod doctor;
 mod link;
 mod notify;
 mod process;
+mod pythons;
 pub mod report;
 mod supervise;
 mod target;
@@ -47,7 +49,7 @@ pub use args_tools::{Asked, Call, Explain};
 pub use commands::take_entry;
 pub use dev::Plan;
 pub use link::{
-    Gate, Heard, Reader, VARIABLE as LINK_VARIABLE, Writer, connect_child, wait_go, watch_stops,
+    Gate, Heard, Reader, VARIABLE as LINK_VARIABLE, Writer, connect_child, wait_go, watch_link,
 };
 pub use modules::{Env as ModuleEnv, Job};
 pub use target::Target;

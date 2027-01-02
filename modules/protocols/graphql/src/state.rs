@@ -15,6 +15,7 @@ const CALL: usize = 1;
 const OPEN: usize = 2;
 const SESSION_NEXT: usize = 3;
 const SESSION_SEND: usize = 4;
+const MAY_CALL: usize = 5;
 
 /// The plan of the app.
 pub(crate) struct Ready {
@@ -31,6 +32,8 @@ pub struct State {
     pub(crate) open: Reader,
     pub(crate) next: Ask,
     pub(crate) send: Ask,
+    /// `engine.may_call/1`: the login, asked before a document is read.
+    pub(crate) may_call: Ask,
     pub(crate) cache: Cache,
     /// Set by `prepare`. `Err` says why GraphQL cannot be served.
     pub(crate) ready: OnceLock<Result<Arc<Ready>, String>>,
@@ -47,15 +50,17 @@ impl State {
             open: uses.reader(OPEN)?,
             next: uses.ask(SESSION_NEXT)?,
             send: uses.ask(SESSION_SEND)?,
+            may_call: uses.ask(MAY_CALL)?,
             cache: Cache::default(),
             ready: OnceLock::new(),
         })
     }
 
-    /// The routes of the app as `engine.routes/1` lists them.
+    /// The routes of the app that `engine.call/1` can run, as `engine.routes/1`
+    /// lists them.
     pub(crate) async fn routes(&self) -> Result<Vec<Route>, Error> {
         let odd = || Error::failed("routes", "engine.routes/1 answered in an unknown form. Update vector2api.");
-        match self.routes.ask(Val::list([])).await? {
+        match self.routes.ask(Val::list([Val::from("callable")])).await? {
             Reply::Value(Val::List(rows)) => rows.into_iter().map(|row| route(row).ok_or_else(odd)).collect(),
             _ => Err(odd()),
         }
@@ -76,22 +81,23 @@ impl State {
 fn route(row: Val) -> Option<Route> {
     let Val::List(cells) = row else { return None };
     let cells: [Val; 11] = cells.try_into().ok()?;
-    let [number, name, method, _, read, stream, _, _, about, input, output] = cells;
+    let [number, name, method, _, read, stream, public, _, about, input, output] = cells;
     let output = match output {
         Val::Text(text) => Some(text),
         Val::Null => None,
         _ => return None,
     };
-    match (number, name, method, read, stream, about, input) {
+    match (number, name, method, read, stream, public, about, input) {
         (
             Val::Int(number),
             Val::Text(name),
             Val::Text(method),
             Val::Bool(read),
             Val::Bool(stream),
+            Val::Bool(public),
             Val::Text(about),
             Val::Text(input),
-        ) => Some(Route { number, name, method, read, stream, about, input, output }),
+        ) => Some(Route { number, name, method, read, stream, public, about, input, output }),
         _ => None,
     }
 }

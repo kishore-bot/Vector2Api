@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::kind::Kind;
 use crate::plan::{Answered, Call, Item, Plan, Role};
-use crate::profile::{Limits, Profile};
+use crate::profile::{Limits, Profile, base_address};
 use crate::provider::{self, stream::Parser, sse::Lines, Event, Usage};
 use crate::quota::{Key, Ledger};
 use crate::redact::{Redaction, Restorer};
@@ -188,10 +188,27 @@ fn path_segment_escapes_slashes() {
 fn quota_refuses_the_second_request_over_a_per_minute_limit() {
     let ledger = Arc::new(Ledger::default());
     let limits = Limits { per_minute: 1, tokens: 1_000_000, parallel: 10, daily_cost: u64::MAX, monthly_cost: u64::MAX };
-    let first = ledger.admit(vec![Key::Job], limits, 10, 0);
+    let first = ledger.admit(vec![Key::Job], "", limits, 10, 0);
     assert!(first.is_ok());
-    let second = ledger.admit(vec![Key::Job], limits, 10, 0);
+    let second = ledger.admit(vec![Key::Job], "", limits, 10, 0);
     assert!(second.is_err());
+}
+
+#[test]
+fn heavy_use_of_one_profile_does_not_close_another_but_money_is_one_budget() {
+    let ledger = Arc::new(Ledger::default());
+    let big = Limits { per_minute: 5, tokens: 1000, parallel: 5, daily_cost: 100, monthly_cost: 1000 };
+    let small = Limits { per_minute: 1, tokens: 100, parallel: 1, ..big };
+    let held = ledger.admit(vec![Key::Job], "big", big, 900, 60).expect("the big one");
+    let other = ledger.admit(vec![Key::Job], "small", small, 100, 10).expect("the small one has its own numbers");
+    assert!(ledger.admit(vec![Key::Job], "small", small, 1, 0).is_err(), "its own limits hold");
+    assert!(ledger.admit(vec![Key::Job], "big", big, 101, 0).is_err(), "and those of the big one");
+    // 70 of 100 are held by both together.
+    assert!(ledger.admit(vec![Key::Job], "big", big, 1, 31).is_err());
+    assert!(ledger.admit(vec![Key::Job], "big", big, 1, 30).is_ok());
+    other.settle(100, 10);
+    held.settle(900, 60);
+    assert!(ledger.admit(vec![Key::Job], "third", big, 1, 31).is_err(), "what is spent counts for every profile");
 }
 
 #[test]
@@ -344,5 +361,61 @@ fn every_provider_gets_the_conversation_in_its_order() {
         assert!(sent[4].to_string().contains("second"), "{name}");
         assert!(sent[1].to_string().contains("I look.") && sent[1].to_string().contains("lookup"), "{name}");
         assert!(sent[2].to_string().contains("found"), "{name}");
+    }
+}
+
+#[test]
+fn a_system_text_that_is_to_be_cached_says_so_to_anthropic() {
+    let mut keys = base_pairs();
+    keys[0].1 = "anthropic";
+    let profile = Profile::parse("", &pairs(&keys)).expect("a good profile");
+    let system = |cache| Plan {
+        items: vec![
+            Item::Text { role: Role::System, text: "the rules".into(), cache },
+            Item::Text { role: Role::System, text: "of today".into(), cache: false },
+            Item::Text { role: Role::User, text: "hi".into(), cache: false },
+        ],
+        ..Plan::default()
+    };
+    let sent = |cache| {
+        let built = provider::build_chat(&profile.chat.endpoint(), &system(cache), 100, false).expect("built");
+        serde_json::from_slice::<serde_json::Value>(&built.body).expect("JSON")["system"].clone()
+    };
+    assert_eq!(sent(false), serde_json::json!("the rules\nof today"));
+    assert_eq!(sent(true), serde_json::json!([
+        {"type": "text", "text": "the rules", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "of today"},
+    ]));
+}
+
+#[test]
+fn a_phone_number_with_an_area_code_in_brackets_is_hidden_whole() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(false, true, Some(&key), "acme").expect("state").expect("on");
+    for number in ["(555) 123-4567", "+1 (555) 123-4567", "+44(20) 7946 0958", "555.123.4567"] {
+        let hidden = redaction.redact(&format!("call {number} now")).expect("redacted");
+        assert!(hidden.starts_with("call [PHONE_") && hidden.ends_with("] now"), "{number}: {hidden}");
+        assert_eq!(redaction.restore(&hidden), format!("call {number} now"));
+    }
+}
+
+#[test]
+fn a_model_on_this_computer_may_be_named_by_its_ipv6_address() {
+    for good in ["http://[::1]:8000/v1", "http://[::1]", "http://127.0.0.1:8000"] {
+        assert!(base_address(Kind::OpenAi, good).is_ok(), "{good}");
+    }
+    for bad in ["http://[::2]:8000", "http://[::1].example.com", "http://[::1]example.com"] {
+        assert!(base_address(Kind::OpenAi, bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_phone_number_with_a_slash_is_hidden() {
+    let key = Secret::text("0123456789abcdef0123456789abcdef");
+    let mut redaction = Redaction::new(false, true, Some(&key), "tenant-a").expect("valid key").expect("on");
+    for text in ["call 030/123456 now", "call 0170/1234567 now", "call +49 30/1234567 now"] {
+        let redacted = redaction.redact(text).expect("redact");
+        assert!(redacted.starts_with("call [PHONE_") && redacted.ends_with("] now"), "{redacted}");
+        assert_eq!(redaction.restore(&redacted), text);
     }
 }

@@ -108,7 +108,7 @@ pub(crate) fn problem(code: &str, text: String) -> Problem {
 
 /// An error at a line of a file, with what to do.
 pub(crate) fn at(mut problem: Problem, file: String, line: u32, column: u32) -> Problem {
-    problem.at = Some(Place { file, line, column });
+    problem.at = Some(Place { file, line, column, end_column: 0 });
     problem
 }
 

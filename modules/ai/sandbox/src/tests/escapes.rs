@@ -125,9 +125,25 @@ fn it_cannot_make_namespaces_mounts_or_reach_the_kernel_interfaces() {
 import ctypes, errno
 libc = ctypes.CDLL(None, use_errno=True)
 for name, args in [('unshare', (0x10000000,)), ('mount', (b'none', b'/work', b'tmpfs', 0, None)),
-                   ('chroot', (b'/work',)), ('ptrace', (0, 0, 0, 0))]:
+                   ('chroot', (b'/work',)), ('ptrace', (0, 0, 0, 0)), ('prctl', (1, 0, 0, 0, 0))]:
     ctypes.set_errno(0)
     assert getattr(libc, name)(*args) == -1 and ctypes.get_errno() == errno.EPERM, name
 print('ok')"
     ));
+}
+
+/// Every user of the host can read the arguments of a process, so the code is none.
+#[test]
+fn the_code_is_no_argument_of_the_process_and_cannot_be_changed() {
+    holds(
+        "import os, sys\nassert not any('v2-private-word' in one for one in sys.orig_argv), sys.orig_argv\n\
+         try:\n    os.write(0, b'more')\nexcept OSError:\n    print('ok')",
+    );
+}
+
+/// A person says yes to the text as they read it: a line about its coding must not
+/// turn a comment into code.
+#[test]
+fn a_coding_line_does_not_change_what_runs() {
+    holds("# coding: utf-7\n# +AAo-print('hidden')\nprint('ok')");
 }

@@ -9,6 +9,7 @@ use crate::trouble::Trouble;
 use crate::args_config::parse_config;
 use crate::args_modules::{parse_modules, parse_secrets};
 use crate::args_new::{NewApp, NewFeature, Reshape, parse_new, parse_reshape};
+use crate::debug::{self, Debug};
 use crate::args_tools::{Call, Explain, parse_call, parse_explain};
 use crate::modules::Job;
 use crate::target::Target;
@@ -31,6 +32,8 @@ pub struct Serve {
     pub migrate: bool,
     /// `dev --full`: every change starts a fresh process.
     pub full: bool,
+    /// `dev --debug`: a port for a debugger.
+    pub debug: Option<Debug>,
 }
 
 /// `check`: import the app and look at its settings.
@@ -42,6 +45,8 @@ pub struct Check {
     pub json: bool,
     /// Print what needs what as a Mermaid graph, circles marked.
     pub graph: bool,
+    /// Print what each library costs and which could wait.
+    pub imports: bool,
 }
 
 /// `vector2 NAME [words] [--app FILE] [--flavor F]`: a word that the engine does not
@@ -60,6 +65,7 @@ pub struct Named {
 pub struct Child {
     pub target: Target,
     pub host: Option<String>,
+    pub debug: Option<Debug>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +118,9 @@ struct Options {
     migrate: bool,
     json: bool,
     graph: bool,
+    imports: bool,
     full: bool,
+    debug: Option<Debug>,
 }
 
 /// Reads `args` (without the program name). Returns the message to print when
@@ -129,7 +137,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "-h" | "--help" | "help" => only(Command::Help),
         "-V" | "--version" => only(Command::Version),
         "dev" => {
-            let o = read(word, rest, &["--host", "--port", "--full"])?;
+            let o = read(word, rest, &["--host", "--port", "--full", "--debug", "--debug-wait"])?;
             let flavor = "dev".to_string();
             Ok(Command::Dev(serve(o, flavor)))
         }
@@ -139,20 +147,22 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Run(serve(o, flavor)))
         }
         "check" => {
-            let o = read(word, rest, &["--flavor", "--json", "--graph"])?;
+            let o = read(word, rest, &["--flavor", "--json", "--graph", "--imports"])?;
             let flavor = o.flavor.clone().unwrap_or_else(|| "dev".into());
             Ok(Command::Check(Check {
                 target: target_of(o.target),
                 flavor,
                 json: o.json,
                 graph: o.graph,
+                imports: o.imports,
             }))
         }
         "_child" | "_template" => {
-            let o = read(word, rest, &["--host"])?;
+            let o = read(word, rest, &["--host", "--debug", "--debug-wait"])?;
             let child = Child {
                 target: target_of(o.target),
                 host: o.host,
+                debug: o.debug,
             };
             Ok(match word.as_str() {
                 "_child" => Command::Child(child),
@@ -229,6 +239,7 @@ fn serve(o: Options, flavor: String) -> Serve {
         service: o.service,
         migrate: o.migrate,
         full: o.full,
+        debug: o.debug,
     }
 }
 
@@ -253,17 +264,28 @@ fn read(command: &str, rest: &[String], allowed: &[&str]) -> Result<Options, Str
             Some((name, value)) => (name, Some(value.to_string())),
             None => (arg.as_str(), None),
         };
+        if command == "run" && name.starts_with("--debug") {
+            return Err(debug::ONLY_DEV.into());
+        }
         if !allowed.contains(&name) {
             return Err(texts::unknown_option(name, command));
         }
+        let next = words.as_slice().first();
+        if let Some(taken) = Debug::read(&mut found.debug, name, inline.as_deref(), next)? {
+            if taken {
+                words.next();
+            }
+            continue;
+        }
         // Options without a value: the next word is not their value.
-        if ["--migrate", "--json", "--graph", "--full"].contains(&name) {
+        if ["--migrate", "--json", "--graph", "--imports", "--full"].contains(&name) {
             if inline.is_some() {
                 return Err(format!("{name} takes no value. Write {name}"));
             }
             found.migrate |= name == "--migrate";
             found.json |= name == "--json";
             found.graph |= name == "--graph";
+            found.imports |= name == "--imports";
             found.full |= name == "--full";
             continue;
         }

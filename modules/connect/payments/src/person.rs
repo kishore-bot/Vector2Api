@@ -10,18 +10,22 @@ use v2_sdk::{Call, Error, Work};
 use v2_userdata_contract::{Ask, Shown, Source, erase_reply, export_reply, read_args, same};
 
 use crate::core::Core;
+use crate::errors::odd;
+use crate::repo::State;
 use crate::retention::now_micros;
-use crate::store::{AMOUNT, ASSET, FORGET, ID, MADE, NETWORK, OPERATION, PAYER, PAYMENTS, PERSON, STATE, TENANT};
+use crate::store::{AMOUNT, ANSWER, ASSET, FORGET, ID, MADE, NETWORK, OPERATION, PAYER, PAYMENTS, PERSON, STATE, TENANT};
 
 const PAID_BY: Fun = Fun("paid_by_person");
 const NEWEST: Fun = Fun("newest_of_person");
+const IDS_OF: Fun = Fun("ids_of_person");
 const NOTE: Fun = Fun("note_the_erase");
 
 const A_TENANT: Arg = Arg::of("tenant", TENANT);
 const A_PERSON: Arg = Arg::of("person", PERSON);
 const A_CURSOR: Arg = Arg::text("cursor").optional();
 const A_IDS: Arg = Arg::of("ids", ID).list();
-const PART: i64 = 200;
+// A stored answer is up to 64 KiB.
+const PART: i64 = 50;
 pub(crate) const DAY: i64 = 86_400_000_000;
 
 const KEPT: &str = "a record of charges: it must show what was paid, and by whom. Set [payments] keep_days \
@@ -46,14 +50,20 @@ const SOURCES: &[Source] = &[Source {
         Shown::Text(ASSET),
         Shown::Text(STATE),
         Shown::Time(MADE),
+        // What was sent to this person for the money (`sent_only`).
+        Shown::Maybe(ANSWER),
     ],
 }];
 
-pub(crate) fn functions() -> [Function; 3] {
+pub(crate) fn functions() -> [Function; 4] {
     [
+        // The erase needs no stored answers.
+        Function::new(IDS_OF, &[A_TENANT, A_PERSON, A_CURSOR])
+            .then(page(PAYMENTS, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(PERSON.eq(A_PERSON)).by(ID.asc()))
+            .gives(&[ID, TENANT, PERSON]),
         Function::new(PAID_BY, &[A_TENANT, A_PERSON, A_CURSOR])
             .then(page(PAYMENTS, PART, A_CURSOR).when(TENANT.eq(A_TENANT)).when(PERSON.eq(A_PERSON)).by(ID.asc()))
-            .gives(&[ID, TENANT, PERSON, OPERATION, PAYER, AMOUNT, NETWORK, ASSET, STATE, MADE]),
+            .gives(&[ID, TENANT, PERSON, OPERATION, PAYER, AMOUNT, NETWORK, ASSET, STATE, MADE, ANSWER]),
         Function::new(NEWEST, &[A_TENANT, A_PERSON])
             .then(find(PAYMENTS).when(TENANT.eq(A_TENANT)).when(PERSON.eq(A_PERSON)).by(MADE.desc()).limit(1))
             .gives(&[TENANT, PERSON, MADE]),
@@ -97,7 +107,7 @@ async fn note(core: &Core, ask: &Ask) -> Result<(), Error> {
     let mut cursor: Option<String> = None;
     loop {
         let args: [Param; 3] = [ask.tenant.as_str().into(), ask.user.as_str().into(), cursor.into()];
-        let (rows, next) = core.store.run(PAID_BY, None, None, &args).await?.page()?;
+        let (rows, next) = core.store.run(IDS_OF, None, None, &args).await?.page()?;
         let mut ids = Vec::with_capacity(rows.len());
         for row in &rows {
             if row.get::<String>(TENANT)? == ask.tenant && row.get::<String>(PERSON)? == ask.user {
@@ -115,6 +125,17 @@ async fn note(core: &Core, ask: &Ask) -> Result<(), Error> {
     }
 }
 
+/// An answer is stored before the money moves. Only that of a settled payment was
+/// surely sent to the person; any other is left out.
+fn sent_only(row: &mut String) -> Result<(), Error> {
+    let mut read: serde_json::Value = serde_json::from_str(row).map_err(|_| odd("payments.person_export/1"))?;
+    if read[STATE.name()] != State::Settled.word() {
+        read[ANSWER.name()] = serde_json::Value::Null;
+        *row = read.to_string();
+    }
+    Ok(())
+}
+
 /// `payments.person_export/1`. Off without settings: the app has no table then.
 pub(crate) fn export(call: Call<std::sync::Arc<Core>>) -> Work {
     let core = call.instance().clone();
@@ -126,7 +147,10 @@ pub(crate) fn export(call: Call<std::sync::Arc<Core>>) -> Work {
         }
         let (mut parts, next) = v2_userdata_contract::export(&core.store, SOURCES, &ask).await?;
         let why = reason(&core, &ask).await?;
-        parts.iter_mut().for_each(|part| part.kept.clone_from(&why));
+        for part in &mut parts {
+            part.kept.clone_from(&why);
+            part.rows.iter_mut().try_for_each(sent_only)?;
+        }
         Ok(export_reply(parts, next))
     })
 }

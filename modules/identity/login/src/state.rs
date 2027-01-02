@@ -6,6 +6,7 @@ use tokio::sync::Semaphore;
 use v2_sdk::Level;
 
 use crate::ended::EndedTable;
+use crate::flows::outside::Outside;
 use crate::hashing::Hashing;
 use crate::keys::KeyTable;
 use crate::mail::Outbox;
@@ -33,6 +34,8 @@ pub struct State {
     pub(crate) hashing: Hashing,
     pub(crate) keys: KeyTable,
     pub(crate) ended: EndedTable,
+    /// What the module `oauth` said, when the app has it.
+    pub(crate) outside: Outside,
     pub(crate) outbox: Option<Box<dyn Outbox>>,
     /// The module `roles`, when the app has it.
     pub(crate) members: Option<Box<dyn Memberships>>,
@@ -57,7 +60,7 @@ fn signer(config: &Config) -> Result<(Signer, Option<&'static str>), String> {
         None if config.flavor == "dev" => {
             made = access::new_key().map_err(|_| "no random numbers".to_owned())?;
             warning = Some(
-                "login: no login.key is set, so this run signs with a key of its own. Its tokens stop working when the app stops",
+                "login: no login.key is set, so each worker signs with a key of its own. Its tokens stop working when the app stops, and with several workers the others refuse them: set login.key",
             );
             &made
         }
@@ -108,6 +111,7 @@ impl State {
             hashing: Hashing::new(config.hashes_at_once),
             keys: KeyTable::default(),
             ended: EndedTable::default(),
+            outside: Outside::default(),
             behind: Arc::new(Semaphore::new(BEHIND)),
             signer,
             store,

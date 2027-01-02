@@ -1,8 +1,10 @@
 //! When a scheduled job runs, and what to do with times that were missed.
 
 pub(crate) mod cron;
+#[cfg(test)]
+mod golden;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::schedule::cron::Cron;
 
@@ -42,8 +44,8 @@ pub(crate) struct Schedule {
 }
 
 /// Microseconds since 1970 to a time.
-fn time(micros: i64) -> Option<DateTime<Utc>> {
-    DateTime::from_timestamp_micros(micros)
+fn time(micros: i64) -> Option<Timestamp> {
+    Timestamp::from_microsecond(micros).ok()
 }
 
 impl Schedule {
@@ -54,7 +56,7 @@ impl Schedule {
                 let step = seconds.saturating_mul(1_000_000);
                 (step > 0).then(|| (micros.div_euclid(step) + 1).saturating_mul(step))
             }
-            When::Cron(cron) => cron.next_after(time(micros)?).map(|next| next.timestamp_micros()),
+            When::Cron(cron) => cron.next_after(time(micros)?).map(Timestamp::as_microsecond),
         }
     }
 

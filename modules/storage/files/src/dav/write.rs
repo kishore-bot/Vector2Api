@@ -6,11 +6,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use v2_sdk::Error;
 
 use super::read::{Kind, kind};
-use super::{Answer, Dav, Request, path};
+use super::usage::Flight;
+use super::{Answer, Dav, Request, case, path};
 use crate::body::Body;
 use crate::caller::Caller;
 use crate::settings::Config;
-use crate::store::Files;
+use crate::store::{Files, Open};
 
 /// Holds the lock of the tenant while its quota is checked and the file written.
 /// It holds for one process, as in 1.0.0.
@@ -20,13 +21,14 @@ async fn writing<'a>(dav: &'a Dav, who: &Caller) -> tokio::sync::MutexGuard<'a, 
     dav.writing[(hasher.finish() % dav.writing.len() as u64) as usize].lock().await
 }
 
-/// Refuses a write that adds `adding` bytes and passes the quota: 507.
+/// Refuses a write that adds `adding` bytes and passes the quota: 507. What other
+/// uploads write now counts too; `held` of it is this write's own.
 async fn fits(
     files: &impl Files,
     config: &Config,
     dav: &Dav,
     who: &Caller,
-    adding: u64,
+    (adding, held): (u64, u64),
     now: u64,
 ) -> Result<Option<Answer>, Error> {
     if adding == 0 {
@@ -35,12 +37,13 @@ async fn fits(
     let used = match dav.usage.get(&who.tenant, now) {
         Some(used) => used,
         None => {
-            let used = files.used(&who.asker).await?;
-            dav.usage.counted(&who.tenant, used, now);
-            used
+            let listing = dav.usage.list(&who.tenant);
+            let listed = files.used(&who.asker).await?;
+            listing.counted(listed, now)
         }
     };
-    let over = used.saturating_add(adding) > config.quota;
+    let others = dav.flying.of(&who.tenant).saturating_sub(held);
+    let over = used.saturating_add(adding).saturating_add(others) > config.quota;
     Ok(over.then(|| Answer::text(507, "this write would pass the quota. Delete files or ask for more space")))
 }
 
@@ -60,6 +63,7 @@ async fn receive(
     upload: i64,
     old: u64,
     now: u64,
+    flight: &mut Flight<'_>,
 ) -> Result<(u64, Option<Answer>), Error> {
     let mut held = Vec::new();
     let mut size = 0u64;
@@ -77,13 +81,43 @@ async fn receive(
             None => ended = true,
         }
         if held.len() >= CHUNK || ended && !held.is_empty() {
-            if let Some(refused) = fits(files, config, dav, who, size.saturating_sub(old), now).await? {
+            let adding = size.saturating_sub(old);
+            flight.holds(adding);
+            if let Some(refused) = fits(files, config, dav, who, (adding, adding), now).await? {
                 return Ok((size, Some(refused)));
             }
             files.write(&who.asker, upload, std::mem::take(&mut held)).await?;
         }
     }
     Ok((size, None))
+}
+
+/// Looked at again before the file is kept: while the client sent, a lock may
+/// have come, or the file that this one replaces may have gone.
+#[allow(clippy::too_many_arguments)] // The write, and what bounds it.
+async fn still_allowed(
+    files: &impl Files,
+    config: &Config,
+    dav: &Dav,
+    who: &Caller,
+    (key, if_header): (&str, Option<&str>),
+    (size, old): (u64, Option<u64>),
+    now: u64,
+    flight: &mut Flight<'_>,
+) -> Result<Option<Answer>, Error> {
+    if dav.locks.blocks(who.name(), key, if_header, now, false) {
+        return Ok(Some(Answer::text(423, "this resource was locked while it was sent")));
+    }
+    // A new file is counted in full already.
+    let Some(old) = old else { return Ok(None) };
+    let there = files.size(&who.asker, key).await?.unwrap_or(0);
+    if there >= old {
+        return Ok(None);
+    }
+    dav.usage.forget(&who.tenant);
+    let adding = size.saturating_sub(there);
+    flight.holds(adding);
+    fits(files, config, dav, who, (adding, adding), now).await
 }
 
 #[allow(clippy::too_many_arguments)] // The request and what bounds it.
@@ -93,7 +127,7 @@ pub(super) async fn put(
     dav: &Dav,
     who: &Caller,
     body: &mut impl Body,
-    key: &str,
+    (key, if_header): (&str, Option<&str>),
     now: u64,
 ) -> Result<Answer, Error> {
     if key.is_empty() {
@@ -107,12 +141,19 @@ pub(super) async fn put(
     let Some(_slot) = dav.sending.take(&who.tenant) else {
         return Ok(Answer::text(429, "too many files are sent at once. Try again"));
     };
-    let upload = files.begin(&who.asker, key).await?;
-    // No lock of the tenant is held while the client sends: writes at the same
-    // moment may pass the quota together by what they send in a few seconds.
-    let received = receive(files, config, dav, who, body, upload, old.unwrap_or(0), now).await;
+    let open = Open::begin(files, &who.asker, key).await?;
+    let upload = open.number();
+    // No lock of the tenant is held while the client sends: each upload says what
+    // it adds, so that uploads at the same moment do not each take the whole rest.
+    // One process, as the lock of the tenant.
+    let mut flight = dav.flying.begin(&who.tenant);
+    let mut received = receive(files, config, dav, who, body, upload, old.unwrap_or(0), now, &mut flight).await;
+    if let Ok((size, None)) = received {
+        let late = still_allowed(files, config, dav, who, (key, if_header), (size, old), now, &mut flight).await;
+        received = late.map(|refused| (size, refused));
+    }
     let keep = matches!(received, Ok((_, None)));
-    let ended = files.end(&who.asker, upload, keep).await;
+    let ended = open.end(keep).await;
     let (size, refused) = received?;
     if let Some(refused) = refused {
         return Ok(refused);
@@ -165,7 +206,10 @@ pub(super) async fn mkcol(files: &impl Files, who: &Caller, request: &Request, k
 /// Why a source may not go onto a destination. A destination inside the source,
 /// or a folder that holds it, would destroy the source.
 fn refused_pair(key: &str, to: &str) -> Option<&'static str> {
-    let below = |child: &str, parent: &str| child.strip_prefix(parent).is_some_and(|rest| rest.starts_with('/'));
+    // In any case of the letters: on some disks that is the same folder.
+    let below = |child: &str, parent: &str| {
+        case::folded(child).strip_prefix(&case::folded(parent)).is_some_and(|rest| rest.starts_with('/'))
+    };
     if key.is_empty() {
         Some("the root folder cannot be copied or moved")
     } else if to.is_empty() || to == key {
@@ -214,6 +258,21 @@ pub(super) async fn copy_or_move(
     let Some(source) = kind(files, who, key).await? else {
         return Ok(Answer::text(404, "there is no such file or folder"));
     };
+    if case::only_case(key, &to) && !case::exact(files, who, &to).await? {
+        if request.method == "MOVE" {
+            let sources = sized(files, who, key, source).await?;
+            if let Some(refused) = fits(files, config, dav, who, (total(&sources), 0), now).await? {
+                return Ok(refused);
+            }
+            let moved = case::rename(files, who, key, &to, &sources).await;
+            dav.usage.forget(&who.tenant);
+            return moved;
+        }
+        // The source itself answers for the destination.
+        if kind(files, who, &to).await?.is_some() {
+            return Ok(Answer::text(403, "the disk does not tell these two names apart"));
+        }
+    }
     let old = kind(files, who, &to).await?;
     if old.is_some() && !overwrite {
         return Ok(Answer::text(412, "the destination exists and Overwrite is F"));
@@ -231,7 +290,10 @@ pub(super) async fn copy_or_move(
     };
     // Checked as a copy also for a move: both are there for a moment.
     let adding = total(&sources).saturating_sub(total(&replaced));
-    if let Some(refused) = fits(files, config, dav, who, adding, now).await? {
+    // Said before the check, so that an upload that runs meanwhile counts it too.
+    let mut flight = dav.flying.begin(&who.tenant);
+    flight.holds(adding);
+    if let Some(refused) = fits(files, config, dav, who, (adding, adding), now).await? {
         return Ok(refused);
     }
     // Copy first: a file is replaced as a whole. Then remove what the source

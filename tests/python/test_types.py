@@ -288,6 +288,28 @@ async def test_csv(serving):
 
 
 @dataclass
+class Note:
+    text: str
+    amount: int
+
+
+@unit(path="/n")
+class Notes:
+    @query(public=True, path="/")
+    async def all(self) -> list[str]:
+        from vector2.csv import write_csv
+        texts = ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "a=1", ""]
+        return write_csv([Note(one, -5) for one in texts], Note).decode().split("\r\n")
+
+
+async def test_a_text_is_no_formula_in_a_spreadsheet(serving):
+    pytest.importorskip("vector2.csv")
+    async with serving(App(Notes, config=f'{TCP}[modules]\nuse = ["csv"]\n')) as (client, _):
+        reply = await client.call("GET", "/n")
+        assert reply.json == ["text,amount", "'=1+1,-5", "'+1,-5", "'-1,-5", "'@SUM(A1),-5", "\"'\t=1\",-5", "a=1,-5", ",-5", ""], reply.text
+
+
+@dataclass
 class Parts:
     x: int
 

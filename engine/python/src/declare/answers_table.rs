@@ -72,7 +72,7 @@ fn table_in(
     if let Ok(class) = hint.cast::<PyType>()
         && class.is_subclass(model)?
     {
-        return Ok(Some(class.name()?.to_string()));
+        return Ok(Some(class.name()?.to_string_lossy().into_owned()));
     }
     let typing = py.import("typing")?;
     for inner in typing.call_method1("get_args", (hint,))?.try_iter()? {

@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from vector2 import errors
-from vector2.testing import Client, caller
+from vector2.testing import Blocking, Client, _databases, caller
 
 APP = '''
 from dataclasses import dataclass
@@ -99,7 +99,7 @@ def test_who_may_enter_is_checked_as_for_a_request(tmp_path):
             assert len(await client.call(app.Notes.read, caller=writer)) == 1
             other = caller("bob", tenant="other")
             assert await client.call(app.Notes.read, caller=other) == []
-            assert (await client.post("/notes", json={"text": 1}, caller=writer)).status >= 400
+            assert (await client.post("/notes", json={"text": 1}, caller=writer)).status == 422
 
     run(main())
 
@@ -139,3 +139,74 @@ def test_release_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("VECTOR_FLAVOR", "release")
     with pytest.raises(errors.StartupError, match="testing"):
         loaded(tmp_path).make()
+
+
+def test_a_body_over_the_limit_is_refused_as_for_a_request(tmp_path):
+    module = loaded(tmp_path)
+
+    async def main():
+        async with Client(module.make()) as client:
+            ann = caller("ann", tenant="one", allow=["notes:write"])
+            assert (await client.post("/notes", json={"text": "x" * 500}, caller=ann)).status == 200
+            assert (await client.post("/notes", json={"text": "x" * 5_000}, caller=ann)).status == 422
+            assert (await client.post("/notes", json={"text": "x" * 3_000_000}, caller=ann)).status == 413
+
+    run(main())
+
+
+def test_a_second_app_with_modules_is_refused_and_the_first_goes_on(tmp_path):
+    folders = [tmp_path / name for name in ("first", "second")]
+    for folder in folders:
+        folder.mkdir()
+    first, second = (loaded(folder, f"{folder.name}_test.db") for folder in folders)
+
+    async def main():
+        async with Client(first.make()) as client:
+            with pytest.raises(errors.StartupError, match="another app with modules"):
+                async with Client(second.make()):
+                    pass
+            assert (await client.get("/notes", caller=caller("ann", tenant="one"))).json == []
+        async with Client(second.make()) as client:
+            assert (await client.get("/time")).json == "real"
+
+    run(main())
+
+
+def test_a_cancelled_call_does_not_hang_a_test_that_is_not_async(tmp_path):
+    app = loaded(tmp_path)
+
+    async def cancelled():
+        raise asyncio.CancelledError
+
+    with Blocking(Client(app.make)) as client:
+        # A test that waits for ever fails instead: the loop is stopped under it.
+        guard = client._loop.call_later(20, client._loop.stop)
+        with pytest.raises(asyncio.CancelledError):
+            client._waited(cancelled)()
+        guard.cancel()
+        assert client.get("/time").status == 200
+
+
+def test_one_database_that_cannot_be_dropped_does_not_keep_the_others(monkeypatch):
+    asked = []
+
+    class Opened:
+        def _open_modules(self):
+            pass
+
+        def _close_modules(self):
+            asked.append("closed")
+
+    async def ask(word, values, *_more):
+        asked.append(values[2])
+        if values[2] == "first":
+            raise RuntimeError("in use")
+
+    monkeypatch.setattr(_databases._engine, "module_ask", ask)
+    databases = _databases.Databases(Opened(), fresh=True)
+    databases._made = [("", "first"), ("logs", "second")]
+    with pytest.raises(RuntimeError, match="in use"):
+        run(databases.drop())
+    assert asked == ["first", "second", "closed"]
+    # What is left can be asked for again.
+    assert databases._made == [("", "first")]

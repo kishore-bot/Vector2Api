@@ -11,6 +11,7 @@ mod quiet;
 mod args;
 mod json;
 mod private;
+mod raw;
 mod report;
 mod sampler;
 mod samples;
@@ -37,16 +38,24 @@ fn profile(args: &Args) -> Result<(), String> {
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let raw = folder.join(format!("samples-{time}-{pid}.jsonl"));
+    let sampler = sampler::choose()?;
+    let kind = match sampler {
+        sampler::Sampler::Own => "jsonl",
+        sampler::Sampler::Spy(_) => "raw",
+    };
+    let raw = folder.join(format!("samples-{time}-{pid}.{kind}"));
     drop(private::create(&raw)?);
     eprintln!("sampling process {pid} for {} s ...", args.seconds);
-    if let Err(why) = sampler::run(pid, args.seconds, args.rate, &raw) {
+    if let Err(why) = sampler::run(&sampler, pid, args.seconds, args.rate, &raw) {
         // A refused run leaves nothing behind.
         let _ = std::fs::remove_file(&raw);
         return Err(why);
     }
     let input = File::open(&raw).map_err(|error| format!("cannot read the samples: {error}"))?;
-    let samples = samples::read(BufReader::new(input))?;
+    let samples = match sampler {
+        sampler::Sampler::Own => samples::read(BufReader::new(input))?,
+        sampler::Sampler::Spy(_) => raw::read(BufReader::new(input))?,
+    };
     let text = report::text(&samples, pid, args.seconds, args.rate, &app);
     let path = folder.join(format!("report-{time}-{pid}.txt"));
     private::create(&path)?

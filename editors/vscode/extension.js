@@ -6,11 +6,12 @@ const vscode = require("vscode");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const path = require("node:path");
+const { attach, ownsF5, packageOf, stopAt } = require("./debugger");
 const { apply, range } = require("./edits");
 
 const SELECTOR = [{ scheme: "file", language: "python" }];
 const COMMANDS = [
-  ...["run", "stop", "restart", "check", "refresh", "setup", "explain", "curl", "call", "goto", "format"],
+  ...["run", "debug", "stop", "restart", "check", "refresh", "setup", "explain", "curl", "call", "goto", "format"],
   ...["suggestion.show", "suggestion.fix", "suggestion.ignore"],
 ];
 let server;
@@ -114,8 +115,14 @@ function activate(context) {
   };
 
   // The key of the AI: in the secret storage, handed to the program on its
-  // standard input, never in a file, a setting or a command line.
+  // standard input, never in a file, a setting or a command line. Key and address
+  // are kept as one secret; the program sends the key to that address only.
   const aiKey = () => `ai key ${vscode.workspace.workspaceFolders?.[0]?.uri}`;
+  const aiHeld = () => `ai key and address ${vscode.workspace.workspaceFolders?.[0]?.uri}`;
+  const forgetAi = async () => {
+    await context.secrets.delete(aiHeld());
+    await context.secrets.delete(aiKey());
+  };
   async function connectAi() {
     const title = "Connect an AI";
     const ignoreFocusOut = true;
@@ -132,10 +139,11 @@ function activate(context) {
     if (!picked) return;
     const { maker } = picked;
     if (maker === null) {
-      await context.secrets.delete(aiKey());
+      await forgetAi();
       return say("The key is removed.");
     }
     let files = [];
+    let address = "";
     if (maker) {
       const model = maker.ready ? "" : await vscode.window.showInputBox({
         title: maker.label,
@@ -147,21 +155,30 @@ function activate(context) {
       if (!model && !maker.ready) return;
       const chosen = await server?.request("v2/ai/choose", { maker: maker.id, model });
       if (!chosen?.files) return vscode.window.showWarningMessage(chosen?.error ?? "Vector Studio does not answer.");
-      files = chosen.files;
+      ({ files, address } = chosen);
     }
     let key = "";
     if (!maker || maker.keys) {
-      const where = maker ? ` It is made at ${maker.keys}` : "";
+      if (!maker) {
+        const known = await server?.request("v2/ai/address", {});
+        if (!known?.address) return vscode.window.showWarningMessage(known?.error ?? "Vector Studio does not answer.");
+        address = known.address;
+      }
+      const where = (maker ? ` It is made at ${maker.keys}.` : "") + ` It is sent only to ${address}`;
       const typed = await vscode.window.showInputBox({ title: maker?.label ?? title, prompt: `The key.${where}`, password: true, ignoreFocusOut });
       if (!typed?.trim()) return;
       key = typed.trim();
     }
     // The old key goes first: it must never reach the new maker.
-    if (maker) await context.secrets.delete(aiKey());
+    if (maker) await forgetAi();
     if (files.length && !(await apply({ label: title, files }))) {
       return vscode.window.showWarningMessage("vector.toml has changed. Save it, then connect again.");
     }
-    if (key) await context.secrets.store(aiKey(), key);
+    if (key) {
+      await context.secrets.store(aiHeld(), JSON.stringify({ key, address }));
+      // A key that was stored without an address.
+      await context.secrets.delete(aiKey());
+    }
     server?.notify("v2/ai/connected", {});
     say(key ? "Connected. The key is kept by VS Code." : "Connected.");
   }
@@ -212,10 +229,14 @@ function activate(context) {
     });
     panel.webview.onDidReceiveMessage(async (message) => {
       // Neither a token nor a key is ever taken from the page.
-      const { token: _, key: __, identity, ...event } = message;
+      const { token: _, key: __, address: ___, identity, ...event } = message;
       if (event.type === "ready") return wanted && panel?.webview.postMessage({ tab: wanted });
       if (event.type === "ai_connect") return connectAi();
-      if (event.type === "ai_ask" || event.type === "chat_ask") event.key = await context.secrets.get(aiKey());
+      if (event.type === "ai_ask" || event.type === "chat_ask") {
+        // An old key goes without an address: the program then asks to connect again.
+        const held = await context.secrets.get(aiHeld());
+        Object.assign(event, held ? JSON.parse(held) : { key: await context.secrets.get(aiKey()) });
+      }
       if (event.type === "send" && identities().includes(identity)) {
         event.token = await context.secrets.get(secretKey(identity));
       }
@@ -225,7 +246,11 @@ function activate(context) {
     if (panel && opened) panel.webview.html = opened.html;
   }
 
+  const debuggerLeft = (session) => server?.notify("v2/debug/ended", { session });
+
   const effects = {
+    breakpoint: (effect) => stopAt(location(effect.location)),
+    debug: (effect) => attach(effect, debuggerLeft),
     studio: () => openStudio(),
     goto: ({ location: found }) => {
       const target = location(found);
@@ -257,6 +282,7 @@ function activate(context) {
       status.text = `$(${next.app.running ? "debug-start" : "circle-outline"}) Vector2API ${next.flavor}`;
       status.tooltip = [next.version, next.app.url].filter(Boolean).join("\n");
       status.command = "vector2.studio";
+      ownsF5(next.project);
       if (next.project) status.show();
       else status.hide();
     },
@@ -298,7 +324,9 @@ function activate(context) {
   };
 
   function start() {
-    const started = new Server(binary, onMessage, ended, (text) => channel("log").append(text));
+    // What a server that was replaced still says is not for the editor.
+    const heard = (message) => server === started && onMessage(message);
+    const started = new Server(binary, heard, ended, (text) => channel("log").append(text));
     server = started;
     const folders = vscode.workspace.workspaceFolders ?? [];
     started
@@ -313,6 +341,7 @@ function activate(context) {
         vscode.workspace.textDocuments.forEach(open);
         started.notify("initialized", {});
         showSide();
+        packageOf().then((path) => path && server?.notify("v2/debug/package", { path }));
       });
 
     function ended(why) {
@@ -417,6 +446,7 @@ function activate(context) {
         server.request("workspace/executeCommand", { command: `vector2.${name}`, arguments: [argument] }),
       ),
     ),
+    vscode.debug.onDidTerminateDebugSession(({ configuration }) => configuration.vector2 && debuggerLeft(configuration.vector2)),
     vscode.workspace.onDidOpenTextDocument(open),
     vscode.workspace.onDidChangeTextDocument(({ document }) => {
       if (synced(document)) {
@@ -434,6 +464,8 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       const old = server;
+      // Its marks go now: when it has ended, the new one already has its place.
+      diagnostics.clear();
       start();
       old.stop();
     }),

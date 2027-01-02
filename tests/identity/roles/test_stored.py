@@ -15,7 +15,7 @@ if not os.environ.get("VECTOR2_TEST_ROLES"):
 
 from vector2 import App, Caller, command, query, unit  # noqa: E402
 from vector2.errors import StartupError  # noqa: E402
-from vector2.roles import Access, AccessCan, Can, Role, StoredRoles  # noqa: E402
+from vector2.roles import SIGNED_IN, Access, AccessCan, Can, Role, StoredRoles  # noqa: E402
 
 DB = os.environ.get("VECTOR2_TEST_ROLES_DB")
 NEEDS_DB = pytest.mark.skipif(not DB, reason="VECTOR2_TEST_ROLES_DB is not set")
@@ -25,6 +25,10 @@ TOKENS = {
     "ann": Caller("acme", "ann"),
     "bob": Caller("acme", "bob"),
     "eve": Caller("beta", "eve"),
+    # The user id of bob, in another tenant.
+    "bee": Caller("beta", "bob"),
+    "mia": Caller("beta", "mia", ["access:manage", "orders:read"]),
+    "dee": Caller("delta", "dee", ["access:manage", "orders:read", "orders:refund"]),
 }
 
 
@@ -72,6 +76,10 @@ class Orders:
     @command(path="/take/{user}/{role}", allow=AccessCan.MANAGE)
     async def take(self, user: str, role: str) -> None:
         await self.access.take(user, role)
+
+    @command(path="/firsthere/{tenant}/{user}", allow=SIGNED_IN)
+    async def first_here(self, tenant: str, user: str) -> None:
+        await self.access.first_admin(tenant, user, Admin)
 
     @command(path="/first/{user}", public=True)
     async def first(self, user: str) -> None:
@@ -123,6 +131,10 @@ async def test_a_role_that_is_given_counts_and_a_taken_one_does_not(serving):
         assert await status("ann", "POST", "/orders/roles", {"name": "admin", "permissions": ["orders:read"]}) == 409
         assert await status("ann", "POST", "/orders/give/bob/reader") == 200
         assert await status("bob", "GET", "/orders") == 200
+        # A role given in one tenant is no role of the same user id in another, also
+        # when that tenant has a role of the same name.
+        assert await status("mia", "POST", "/orders/roles", {"name": "reader", "permissions": ["orders:read"]}) == 200
+        assert await status("bee", "GET", "/orders") == 403
         assert await status("eve", "GET", "/orders") == 403
         assert await status("bob", "POST", "/orders/give/eve/reader") == 403
         assert await status("ann", "POST", "/orders/take/bob/reader") == 200
@@ -137,3 +149,21 @@ async def test_a_role_that_is_given_counts_and_a_taken_one_does_not(serving):
         assert await status("ann", "POST", "/orders/lend/bob/reader/-5") == 422
         assert await status("ann", "POST", "/orders/give/bob/reader") == 200
         assert await status("bob", "GET", "/orders") == 200
+
+
+@NEEDS_DB
+async def test_a_fixed_token_gives_itself_no_role_that_would_stay(serving):
+    async with serving(app()) as (client, _):
+
+        async def post(who: str, path: str) -> object:
+            return await client.call("POST", path, headers=bearer(who))
+
+        # Not for its own name, neither as the first admin ...
+        refused = await post("dee", "/orders/firsthere/delta/dee")
+        assert refused.status == 403 and b"real account" in refused.body, refused.body
+        # ... but for another one.
+        assert (await post("dee", "/orders/firsthere/delta/fay")).status == 200
+        for path in ["/orders/give/dee/admin", "/orders/lend/dee/admin/60000"]:
+            refused = await post("dee", path)
+            assert refused.status == 403 and b"real account" in refused.body, (path, refused.body)
+        assert (await post("dee", "/orders/give/gus/admin")).status == 200

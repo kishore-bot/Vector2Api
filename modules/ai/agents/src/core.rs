@@ -38,6 +38,7 @@ const SANDBOX_RUN: usize = 14;
 const SANDBOX_PERMISSION: usize = 15;
 const EMBED: usize = 16;
 const EMBEDDING: usize = 17;
+const INPUT: usize = 18;
 
 /// The database when the app has one, else the memory of this worker.
 pub(crate) enum Books {
@@ -103,6 +104,10 @@ impl Book for Books {
         each!(self, book => book.settle(tenant, day, who, change).await)
     }
 
+    async fn release(&self, tenant: &str, day: i64, who: &str, tokens: i64) -> Result<(), Error> {
+        each!(self, book => book.release(tenant, day, who, tokens).await)
+    }
+
     fn forget(&self, tenant: &str, id: &str) {
         // The database keeps its rows.
         if let Self::Mem(book) = self {
@@ -131,6 +136,7 @@ pub struct Core {
     pub(crate) sandbox_permission: Option<Ask>,
     pub(crate) embed: Option<Ask>,
     pub(crate) embedding: Option<Ask>,
+    pub(crate) input: Option<Ask>,
     /// Set at the start when an agent recalls by meaning; else no note is embedded.
     pub(crate) embedder: OnceCell<Embedder>,
     /// Set at the start when `[pulse]` records; None costs one look.
@@ -172,6 +178,7 @@ impl Core {
             sandbox_permission: uses.maybe_ask(SANDBOX_PERMISSION)?,
             embed: uses.maybe_ask(EMBED)?,
             embedding: uses.maybe_ask(EMBEDDING)?,
+            input: uses.maybe_ask(INPUT)?,
             embedder: OnceCell::new(),
             journal: OnceCell::new(),
             cleaning: OnceCell::new(),
@@ -311,7 +318,7 @@ impl Doors for Core {
             }
             Target::Python => {
                 let ask = self.sandbox.ok_or_else(|| odd("sandbox.run/1"))?;
-                return Ok(crate::python::run(ask, arguments, |error| {
+                return Ok(crate::python::run(ask, who.cell.clone(), arguments, |error| {
                     self.warn(&format!("agents: sandbox.run/1 failed: {}", error.code()));
                 })
                 .await);

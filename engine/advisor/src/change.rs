@@ -9,49 +9,11 @@ use v2_studio_format::{Edit, Level, Problem};
 
 use crate::answer::{Proposed, Replace};
 use crate::files::{private, walk};
+use crate::harmless::{harmless, plain};
 use crate::project::{Engine, Scratch};
 
 const MOST_COPY: u64 = 64 << 20;
-/// Modules that a change may import.
-const IMPORTS: [&str; 10] = [
-    "vector2", "features", "core", "typing", "dataclasses", "datetime", "decimal", "enum", "uuid",
-    "collections",
-];
-/// Words that reach the computer. A change with one of them is not tried.
-const REFUSED: [&str; 20] = [
-    "exec", "eval", "compile", "open", "getattr", "setattr", "globals", "locals", "vars", "os",
-    "sys", "subprocess", "shutil", "socket", "pathlib", "importlib", "builtins", "ctypes",
-    "breakpoint", "coding",
-];
-
-/// Whether new text is plain code of the app.
-pub(crate) fn harmless(text: &str) -> bool {
-    if !text.is_ascii() || text.contains("__") {
-        return false;
-    }
-    let words = |line: &str| {
-        line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .filter(|word| !word.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    text.split(['\n', '\r', ';']).all(|line| {
-        let found = words(line);
-        if found.iter().any(|word| REFUSED.contains(&word.as_str())) {
-            return false;
-        }
-        match found.iter().position(|word| word == "import") {
-            None => true,
-            // `from X import ...` or `import X`: the first name after the word.
-            Some(at) => {
-                let from = found.first().is_some_and(|word| word == "from");
-                let named = found.get(if from { 1 } else { at + 1 });
-                let several = !from && line.contains(',');
-                !several && named.is_some_and(|name| IMPORTS.contains(&name.as_str()))
-            }
-        }
-    })
-}
+const REACHES: &str = "it holds code that could reach the computer, so it was not tried";
 
 /// Line and column of a byte, both from 1, the column in characters.
 fn place(text: &str, at: usize) -> (u32, u32) {
@@ -78,7 +40,7 @@ pub(crate) fn plan(
             return Err("its place in the file is not clear");
         };
         if !harmless(replace) {
-            return Err("it holds code that could reach the computer, so it was not tried");
+            return Err(REACHES);
         }
         let (line, column) = place(text, at);
         let (end_line, end_column) = place(text, at + find.len());
@@ -99,9 +61,13 @@ pub(crate) fn plan(
         let old: BTreeSet<&str> = files.iter().filter(|one| one.0 == name).flat_map(|one| one.1.lines()).collect();
         let mut new_lines = text.lines().filter(|line| !old.contains(line));
         if !new_lines.all(|line| harmless(line) && !line.trim_end().ends_with('\\')) {
-            return Err("it holds code that could reach the computer, so it was not tried");
+            return Err(REACHES);
         }
         texts.insert(name.to_owned(), text);
+    }
+    // And the files as a whole: imports, and what the old names may be used for.
+    if !plain(files, &texts) {
+        return Err(REACHES);
     }
     Ok((edits, texts))
 }
@@ -175,7 +141,8 @@ pub(crate) fn passes(
 
 #[cfg(test)]
 mod tests {
-    use super::{harmless, plan};
+    use super::plan;
+    use crate::harmless::harmless;
     use crate::answer::{Proposed, Replace};
 
     #[test]

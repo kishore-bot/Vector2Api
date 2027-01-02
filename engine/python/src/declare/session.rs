@@ -7,6 +7,7 @@ use v2_runtime::SessionInput;
 
 use super::build::Builder;
 use super::tools::Tools;
+use crate::bridge::promise::Promise;
 use crate::bridge::session::Session;
 use crate::errors::stop;
 use crate::values::is_class;
@@ -17,6 +18,8 @@ pub(crate) struct SessionShape {
     pub builder: Option<Builder>,
     /// `send` takes `bytes` and sends them as a binary message.
     pub binary: bool,
+    /// What `send` writes of an object: the fields of `Out`.
+    pub promise: Option<Promise>,
 }
 
 impl<'py> Tools<'py> {
@@ -43,9 +46,13 @@ impl<'py> Tools<'py> {
             }
         };
         let binary = is_class::<PyBytes>(sent);
-        if !binary {
-            self.check_value(sent, here)?;
-        }
-        Ok(SessionShape { input, builder, binary })
+        let promise = match binary {
+            true => None,
+            false => {
+                self.check_value(sent, here)?;
+                Promise::of(self, sent, here)?
+            }
+        };
+        Ok(SessionShape { input, builder, binary, promise })
     }
 }

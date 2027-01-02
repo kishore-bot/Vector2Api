@@ -2,12 +2,12 @@
 
 Write typed Python classes. A Rust engine serves them over HTTP/1.1, HTTP/2 and HTTP/3.
 
-> **2.0.0b2 is a test version.** The API may still change. Without `==2.0.0b2` pip and uv
+> **2.0.0b3 is a test version.** The API may still change. Without `==2.0.0b3` pip and uv
 > give you an older version that works in another way.
 
 ```sh
 uv venv --python 3.15
-uv pip install "vector2api==2.0.0b2"
+uv pip install "vector2api==2.0.0b3"
 uv run --no-project vector2 new shop
 cd shop
 ```
@@ -44,7 +44,7 @@ with this command:** names such as `vector2api-csv` are not ours on PyPI.
 
 ## What it runs on
 
-Python 3.15 on Linux (x86-64, glibc 2.28 or newer) and Windows 10 or 11 (x86-64). The
+Python 3.13, 3.14 and 3.15 on Linux (x86-64, glibc 2.28 or newer) and Windows 10 or 11 (x86-64). The
 Windows files are not signed yet, so Smart App Control may block them.
 
 ## More

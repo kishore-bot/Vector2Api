@@ -12,8 +12,8 @@ use v2_sdk::{Error, Out};
 use crate::error::{deadline, unavailable};
 use crate::prepare::Prepared;
 use crate::profile::Profile;
-use crate::wire::Cost;
-use crate::provider::build_chat;
+use crate::wire::{Cost, Reported};
+use crate::provider::{Usage, build_chat};
 use crate::provider::sse::Lines;
 use crate::provider::stream::Parser;
 use crate::quota::Seat;
@@ -32,6 +32,7 @@ pub(crate) struct Open {
     deadline: Instant,
     probe: Option<Probe>,
     seat: Option<Seat>,
+    unreported: Usage,
 }
 
 /// What the provider gives next: a piece of text, or its end.
@@ -43,7 +44,7 @@ enum Step {
 
 /// Sends the request of a stream.
 pub(crate) async fn open(client: &Client, prepared: Prepared) -> Result<Open, Error> {
-    let Prepared { profile, plan, max_output, redaction, probe, seat, .. } = prepared;
+    let Prepared { profile, plan, max_output, redaction, probe, seat, unreported, .. } = prepared;
     let route = &profile.chat;
     let built = match build_chat(&route.endpoint(), &plan, max_output, true) {
         Ok(built) => built,
@@ -71,6 +72,7 @@ pub(crate) async fn open(client: &Client, prepared: Prepared) -> Result<Open, Er
         profile,
         probe: Some(probe),
         seat: Some(seat),
+        unreported,
     })
 }
 
@@ -134,7 +136,7 @@ async fn advance(open: &mut Open) -> Result<Step, Error> {
 /// The end of the stream: the books are settled with the real usage.
 fn finish(open: &mut Open) -> Result<(), Error> {
     let route = &open.profile.chat;
-    let usage = open.speech.usage;
+    let usage = open.speech.usage.or(open.unreported);
     let tokens = usage.input.saturating_add(usage.output);
     let cost = usage.cost(route);
     let within = usage.input <= route.max_input;

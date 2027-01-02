@@ -8,12 +8,14 @@ use v2_sdk::Error;
 
 use crate::net::{Lost, Net, Post};
 use crate::repo::{Delivery, Endpoint, Failure, Repo, Sender, Taken};
-use crate::seal::Sealer;
+use crate::seal::{Renewed, Sealer};
 
 pub(crate) const NOW: Time = Time(1_800_000_000_000_000);
 
+pub(crate) const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
 pub(crate) fn sealer() -> Sealer {
-    Sealer::new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "").unwrap()
+    Sealer::new(KEY, "").unwrap()
 }
 
 /// (status, why, seconds to the next try, switch off).
@@ -85,6 +87,22 @@ impl Repo for Fake {
 
     async fn sender(&self, id: &str) -> Result<Option<Sender>, Error> {
         Ok(self.sender.borrow().clone().filter(|sender| sender.id == id))
+    }
+
+    async fn renew_endpoint(&self, _tenant: &str, id: &str, renewed: Renewed) -> Result<(), Error> {
+        let mut endpoint = self.endpoint.borrow_mut();
+        if let Some(to) = endpoint.as_mut().filter(|to| to.id == id && to.secret == renewed.was) {
+            (to.secret, to.old_secret) = (renewed.secret, renewed.old);
+        }
+        Ok(())
+    }
+
+    async fn renew_sender(&self, _tenant: &str, id: &str, renewed: Renewed) -> Result<(), Error> {
+        let mut sender = self.sender.borrow_mut();
+        if let Some(found) = sender.as_mut().filter(|found| found.id == id && found.secret == renewed.was) {
+            (found.secret, found.old_secret) = (renewed.secret, renewed.old);
+        }
+        Ok(())
     }
 
     async fn take_once(&self, call: &Taken<'_>) -> Result<bool, Error> {

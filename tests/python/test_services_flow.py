@@ -288,15 +288,17 @@ async def test_a_stored_event_crosses_the_services_through_a_broker(tmp_path):
     change(tmp_path, api, "@contract\n", "@event(durable=True)\n@dataclass\nclass Charged:\n    order: int\n\n\n@contract\n")
     change(tmp_path, service, "import Paid,", "import Charged, Paid,")
     change(tmp_path, service, "send: Send[Paid]\n", "send: Send[Paid]\n    charged: Send[Charged]\n")
-    change(tmp_path, service, "await self.send(Paid(order))\n",
-           "await self.send(Paid(order))\n        await self.charged(Charged(order))\n")
-    change(tmp_path, unit, "from vector2 import ", "from pathlib import Path\n\nfrom vector2 import listen, ")
+    change(tmp_path, service, 'await self.send(Paid(order, "x" * size))\n',
+           'await self.send(Paid(order, "x" * size))\n        await self.charged(Charged(order))\n')
+    change(tmp_path, unit, "from vector2 import ",
+           "from pathlib import Path\n\nfrom vector2.events import listen\nfrom vector2 import ")
     change(tmp_path, unit, "import Paid, Payments", "import Charged, Paid, Payments")
     change(tmp_path, unit, "    payments: Payments\n", """    payments: Payments
 
     @listen
     async def heard(self, event: Charged) -> None:
-        (Path(__file__).parents[2] / "heard.txt").write_text(str(event.order))
+        with (Path(__file__).parents[2] / "heard.txt").open("a") as file:
+            file.write(f"{event.order}\\n")
 """)
     change(tmp_path, "vector.toml", 'use = ["remote"]', f'use = ["remote", "{database}", "events", "{broker}"]')
     config = tmp_path / "vector.toml"
@@ -305,11 +307,41 @@ async def test_a_stored_event_crosses_the_services_through_a_broker(tmp_path):
         for name in ("payments", "orders"):
             shop.start(name)
             await shop.ready(name)
-        await pay(shop, 5)
-        until = asyncio.get_running_loop().time() + 30
-        while not (tmp_path / "heard.txt").exists():
-            assert asyncio.get_running_loop().time() < until, "the event did not arrive"
+        # Several, because the services share the tables: the wrong one could be slow once.
+        orders = list(range(5, 25))
+        heard = tmp_path / "heard.txt"
+
+        def arrived():
+            return sorted(int(line) for line in heard.read_text().split()) if heard.exists() else []
+
+        await pay(shop, *orders)
+        until = asyncio.get_running_loop().time() + 40
+        while len(arrived()) < len(orders):
+            assert asyncio.get_running_loop().time() < until, f"only {arrived()} arrived"
             await asyncio.sleep(0.1)
-        assert (tmp_path / "heard.txt").read_text() == "5"
+        # Each one exactly once: nothing comes later.
+        await asyncio.sleep(2)
+        assert arrived() == orders
+    finally:
+        shop.stop()
+
+
+@pytest.mark.skipif("VECTOR2_TEST_EVENTS" not in os.environ, reason="VECTOR2_TEST_EVENTS is not set")
+@pytest.mark.parametrize(("lines", "word"), [
+    ('receive = ["events"]\n', '"events" would be read by the services orders and payments'),
+    ('[rabbitmq.receive_of]\norders = ["events"]\npayments = ["bills", "events"]\n', '"events" would be read by'),
+    ('[rabbitmq.receive_of]\norder = ["events"]\n', "names order, but the services are orders, payments"),
+])
+async def test_two_services_with_one_queue_do_not_start(tmp_path, lines, word):
+    shop = Shop(tmp_path, "services")
+    change(tmp_path, "vector.toml", 'use = ["remote"]', 'use = ["remote", "sqlite", "events", "rabbitmq"]')
+    config = tmp_path / "vector.toml"
+    config.write_text(config.read_text() + '[db]\nkind = "sqlite"\nname = "shop.db"\n[rabbitmq]\ntls = false\n'
+                      'servers = ["127.0.0.1:9"]\naccept = ["Charged"]\ntenants = ["events="]\n' + lines, encoding="utf-8")
+    try:
+        shop.start("orders")
+        assert await asyncio.to_thread(shop.running["orders"].wait, 30) != 0
+        log = (tmp_path / "orders.log").read_text(encoding="utf-8")
+        assert word in log and "[rabbitmq.receive_of]" in log, log
     finally:
         shop.stop()

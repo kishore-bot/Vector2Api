@@ -59,6 +59,7 @@ fn has_open(source: &Source) -> bool {
         Source::Seal { .. }
         | Source::Blind { .. }
         | Source::BlindAll { .. }
+        | Source::SortKey { .. }
         | Source::Const(_)
         | Source::Slot(_)
         | Source::Arg { .. }

@@ -24,7 +24,10 @@ pub struct EventSettings {
     /// The most deliveries of one tenant that wait for the brokers of `forward`. Of
     /// its own, so that a broker that is down does not soon stop the app.
     pub max_forward: i64,
-    /// `module/name` of brokers that take every stored event.
+    /// The service of a split app that runs here.
+    pub service: Option<String>,
+    /// `module/name` of brokers that take every stored event; in a split app with
+    /// the service behind it, see [`EventSettings::broker`].
     pub forward: Vec<String>,
     /// The `source` of the CloudEvents form.
     pub source: String,
@@ -43,6 +46,7 @@ impl Default for EventSettings {
             keep_dead: 30 * 86400,
             max_waiting: 10_000,
             max_forward: 100_000,
+            service: None,
             forward: Vec::new(),
             source: "vector2".into(),
         }
@@ -79,16 +83,28 @@ fn forward(value: &Val) -> Result<Vec<String>, Error> {
     if items.len() > 8 {
         return Err(refused());
     }
-    items
-        .iter()
-        .map(|item| match item {
-            Val::Text(name) if module_name(name) => Ok(name.clone()),
-            _ => Err(refused()),
-        })
-        .collect()
+    let mut names = Vec::with_capacity(items.len());
+    for item in items {
+        let Val::Text(name) = item else { return Err(refused()) };
+        if !module_name(name) {
+            return Err(refused());
+        }
+        if names.contains(name) {
+            return Err(wrong(format!("[events] forward names {name} twice; write it once")));
+        }
+        names.push(name.clone());
+    }
+    Ok(names)
 }
 
 impl EventSettings {
+    /// The name of a broker in the table of deliveries. Services that share the
+    /// table have one each, so that an event leaves through its own service. No
+    /// name of `forward` holds an `@`.
+    pub(crate) fn broker(&self, name: &str) -> String {
+        self.service.as_ref().map_or_else(|| name.to_owned(), |service| format!("{name}@{service}"))
+    }
+
     pub(crate) fn from_pairs(pairs: Vec<(String, Val)>) -> Result<Self, Error> {
         let mut made = Self::default();
         for (key, value) in pairs {
@@ -99,6 +115,8 @@ impl EventSettings {
             match (key, &value) {
                 // The engine sets these two for every module.
                 ("folder" | "flavor", _) => {}
+                // And this one in a split app.
+                ("service", Val::Text(name)) => made.service = Some(name.clone()),
                 ("database", Val::Text(text)) => made.database = text.clone(),
                 ("source", Val::Text(text)) if !text.is_empty() && !text.contains(char::is_whitespace) => {
                     made.source = text.clone();
@@ -128,6 +146,7 @@ impl EventSettings {
         if made.retry_max < made.retry_base {
             return Err(wrong("[events] retry_max must be at least retry_base".into()));
         }
+        made.forward = made.forward.iter().map(|name| made.broker(name)).collect();
         Ok(made)
     }
 }
@@ -153,6 +172,18 @@ mod tests {
         assert_eq!(read("keep", Val::Text("1h".into())).expect("good").keep, 3600);
         assert!(read("forward", Val::list([Val::from("kafka/out")])).is_ok());
         assert!(read("forward", Val::list([Val::from("Orders.pay")])).is_err());
+        let twice = read("forward", Val::list([Val::from("nats/out"), Val::from("nats/out")]));
+        assert!(twice.err().is_some_and(|error| error.message().contains("nats/out twice")));
         assert!(read("worker", Val::Int(1)).is_err());
+    }
+
+    #[test]
+    fn a_service_of_a_split_app_has_its_own_broker_deliveries() {
+        let forward = ("forward".to_owned(), Val::list([Val::from("nats/out")]));
+        let whole = EventSettings::from_pairs(vec![forward.clone()]).expect("good");
+        assert_eq!(whole.forward, ["nats/out"]);
+        let service = ("service".to_owned(), Val::from("billing"));
+        let split = EventSettings::from_pairs(vec![service, forward]).expect("good");
+        assert_eq!(split.forward, ["nats/out@billing"]);
     }
 }

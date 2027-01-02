@@ -57,8 +57,8 @@ transaction is open around the method: each `@db` call has its own.
 - A message that does not fit ends the session with 1007. The reason names the
   field, such as `price: ...`.
 - The largest message is `[limits] max_body_bytes` (1009 above it).
-- `Out` is checked and encoded like an answer. With `bytes`, `send` sends binary
-  frames.
+- `Out` is checked and encoded like an answer: only its fields go out, also
+  when you send a table row. With `bytes`, `send` sends binary frames.
 - `await session.send(x)` waits while the client is slow. What waits is limited
   by `[limits] session_send_messages` (64) and `session_send_bytes` (1 MiB).
   After `write_timeout` seconds without room, the session ends with 1013 and
@@ -71,8 +71,9 @@ transaction is open around the method: each `@db` call has its own.
 engine sends each item as one message, and no Python runs for it. The flow ends
 with the session, so the method must still be running, usually in
 `async for message in session`. A session follows one flow. Its items are written
-as the type of the flow, so give it a flow of `Out`: a type checker says so, the
-engine does not.
+as the type of the flow, so it must be a flow of `Out`: another one, also of a
+class made from `Out`, raises a `TypeError` and the session ends with 1011. The
+same holds for a `@stream` that returns a `Flow[T]`, which answers 500.
 
 ## The end
 

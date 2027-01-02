@@ -51,9 +51,26 @@ pub enum ErrorShape {
 /// What runs the Python handlers. The `VECTOR_LOOP` variable wins over it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventLoop {
+    /// Our own, part of the engine.
+    Vector2loop,
     /// asyncio where uvloop does not run, such as on Windows.
     Uvloop,
     Asyncio,
+}
+
+impl EventLoop {
+    /// What runs when nobody says it: ours on the systems that it has code for.
+    pub const DEFAULT: Self =
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) { Self::Vector2loop } else { Self::Uvloop };
+
+    /// As `vector.toml` and `VECTOR_LOOP` write it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Vector2loop => "vector2loop",
+            Self::Uvloop => "uvloop",
+            Self::Asyncio => "asyncio",
+        }
+    }
 }
 
 /// `[limits]`, over what the code of the application says. None means no limit.
@@ -160,7 +177,7 @@ impl Config {
             optional("key", TEXT, "null"),
             optional("http_tcp", Type::Bool, "false"),
             optional("errors", choice(["vector", "problem"]), "\"vector\""),
-            optional("loop", choice(["uvloop", "asyncio"]), "\"uvloop\""),
+            optional("loop", choice(["vector2loop", "uvloop", "asyncio"]), &format!("{:?}", EventLoop::DEFAULT.name())),
             optional("log", choice(["text", "json"]), "\"text\""),
         ];
         let mut values = self.fields("server", "ServerSettings", fields)?;
@@ -176,8 +193,10 @@ impl Config {
                 _ => ErrorShape::Vector,
             },
             event_loop: match values.text().as_deref() {
+                Some("vector2loop") => EventLoop::Vector2loop,
+                Some("uvloop") => EventLoop::Uvloop,
                 Some("asyncio") => EventLoop::Asyncio,
-                _ => EventLoop::Uvloop,
+                _ => EventLoop::DEFAULT,
             },
             log: match values.text().as_deref() {
                 Some("json") => LogForm::Json,

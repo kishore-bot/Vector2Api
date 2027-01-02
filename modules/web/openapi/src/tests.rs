@@ -45,11 +45,14 @@ fn routes() -> Vec<Route> {
 }
 
 #[test]
-fn release_is_off_unless_the_setting_says_so() {
+fn only_dev_serves_unless_the_setting_says_so() {
     let flavor = |name: &str| ("flavor", Val::from(name));
     assert!(config(&[flavor("dev")]).expect("dev").serve);
-    assert!(!config(&[flavor("release")]).expect("release").serve);
-    assert!(config(&[flavor("release"), ("serve", Val::Bool(true))]).expect("set").serve);
+    for closed in ["uat", "release"] {
+        assert!(!config(&[flavor(closed)]).expect(closed).serve, "{closed}");
+        assert!(config(&[flavor(closed), ("serve", Val::Bool(true))]).expect("set").serve, "{closed}");
+    }
+    assert!(!config(&[flavor("dev"), ("serve", Val::Bool(false))]).expect("off").serve);
     assert!(config(&[("nope", Val::Int(1))]).is_err());
     assert!(config(&[("server", Val::from("ftp://x"))]).is_err());
 }

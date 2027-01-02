@@ -16,6 +16,9 @@ impl<D: Driver> Settings for BrokerSettings<D> {
     fn parse(args: Args<'_>) -> Result<Self, Error> {
         let config = Config::from_pairs(D::NAME, D::KEYS, settings::pairs(D::NAME, args)?)?;
         D::check(&config)?;
+        if let Some(key) = D::GROUP {
+            config.own_name(key, !config.receive.is_empty())?;
+        }
         Ok(Self(config, PhantomData))
     }
 }

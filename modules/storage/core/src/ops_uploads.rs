@@ -61,15 +61,11 @@ impl<B: Backend> Storage<B> {
         let shared = self.shared();
         let place = if keep { Some(self.commit_place()?) } else { None };
         let slot = lock(&shared).take_upload(id, who, entry)?;
-        let mut pending = Pending::new(shared, slot);
+        let pending = Pending::new(shared, slot);
         match place {
             Some(place) => commit(pending, place).await,
-            None => {
-                // Cut short, the upload goes back to the table and is aborted again.
-                let done = pending.slot()?.body.abort().await;
-                drop(pending.finish()?);
-                done
-            }
+            // Cut short or failed, the upload goes back to the table and is aborted again.
+            None => pending.abort(0).await,
         }
     }
 }

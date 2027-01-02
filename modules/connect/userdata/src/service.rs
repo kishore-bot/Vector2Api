@@ -1,5 +1,6 @@
 //! The services. Arguments start with the caller cell of the engine.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -43,11 +44,19 @@ fn asked(call: &Call<Shared>) -> Result<(Caller, String), Error> {
 }
 
 /// The report of a plan.
-fn planned(holders: &Holders, counts: &[Count]) -> Report {
-    let tables = counts.iter().map(|one| {
-        (one.table.clone(), Table { planned: one.rows, removed: 0, given: 0, kept: one.kept.clone() })
-    });
-    Report { tables: tables.collect(), notes: holders.notes.clone() }
+pub(crate) fn planned(counts: &[Count], notes: Vec<String>) -> Report {
+    let mut tables = BTreeMap::new();
+    // An export of the app may have the name of a module's table: one line holds
+    // both, and it says "kept" only when all its rows stay.
+    for one in counts {
+        let new = || Table { planned: 0, removed: 0, given: 0, kept: one.kept.clone() };
+        let table = tables.entry(one.table.clone()).or_insert_with(new);
+        table.planned += one.rows;
+        if one.kept.is_empty() {
+            table.kept.clear();
+        }
+    }
+    Report { tables, notes }
 }
 
 async fn record(
@@ -181,7 +190,7 @@ pub(crate) fn erase(call: Call<Shared>) -> Work {
         if plan_digest(&caller.tenant, &person, &counts) != confirmed {
             return Err(Error::refused("E_CONFLICT", "the data changed since the plan. Ask for a new plan"));
         }
-        let report = planned(holders, &counts);
+        let report = planned(&counts, holders.notes.clone());
         // The request and its job are stored together, or not at all.
         let id = core
             .store

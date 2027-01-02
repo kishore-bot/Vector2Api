@@ -12,6 +12,7 @@ import logging
 
 from vector2 import _rights, errors
 from vector2._engine import (
+    flow_with,
     module_ask,
     module_flow,
     remote_asker,
@@ -20,10 +21,14 @@ from vector2._engine import (
     remote_served,
 )
 from vector2._flows import scope as sending
+from vector2._late import ready
 from vector2._loop import asker, carried, release, running
 from vector2._scopes import gathering
 
 log = logging.getLogger("vector2")
+
+# How long cancelled calls may clean up.
+_CLEANUP = 5
 
 # Only the classes that write a code of their own.
 _ERRORS = {
@@ -80,7 +85,7 @@ async def send(call, body):
     """One method of a contract of another service."""
     if call.writes and gathering.get():
         raise errors.VectorError(
-            "together() takes reads: a @command of a contract has a transaction of its own. Await it alone."
+            "together() and scope() take only reads: a @command of a contract has a transaction of its own. Await it alone."
         )
     asked = _asked(call, body)
     if call.flows:
@@ -136,6 +141,15 @@ class RemoteFlow:
         self.close()
         return error
 
+    def map(self, function):
+        return flow_with(self, "map", function)
+
+    def filter(self, function):
+        return flow_with(self, "filter", function)
+
+    def debounce(self, seconds):
+        return flow_with(self, "debounce", seconds)
+
     def close(self):
         """Ends the flow: the other service stops its method."""
         if (flow := self._flow) is not None:
@@ -164,6 +178,12 @@ def _ended(taking):
         log.error("this service takes no calls of other services any more", exc_info=error)
 
 
+async def stop(taking):
+    """At the stop, before the providers and modules close: waits for the calls it cancels."""
+    taking.cancel()
+    await asyncio.wait([taking])
+
+
 async def _take(objects, access, ruled, events):
     tasks, flows = {}, set()
     try:
@@ -189,8 +209,10 @@ async def _take(objects, access, ruled, events):
         if tasks:
             await asyncio.wait(list(tasks.values()))
     finally:
-        for task in list(tasks.values()):
-            task.cancel()
+        if cut := list(tasks.values()):
+            for task in cut:
+                task.cancel()
+            await asyncio.wait(cut, timeout=_CLEANUP)
 
 
 @contextlib.asynccontextmanager
@@ -220,7 +242,10 @@ async def _entered(objects, access, ruled, events, contract, method, tag, tenant
             # No rules here, but the audit log of this service needs the caller.
             box[0] = _rights.Rights((), user or None, permissions)
             _rights.current.set(box)
-        target = objects[contract]
+        target, late = objects[contract]
+        if late is not None:
+            async with asyncio.timeout(seconds):
+                await ready(late)
         try:
             values = target._incoming(method, body)
         except TypeError as error:

@@ -2,6 +2,8 @@
 name = "mqtt"
 about = "MQTT 5: stored events out, and @on_message for messages in"
 state = "trial"
+# In a split app each service has its own marks and its own name at the broker.
+service = true
 needs = ["events", "db.run/1", "jobs.put/1"]
 gives = ["mqtt.load/1", "mqtt.ready/1"]
 # Called by the engine only.

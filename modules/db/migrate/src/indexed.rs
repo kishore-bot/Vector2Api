@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ring::rand::{SecureRandom, SystemRandom};
 use v2_db::model::Catalog;
 
+use crate::sorted_step;
 use crate::apply::Report;
 use crate::database::{Database, Work};
 use crate::error::Error;
@@ -81,6 +82,17 @@ pub(crate) trait Store: Send + Sync {
         None
     }
     fn occupied<S: Sql>(&self, sql: &mut S, table: &str) -> impl Future<Output = Result<bool, Error>>;
+    /// For [`crate::aside`]: a database that drops tables says how it renames them.
+    /// These lists the collections, whose rows `occupied` and `live` read.
+    fn present(&self, _table: &str) -> Option<String> {
+        None
+    }
+    fn sides(&self) -> Option<String> {
+        None
+    }
+    fn rename(&self, _from: &str, _to: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A [`Store`] as a database of the migrations.
@@ -171,6 +183,10 @@ impl<T: Store> Database for Indexed<T> {
         exec(sql, &self.0.unlock(), &[]).await.map(drop)
     }
 
+    async fn repair<S: Sql>(&self, sql: &mut S, names: &BTreeSet<String>) -> Result<(), Error> {
+        crate::aside::repair(self, sql, names).await
+    }
+
     async fn apply<S: Sql>(&self, sql: &mut S, work: Work<'_>) -> Result<Report, Error> {
         stepped::apply(self, sql, work).await
     }
@@ -222,6 +238,37 @@ impl<T: Store> Stepped for Indexed<T> {
         exec(sql, &self.0.forget(version), &[]).await?;
         self.steps(sql, steps, names, previous).await?;
         exec(sql, &self.0.unmark(version), &[]).await.map(drop)
+    }
+
+    // Neo4j drops no table, so it never gets there.
+    const ASIDE: bool = true;
+
+    async fn exists<S: Sql>(&self, sql: &mut S, table: &str) -> Result<bool, Error> {
+        let Some(list) = self.0.present(table) else { return Ok(false) };
+        Ok(!exec(sql, &list, &[]).await?.is_empty())
+    }
+
+    async fn sides<S: Sql>(&self, sql: &mut S) -> Result<Vec<String>, Error> {
+        let Some(list) = self.0.sides() else { return Ok(Vec::new()) };
+        Ok(exec(sql, &list, &[]).await?.into_iter().flatten().collect())
+    }
+
+    async fn rename<S: Sql>(&self, sql: &mut S, from: &str, to: &str) -> Result<(), Error> {
+        let Some(statement) = self.0.rename(from, to) else { return Ok(()) };
+        self.held(sql).await?;
+        exec(sql, &statement, &[]).await.map(drop)
+    }
+
+    fn drop_steps(&self, tables: &[String]) -> Vec<Step> {
+        tables.iter().flat_map(|table| self.0.gone(table, &Table::default())).collect()
+    }
+
+    async fn drop_empty<S: Sql>(&self, sql: &mut S, steps: &[Step]) -> Result<(), Error> {
+        for step in steps {
+            self.held(sql).await?;
+            exec(sql, &step.sql, &[]).await?;
+        }
+        Ok(())
     }
 
     async fn occupied<S: Sql>(
@@ -324,7 +371,7 @@ fn plan<T: Store>(store: &T, before: &Snapshot, after: &Snapshot) -> Vec<Step> {
                 continue;
             }
             let statement = store.make(name, fields, text);
-            made.push(if unique(text) && existed {
+            let step = if unique(text) && existed {
                 let why = format!(
                     "make a unique rule, which fails when two rows have the same values. Find them with: {}",
                     store.find_double(name, fields)
@@ -332,7 +379,8 @@ fn plan<T: Store>(store: &T, before: &Snapshot, after: &Snapshot) -> Vec<Step> {
                 Step::new(statement, Risk::Review, &why)
             } else {
                 Step::new(statement, Risk::Safe, "build index beside the traffic")
-            });
+            };
+            made.push(if existed { sorted_step::indexed(step, name, fields) } else { step });
         }
     }
     [removed, tables, made].concat()
