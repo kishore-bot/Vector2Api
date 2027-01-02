@@ -208,3 +208,32 @@ fn an_empty_update_is_refused() {
     };
     assert!(pg_err(&op).contains("needs at least one field"));
 }
+
+/// Many rows with an owner: the row comes from the list, so the list is not looked through
+/// again for each row, and the number of rows is a limit, so that the plan is kept.
+#[test]
+fn many_rows_with_an_owner_look_each_owner_up_once() {
+    let own = |key: Slot| Owned {
+        model: owner(),
+        field: FieldId(5),
+        filter: Filter::All(vec![eq(1, 0), Filter::In { field: FieldId(0), slot: key }]),
+    };
+    let op = |key| Op::InsertMany {
+        model: task(),
+        values: vec![(FieldId(5), Slot(1)), (FieldId(2), Slot(2))],
+        owned: vec![own(key)],
+        give: vec![],
+    };
+    assert_eq!(
+        pg(&op(Slot(1))).sql,
+        "INSERT INTO \"tasks\" (\"owner\", \"k\") SELECT \"s1\".\"v0\", \"s1\".\"v1\" \
+         FROM (SELECT * FROM unnest($2::uuid[], $3::text[]) WITH ORDINALITY AS \"x\"(\"v0\", \"v1\", \"o\") \
+         LIMIT cardinality($2::uuid[])) AS \"s1\" \
+         WHERE EXISTS (SELECT 1 FROM \"owners\" AS \"s2\" WHERE \"s2\".\"id\" = \"s1\".\"v0\" \
+         AND ((\"s2\".\"tenant\" = $1::uuid)) FOR SHARE OF \"s2\") \
+         ORDER BY \"s1\".\"o\""
+    );
+    // Another list is another rule: it stays.
+    let other = pg(&op(Slot(3))).sql;
+    assert!(other.contains("\"s2\".\"id\" = ANY("), "{other}");
+}

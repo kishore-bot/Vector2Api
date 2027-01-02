@@ -187,6 +187,14 @@ impl PgTx {
         let begin = self.begin.take();
         let answer = match self.lease.as_mut() {
             None => Err(Fault::Closed),
+            Some(lease) if prepared.idle(values) => {
+                // `BEGIN` goes all the same: the lock of `lock=` is in it.
+                let began = match begin {
+                    Some(begin) => lease.conn().batch(&begin).await,
+                    None => Ok(()),
+                };
+                began.map(|()| PgRows::new(Vec::new(), 0)).map_err(unseen)
+            }
             Some(lease) => one(lease.conn(), begin, &prepared.sql, values).await.map_err(unseen),
         };
         if answer.is_ok() {
@@ -372,9 +380,13 @@ async fn all(conn: &mut Conn, begin: Option<String>, ops: &[(&Prepared, &[Datum]
 
 async fn sent(conn: &mut Conn, begin: Option<&str>, ops: &[(&Prepared, &[Datum])]) -> Answers {
     let mut statements = Vec::with_capacity(ops.len());
-    for (index, (prepared, _)) in ops.iter().enumerate() {
+    for (index, (prepared, values)) in ops.iter().enumerate() {
+        if prepared.idle(values) {
+            statements.push(None);
+            continue;
+        }
         match conn.prepare(&prepared.sql).await {
-            Ok(statement) => statements.push(statement),
+            Ok(statement) => statements.push(Some(statement)),
             Err(fault) => return (Vec::new(), Some((index, fault))),
         }
     }
@@ -382,7 +394,12 @@ async fn sent(conn: &mut Conn, begin: Option<&str>, ops: &[(&Prepared, &[Datum])
     let answers = join_all(
         ops.iter()
             .zip(&statements)
-            .map(|((_, values), statement)| exec(conn.client(), statement, values)),
+            .map(|((_, values), statement)| async move {
+                match statement {
+                    Some(statement) => exec(conn.client(), statement, values).await,
+                    None => Ok(PgRows::new(Vec::new(), 0)),
+                }
+            }),
     );
     let (began, answers) = match begin {
         Some(begin) => join(conn.batch(begin), answers).await,
