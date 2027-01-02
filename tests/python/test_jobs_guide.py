@@ -37,7 +37,7 @@ def test_the_example_and_its_test_work_as_written(tmp_path):
     (tmp_path / "app.py").write_text(app, encoding="utf-8")
     (tmp_path / "test_app.py").write_text(test, encoding="utf-8")
     ran(tmp_path, "-m", "vector2", "migrate")
-    out = ran(tmp_path, "-c", "import asyncio, test_app; asyncio.run(test_app.test_receipt())")
+    out = ran(tmp_path, "-c", "import asyncio, test_app; asyncio.run(test_app.test_receipt(), loop_factory=asyncio.SelectorEventLoop)")
     assert out.startswith("receipt 7 False "), out
     assert "no jobs" in ran(tmp_path, "-m", "vector2", "jobs", "list")
     assert "no jobs" in ran(tmp_path, "-m", "vector2", "jobs", "dead")

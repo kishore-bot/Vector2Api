@@ -60,7 +60,7 @@ def reached(listener) -> bool:
 
 
 def run(coroutine):
-    return asyncio.run(coroutine)
+    return asyncio.run(coroutine, loop_factory=asyncio.SelectorEventLoop)
 
 
 def test_every_mail_is_kept_and_none_goes_out(tmp_path, relay):

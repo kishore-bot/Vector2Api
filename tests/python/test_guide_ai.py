@@ -200,6 +200,7 @@ async def test_a_full_tool_result_does_not_end_the_run(tmp_path, monkeypatch, se
             assert len(given) < 8192
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the sandbox is for Linux only")
 async def test_an_agent_runs_code_in_the_sandbox(tmp_path, monkeypatch, serving):
     pytest.importorskip("vector2.sandbox")
     code = changed(blocks("python")[0], 'tools=["Orders.get", "Orders.cancel"]',

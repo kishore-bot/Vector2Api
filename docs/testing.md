@@ -222,3 +222,18 @@ def test_orders_need_a_caller(client):
 
 The fixture `client` is for plain test functions. In an `async` test, use
 `async with Client(app)`.
+
+**On Windows**, the loop that Python takes by itself does not work with the engine, and an
+`async` test stops with a message that says so. With pytest-asyncio 1.4 or newer, choose the
+other one:
+
+```python
+# conftest.py
+import asyncio
+
+
+def pytest_asyncio_loop_factories(config, item):
+    return {"asyncio": asyncio.SelectorEventLoop}
+```
+
+The fixture `client`, `vector2 dev` and `vector2 run` choose the right one themselves.

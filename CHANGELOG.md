@@ -41,6 +41,11 @@ When versions come and how long they get corrections: [SECURITY.md](SECURITY.md)
   reads got a broken connection in place of the answer 413 or 431. The server now reads on for
   a moment after such an answer, and drops what comes: until the client is done, or silent for
   2 seconds, at most eight times `max_body_bytes` and as long as a request may take.
+- **Windows:** an `async` test with `Client(app)` stopped with a bare `NotImplementedError`. The
+  message now says which loop to take, and [the guide](docs/testing.md#pytest) shows it for
+  pytest-asyncio. `C:\data\app.db` in `"..."` in `vector.toml` now says how to write the path.
+- **Windows, port 0:** the start could end with "no free port", when the system offered only
+  ports that Windows keeps back. Other ports are tried now.
 - `vector2 remove` left the lines of a module in a group of `pyproject.toml`.
 - `vector2 install` wrote a second line for a module that was already in a group of
   `pyproject.toml`, such as `dev`.

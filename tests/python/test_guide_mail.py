@@ -152,7 +152,7 @@ def test_the_test_of_the_page_keeps_the_mail(tmp_path):
     (tmp_path / "vector.toml").write_text(config, encoding="utf-8")
     (tmp_path / "app.py").write_text(blocks("python")[0], encoding="utf-8")
     (tmp_path / "test_app.py").write_text(blocks("python")[1], encoding="utf-8")
-    done = subprocess.run([sys.executable, "-c", "import asyncio, test_app; asyncio.run(test_app.test_invite())"],
+    done = subprocess.run([sys.executable, "-c", "import asyncio, test_app; asyncio.run(test_app.test_invite(), loop_factory=asyncio.SelectorEventLoop)"],
                           cwd=tmp_path, capture_output=True, text=True, timeout=60,
                           env={**os.environ, "VECTOR_FLAVOR": "dev"})
     assert done.returncode == 0, (done.stdout, done.stderr)
@@ -176,7 +176,7 @@ def certificates(folder: Path) -> ssl.SSLContext:
 async def test_the_real_relay_with_the_password_from_the_vault(tmp_path, monkeypatch, serving):
     env = {**os.environ, "VECTOR_FLAVOR": "dev"}
     local = blocks("toml")[0]
-    real = changed(blocks("toml")[1], 'host = "smtp.example.com"', f'host = "127.0.0.1"\nca_file = "{tmp_path}/ca.pem"')
+    real = changed(blocks("toml")[1], 'host = "smtp.example.com"', f'host = "127.0.0.1"\nca_file = "{tmp_path.as_posix()}/ca.pem"')
     with relay() as (seen, port):
         seen.tls = certificates(tmp_path)
         config = local.split("[mail]")[0] + real + f"port = {port}\n"

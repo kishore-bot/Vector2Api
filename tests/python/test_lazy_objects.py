@@ -239,7 +239,7 @@ async def test_a_session_and_a_state_make_it_too(serving):
 
 async def test_a_job_makes_it_when_only_the_job_needs_it(serving, tmp_path):
     jobs = pytest.importorskip("vector2.jobs")
-    config = f'[modules]\nuse = ["db", "sqlite", "jobs"]\n[db]\nkind = "sqlite"\nname = "{tmp_path}/lazy.db"\n'
+    config = f'[modules]\nuse = ["db", "sqlite", "jobs"]\n[db]\nkind = "sqlite"\nname = "{tmp_path.as_posix()}/lazy.db"\n'
     (tmp_path / "vector.toml").write_text(config)
     (tmp_path / "app.py").write_text(
         "from vector2 import App, query, unit\nfrom vector2.jobs import job\n@unit\nclass A:\n    @job()\n"
@@ -307,7 +307,7 @@ async def test_a_route_without_python_goes_through_a_lazy_service(serving, tmp_p
         async def through(self) -> int:
             return len(await self.book.every())
 
-    config = f'[modules]\nuse = ["db", "sqlite"]\n[db]\nkind = "sqlite"\nname = "{tmp_path}/pages.db"\n'
+    config = f'[modules]\nuse = ["db", "sqlite"]\n[db]\nkind = "sqlite"\nname = "{tmp_path.as_posix()}/pages.db"\n'
     one = App(Pages, provide=[Book, Entries], config=TCP + config)
     await make_tables(one, tmp_path)
     async with serving(App(Pages, provide=[Book, Entries], config=TCP + config)) as (client, _):

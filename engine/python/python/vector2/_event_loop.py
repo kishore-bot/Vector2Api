@@ -359,6 +359,14 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def fitting_loop():
+    """The loop that runs now. The usual one of Windows cannot wait for the engine."""
+    loop = asyncio.get_running_loop()
+    if sys.platform == "win32" and not isinstance(loop, asyncio.SelectorEventLoop):
+        raise StartupError("On Windows, use asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop).")
+    return loop
+
+
 def chosen(named, uvloop):
     """The factory for `asyncio.run`: what VECTOR_LOOP says, else `named`, which is
     what `[server] loop` says. `uvloop` gives the factory of uvloop."""

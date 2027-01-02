@@ -378,7 +378,13 @@ pub(crate) fn bad_toml(file: &str, text: &str, error: &toml::de::Error) -> Start
         .filter(|b| **b == b'\n')
         .count()
         + 1;
-    StartupError::new(format!("{file}:{line}: Invalid TOML"))
+    // A path of Windows, copied as it is: `\` begins a sign in "...".
+    let of_line = text.lines().nth(line - 1).unwrap_or_default();
+    let hint = match of_line.find('"').zip(of_line.find('\\')) {
+        Some((quote, slash)) if quote < slash => ". Inside \"...\" write a path with /, or put it in '...'",
+        _ => "",
+    };
+    StartupError::new(format!("{file}:{line}: Invalid TOML{hint}"))
 }
 
 /// Dates and times become text, as in a request body. None: not a finite number.
