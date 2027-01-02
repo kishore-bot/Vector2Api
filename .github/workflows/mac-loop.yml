@@ -1,0 +1,61 @@
+name: mac-loop
+
+# Runs vector2Loop on a real Mac: its own tests, then the tests of the engine with
+# Python's loop, uvloop and this one, to compare. Publishes nothing. Started by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-loop
+  cancel-in-progress: true
+
+jobs:
+  loop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.15"]
+        os: [macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Engine
+        run: |
+          uname -a
+          rustup toolchain install 1.101.0 --profile minimal
+          python -m venv /tmp/venv
+          /tmp/venv/bin/python -m pip install --quiet pytest==9.2.0 uvloop==0.24.0
+          export PYO3_PYTHON=/tmp/venv/bin/python PYO3_BUILD_EXTENSION_MODULE=1
+          export RUSTFLAGS="-Clink-arg=-undefined -Clink-arg=dynamic_lookup"
+          cargo build --locked -p v2-python
+          cp target/debug/lib_engine.dylib engine/python/python/vector2/_engine.so
+      - name: Tests of the loop
+        run: |
+          ulimit -n 4096
+          cd tests/python
+          PYTHONPATH=../../engine/python/python /tmp/venv/bin/python -X faulthandler -m pytest -q --tb=short -p no:cacheprovider -rs test_own_loop.py
+      - name: Tests of the engine with each loop
+        if: always()
+        run: |
+          ulimit -n 4096
+          export PYTHONPATH=$PWD/engine/python/python
+          for loop in asyncio uvloop vector2loop; do
+            VECTOR_LOOP=$loop /tmp/venv/bin/python -X faulthandler -m pytest -q --tb=line -p no:cacheprovider --continue-on-collection-errors -rfE tests/python > "/tmp/$loop.txt" 2>&1 || true
+            echo "$loop: $(tail -1 "/tmp/$loop.txt")"
+            grep -E '^(FAILED|ERROR) (tests|modules)/' "/tmp/$loop.txt" | sed 's/ - .*//' | sort > "/tmp/$loop.bad" || true
+          done
+          echo "why the others fail, by reason:"
+          grep -hoE "(the module [a-z_]+ is not installed|No module named '[a-z0-9_.]+'|AssertionError: .{0,70}|[A-Za-z]+Error: .{0,70})" /tmp/vector2loop.txt | sort | uniq -c | sort -rn | head -40
+          echo "only with vector2loop:"
+          comm -13 /tmp/asyncio.bad /tmp/vector2loop.bad | tee /tmp/only
+          for one in $(sed 's/^[A-Z]* //' /tmp/only); do grep -F "$one" /tmp/vector2loop.txt | head -2; done
+          test ! -s /tmp/only
