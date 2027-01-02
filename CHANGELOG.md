@@ -16,6 +16,13 @@ When versions come and how long they get corrections: [SECURITY.md](SECURITY.md)
 
 ### Repaired
 
+- **Locks:** with 64 or more calls waiting for a lock, its holder could neither renew nor
+  release it and lost it in the middle of the work; other locks got no answer. In each
+  process only the first who waits asks the database now. A lock that the database confirmed
+  too late is given back, and is not held for nobody until its time is up.
+- **AI quota:** with 65,536 users in the table each call of a new one took 12 ms, in which no
+  other AI call got on.
+- `vector2 remove` left the lines of a module in a group of `pyproject.toml`.
 - `vector2 install` wrote a second line for a module that was already in a group of
   `pyproject.toml`, such as `dev`.
 
