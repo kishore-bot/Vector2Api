@@ -134,6 +134,9 @@ will be able to do. The person is asked each time.
   away and the program loses it too.
 - It is not the person. It cannot change the password, make API keys, sign the person out
   or allow another program.
+- The program can read its token, and the token holds the names of all permissions of the
+  person (`v2_held`), also those it may not use: your other apps find roles by them. So put
+  nothing private into the name of a permission or role.
 - A program without a person is the caller `client:NAME` in its tenant.
 - Take a permission out of the settings of a client, and it is gone at its next refresh,
   also where people had allowed it.
