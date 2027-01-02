@@ -51,7 +51,9 @@ impl Session {
 
     fn wait(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let future = self.event_loop.call_method0(py, intern!(py, "create_future"))?;
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = || self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        // Out of the lock while Python is asked: nothing of it may come back here under it.
+        let mut waiting = std::mem::take(&mut *open());
         // Reads that were cancelled leave nothing behind.
         waiting.retain(|one| {
             !one.call_method0(py, intern!(py, "done"))
@@ -59,7 +61,7 @@ impl Session {
                 .unwrap_or(true)
         });
         waiting.push(future.clone_ref(py));
-        drop(waiting);
+        open().append(&mut waiting);
         Ok(future)
     }
 

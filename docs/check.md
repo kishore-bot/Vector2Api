@@ -53,6 +53,7 @@ of `only` without that permission in `allow=` is the warning `access.only`
 | `db.version` | a `@db` function compares the `version()` field of a row it read without `lock=True`, then writes. Only the plain form `row = get(...)`, `check(row.version == ...)`, later write |
 | `db.query` | a `@query` calls a `@db` function that writes, which ends in 500. Calls on `self` and on an annotated attribute or parameter are seen; in a method of yours, only a call that no `if`, loop or `return` stands before |
 | `cost.public` | a route with `public=True` and no `rate=` sends mail or asks `AI`: anybody can run up the bill. Told for a call on an annotated attribute or parameter, also through your own services |
+| `module.version` | an installed module has another version than the engine. `vector2 update` brings all of them to one version ([modules](modules.md#update)) |
 | `mcp.route` | `[mcp]` names a route that does not exist, is public, streams or is in the wrong list (an error: the start stops too) |
 
 ## --json

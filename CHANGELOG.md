@@ -4,6 +4,52 @@ What is new, and what you must know before you update. The newest version is at 
 When versions come and how long they get corrections: [SECURITY.md](SECURITY.md) and
 [Releases & support](https://vector2api-docs.vercel.app/releases.html).
 
+## 2.0.0b4
+
+### New
+
+- **[`vector2 update`](docs/modules.md#update)** brings the engine and all modules to the
+  newest version, with their lines in `pyproject.toml`. Before, the modules stayed old when
+  only `vector2api` was updated. `vector2 check` now warns of such a module, and
+  `vector2 install` adds nothing beside it.
+  From 2.0.0b3: `uv pip install "vector2api==2.0.0b4"`, then `vector2 update`.
+
+### Faster
+
+- **PostgreSQL, many rows with an owner** (`add([...])` of rows that point to another table):
+  the server made a new plan at each run, and looked through the whole list again for each row.
+  Now it keeps the plan. 5,000 rows took 283 ms and take 37; a list without rows is not sent.
+- **SQLite:** a command takes the one writer with its first statement, not before, and the next
+  command stands behind its commit. Before, both waited for ways between threads. In our test
+  on Linux this gave 10 % more writes.
+- **Reads that follow each other** go to PostgreSQL as one statement also when a later one has
+  a value of its own, such as `get(Project, id)` and then a count up to a date. The order of
+  the errors stays: "not found" comes before a bad value of the next read. In our test such a
+  page answered 49 % more requests with 1 CPU and 10 % more with 4.
+- All numbers, also where other servers are faster:
+  [Performance](https://vector2api-docs.vercel.app/performance.html).
+
+### Repaired
+
+- **Locks:** with 64 or more calls waiting for a lock, its holder could neither renew nor
+  release it and lost it in the middle of the work; other locks got no answer. In each
+  process only the first who waits asks the database now. A lock that the database confirmed
+  too late is given back, and is not held for nobody until its time is up.
+- **AI quota:** with 65,536 users in the table each call of a new one took 12 ms, in which no
+  other AI call got on.
+- **HTTP/1.1, a body or headers that are too large:** a client that sends everything before it
+  reads got a broken connection in place of the answer 413 or 431. The server now reads on for
+  a moment after such an answer, and drops what comes: until the client is done, or silent for
+  2 seconds, at most eight times `max_body_bytes` and as long as a request may take.
+- **Windows:** an `async` test with `Client(app)` stopped with a bare `NotImplementedError`. The
+  message now says which loop to take, and [the guide](docs/testing.md#pytest) shows it for
+  pytest-asyncio. `C:\data\app.db` in `"..."` in `vector.toml` now says how to write the path.
+- **Windows, port 0:** the start could end with "no free port", when the system offered only
+  ports that Windows keeps back. Other ports are tried now.
+- `vector2 remove` left the lines of a module in a group of `pyproject.toml`.
+- `vector2 install` wrote a second line for a module that was already in a group of
+  `pyproject.toml`, such as `dev`.
+
 ## 2.0.0b3
 
 A test version, for everybody who tries 2.0. It closes security holes of 2.0.0b2, so please

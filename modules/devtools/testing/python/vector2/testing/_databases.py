@@ -9,6 +9,7 @@ import secrets
 
 from vector2 import _engine, _loop, errors
 from vector2._engine import App
+from vector2._event_loop import fitting_loop
 from vector2._late import started
 
 # The module reads it when it opens: "open" guards the databases, "fresh" also
@@ -90,6 +91,7 @@ class Databases:
     async def _opened(self):
         """The modules open, and what `testing` says about the databases."""
         app = self._app
+        fitting_loop()
         with marked("fresh" if self._fresh else "open"):
             app._open_modules()
         try:

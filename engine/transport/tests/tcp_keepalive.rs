@@ -1,5 +1,6 @@
 //! HTTP/1.1 keep-alive on the TLS TCP listener: reuse, idle close, the
-//! per-connection request cap, and the drain on stop.
+//! per-connection request cap, the drain on stop, and an answer that comes before the
+//! request is read to its end.
 
 mod support;
 
@@ -23,11 +24,15 @@ fn ping() -> Route {
     })
 }
 
+fn take() -> Route {
+    Route::new(Method::POST, "/take", |_, _| Reply::Now(Response::json(b"\"taken\"".to_vec())))
+}
+
 /// Starts the TCP listener, as the hosts do, on a free port.
 async fn start(identity: &Identity, limits: Limits) -> (TcpServer, std::net::SocketAddr) {
     let listener = TcpListener::bind(LOOPBACK).await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = App::new(vec![ping()]).unwrap();
+    let app = App::new(vec![ping(), take()]).unwrap();
     let server = TcpServer::serve_on(
         listener,
         Tls::new(vec![identity.cert.clone()], identity.key.clone_key()),
@@ -172,4 +177,61 @@ async fn a_drain_closes_idle_connections_and_stops_accepting() {
         TcpStream::connect(addr).await.is_err(),
         "the listener must stop accepting"
     );
+}
+
+/// As a simple client does: it sends everything, and only then reads.
+async fn send_then_read(mut stream: TlsStream<TcpStream>, request: &[u8]) -> String {
+    stream.write_all(request).await.expect("the server takes what is still sent");
+    stream.flush().await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.expect("the answer, then the end");
+    String::from_utf8(answer).unwrap()
+}
+
+#[tokio::test]
+async fn a_body_that_is_too_large_gets_its_answer_and_no_reset() {
+    let identity = Identity::new();
+    let max = 1024 * 1024;
+    let limits = Limits { max_body_bytes: max, ..Limits::default() };
+    let (server, addr) = start(&identity, limits).await;
+    let size = max * 6;
+    let body = vec![b'x'; size];
+    let whole = [format!("POST /take HTTP/1.1\r\nHost: localhost\r\nContent-Length: {size}\r\n\r\n").as_bytes(), &body].concat();
+    let chunked = [format!("POST /take HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n{size:x}\r\n").as_bytes(), &body, b"\r\n0\r\n\r\n"].concat();
+    for request in [whole, chunked] {
+        for _ in 0..5 {
+            let answer = soon(send_then_read(connect(addr, &identity.cert).await, &request)).await;
+            assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+            assert!(answer.contains("E_TOO_LARGE"), "{answer}");
+        }
+    }
+    drop(server);
+}
+
+#[tokio::test]
+async fn headers_that_are_too_large_get_their_answer_and_no_reset() {
+    let identity = Identity::new();
+    let limits = Limits { max_header_bytes: 4096, ..Limits::default() };
+    let (server, addr) = start(&identity, limits).await;
+    let request = format!("GET /ping HTTP/1.1\r\nHost: localhost\r\nX-Long: {}\r\n\r\n", "x".repeat(4 * 1024 * 1024));
+    for _ in 0..5 {
+        let answer = soon(send_then_read(connect(addr, &identity.cert).await, request.as_bytes())).await;
+        assert!(answer.starts_with("HTTP/1.1 431"), "{answer}");
+    }
+    drop(server);
+}
+
+#[tokio::test]
+async fn a_client_that_never_stops_sending_is_cut_off() {
+    let identity = Identity::new();
+    let limits = Limits { max_body_bytes: 64 * 1024, ..Limits::default() };
+    let (server, addr) = start(&identity, limits).await;
+    let mut stream = connect(addr, &identity.cert).await;
+    stream
+        .write_all(b"POST /take HTTP/1.1\r\nHost: localhost\r\nContent-Length: 900000000000\r\n\r\n")
+        .await
+        .unwrap();
+    let piece = vec![b'x'; 64 * 1024];
+    soon(async { while stream.write_all(&piece).await.is_ok() {} }).await;
+    drop(server);
 }

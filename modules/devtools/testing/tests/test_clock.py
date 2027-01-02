@@ -134,7 +134,7 @@ def test_the_app_reads_the_time_of_the_test_and_loses_it_after(tmp_path):
         with pytest.raises(RuntimeError):
             client.clock.move(days=1)
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
 
 
 def test_a_kept_answer_ends_when_the_clock_passes_its_seconds(tmp_path):
@@ -153,7 +153,7 @@ def test_a_kept_answer_ends_when_the_clock_passes_its_seconds(tmp_path):
             client.clock.move(minutes=11)
             assert [one.text for one in await client.call(app.Notes.read)] == ["y"]
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
 
 
 def test_jobs_are_due_and_tried_again_by_the_clock_of_the_test(tmp_path):
@@ -180,7 +180,7 @@ def test_jobs_are_due_and_tried_again_by_the_clock_of_the_test(tmp_path):
                 await client.run_jobs()
             assert ("Notes.broken", "dead") in [(one.name, one.outcome) for one in second.value.runs]
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
 
 
 _TLS = ssl.create_default_context()
@@ -233,4 +233,4 @@ def test_a_token_and_a_session_end_by_the_clock_of_the_test(tmp_path):
         finally:
             _engine.test_run(False)
 
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)

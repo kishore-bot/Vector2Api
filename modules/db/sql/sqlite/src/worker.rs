@@ -3,7 +3,7 @@
 //! The statement limit is a progress handler that reads a deadline set per job.
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
@@ -83,6 +83,8 @@ pub(crate) struct Worker {
     jobs: mpsc::Sender<Job>,
     /// Jobs that are queued or run. A caller that left does not take its job back.
     pending: Arc<AtomicUsize>,
+    /// A transaction stayed open on the connection: nobody takes it again.
+    broken: Arc<AtomicBool>,
     /// How much of the schema of a memory database this connection has run.
     schema_seen: usize,
 }
@@ -118,7 +120,7 @@ impl Worker {
             })
             .map_err(|error| Fault::Broken(error.to_string()))?;
         match opened.await {
-            Ok(Ok(())) => Ok(Self { jobs, pending: Arc::default(), schema_seen: 0 }),
+            Ok(Ok(())) => Ok(Self { jobs, pending: Arc::default(), broken: Arc::default(), schema_seen: 0 }),
             Ok(Err(text)) => Err(Fault::Unavailable(format!("sqlite cannot open the database: {text}"))),
             Err(_) => Err(Fault::Broken("the database thread stopped while it opened".into())),
         }
@@ -144,7 +146,18 @@ impl Worker {
 
     /// True while the thread still takes jobs.
     pub(crate) fn alive(&self) -> bool {
-        !self.jobs.is_closed()
+        !self.jobs.is_closed() && !self.broken.load(Ordering::Acquire)
+    }
+
+    /// Says from the thread that the connection is of no use any more.
+    pub(crate) fn mark(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.broken)
+    }
+
+    /// How many jobs wait or run.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.pending.load(Ordering::Acquire)
     }
 
     /// True while a job waits or runs, also one that nobody waits for.
@@ -161,6 +174,19 @@ impl Worker {
         F: FnOnce(&mut Conn) -> T + Send + 'static,
         T: Send + 'static,
     {
+        heard(self.hand(work).await?).await
+    }
+
+    /// Gives `work` to the thread, behind what it has already. Its answer is waited for
+    /// with [`heard`].
+    ///
+    /// # Errors
+    /// The thread stopped.
+    pub(crate) async fn hand<T, F>(&self, work: F) -> Result<oneshot::Receiver<T>, Fault>
+    where
+        F: FnOnce(&mut Conn) -> T + Send + 'static,
+        T: Send + 'static,
+    {
         let (answer, received) = oneshot::channel();
         let pending = Arc::clone(&self.pending);
         let job: Job = Box::new(move |conn| {
@@ -173,9 +199,7 @@ impl Worker {
         let room = self.jobs.reserve().await.map_err(|_| Fault::Broken("the database thread stopped".into()))?;
         self.pending.fetch_add(1, Ordering::Release);
         room.send(job);
-        received
-            .await
-            .map_err(|_| Fault::Broken("the database thread stopped during a statement".into()))
+        Ok(received)
     }
 
     /// Queues a job without waiting. Used by a transaction that is dropped: its
@@ -198,6 +222,14 @@ impl Worker {
             }
         }
     }
+}
+
+/// The answer of a job that the thread has.
+///
+/// # Errors
+/// The thread stopped while it ran.
+pub(crate) async fn heard<T>(answer: oneshot::Receiver<T>) -> Result<T, Fault> {
+    answer.await.map_err(|_| Fault::Broken("the database thread stopped during a statement".into()))
 }
 
 fn serve(conn: &mut Conn, mut inbox: mpsc::Receiver<Job>) {

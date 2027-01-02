@@ -12,6 +12,13 @@ from vector2.errors import Conflict, Invalid
 _returning: set = set()
 
 
+def _keep(work) -> None:
+    """Runs `work` although nobody waits for it. Its error is of no use to anybody."""
+    done = asyncio.ensure_future(work)
+    _returning.add(done)
+    done.add_done_callback(lambda one: (_returning.discard(one), one.cancelled() or one.exception()))
+
+
 class LeaseLost(Conflict):
     """The lease ended before the protected work finished."""
 
@@ -68,6 +75,12 @@ class _Hold:
             # The database may take the lock although nobody waits for it any more.
             asked.add_done_callback(lambda done: self._give_back(who, done))
             raise
+        except (Conflict, Invalid):
+            raise
+        except Exception:
+            # The database may have taken the lock all the same.
+            _keep(module_ask("locks.settle/1", (), None, ""))
+            raise
         self._values = (who, self._name, token, fence)
         self._until = started + waited_ms / 1000 + self._seconds
         if loop.time() >= self._until:
@@ -78,13 +91,15 @@ class _Hold:
         return Held(fence)
 
     def _give_back(self, who, asked: asyncio.Future) -> None:
-        if asked.cancelled() or asked.exception() is not None:
+        if asked.cancelled():
+            return
+        if error := asked.exception():
+            if not isinstance(error, Conflict | Invalid):
+                _keep(module_ask("locks.settle/1", (), None, ""))
             return
         token, fence, _ = asked.result()
         self._values = (who, self._name, token, fence)
-        releasing = asyncio.ensure_future(self._release())
-        _returning.add(releasing)
-        releasing.add_done_callback(_returning.discard)
+        _keep(self._release())
 
     async def _watch(self) -> None:
         loop = asyncio.get_running_loop()

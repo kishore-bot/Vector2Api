@@ -17,6 +17,23 @@ pub struct Env {
     pub package: PathBuf,
 }
 
+/// An installed module that does not belong to the engine beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Behind {
+    pub name: String,
+    pub version: String,
+    pub engine: String,
+}
+
+impl Behind {
+    pub fn text(&self) -> String {
+        format!("{} is {}, the engine is {}", self.name, self.version, self.engine)
+    }
+}
+
+/// What to do about it.
+pub const UPDATE: &str = "Run: vector2 update";
+
 impl Env {
     pub fn pyproject(&self) -> PathBuf {
         self.folder.join("pyproject.toml")
@@ -47,6 +64,43 @@ impl Env {
             }
         }
         None
+    }
+
+    /// The version of the installed engine wheel. `None`: it runs from its source.
+    pub fn engine_version(&self) -> Option<String> {
+        self.packages().into_iter().find(|(name, _)| name.is_empty()).map(|(_, version)| version)
+    }
+
+    /// The installed modules, by name, with their version. Also one that this
+    /// engine does not know any more.
+    pub fn modules(&self) -> Vec<(String, String)> {
+        let mut all = self.packages();
+        all.retain(|(name, _)| !name.is_empty() && self.installed(name));
+        all.sort();
+        all
+    }
+
+    /// The installed modules of another version than the engine.
+    pub fn behind(&self) -> Vec<Behind> {
+        let Some(engine) = self.engine_version() else { return Vec::new() };
+        let other = self.modules().into_iter().filter(|(_, version)| *version != engine);
+        other.map(|(name, version)| Behind { name, version, engine: engine.clone() }).collect()
+    }
+
+    /// Our wheels beside the package, from their `.dist-info` folders. The engine
+    /// has no name here.
+    fn packages(&self) -> Vec<(String, String)> {
+        let Some(entries) = self.package.parent().and_then(|site| fs::read_dir(site).ok()) else {
+            return Vec::new();
+        };
+        let ours = entries.flatten().filter_map(|entry| {
+            let file = entry.file_name();
+            let (name, version) = file.to_str()?.strip_suffix(".dist-info")?.split_once('-')?;
+            let name = name.strip_prefix("vector2api")?;
+            let name = if name.is_empty() { name } else { name.strip_prefix('_')? };
+            Some((name.to_owned(), version.to_owned()))
+        });
+        ours.collect()
     }
 
     /// The names in `vector.toml` under `[modules] use`.

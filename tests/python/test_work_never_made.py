@@ -128,8 +128,7 @@ class Migrate:
 
 if __name__ == "__main__":
     import asyncio
-    import uvloop
-    uvloop.run(main())
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
 """
 
 

@@ -6,19 +6,25 @@
 
 use crate::compile::is_write;
 use crate::op::Op;
-use crate::program::{Source, Trip};
+use crate::program::{Check, Source, Trip};
 
 /// Joins each trip with the one after it, when nothing there needs a result of
-/// the first one and no `check` of the plan or new check of a value stands between.
+/// the first one and no `check` of the plan stands between. A new check of a value is
+/// kept with its place, so a bad value is still told after what came before it.
 pub(crate) fn join(trips: Vec<Trip>) -> Vec<Trip> {
     let mut out: Vec<Trip> = Vec::with_capacity(trips.len());
     for next in trips {
         match out.last_mut() {
             Some(last)
-                if last.gates.is_empty()
-                    && next.checks.iter().all(|check| last.checks.contains(check))
-                    && !next.fills.iter().any(|(_, source)| reads(source, last.ops.start)) =>
+                if last.gates.is_empty() && !next.fills.iter().any(|(_, source)| reads(source, last.ops.start)) =>
             {
+                let known = |check: &Check| {
+                    last.checks.contains(check) || last.late.iter().any(|(_, checks)| checks.contains(check))
+                };
+                let new: Vec<Check> = next.checks.into_iter().filter(|check| !known(check)).collect();
+                if !new.is_empty() {
+                    last.late.push((next.ops.start, new));
+                }
                 last.fills.extend(next.fills);
                 last.ops.end = next.ops.end;
                 last.expects.extend(next.expects);

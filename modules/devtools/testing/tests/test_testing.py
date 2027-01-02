@@ -210,3 +210,13 @@ def test_one_database_that_cannot_be_dropped_does_not_keep_the_others(monkeypatc
     assert asked == ["first", "second", "closed"]
     # What is left can be asked for again.
     assert databases._made == [("", "first")]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has this loop")
+def test_the_usual_loop_of_windows_is_refused_with_the_way_out(tmp_path):
+    async def asked():
+        async with Client(loaded(tmp_path).make()):
+            pass
+
+    with pytest.raises(errors.StartupError, match="loop_factory=asyncio.SelectorEventLoop"):
+        asyncio.run(asked(), loop_factory=asyncio.ProactorEventLoop)

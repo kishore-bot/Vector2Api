@@ -10,14 +10,17 @@ use super::installer::{self, Tool};
 use super::scan;
 use crate::catalog;
 use crate::edit::file;
+use crate::edit::requirements;
 use crate::edit::project::{self, DEPENDENCIES, DEV_USE, RELEASE_USE, UAT_USE, USE};
 
 pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
     if names.is_empty() {
         return Err("name the module to remove, for example: vector2 remove csv".into());
     }
+    // Also one that this engine has no more.
+    let known = env.modules();
     for name in names {
-        if catalog::installable(name).is_none() {
+        if catalog::installable(name).is_none() && !known.iter().any(|(one, _)| one == name) {
             return Err(format!("unknown module {name}. Run: vector2 list. Nothing was changed"));
         }
     }
@@ -40,6 +43,9 @@ pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
     }
     let py_text = file::read_optional(&env.pyproject())?;
     let py_new = without(py_text.as_deref(), &targets, &DEPENDENCIES, |name, value| is_dep_of(value, name))?;
+    // It may stand in a group such as `dev` or in another list too.
+    let dists: Vec<String> = targets.iter().map(|name| dist_of(name)).collect();
+    let py_new = py_new.map(|text| requirements::take_out(&text, &dists)).transpose()?;
     let cfg_new = without(cfg_text.as_deref(), &targets, &USE, |name, value| value == name)?;
     let mut cfg_new = cfg_new;
     // A flavor with a list of its own would still ask for what is gone.
@@ -173,6 +179,24 @@ mod tests {
 
     use super::remove;
     use crate::modules::Env;
+
+    /// `vector2 new` writes testing and pulse into the group `dev`.
+    #[test]
+    fn a_removed_module_leaves_every_list_of_pyproject() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let kept = "[project]\r\ndependencies = [\r\n    \"vector2api==2.0.0\",\r\n]\r\n\r\n[dependency-groups]\r\ndev = [\r\n    \"pytest==9\",\r\n";
+        let lines = "    \"vector2api-csv @ https://x.org/vector2api_csv-2.0.0-a.whl ; sys_platform == 'linux'\",\r\n    \"vector2api_csv==2.0.0\",\r\n";
+        fs::write(folder.path().join("pyproject.toml"), format!("{kept}{lines}]\r\n")).expect("written");
+        fs::write(folder.path().join("vector.toml"), "[modules]\nuse = [\"db\", \"csv\"]\n").expect("written");
+        let env = Env {
+            python: String::new(),
+            version: (3, 15),
+            folder: folder.path().to_path_buf(),
+            package: folder.path().join("no-package"),
+        };
+        remove(&env, &["csv".to_owned()]).expect("removed");
+        assert_eq!(fs::read_to_string(folder.path().join("pyproject.toml")).expect("there"), format!("{kept}]\r\n"));
+    }
 
     #[test]
     fn a_removed_module_leaves_the_lists_of_every_flavor() {

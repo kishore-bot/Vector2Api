@@ -255,6 +255,7 @@ impl<'a> Build<'a> {
             expects: open.expects,
             gates: open.gates,
             checks: open.checks,
+            late: Vec::new(),
         });
     }
 

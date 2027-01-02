@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import random
 import socket
 import ssl
 import subprocess
@@ -155,9 +156,15 @@ if __name__ == "__main__":
 
 
 def free_port() -> int:
-    with socket.socket() as one:
-        one.bind(("127.0.0.1", 0))
-        return one.getsockname()[1]
+    """Free for TCP and for UDP. Windows keeps rows of ports back, each for one of the two,
+    so the ports are tried far from each other."""
+    while True:
+        port = random.randrange(49152, 65536)
+        with (socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp,
+              contextlib.suppress(OSError)):
+            tcp.bind(("127.0.0.1", port))
+            udp.bind(("127.0.0.1", port))
+            return port
 
 
 class Shop:

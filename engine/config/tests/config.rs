@@ -132,6 +132,16 @@ fn a_broken_file_shows_the_line_and_nothing_of_the_text() {
 }
 
 #[test]
+fn a_path_of_windows_in_double_quotes_is_told() {
+    let hint = "vector.toml:2: Invalid TOML. Inside \"...\" write a path with /, or put it in '...'";
+    for path in [r"C:\Users\ann\app.db", r"D:\data\app.db"] {
+        let error = page(&format!("[db]\nname = \"{path}\"\n"), "dev").unwrap_err();
+        assert_eq!(error, hint);
+        assert!(!page(&format!("[db]\nname = '{path}'\n"), "dev").unwrap_err().contains("Invalid TOML"));
+    }
+}
+
+#[test]
 fn two_classes_cannot_read_one_section() {
     let mut config = Config::of_text("[shop]\ncurrency = 'EUR'", "dev").unwrap();
     config.read("shop", &shop()).unwrap();

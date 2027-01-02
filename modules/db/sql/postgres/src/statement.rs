@@ -43,6 +43,16 @@ pub struct Prepared {
     rule: String,
     /// The columns of each part of a joined read; empty for one statement.
     pub(crate) widths: Vec<usize>,
+    /// A write of many rows: the list that has one item for each row.
+    rows: Option<Slot>,
+}
+
+impl Prepared {
+    /// A write of many rows that was given none: the server has nothing to do.
+    pub(crate) fn idle(&self, values: &[Datum]) -> bool {
+        let list = self.rows.and_then(|slot| values.get(usize::from(slot.0)));
+        matches!(list, Some(Datum::List(items)) if items.is_empty())
+    }
 }
 
 /// Compiles the reads of `ops` into one statement.
@@ -58,6 +68,7 @@ pub(crate) fn prepare_together(catalog: &Catalog, ops: &[Op]) -> Result<Prepared
         delete: false,
         rule: String::new(),
         widths,
+        rows: None,
     })
 }
 
@@ -74,6 +85,7 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
             delete: false,
             rule: String::new(),
             widths: Vec::new(),
+            rows: None,
         });
     }
     let compiled: Compiled = compile(catalog, op, &Postgres)?;
@@ -94,6 +106,11 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         Op::Upsert { model, conflict, .. } => put_rule(catalog, *model, conflict)?,
         _ => String::new(),
     };
+    let rows = match op {
+        Op::InsertMany { values, .. } => values.first().map(|(_, slot)| *slot),
+        Op::UpdateMany { key, .. } => Some(*key),
+        _ => None,
+    };
     Ok(Prepared {
         sql: compiled.sql,
         shape,
@@ -101,6 +118,7 @@ pub(crate) fn prepare(catalog: &Catalog, op: &Op) -> Result<Prepared, String> {
         delete: matches!(op, Op::Delete { .. }),
         rule,
         widths: Vec::new(),
+        rows,
     })
 }
 
@@ -240,7 +258,19 @@ mod tests {
             delete,
             rule: String::new(),
             widths: Vec::new(),
+            rows: None,
         }
+    }
+
+    #[test]
+    fn a_write_of_many_rows_is_idle_only_without_rows() {
+        let many = Prepared { rows: Some(Slot(1)), ..prepared(false) };
+        let list = |items: Vec<Datum>| [Datum::Int(1), Datum::List(items.into())];
+        assert!(many.idle(&list(Vec::new())));
+        assert!(!many.idle(&list(vec![Datum::Int(7)])));
+        // Not a list, or not such a write: the server answers.
+        assert!(!many.idle(&[Datum::Int(1), Datum::Null]));
+        assert!(!prepared(false).idle(&list(Vec::new())));
     }
 
     #[test]

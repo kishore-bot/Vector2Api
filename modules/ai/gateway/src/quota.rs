@@ -18,6 +18,9 @@ use crate::profile::Limits;
 const WINDOW: Duration = Duration::from_secs(60);
 /// The most groups kept at once. Idle ones are dropped first; if none is idle, a new one is refused.
 const MAX_GROUPS: usize = 65_536;
+/// A full book is looked through at most this often: it takes about 12 ms, in which no
+/// other call gets on, and each new name asks for it.
+const LOOK: Duration = Duration::from_secs(1);
 
 /// Who a reservation counts against.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -97,6 +100,8 @@ impl Group {
 #[derive(Default)]
 struct Books {
     groups: HashMap<Key, Group>,
+    /// When the full book was last looked through.
+    looked: Option<Instant>,
     next_id: u64,
 }
 
@@ -120,7 +125,11 @@ impl Ledger {
         let (day, month) = periods();
         let mut books = self.lock();
         // Only a new name needs a place, so only then is the whole book looked through.
-        if books.groups.len() >= MAX_GROUPS && keys.iter().any(|key| !books.groups.contains_key(key)) {
+        if books.groups.len() >= MAX_GROUPS
+            && books.looked.is_none_or(|at| now.duration_since(at) >= LOOK)
+            && keys.iter().any(|key| !books.groups.contains_key(key))
+        {
+            books.looked = Some(now);
             prune(&mut books.groups);
         }
         for key in &keys {
@@ -273,5 +282,32 @@ mod pruning {
         prune(&mut groups);
         assert!(!groups.contains_key(&Key::Tenant("last month".into())));
         assert_eq!(groups.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Instant, Key, LOOK, Ledger, MAX_GROUPS};
+    use crate::profile::Limits;
+
+    const WIDE: Limits = Limits { per_minute: 1000, tokens: 1_000_000, parallel: 100, daily_cost: 1_000_000, monthly_cost: 10_000_000 };
+
+    #[test]
+    fn a_full_book_is_not_looked_through_for_each_new_name() {
+        let ledger = Arc::new(Ledger::default());
+        let call = |name: String| ledger.admit(vec![Key::Tenant(name)], "p", WIDE, 10, 5);
+        for n in 0..MAX_GROUPS {
+            drop(call(format!("t{n}")).expect("a free place"));
+        }
+        let first = Instant::now();
+        assert!(call("new".into()).is_err());
+        let looked = ledger.lock().looked.expect("the full book was looked through");
+        for n in 0..100 {
+            assert!(call(format!("new{n}")).is_err());
+        }
+        // Unless the computer stood still for a second, nobody looked again.
+        assert!(ledger.lock().looked == Some(looked) || first.elapsed() >= LOOK);
+        // Who is in the book goes on.
+        assert!(call("t7".into()).is_ok());
     }
 }

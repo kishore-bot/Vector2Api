@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use v2_db::datum::Datum;
 use v2_db::db::{Db, Limits};
-use v2_db::driver::{Begin, Driver, Rows};
+use v2_db::driver::{Begin, Driver, Fault, Rows};
 use v2_db::failure::Failure;
 use v2_db::model::{Catalog, Field, FieldId, Kind, Model, ModelId, OnDelete, Reference};
-use v2_db::op::Op;
+use v2_db::op::{Filter, Op, Owned, Slot};
 use v2_db::plan::{Answer, Cond, Math, Plan, Sign, Step, StepId, Value};
 use v2_db::reply::Out;
 use v2_db::retry::NoPause;
@@ -395,4 +395,45 @@ async fn the_first_refusal_of_a_trip_is_the_answer() {
     assert!(!marks.is_empty() && marks.iter().all(|mark| mark.rule == "unique"), "{marks:?}");
     // Nothing of either run was kept.
     run(&db, ORPHAN, None, &[Datum::Int(7), Datum::Int(1), Datum::Int(2)]).await.expect("free");
+}
+
+/// Rows with an owner: the server makes their plan five times and then keeps it, the
+/// parent of another tenant is refused with the kept plan too, and no rows are no work.
+#[tokio::test]
+#[ignore = "needs VECTOR_TEST_PG"]
+async fn the_plan_of_many_rows_with_an_owner_is_kept() {
+    let Some((_db, raw, catalog)) = setup("kept").await else { return };
+    sql(&raw, &catalog, &["INSERT INTO w_kept_parent SELECT n, 'a' FROM generate_series(10, 2000) n".into(),
+        "INSERT INTO w_kept_parent VALUES (5, 'b')".into(), "ANALYZE w_kept_parent".into()]).await;
+    let same = Filter::Compare { field: FieldId(1), sign: Sign::Equal, slot: Slot(3) };
+    let op = Op::InsertMany {
+        model: CHILD,
+        values: vec![(FieldId(0), Slot(0)), (FieldId(1), Slot(1)), (FieldId(2), Slot(2))],
+        owned: vec![Owned {
+            model: PARENT,
+            field: FieldId(2),
+            filter: Filter::All(vec![same, Filter::In { field: FieldId(0), slot: Slot(2) }]),
+        }],
+        give: Vec::new(),
+    };
+    let add = raw.prepare(&catalog, &op).expect("prepare");
+    let rows = |ids: &[i64], parent: i64| {
+        let list = |items: Vec<Datum>| Datum::List(items.into());
+        [list(ids.iter().map(|id| Datum::Int(*id)).collect()), list(ids.iter().map(|_| Datum::Text("a".into())).collect()),
+            list(ids.iter().map(|_| Datum::Int(parent)).collect()), Datum::Text("a".into())]
+    };
+    let mut tx = raw.begin(begin(true)).await.expect("begin");
+    for round in 0..9_i64 {
+        raw.run(&mut tx, &add, &rows(&[round * 2, round * 2 + 1], 1)).await.expect("adds");
+    }
+    let asked = |text: &str| Op::Fixed { sql: text.into(), params: Vec::new(), columns: 2, writes: false };
+    let plans = "SELECT generic_plans, custom_plans FROM pg_prepared_statements WHERE statement LIKE 'INSERT INTO \"w_kept_child\"%'";
+    let found = raw.run(&mut tx, &raw.prepare(&catalog, &asked(plans)).expect("prepare"), &[]).await.expect("plans");
+    assert_eq!((found.get(0, 0), found.get(0, 1)), (Ok(Datum::Int(4)), Ok(Datum::Int(5))));
+    assert_eq!(raw.run(&mut tx, &add, &rows(&[], 1)).await.expect("no rows").count(), 0);
+    let all = "SELECT count(*), sum(parent)::bigint FROM w_kept_child";
+    let found = raw.run(&mut tx, &raw.prepare(&catalog, &asked(all)).expect("prepare"), &[]).await.expect("count");
+    assert_eq!((found.get(0, 0), found.get(0, 1)), (Ok(Datum::Int(18)), Ok(Datum::Int(18))));
+    let refused = raw.run(&mut tx, &add, &rows(&[100], 5)).await;
+    assert!(matches!(refused, Err(Fault::Missing { .. })), "the parent of tenant b is refused");
 }

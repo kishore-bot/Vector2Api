@@ -12,7 +12,7 @@ import sys
 
 from vector2 import _logs, _rights
 from vector2._engine import Flow, FlowReading, ModuleFlow, alone
-from vector2._event_loop import chosen
+from vector2._event_loop import chosen, fitting_loop
 from vector2._flows import scope as sending
 from vector2._late import hooks as start_hooks
 from vector2._late import NotNeeded, ready, started, turn_of
@@ -368,9 +368,7 @@ async def serving(app, host=None, port=None, shared=None, listen=True, turn=None
     `listen` False no port is opened: modules still run work and call routes.
     `turn` is of a version of `vector2 dev`: it gives the port when the version
     before has ended."""
-    loop = asyncio.get_running_loop()
-    if _WINDOWS and not isinstance(loop, asyncio.SelectorEventLoop):
-        raise StartupError("On Windows, use asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop).")
+    loop = fitting_loop()
     async with contextlib.AsyncExitStack() as stack:
         # Modules open first, so providers and start hooks can use them, and close last.
         app._open_modules()
@@ -545,6 +543,7 @@ def run_command(app, jobs, folder, flavor):
 
 
 async def _command(app, jobs, folder, flavor):
+    fitting_loop()
     async with contextlib.AsyncExitStack() as stack:
         app._open_modules()
         stack.callback(app._close_modules)

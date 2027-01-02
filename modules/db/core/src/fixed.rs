@@ -64,7 +64,7 @@ fn program(name: String, text: Text, statement: &Statement) -> Program {
         columns: u16::try_from(statement.kinds.len()).unwrap_or(u16::MAX),
         writes,
     };
-    let trip = |fills, ops| Trip { fills, ops, expects: Vec::new(), gates: Vec::new(), checks: Vec::new() };
+    let trip = |fills, ops| Trip { fills, ops, expects: Vec::new(), gates: Vec::new(), checks: Vec::new(), late: Vec::new() };
     let mut trips = vec![trip(fills, 0..1)];
     let mut slots = usize::from(count.0);
     let reply = if statement.kinds.is_empty() {

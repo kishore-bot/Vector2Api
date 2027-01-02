@@ -2,12 +2,12 @@
 
 Write typed Python classes. A Rust engine serves them over HTTP/1.1, HTTP/2 and HTTP/3.
 
-> **2.0.0b3 is a test version.** The API may still change. Without `==2.0.0b3` pip and uv
+> **2.0.0b4 is a test version.** The API may still change. Without `==2.0.0b4` pip and uv
 > give you an older version that works in another way.
 
 ```sh
 uv venv --python 3.15
-uv pip install "vector2api==2.0.0b3"
+uv pip install "vector2api==2.0.0b4"
 uv run --no-project vector2 new shop
 cd shop
 ```

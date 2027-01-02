@@ -64,7 +64,7 @@ def test_each_job_gets_four_arguments_and_the_modules_open_once(monkeypatch):
 
     monkeypatch.setattr(engine, "module_ask", fake_ask)
     jobs = FakeJobs(("db.command/1", "", ["migrate"]), ("db.command/1", "logs", ["status"]))
-    asyncio.run(_loop._command(app, jobs, "/shop", "dev"))
+    asyncio.run(_loop._command(app, jobs, "/shop", "dev"), loop_factory=asyncio.SelectorEventLoop)
     assert seen == [
         ("db.command/1", ("", "/shop", ["migrate"], "dev"), None, ""),
         ("db.command/1", ("logs", "/shop", ["status"], "dev"), None, "logs"),
@@ -81,7 +81,7 @@ def test_a_failure_becomes_exit_1_and_the_modules_still_close(monkeypatch):
 
     monkeypatch.setattr(engine, "module_ask", failing_ask)
     jobs = FakeJobs(("db.command/1", "", []))
-    asyncio.run(_loop._command(app, jobs, "/shop", "dev"))
+    asyncio.run(_loop._command(app, jobs, "/shop", "dev"), loop_factory=asyncio.SelectorEventLoop)
     code, text = jobs.answers[0]
     assert code == 1
     assert text.startswith("error: ")
@@ -102,6 +102,6 @@ def test_a_module_that_cannot_prepare_stops_the_command_and_nothing_runs():
     app = UnpreparedApp()
     jobs = FakeJobs(("db.command/1", "", ["start"]))
     with pytest.raises(StartupError, match="jobs cannot start: the table is not allowed"):
-        asyncio.run(_loop._command(app, jobs, "/shop", "release"))
+        asyncio.run(_loop._command(app, jobs, "/shop", "release"), loop_factory=asyncio.SelectorEventLoop)
     assert jobs.answers == []
     assert [one for one in app.events if one != "rules"] == ["open", "close"]

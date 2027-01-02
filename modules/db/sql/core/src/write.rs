@@ -83,9 +83,21 @@ pub(crate) fn insert_many(
             .position(|(id, _)| *id == check.field)
             .ok_or_else(|| "the owner field must be one of the written fields".to_owned())?;
         let key = cx.column(&source, &format!("v{index}"));
+        let check = &of_one_row(cx, check, values[index].1)?;
         checks.push(owner_exists(cx, check, &key, field_of(model, check.field)?.nullable)?);
     }
-    let from = cx.d.lists(&args, &source, &names, true);
+    let from = match args.first() {
+        // PostgreSQL does not know the length of a list before the run. It guesses ten rows
+        // with a look at the owner for each, finds a plan for the real list cheaper, and
+        // plans every run anew. Of an unknown limit it expects a tenth: one row, and it
+        // keeps the plan, which is the same for any number of rows.
+        Some(first) if !checks.is_empty() => format!(
+            "(SELECT * FROM {} LIMIT cardinality({first})) AS {}",
+            cx.d.lists(&args, "x", &names, true),
+            cx.d.quote(&source)
+        ),
+        _ => cx.d.lists(&args, &source, &names, true),
+    };
     let mut sql = format!(
         "INSERT INTO {} ({}) SELECT {} FROM {from}",
         cx.d.quote(&model.table),
@@ -218,6 +230,7 @@ pub(crate) fn update_many(
             .position(|(id, _)| *id == check.field)
             .ok_or_else(|| "the owner field must be one of the written fields".to_owned())?;
         let value = cx.column(&source, &format!("v{}", index + 1));
+        let check = &of_one_row(cx, check, set[index].1)?;
         checks.push(owner_exists(cx, check, &value, field_of(model, check.field)?.nullable)?);
     }
     let mut where_parts = vec![
@@ -274,6 +287,18 @@ fn set_put<'p>(set: &'p [(FieldId, Put)], check: &Owned) -> Result<&'p Put, Stri
         .find(|(id, _)| *id == check.field)
         .map(|(_, put)| put)
         .ok_or_else(|| "the owner field must be one of the written fields".to_owned())
+}
+
+/// The owner check of one row out of a list. That the key of the owner is in the list is
+/// true for every row of the list, and asking it would read the whole list for each row.
+/// The rules beside it stay: the tenant, the deleted mark and `only`.
+fn of_one_row(cx: &Cx<'_>, check: &Owned, list: Slot) -> Result<Owned, String> {
+    let key = cx.model(check.model)?.key;
+    let mut check = check.clone();
+    if let Filter::All(parts) = &mut check.filter {
+        parts.retain(|part| *part != Filter::In { field: key, slot: list });
+    }
+    Ok(check)
 }
 
 /// `EXISTS` for the owner row: its key is `key`, and it must match the filter
