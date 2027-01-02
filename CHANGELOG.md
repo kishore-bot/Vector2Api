@@ -4,6 +4,21 @@ What is new, and what you must know before you update. The newest version is at 
 When versions come and how long they get corrections: [SECURITY.md](SECURITY.md) and
 [Releases & support](https://vector2api-docs.vercel.app/releases.html).
 
+## 2.0.0b4
+
+### New
+
+- **[`vector2 update`](docs/modules.md#update)** brings the engine and all modules to the
+  newest version, with their lines in `pyproject.toml`. Before, the modules stayed old when
+  only `vector2api` was updated. `vector2 check` now warns of such a module, and
+  `vector2 install` adds nothing beside it.
+  From 2.0.0b3: `uv pip install "vector2api==2.0.0b4"`, then `vector2 update`.
+
+### Repaired
+
+- `vector2 install` wrote a second line for a module that was already in a group of
+  `pyproject.toml`, such as `dev`.
+
 ## 2.0.0b3
 
 A test version, for everybody who tries 2.0. It closes security holes of 2.0.0b2, so please

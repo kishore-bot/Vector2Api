@@ -136,9 +136,9 @@ fn row(text: &str, folder: &str, file: &Path) -> String {
 }
 
 /// The words of `vector2`, as `RESERVED` of the loader and `args.rs` have them.
-const ENGINE_WORDS: [&str; 18] = [
+const ENGINE_WORDS: [&str; 19] = [
     "_child", "advise", "audit", "call", "check", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new",
-    "remove", "run", "secrets", "split",
+    "remove", "run", "secrets", "split", "update",
 ];
 
 /// The text of `key` in every table of `list`.

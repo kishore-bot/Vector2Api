@@ -33,6 +33,43 @@ It uses `uv`. Without `uv` it falls back to `pip` and says so.
 
 An installed module that is not in `use` is not loaded and costs nothing.
 
+## Update
+
+```bash
+vector2 update            # the engine and all modules to the newest version
+vector2 update 2.0.0b4    # to this version
+```
+
+The engine and its modules belong together: every module has the version of its engine. So
+do not update `vector2api` alone. When it happened, `vector2 check` says so, and
+`vector2 update` mends it:
+
+```text
+warning: login is 2.0.0b2, the engine is 2.0.0b3. Run: vector2 update
+```
+
+- **What it changes.** The packages in the environment of this `vector2`, and their lines in
+  `pyproject.toml`: in `dependencies`, in `optional-dependencies` and in every group. All
+  other lines stay as they are. A line that it cannot change is named, with exit code 1.
+  After it, run `uv lock` if you have a `uv.lock`.
+- **The newest version** is a test version such as `2.0.0b4` only when you have a test version
+  now. Name one to get it in any case.
+- **Before you run it**, stop the app. Then read "Before you update" in the
+  [change notes](https://github.com/kishore-bot/Vector2Api/blob/release/CHANGELOG.md), and
+  run `vector2 migrate`.
+- **When it fails in the middle**, it says what is new and what is not. Mend what it names and
+  run it again.
+- **An older version is refused.** The databases may have the changes of the newer version
+  already. To go back, restore the copy of your database and install the older version from
+  the `pyproject.toml` and `uv.lock` in your Git history.
+- **A module that the new version does not have** stops it before any module is changed. Take
+  it out with `vector2 remove NAME`.
+- `vector2 update --from FOLDER` takes the engine and the modules from a folder and needs no
+  network.
+
+2.0.0b3 and older have no `vector2 update`. Update the engine first, then the modules:
+`uv pip install "vector2api==2.0.0b4"`, then `vector2 update`.
+
 ## Take one out
 
 ```bash

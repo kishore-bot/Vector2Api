@@ -65,6 +65,10 @@ Usage:
       Known faults in the packages of the project. Sends their names and versions
       to api.osv.dev, nothing else. Exit code 1 on a fault, 2 when it could not
       check.
+  vector2 update [VERSION] [--from FOLDER]
+      The engine and all modules of this Python to the newest version, or to
+      VERSION, with their lines in pyproject.toml. FOLDER holds the wheels when
+      there is no network. An older version is refused.
   vector2 new NAME [--shape monolith|modular|services] [--from FOLDER] [--no-install]
               [--no-container]
       A new app in the folder NAME, with one feature and .venv. A released

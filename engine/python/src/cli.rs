@@ -133,13 +133,13 @@ fn program(py: Python<'_>) -> Option<i32> {
     }))
 }
 
-/// `vector2 install|remove|list|info`: the Python that runs the command is the
+/// `vector2 install|update|remove|list|info`: the Python that runs the command is the
 /// one that gets the wheels.
 fn modules_command(py: Python<'_>, job: &v2_cli::Job) -> i32 {
     let result = module_env(py)
         .map_err(|error| error.to_string())
         .and_then(|env| v2_cli::modules::run(&env, job));
-    finish_text(result)
+    result.unwrap_or_else(|text| finish_text(Err(text)))
 }
 
 fn module_env(py: Python<'_>) -> PyResult<v2_cli::ModuleEnv> {

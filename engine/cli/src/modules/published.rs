@@ -9,14 +9,15 @@ use std::path::Path;
 
 use super::env::dist_of;
 use crate::edit::file;
+use crate::edit::requirements::{LINUX, WINDOWS};
 
 pub const LIST: &str = "_modules.txt";
 
 /// The end of a wheel name, and for which computers it is. Empty: for all.
 const SYSTEMS: [(&str, &str); 3] = [
     ("-any.whl", ""),
-    ("win_amd64.whl", "sys_platform == 'win32' and platform_machine == 'AMD64'"),
-    ("_x86_64.whl", "sys_platform == 'linux' and platform_machine == 'x86_64'"),
+    ("win_amd64.whl", WINDOWS),
+    ("_x86_64.whl", LINUX),
 ];
 
 /// The place of this computer in `SYSTEMS`.
