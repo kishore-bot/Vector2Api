@@ -15,6 +15,7 @@ const S: Arg = Arg::int("seconds");
 pub(crate) const ACQUIRE: Fun = Fun("acquire lease");
 pub(crate) const RENEW: Fun = Fun("renew lease");
 pub(crate) const RELEASE: Fun = Fun("release lease");
+pub(crate) const GIVE_BACK: Fun = Fun("give back lease");
 pub(crate) const PEEK: Fun = Fun("read lease table");
 pub(crate) const HELD: &str = "E_LOCK_HELD";
 
@@ -22,7 +23,7 @@ pub(crate) fn tables() -> [Table; 1] {
     [Table::new(LEASES, Tenant::NoTenant).key(KEY).column(TOKEN).column(UNTIL).column(FENCE)]
 }
 
-pub(crate) fn plans() -> [Function; 4] {
+pub(crate) fn plans() -> [Function; 5] {
     let owner = || change(LEASES).when(KEY.eq(K)).when(TOKEN.eq(T)).when(FENCE.eq(F)).when(UNTIL.gt(clock()));
     [
         Function::new(ACQUIRE, &[K, T, S])
@@ -43,6 +44,11 @@ pub(crate) fn plans() -> [Function; 4] {
             .gives_count(),
         Function::new(RELEASE, &[K, T, F])
             .then(owner().set(UNTIL.set(none())).set(TOKEN.set(none())))
+            .gives_count(),
+        // For a lease that nobody was told of, so nobody knows its number. The token is
+        // 128 random bits of one acquisition: it alone says whose it is.
+        Function::new(GIVE_BACK, &[K, T])
+            .then(change(LEASES).when(KEY.eq(K)).when(TOKEN.eq(T)).set(UNTIL.set(none())).set(TOKEN.set(none())))
             .gives_count(),
         Function::new(PEEK, &[]).then(find(LEASES).limit(1)).gives(&[KEY]),
     ]

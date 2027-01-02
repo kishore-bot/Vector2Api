@@ -3,7 +3,7 @@
 mod service;
 mod store;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use v2_db_use::Store;
 use v2_sdk::{Args, Error, Host, Module, Service, Settings, settings};
@@ -32,6 +32,8 @@ impl Settings for Config {
 pub struct State {
     store: Store,
     global: bool,
+    /// Leases that the database may have taken although their caller got an error.
+    owed: Mutex<Vec<service::Owed>>,
 }
 
 pub struct Locks;
@@ -48,11 +50,12 @@ impl Module for Locks {
         Service::later("locks.acquire/1", service::acquire),
         Service::later("locks.renew/1", service::renew),
         Service::later("locks.release/1", service::release),
+        Service::later("locks.settle/1", service::settle),
     ];
 
     fn open(config: Config, host: &Host) -> Result<Arc<State>, Error> {
         let store = Store::open(host.uses(), 0, &config.database, Self::NAME, &store::tables(), &store::plans())?;
-        Ok(Arc::new(State { store, global: config.global }))
+        Ok(Arc::new(State { store, global: config.global, owed: Mutex::default() }))
     }
 }
 

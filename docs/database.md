@@ -357,8 +357,9 @@ POST /tickets -> 200 {"id": 2, "number": 2}
   command takes it off. Queries, streams and sessions never take it.
 - A command with `lock=` uses exactly one database, `[db]` or one `[db.NAME]`.
 - PostgreSQL takes an advisory lock that goes in the same trip as `BEGIN`, and
-  frees it before the disk has written the commit (see below). SQLite runs one writing transaction at a time anyway. The other databases have
-  no such lock: the start and `vector2 check` refuse `lock=`.
+  frees it before the disk has written the commit (see below). SQLite runs one writing
+  transaction at a time in the whole database: there `lock=` with any name waits for every
+  other write. The other databases have no such lock: the start and `vector2 check` refuse `lock=`.
 - One process uses at most two connections for a lock, so a busy tenant does not
   use up the pool. The others wait without a connection, first come, first
   served. A wait in the process or in the database ends after
