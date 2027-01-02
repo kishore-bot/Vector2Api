@@ -216,11 +216,19 @@ async def test_off_reads_no_proof(tmp_path, serving):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="several workers need Linux")
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
 async def test_two_workers_take_one_proof_once(tmp_path):
     port = free_port()
     text = config(tmp_path, "optional", server=f"port = {port}\nworkers = 2")
     await made(tmp_path, text.replace("workers = 2", "workers = 1"))
     (tmp_path / "vector.toml").write_text(text, encoding="utf-8")
+    # One key for both workers: with a key of its own each would refuse the tokens of the
+    # other one, and no proof would ever come to both.
+    made_key = "openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER | base64 -w0"
+    secret = subprocess.run(made_key, shell=True, capture_output=True, text=True, check=True).stdout
+    for words, given in ((["init"], None), (["set", "login.key"], secret)):
+        subprocess.run([sys.executable, "-m", "vector2", "secrets", *words], cwd=tmp_path, input=given,
+                       capture_output=True, text=True, timeout=60, check=True)
     (tmp_path / "app.py").write_text(ORDERS + "\nif __name__ == \"__main__\":\n    app.run()\n", encoding="utf-8")
     log = tmp_path / "server.log"
     with log.open("w") as out:
@@ -231,6 +239,10 @@ async def test_two_workers_take_one_proof_once(tmp_path):
         await asyncio.sleep(1)
         client, key = Client(port), testing.DpopKey()
         token = (await sign_up(client, key))["access_token"]
+        # Every worker takes the token, so the refusals below are for the proof alone.
+        for _ in range(20):
+            alone = await client.call("GET", "/orders/mine", None, with_token(key, token, "GET", "/orders/mine"))
+            assert alone.status == 200, log.read_text()
         for _ in range(10):
             headers = with_token(key, token, "GET", "/orders/mine")
             answers = await asyncio.gather(*[client.call("GET", "/orders/mine", None, headers) for _ in range(12)])
