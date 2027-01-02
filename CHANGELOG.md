@@ -20,10 +20,14 @@ When versions come and how long they get corrections: [SECURITY.md](SECURITY.md)
   the server made a new plan at each run, and looked through the whole list again for each row.
   Now it keeps the plan. 5,000 rows took 283 ms and take 37; a list without rows is not sent.
 - **SQLite:** a command takes the one writer with its first statement, not before, and the next
-  command stands behind its commit. Before, both waited for ways between threads.
+  command stands behind its commit. Before, both waited for ways between threads. In our test
+  on Linux this gave 10 % more writes.
 - **Reads that follow each other** go to PostgreSQL as one statement also when a later one has
   a value of its own, such as `get(Project, id)` and then a count up to a date. The order of
-  the errors stays: "not found" comes before a bad value of the next read.
+  the errors stays: "not found" comes before a bad value of the next read. In our test such a
+  page answered 49 % more requests with 1 CPU and 10 % more with 4.
+- All numbers, also where other servers are faster:
+  [Performance](https://vector2api-docs.vercel.app/performance.html).
 
 ### Repaired
 

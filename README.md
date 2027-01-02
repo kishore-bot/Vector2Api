@@ -85,6 +85,18 @@ More in [the advisor guide](docs/advisor.md).
 
 A route that only hands on to the database never runs Python.
 
+## How fast it is
+
+The same todo API on one laptop, measured on 2 January 2027: 32 clients, server with 1 CPU, requests in a second:
+
+| | 2.0 | Go | Spring Boot | FastAPI |
+| --- | --- | --- | --- | --- |
+| Read one task | 23,962 | 7,287 | 8,539 | 1,672 |
+| Change a task, each app as it is written | 3,385 | 639 | 570 | 421 |
+| Change a task, all with the same lock and the same wait for the disk | 605 | 639 | 570 | 421 |
+
+2.0 locks less than the other three apps, and that makes most of the lead in writes. With 4 CPUs the reads are closer, and Spring Boot is ahead in statistics. All numbers, and where 2.0 loses: [Performance](https://vector2api-docs.vercel.app/performance.html).
+
 ## What is in it
 
 The engine is small. Everything else is a module that you add when you need it, for example `vector2 install postgres`. A module that you do not use costs nothing.
@@ -97,7 +109,7 @@ The engine is small. Everything else is a module that you add when you need it, 
 | **Background** | [Events](docs/events.md), [batches](docs/batches.md), [sagas](docs/sagas.md), [brokers](docs/brokers.md), [locks](docs/locks.md), [flags](docs/flags.md) |
 | **AI** | [Agent memory](docs/agent-memory.md), [sandbox](docs/sandbox.md), [evals](docs/evals.md), [A2A](docs/a2a.md), [MCP tools](docs/mcp_client.md), [LangChain](docs/langchain.md) |
 | **Connect** | [HTTP](docs/http.md), [gRPC](docs/grpc.md), [GraphQL](docs/graphql.md), [MQTT](docs/mqtt.md), [webhooks](docs/webhooks.md), [mail, SMS, push](docs/notify.md), [payments](docs/payments.md) |
-| **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [doctor and audit](docs/doctor.md), [profiler](docs/profiler.md), [build](docs/build.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
+| **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [update](docs/modules.md#update), [doctor and audit](docs/doctor.md), [profiler](docs/profiler.md), [build](docs/build.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
 
 ## One code base, three shapes
 
