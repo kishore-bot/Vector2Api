@@ -7,7 +7,6 @@ import importlib.util
 import os
 import subprocess
 import sys
-import tempfile
 import tomllib
 from datetime import UTC, datetime, timedelta
 
@@ -268,7 +267,11 @@ def make(**more):
 '''
 
 
-def test_the_tables_of_modules_are_made_and_every_entry_gets_its_own(tmp_path):
+def test_the_tables_of_modules_are_made_and_every_entry_gets_its_own(tmp_path, tmp_path_factory, monkeypatch):
+    # A folder of its own for what is there only for a moment: another run of the tests
+    # on this computer uses the common one too.
+    passing = tmp_path_factory.mktemp("passing")
+    monkeypatch.setenv("TMPDIR", str(passing))
     second = "\n".join(CONFIG.splitlines())
     settings = f'[modules]\nuse = ["db", "postgres", "testing", "jobs"]\n[db]\n{CONFIG}\n[db.logs]\n{second}\n'
     (tmp_path / "vector.toml").write_text(settings, encoding="utf-8")
@@ -290,7 +293,7 @@ def test_the_tables_of_modules_are_made_and_every_entry_gets_its_own(tmp_path):
     asyncio.run(main())
     # The project got no file of a migration.
     assert sorted(one.name for one in tmp_path.iterdir() if one.name != "__pycache__") == ["vector.toml", "work_app.py"]
-    assert os.listdir(tempfile.gettempdir()) and not [n for n in os.listdir(tempfile.gettempdir()) if n.startswith("v2-test-tables-")]
+    assert not [one.name for one in passing.iterdir() if one.name.startswith("v2-test-tables-")]
 
 
 TIME_APP = '''
