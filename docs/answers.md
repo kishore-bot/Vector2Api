@@ -163,7 +163,7 @@ class Followers:
   `Inject[...]`. The service's own attributes are filled in as always.
 - It runs **after the commit and after the answer was handed to the network**,
   so it cannot change the answer and the client does not wait for it. It has a
-  scope and a transaction of its own.
+  scope and a transaction of its own, which commits when the method ends.
 - Nothing runs for an error, a refused request, a stream or a session, and a
   repeated `once=True` request. A route with a step of a module around it, such
   as `@paid`, cannot have it: the step may still refuse the answer, so the start
