@@ -2,24 +2,29 @@
 //! worst case before it starts. The seat settles with the real usage; if it is
 //! dropped first (cancelled, timed out), it charges the reservation as spent.
 //! Requests, tokens and calls at once are counted for each profile, so heavy use of one
-//! does not close another. Money is one budget for all profiles.
+//! does not close another. Money is one budget for all profiles: what runs now is
+//! reserved here, what was spent stands in `spent.rs`, so a name that does nothing keeps
+//! no place here.
 //! Each worker counts for itself; the durable ledger comes later.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use v2_sdk::Error;
+use v2_sdk::{Error, Host, Level};
 
 use crate::cells::Asker;
-use crate::error::{busy, quota, spend};
+use crate::error::{busy, full, quota, spend};
 use crate::profile::Limits;
+use crate::spent::{MAX_NAMES, Spent};
 
 const WINDOW: Duration = Duration::from_secs(60);
-/// The most groups kept at once. Idle ones are dropped first; if none is idle, a new one is refused.
+/// The most groups of one minute. Idle ones are dropped first; if none is idle, a new one is refused.
 const MAX_GROUPS: usize = 65_536;
-/// A full book is looked through at most this often: it takes about 12 ms, in which no
-/// other call gets on, and each new name asks for it.
+/// The book is looked through when it doubled since the last time, not below this size.
+const SWEEP: usize = 1024;
+/// And at most this often: a full book takes about 12 ms, in which no other call gets
+/// on, and each new name asks for it.
 const LOOK: Duration = Duration::from_secs(1);
 
 /// Who a reservation counts against.
@@ -56,10 +61,6 @@ struct Group {
     /// By the name of the profile: at most as many as the settings name.
     lanes: HashMap<String, Lane>,
     pending_cost: u64,
-    day: u64,
-    day_cost: u64,
-    month: u64,
-    month_cost: u64,
 }
 
 impl Lane {
@@ -80,28 +81,18 @@ impl Lane {
 }
 
 impl Group {
-    /// Rolls the day and the month over, so each cost starts at zero in a new period.
-    fn roll(&mut self, day: u64, month: u64) {
-        if self.day != day {
-            self.day = day;
-            self.day_cost = 0;
-        }
-        if self.month != month {
-            self.month = month;
-            self.month_cost = 0;
-        }
-    }
-
     fn idle(&self) -> bool {
-        self.lanes.is_empty() && self.pending_cost == 0 && self.day_cost == 0 && self.month_cost == 0
+        self.lanes.is_empty() && self.pending_cost == 0
     }
 }
 
 #[derive(Default)]
 struct Books {
     groups: HashMap<Key, Group>,
-    /// When the full book was last looked through.
+    spent: Spent,
+    /// When the book was last looked through, and the size that asks for the next time.
     looked: Option<Instant>,
+    sweep_at: usize,
     next_id: u64,
 }
 
@@ -109,9 +100,15 @@ struct Books {
 #[derive(Default)]
 pub(crate) struct Ledger {
     books: Mutex<Books>,
+    /// For the line that says that the book is full. None in a test.
+    host: Option<Host>,
 }
 
 impl Ledger {
+    pub(crate) fn new(host: Host) -> Self {
+        Self { host: Some(host), ..Self::default() }
+    }
+
     /// Reserves one call of `profile` against every group. All groups pass or none is charged.
     pub(crate) fn admit(
         self: &Arc<Self>,
@@ -124,39 +121,59 @@ impl Ledger {
         let now = Instant::now();
         let (day, month) = periods();
         let mut books = self.lock();
+        books.spent.turn(month);
         // Only a new name needs a place, so only then is the whole book looked through.
-        if books.groups.len() >= MAX_GROUPS
+        let new = keys.iter().filter(|key| !books.groups.contains_key(key)).count();
+        if new > 0
+            && books.groups.len() + new > books.sweep_at.max(SWEEP)
             && books.looked.is_none_or(|at| now.duration_since(at) >= LOOK)
-            && keys.iter().any(|key| !books.groups.contains_key(key))
         {
             books.looked = Some(now);
-            prune(&mut books.groups);
+            books.sweep(now);
         }
-        for key in &keys {
-            if !books.groups.contains_key(key) && books.groups.len() >= MAX_GROUPS {
-                return Err(busy());
+        if new > 0 && books.groups.len() + new > MAX_GROUPS {
+            return Err(busy());
+        }
+        // The place for what the call will have cost is kept before it runs.
+        if cost > 0 && !books.spent.takes(&keys) {
+            let tell = books.spent.tell();
+            drop(books);
+            if let Some(host) = self.host.as_ref().filter(|_| tell) {
+                host.log(Level::Warn, &format!(
+                    "ai: {MAX_NAMES} tenants and users have spent money in this month, the most that one worker keeps, \
+                     so new ones are refused until the month ends"
+                ));
             }
+            return Err(full());
         }
         let id = books.next_id;
         books.next_id = books.next_id.wrapping_add(1);
         for key in &keys {
-            let group = books.groups.entry(key.clone()).or_default();
-            group.roll(day, month);
-            if let Some(lane) = group.lanes.get_mut(profile) {
-                lane.expire(now);
+            let (today, this_month) = books.spent.of(key, day);
+            let mut pending = 0;
+            if let Some(group) = books.groups.get_mut(key) {
+                pending = group.pending_cost;
+                if let Some(lane) = group.lanes.get_mut(profile) {
+                    lane.expire(now);
+                }
             }
-            let (calls, held, running) =
-                group.lanes.get(profile).map_or((0, 0, 0), |lane| (lane.requests.len() as u64, lane.token_sum, lane.running));
+            let (calls, held, running) = books
+                .groups
+                .get(key)
+                .and_then(|group| group.lanes.get(profile))
+                .map_or((0, 0, 0), |lane| (lane.requests.len() as u64, lane.token_sum, lane.running));
             if calls + 1 > limits.per_minute || held.saturating_add(tokens) > limits.tokens || running + 1 > limits.parallel {
                 return Err(quota());
             }
-            if group.day_cost.saturating_add(group.pending_cost).saturating_add(cost) > limits.daily_cost
-                || group.month_cost.saturating_add(group.pending_cost).saturating_add(cost) > limits.monthly_cost
-            {
+            let wanted = pending.saturating_add(cost);
+            if today.saturating_add(wanted) > limits.daily_cost || this_month.saturating_add(wanted) > limits.monthly_cost {
                 return Err(spend());
             }
         }
         for key in &keys {
+            if cost > 0 {
+                books.spent.add(key, day, 0);
+            }
             let group = books.groups.entry(key.clone()).or_default();
             group.pending_cost += cost;
             let lane = group.lanes.entry(profile.to_owned()).or_default();
@@ -179,9 +196,12 @@ impl Ledger {
         let now = Instant::now();
         let (day, month) = periods();
         let mut books = self.lock();
+        books.spent.turn(month);
         for key in keys {
+            if actual.1 > 0 {
+                books.spent.add(key, day, actual.1);
+            }
             let Some(group) = books.groups.get_mut(key) else { continue };
-            group.roll(day, month);
             if let Some(lane) = group.lanes.get_mut(profile) {
                 lane.expire(now);
                 if let Some(slot) = lane.tokens.iter_mut().find(|(_, slot, _)| *slot == id) {
@@ -191,25 +211,23 @@ impl Ledger {
                 lane.running = lane.running.saturating_sub(1);
             }
             group.pending_cost = group.pending_cost.saturating_sub(reserved.1);
-            group.day_cost = group.day_cost.saturating_add(actual.1);
-            group.month_cost = group.month_cost.saturating_add(actual.1);
         }
     }
 }
 
-/// Drops groups that hold nothing now. A group with spend today or this month stays;
-/// the spend of a day or month that is over counts for nothing.
-fn prune(groups: &mut HashMap<Key, Group>) {
-    let now = Instant::now();
-    let (day, month) = periods();
-    groups.retain(|_, group| {
-        group.lanes.retain(|_, lane| {
-            lane.expire(now);
-            !lane.idle()
+impl Books {
+    /// Drops the groups that hold nothing now, and gives their memory back.
+    fn sweep(&mut self, now: Instant) {
+        self.groups.retain(|_, group| {
+            group.lanes.retain(|_, lane| {
+                lane.expire(now);
+                !lane.idle()
+            });
+            !group.idle()
         });
-        group.roll(day, month);
-        !group.idle()
-    });
+        self.sweep_at = (self.groups.len() * 2).clamp(SWEEP, MAX_GROUPS);
+        self.groups.shrink_to(self.sweep_at);
+    }
 }
 
 /// The day and the month of now, in UTC, as numbers that change at each period.
@@ -266,31 +284,53 @@ impl Drop for Seat {
 }
 
 #[cfg(test)]
-mod pruning {
-    use super::{Group, Key, periods, prune};
-    use std::collections::HashMap;
-
-    #[test]
-    fn spend_of_a_past_period_does_not_keep_a_group() {
-        let (day, month) = periods();
-        let mut groups = HashMap::new();
-        let spent = |day, month| Group { day, month, day_cost: 1, month_cost: 1, ..Group::default() };
-        groups.insert(Key::Tenant("last month".into()), spent(day - 40, month - 1));
-        groups.insert(Key::Tenant("today".into()), spent(day, month));
-        // Yesterday's spend of this month still counts against the monthly limit.
-        groups.insert(Key::Tenant("this month".into()), spent(day - 1, month));
-        prune(&mut groups);
-        assert!(!groups.contains_key(&Key::Tenant("last month".into())));
-        assert_eq!(groups.len(), 2);
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::{Arc, Instant, Key, LOOK, Ledger, MAX_GROUPS};
+    use super::{Arc, Instant, Key, LOOK, Ledger, MAX_GROUPS, WINDOW};
     use crate::profile::Limits;
 
     const WIDE: Limits = Limits { per_minute: 1000, tokens: 1_000_000, parallel: 100, daily_cost: 1_000_000, monthly_cost: 10_000_000 };
+
+    /// As if a minute had gone by: no call of before counts for a limit of a minute.
+    fn a_minute_later(ledger: &Ledger) {
+        let mut books = ledger.lock();
+        books.looked = None;
+        for lane in books.groups.values_mut().flat_map(|group| group.lanes.values_mut()) {
+            lane.requests.iter_mut().for_each(|at| *at -= WINDOW);
+            lane.tokens.iter_mut().for_each(|(at, _, _)| *at -= WINDOW);
+        }
+    }
+
+    #[test]
+    fn who_spent_money_earlier_takes_no_place_from_a_new_name() {
+        let ledger = Arc::new(Ledger::default());
+        let call = |name: String| ledger.admit(vec![Key::Tenant(name)], "p", WIDE, 10, 5);
+        for n in 0..MAX_GROUPS {
+            call(format!("t{n}")).expect("a free place").settle(10, 5);
+        }
+        a_minute_later(&ledger);
+        assert!(call("new".into()).is_ok());
+    }
+
+    #[test]
+    fn a_budget_holds_after_the_group_is_gone() {
+        let ledger = Arc::new(Ledger::default());
+        let tight = Limits { daily_cost: 100, monthly_cost: 100, ..WIDE };
+        let ann = || Key::of(Some(&crate::cells::Asker { tenant: "shop".into(), user: "ann".into() }));
+        ledger.admit(ann(), "p", tight, 10, 60).expect("in the budget").settle(10, 60);
+        a_minute_later(&ledger);
+        ledger.lock().sweep(Instant::now());
+        assert!(ledger.lock().groups.is_empty());
+        assert!(ledger.admit(ann(), "p", tight, 10, 41).is_err());
+        // A refused call leaves nothing behind, and one that runs is not swept away.
+        assert!(ledger.lock().groups.is_empty());
+        let running = ledger.admit(ann(), "p", tight, 10, 40).expect("the rest of the budget");
+        a_minute_later(&ledger);
+        ledger.lock().sweep(Instant::now());
+        assert_eq!(ledger.lock().groups.len(), 2);
+        assert!(ledger.admit(ann(), "p", tight, 10, 1).is_err(), "its cost is still reserved");
+        running.release();
+        assert!(ledger.admit(ann(), "p", tight, 10, 40).is_ok());
+    }
 
     #[test]
     fn a_full_book_is_not_looked_through_for_each_new_name() {
@@ -299,6 +339,7 @@ mod tests {
         for n in 0..MAX_GROUPS {
             drop(call(format!("t{n}")).expect("a free place"));
         }
+        ledger.lock().looked = None;
         let first = Instant::now();
         assert!(call("new".into()).is_err());
         let looked = ledger.lock().looked.expect("the full book was looked through");

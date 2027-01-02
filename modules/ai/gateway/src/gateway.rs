@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use v2_client::{Client, Options};
-use v2_sdk::Error;
+use v2_sdk::{Error, Host};
 
 use crate::quota::Ledger;
 use crate::settings::GatewaySettings;
@@ -33,7 +33,7 @@ impl Gateway {
     ///
     /// # Errors
     /// The CA file or the system's certificates cannot be read.
-    pub fn new(settings: GatewaySettings) -> Result<Self, Error> {
+    pub fn new(settings: GatewaySettings, host: Host) -> Result<Self, Error> {
         let options = Options {
             connect: Duration::from_secs(5),
             first_byte: Duration::from_secs(60),
@@ -50,7 +50,7 @@ impl Gateway {
             inner: Arc::new(Inner {
                 settings,
                 client,
-                ledger: Arc::new(Ledger::default()),
+                ledger: Arc::new(Ledger::new(host)),
                 upstreams: Arc::new(Upstreams::default()),
                 streams: Arc::new(Streams::default()),
             }),

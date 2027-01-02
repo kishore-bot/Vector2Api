@@ -26,6 +26,7 @@ mod send;
 mod service;
 mod settings;
 mod speech;
+mod spent;
 mod stream_run;
 mod streams;
 mod upstream;
@@ -61,8 +62,8 @@ impl Module for Ai {
         Service::now("ai.input/1", service::input),
     ];
 
-    fn open(settings: GatewaySettings, _host: &Host) -> Result<Gateway, Error> {
-        Gateway::new(settings)
+    fn open(settings: GatewaySettings, host: &Host) -> Result<Gateway, Error> {
+        Gateway::new(settings, *host)
     }
 }
 

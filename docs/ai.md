@@ -171,5 +171,9 @@ limited login and cannot approve.
 
 ## Limits
 - `[ai]` limits start at zero again when a worker restarts.
+- With prices set, one worker keeps what 917,504 tenants and users spent in a month. When
+  more come, a new one gets 503 `E_UNAVAILABLE` until the month ends, and the log says so
+  once. Without prices this list stays empty. At most 65,536 tenants and
+  users can call in one minute.
 - `@agent` takes no `rate=` or `guards=`; `guards=` of the unit count.
 - A stream gives text only, no tool calls and no usage.

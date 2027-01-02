@@ -28,6 +28,11 @@ pub(crate) fn busy() -> Error {
     Error::refused("E_UNAVAILABLE", "too many model calls are running in this worker; try again")
 }
 
+/// The list of who spent money in this month has no place for a new name.
+pub(crate) fn full() -> Error {
+    Error::refused("E_UNAVAILABLE", "the AI budget list of this server is full; try again later")
+}
+
 /// A profile or a stream is not here. The text does not say whether another caller owns it.
 pub(crate) fn not_found(text: &str) -> Error {
     Error::refused("E_NOT_FOUND", text)
