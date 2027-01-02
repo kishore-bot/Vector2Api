@@ -140,7 +140,7 @@ pub(super) fn modules(env: &Env, from: Option<&Path>, engine_is_new: bool) -> Re
     })?;
     if !specs.is_empty() {
         let tool = installer::detect();
-        println!("installing {} modules with {}...", specs.len(), if tool == Tool::Uv { "uv" } else { "pip" });
+        println!("installing {} module(s) with {}...", specs.len(), if tool == Tool::Uv { "uv" } else { "pip" });
         let wanted: Vec<String> = specs.iter().map(|(_, spec)| spec.clone()).collect();
         let done = match from {
             Some(folder) => installer::install(tool, env, &wanted, folder),
