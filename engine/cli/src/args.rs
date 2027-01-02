@@ -94,7 +94,7 @@ pub enum Command {
     NewContainer(Target),
     /// `split` and `join`: another shape for one feature.
     Reshape(Reshape),
-    /// `install`, `remove`, `list`, `info`: the modules of the app.
+    /// `install`, `update`, `remove`, `list`, `info`: the modules of the app.
     Modules(Job),
     /// `report`: failures and speed, for the maker of the engine. Sends nothing.
     Trouble(Trouble),
@@ -169,7 +169,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 _ => Command::Template(child),
             })
         }
-        "install" | "remove" | "list" | "info" => Ok(Command::Modules(parse_modules(word, rest)?)),
+        "install" | "remove" | "list" | "info" | "update" => Ok(Command::Modules(parse_modules(word, rest)?)),
         "secrets" => Ok(Command::Secrets(parse_secrets(rest)?)),
         "config" => Ok(Command::Config(parse_config(rest)?)),
         "new" => parse_new(rest),
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn engine_words_never_become_named_commands() {
-        for word in ["_child", "advise", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "report", "run", "secrets", "split"] {
+        for word in ["_child", "advise", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join", "list", "new", "remove", "report", "run", "secrets", "split", "update"] {
             assert!(!matches!(parse(&words(word)), Ok(Command::Named(_))), "{word} is an engine word");
         }
     }

@@ -4,12 +4,13 @@
 
 use std::path::Path;
 
-use super::env::{Env, dist_of, is_dep_of};
+use super::env::{Env, UPDATE, dist_of};
 use super::installer::{self, Tool, UV_HINT};
 use super::needs;
 use super::published::Published;
 use crate::catalog::{self, Module};
 use crate::edit::file;
+use crate::edit::requirements;
 use crate::edit::project::{self, DEPENDENCIES, DEV_USE, USE};
 use crate::edit::spot::locate;
 
@@ -27,6 +28,11 @@ pub fn install(env: &Env, names: &[String], from: Option<&Path>) -> Result<(), S
     let installed: Vec<String> =
         super::env::installed_names(env).iter().filter_map(|m| m.name.map(String::from)).collect();
     let plan = needs::plan_listed(&roots, catalog::MODULES, &installed, &in_use)?;
+    // Two versions beside each other do not fit: nothing more is added to them.
+    let behind = env.behind();
+    if let Some(old) = behind.iter().find(|old| plan.iter().any(|module| module.name == Some(&old.name))) {
+        return Err(format!("{}. {UPDATE}. Nothing was changed", old.text()));
+    }
     let to_install: Vec<&Module> = plan
         .iter()
         .copied()
@@ -175,11 +181,9 @@ fn edit_files(
             Some(list) if list.version(name) == Some(version.as_str()) => list.lines(name),
             _ => vec![format!("{}=={version}", dist_of(name))],
         };
-        let current = match &py {
-            Some(text) => project::items(text, &DEPENDENCIES)?,
-            None => Vec::new(),
-        };
-        if !current.iter().any(|item| is_dep_of(item, name)) {
+        // It may stand in the group `dev` or in another list.
+        let current = py.as_deref().map(requirements::names).transpose()?.unwrap_or_default();
+        if !current.contains(&requirements::plain_name(&dist_of(name))) {
             for spec in &specs {
                 py = Some(project::add(py.as_deref(), &DEPENDENCIES, spec)?);
             }
@@ -255,7 +259,7 @@ fn name_other_lists(env: &Env, to_use: &[&Module]) {
     }
 }
 
-fn write_or_delete(path: &Path, after: Option<&str>) -> Result<(), String> {
+pub(super) fn write_or_delete(path: &Path, after: Option<&str>) -> Result<(), String> {
     match after {
         Some(text) => file::write_atomic(path, text),
         None => file::delete(path),
@@ -272,6 +276,10 @@ fn report(env: &Env, to_install: &[&Module], to_use: &[&Module], published: bool
             println!("added {} to vector.toml", module.id());
         }
     }
+    note_the_lock(env, published);
+}
+
+pub(super) fn note_the_lock(env: &Env, published: bool) {
     if env.folder.join("uv.lock").is_file() {
         let when = if published { "now" } else { "once the module is on your index" };
         println!("note: uv.lock was not changed. Run `uv lock` {when}");
@@ -312,6 +320,24 @@ mod tests {
         let said = super::after_undo("x".into(), Err("uv failed".into()), &dists);
         assert!(!said.contains("was undone"), "{said}");
         assert!(said.contains("still installed: vector2api-csv") && said.contains("uv failed"), "{said}");
+    }
+
+    /// `vector2 new` writes testing and pulse into the group `dev`.
+    #[test]
+    fn a_module_in_another_list_gets_no_second_line() {
+        let top = tempfile::tempdir().expect("folder");
+        let package = top.path().join("site/vector2");
+        fs::create_dir_all(package.join("csv")).expect("made");
+        fs::create_dir(top.path().join("site/vector2api_csv-2.0.0.dist-info")).expect("made");
+        fs::write(package.join("csv/module.toml"), "").expect("written");
+        let env = Env { python: String::new(), version: (3, 15), folder: top.path().to_path_buf(), package };
+        let plan = [catalog::installable("csv").expect("csv")];
+        for list in ["[dependency-groups]\ndev", "[project.optional-dependencies]\nmore"] {
+            let text = format!("[project]\ndependencies = []\n{list} = [\"vector2api_csv==2.0.0\"]\n");
+            fs::write(env.pyproject(), &text).expect("written");
+            super::edit_files(&env, &plan, Some(text.clone()), None, &[], None).expect("edited");
+            assert_eq!(fs::read_to_string(env.pyproject()).expect("there"), text);
+        }
     }
 
     /// A failed install must leave both files exactly as they were.

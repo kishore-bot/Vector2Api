@@ -16,7 +16,7 @@ use super::commands::commands_in_use;
 use super::load::load;
 use super::pointer;
 use super::{Failed, Outcome, set_flavor};
-use crate::checking::{self, at, problem};
+use crate::checking::{self, at, problem, with_fix};
 use crate::circles::import_circle;
 use crate::declare::shown;
 use crate::errors::StartupError;
@@ -101,6 +101,10 @@ pub(super) fn check_app(py: Python<'_>, check: Check) -> Outcome {
         if !found.iter().chain(&unprinted).any(|(_, one)| one.text == text) {
             found.push(plain(problem("module.command", text)));
         }
+    }
+    // Also when the app did not load: this may be why.
+    for old in super::module_env(py)?.behind() {
+        found.push(plain(with_fix(warning("module.version", old.text()), v2_cli::modules::UPDATE.into())));
     }
     // What the app printed while it was imported comes first.
     let flushed = py

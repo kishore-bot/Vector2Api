@@ -13,7 +13,7 @@ use crate::error::LoadError;
 /// reads the same words: keep the two lists equal.
 pub const RESERVED: &[&str] = &[
     "_child", "advise", "audit", "call", "check", "config", "dev", "doctor", "explain", "help", "info", "install", "join",
-    "list", "new", "remove", "report", "run", "secrets", "split",
+    "list", "new", "remove", "report", "run", "secrets", "split", "update",
 ];
 
 /// Keys that a `[[commands]]` table may have. Any other key is refused.

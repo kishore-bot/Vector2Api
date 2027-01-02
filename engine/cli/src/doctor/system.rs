@@ -17,18 +17,8 @@ pub(super) fn runtime(report: &mut Report, facts: &Facts) {
             "Make the environment again: uv venv --python 3.15, then uv sync",
         ),
     }
-    let version = engine_version(&facts.package);
+    let version = super::modules::env_of(facts, Path::new("")).engine_version();
     report.ok("engine", format!("loaded, version {}", version.as_deref().unwrap_or(crate::texts::VERSION)));
-}
-
-/// The version of the installed engine wheel, from its `.dist-info` folder.
-pub(super) fn engine_version(package: &Path) -> Option<String> {
-    let entries = std::fs::read_dir(package.parent()?).ok()?;
-    entries.flatten().find_map(|entry| {
-        let name = entry.file_name();
-        let version = name.to_str()?.strip_prefix("vector2api-")?.strip_suffix(".dist-info")?;
-        Some(version.to_owned())
-    })
 }
 
 pub(super) fn event_loop(report: &mut Report, facts: &Facts, wanted: EventLoop) {

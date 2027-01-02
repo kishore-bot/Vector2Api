@@ -58,6 +58,8 @@ pub(crate) const TABLE: &[(&str, Known)] = &[
           "Take the route out of [mcp]."])),
     ("module.command", ("The commands of the modules cannot be listed while this is wrong.",
         &["Run `vector2 list` to see the modules, and install the one that is missing with `vector2 install`."])),
+    ("module.version", ("A module of an older version keeps the faults that the new one has closed, and may not fit the engine.",
+        &["Run `vector2 update`: it brings all modules to the version of the engine."])),
     ("personal.", ("What looks personal and has no mark is in no export and no erase of a person's data.",
         &["Mark the field as personal, or with NotPersonal() when it is nothing of a person."])),
     ("python.syntax", ("Python cannot read the file, so none of the app loads.",

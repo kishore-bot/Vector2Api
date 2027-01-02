@@ -1,4 +1,5 @@
-//! Reads the words after `install`, `remove`, `list`, `info` and `secrets`.
+//! Reads the words after `install`, `update`, `remove`, `list`, `info` and
+//! `secrets`.
 
 use std::path::PathBuf;
 
@@ -8,10 +9,11 @@ use v2_config::vault_cli::Action;
 use crate::modules::Job;
 use crate::texts;
 
-/// `install NAME... [--from FOLDER]`, `remove NAME...`, `list`, `info NAME`.
+/// `install NAME... [--from FOLDER]`, `update [VERSION] [--from FOLDER]`, `remove NAME...`, `list`, `info NAME`.
 pub fn parse_modules(word: &str, rest: &[String]) -> Result<Job, String> {
     let mut names = Vec::new();
     let mut from: Option<PathBuf> = None;
+    let mut modules_only = false;
     let mut words = rest.iter();
     while let Some(arg) = words.next() {
         if !arg.starts_with('-') {
@@ -22,7 +24,12 @@ pub fn parse_modules(word: &str, rest: &[String]) -> Result<Job, String> {
             Some((flag, value)) => (flag, Some(value.to_string())),
             None => (arg.as_str(), None),
         };
-        if word != "install" || flag != "--from" {
+        // Not in the help: the engine that `update` has installed gets it.
+        if word == "update" && arg == "--modules-only" {
+            modules_only = true;
+            continue;
+        }
+        if !["install", "update"].contains(&word) || flag != "--from" {
             return Err(texts::unknown_option(flag, word));
         }
         let value = match inline {
@@ -36,6 +43,10 @@ pub fn parse_modules(word: &str, rest: &[String]) -> Result<Job, String> {
     }
     match word {
         "install" => Ok(Job::Install { names, from }),
+        "update" if names.len() > 1 || (modules_only && !names.is_empty()) => {
+            Err("update takes one VERSION, for example: vector2 update 2.0.0b4. It updates all modules with the engine".into())
+        }
+        "update" => Ok(Job::Update { version: names.pop(), from, modules_only }),
         "remove" => Ok(Job::Remove { names }),
         "list" if names.is_empty() => Ok(Job::List),
         "info" if names.len() == 1 => Ok(Job::Info {
@@ -105,6 +116,20 @@ mod tests {
         );
         assert!(parse_modules("install", &words("csv --from")).is_err());
         assert!(parse_modules("remove", &words("csv --from x")).is_err());
+    }
+
+    #[test]
+    fn update_reads_one_version_and_from() {
+        let update = |version: Option<&str>, from: Option<&str>, modules_only| {
+            Ok(Job::Update { version: version.map(Into::into), from: from.map(Into::into), modules_only })
+        };
+        assert_eq!(parse_modules("update", &[]), update(None, None, false));
+        assert_eq!(parse_modules("update", &words("2.0.0b4 --from wheels")), update(Some("2.0.0b4"), Some("wheels"), false));
+        assert_eq!(parse_modules("update", &words("--modules-only --from=x")), update(None, Some("x"), true));
+        for wrong in ["2.0.0b4 2.0.0b5", "2.0.0b4 --modules-only", "--from", "--all"] {
+            assert!(parse_modules("update", &words(wrong)).is_err(), "{wrong}");
+        }
+        assert!(parse_modules("install", &words("csv --modules-only")).is_err());
     }
 
     #[test]

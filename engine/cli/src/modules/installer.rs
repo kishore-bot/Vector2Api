@@ -44,6 +44,21 @@ pub fn install_release(tool: Tool, env: &Env, specs: &[String]) -> Result<(), St
     add(tool, env, specs.iter().map(OsString::from))
 }
 
+/// Brings the engine to `spec`, such as `vector2api>=2.0.0b3`: to the newest one that
+/// it allows. A test version is taken only when `spec` names one. Nothing else that is
+/// installed gets another version.
+pub fn upgrade_engine(tool: Tool, env: &Env, spec: &str, from: Option<&Path>) -> Result<(), String> {
+    let mut args: Vec<OsString> = match tool {
+        Tool::Uv => vec!["--upgrade-package".into(), "vector2api".into()],
+        Tool::Pip => vec!["--upgrade".into()],
+    };
+    if let Some(folder) = from {
+        args.extend([OsString::from("--no-index"), OsString::from("--find-links"), folder.as_os_str().to_owned()]);
+    }
+    args.push(spec.into());
+    add(tool, env, args.into_iter())
+}
+
 fn add(tool: Tool, env: &Env, more: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut args: Vec<OsString> = Vec::new();
     let program = match tool {

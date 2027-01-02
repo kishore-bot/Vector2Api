@@ -10,6 +10,7 @@ use super::container::{self, Setup};
 use super::{Shape, templates, venv, write};
 use crate::NewApp;
 use crate::modules::Env;
+use crate::modules::age::wheel_version;
 use crate::modules::published::Published;
 
 const ENGINE: &str = "vector2api";
@@ -35,7 +36,7 @@ fn module_version(env: &Env, asked: &NewApp, published: Option<&Published>, name
     }
     match &asked.from {
         Some(from) if !asked.no_install => {
-            venv::wheel_version(from, &format!("{ENGINE}-{name}")).map(Some)
+            wheel_version(from, &format!("{ENGINE}-{name}")).map(Some)
         }
         _ => env.installed(name).then(|| env.version_of(name)),
     }
@@ -90,7 +91,7 @@ pub fn new_app(env: &Env, asked: &NewApp, taken: &Taken) -> Result<Made, String>
     let services = asked.shape == Shape::Services;
     let remote = services.then(|| module_version(env, asked, published, "remote")).flatten();
     let engine = match &asked.from {
-        Some(from) if !asked.no_install => venv::wheel_version(from, ENGINE),
+        Some(from) if !asked.no_install => wheel_version(from, ENGINE),
         _ => engine_version(env),
     };
     let mut wheels = vec![spec(ENGINE, engine.as_deref())];

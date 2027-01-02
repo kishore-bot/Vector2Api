@@ -16,8 +16,10 @@ pub fn remove(env: &Env, names: &[String]) -> Result<(), String> {
     if names.is_empty() {
         return Err("name the module to remove, for example: vector2 remove csv".into());
     }
+    // Also one that this engine has no more.
+    let known = env.modules();
     for name in names {
-        if catalog::installable(name).is_none() {
+        if catalog::installable(name).is_none() && !known.iter().any(|(one, _)| one == name) {
             return Err(format!("unknown module {name}. Run: vector2 list. Nothing was changed"));
         }
     }
