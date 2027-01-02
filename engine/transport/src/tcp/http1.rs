@@ -3,7 +3,7 @@
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use http::{HeaderValue, Request, Response, StatusCode, header};
@@ -20,7 +20,7 @@ use tokio_rustls::server::TlsStream;
 use v2_security::edge::add_missing;
 
 use super::body::TcpBody;
-use super::io::{WriteDeadline, replay};
+use super::io::{Linger, WriteDeadline, replay};
 use super::State;
 use crate::h1_head::{one_host, read_head, rejection_bytes};
 use crate::live::Opening;
@@ -28,6 +28,14 @@ use crate::websocket::{self, has_token};
 
 /// An HTTP/1.1 connection answers this many requests, then says `Connection: close`.
 const MAX_REQUESTS_PER_CONNECTION: u64 = 1_000;
+
+/// What one connection has answered.
+#[derive(Default)]
+struct Served {
+    requests: AtomicU64,
+    /// The last answer closes the connection, and the client may still be sending.
+    early: Arc<AtomicBool>,
+}
 
 /// A connection that becomes a session once the 101 answer is out.
 pub(super) struct Leaving {
@@ -53,10 +61,13 @@ pub(super) async fn h1_connection(
                 Some(requests) => requests.format_error(reply),
                 None => reply,
             }) {
-                let _ = timeout(limits.write_timeout, async {
-                    tls.write_all(&reply).await?;
-                    tls.shutdown().await
-                })
+                // The rest of the head is still on its way.
+                let linger = Linger::new(Arc::new(AtomicBool::new(true)), limits);
+                let mut io = WriteDeadline::new(tls, limits.write_timeout).lingering(linger);
+                let _ = async {
+                    io.write_all(&reply).await?;
+                    io.shutdown().await
+                }
                 .await;
             }
             return None;
@@ -65,18 +76,20 @@ pub(super) async fn h1_connection(
     };
     let (sender, incoming) = oneshot::channel();
     let sender = Arc::new(Mutex::new(Some(sender)));
-    let served = Arc::new(AtomicU64::new(0));
+    let served = Arc::new(Served::default());
+    let linger = Linger::new(served.early.clone(), limits);
     let service = service_fn({
         let (state, sender, served) = (state.clone(), sender.clone(), served.clone());
         move |request: Request<Incoming>| {
             let (state, sender, served) = (state.clone(), sender.clone(), served.clone());
             async move {
-                let number = served.fetch_add(1, Relaxed) + 1;
+                let number = served.requests.fetch_add(1, Relaxed) + 1;
                 // The first request was checked on its bytes.
                 if number > 1 && !one_host(request.version(), request.headers()) {
                     let mut reply = refused(state.service.format_error(v2_core::Error::BadRequest.into()));
                     add_missing(reply.headers_mut(), state.service.default_headers());
                     reply.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+                    served.early.store(true, Relaxed);
                     return Ok(reply);
                 }
                 let mut reply = match &state.requests {
@@ -95,6 +108,9 @@ pub(super) async fn h1_connection(
                         .headers_mut()
                         .insert(header::CONNECTION, HeaderValue::from_static("close"));
                 }
+                if reply.headers().get(header::CONNECTION).is_some_and(|value| value == "close") {
+                    served.early.store(true, Relaxed);
+                }
                 Ok::<_, Infallible>(reply)
             }
         }
@@ -112,7 +128,7 @@ pub(super) async fn h1_connection(
         .timer(TokioTimer::new())
         .header_read_timeout(head_wait)
         .max_buf_size(max_head.max(8192));
-    let io = replay(prefix, WriteDeadline::new(tls, limits.write_timeout));
+    let io = replay(prefix, WriteDeadline::new(tls, limits.write_timeout).lingering(linger));
     let outcome = {
         let conn = builder
             .serve_connection(TokioIo::new(io), service)

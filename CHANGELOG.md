@@ -37,6 +37,10 @@ When versions come and how long they get corrections: [SECURITY.md](SECURITY.md)
   too late is given back, and is not held for nobody until its time is up.
 - **AI quota:** with 65,536 users in the table each call of a new one took 12 ms, in which no
   other AI call got on.
+- **HTTP/1.1, a body or headers that are too large:** a client that sends everything before it
+  reads got a broken connection in place of the answer 413 or 431. The server now reads on for
+  a moment after such an answer, and drops what comes: until the client is done, or silent for
+  2 seconds, at most eight times `max_body_bytes` and as long as a request may take.
 - `vector2 remove` left the lines of a module in a group of `pyproject.toml`.
 - `vector2 install` wrote a second line for a module that was already in a group of
   `pyproject.toml`, such as `dev`.
