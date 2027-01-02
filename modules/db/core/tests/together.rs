@@ -8,8 +8,10 @@ use std::sync::atomic::Ordering;
 use common::{Fake, block_on, catalog};
 use v2_db::datum::Datum;
 use v2_db::db::{Db, Limits};
+use v2_db::failure::Failure;
+use v2_db::driver::Fault;
 use v2_db::model::{FieldId, ModelId};
-use v2_db::plan::{Answer, Plan, Step, StepId, Value};
+use v2_db::plan::{Answer, Cond, Plan, Sign, Step, StepId, Value};
 use v2_db::retry::NoPause;
 
 /// Two reads of notes; the answer holds the count, so it needs a second trip.
@@ -62,4 +64,56 @@ fn counts_in_a_list_of_objects_cost_what_flat_counts_cost() {
     });
     assert_eq!(cost[0], cost[1]);
     assert_eq!(cost[0].0, 1);
+}
+
+/// The project, then its tasks with a title: the title is a new value with a check of its own.
+fn project_with(title: Datum, rows: usize, join: bool) -> (Result<String, Failure>, Fake) {
+    let (task, project) = (ModelId(0), ModelId(1));
+    let named = Cond::Compare { field: FieldId(2), sign: Sign::Equal, value: common::arg(1) };
+    let steps = vec![
+        Step::Get { model: project, key: common::arg(0), wheres: Vec::new(), lock: false },
+        Step::Count { model: task, wheres: vec![named] },
+    ];
+    let answer = Answer::Object(vec![("count".into(), Answer::Value(Value::Counted(StepId(1))))]);
+    let fake = Fake::default();
+    fake.reads(rows);
+    fake.cells(Datum::Int(3));
+    fake.0.join.store(join, Ordering::SeqCst);
+    let plans = [Plan { name: "named".into(), steps, answer }];
+    let db = Db::new(fake.clone(), NoPause, catalog(), &plans, Limits::default()).unwrap();
+    let out = block_on(db.run(0, None, Some(Datum::Int(1)), 1_000, &[Datum::Int(7), title], true));
+    (out.map(|out| format!("{out:?}")), fake)
+}
+
+fn not_found(answer: &Result<String, Failure>) -> bool {
+    matches!(answer, Err(error) if format!("{error:?}").contains("E_NOT_FOUND"))
+}
+
+#[test]
+fn a_read_with_a_new_value_goes_with_the_read_before_it() {
+    let (answer, fake) = project_with(Datum::Text("t".into()), 1, true);
+    answer.expect("runs");
+    assert_eq!((fake.0.joined.load(Ordering::SeqCst), fake.begins()), (1, 0), "one statement");
+    let (answer, fake) = project_with(Datum::Text("t".into()), 1, false);
+    answer.expect("runs");
+    assert_eq!(*fake.0.sent.lock().expect("sent"), [2], "one trip");
+    for join in [true, false] {
+        let (missing, _) = project_with(Datum::Text("t".into()), 0, join);
+        assert!(not_found(&missing), "{missing:?}");
+    }
+}
+
+/// A value of the wrong form is told after the row that is not there, as if the reads
+/// were sent one after the other, and the read that has the value is never sent.
+#[test]
+fn a_bad_value_of_a_joined_read_is_told_in_its_turn() {
+    for join in [true, false] {
+        let (missing, fake) = project_with(Datum::Int(5), 0, join);
+        assert!(not_found(&missing), "{missing:?}");
+        assert_eq!(fake.statements().len(), 1);
+        let (bad, fake) = project_with(Datum::Int(5), 1, join);
+        assert!(matches!(bad, Err(Failure::Fault(Fault::Form(_)))), "{bad:?}");
+        assert_eq!(fake.statements().len(), 1);
+        assert_eq!(fake.0.joined.load(Ordering::SeqCst), 0);
+    }
 }

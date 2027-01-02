@@ -3,6 +3,8 @@
 //! three times, with a random pause. Calls in an open transaction are never
 //! run again: the caller decides.
 
+mod late;
+
 use std::borrow::Cow;
 
 use crate::cursor;
@@ -376,19 +378,17 @@ impl<D: Driver, P: Pause> Db<D, P> {
         for trip in &program.trips {
             fill::fill(&trip.fills, ctx, &mut slots, &results)?;
             fill::check(&trip.checks, &slots)?;
+            for (place, checks) in &trip.late {
+                if let Err(refused) = fill::check(checks, &slots) {
+                    self.before(ready, variant, &mut link, trip, *place, &slots).await?;
+                    return Err(refused);
+                }
+            }
             match trip.ops.len() {
                 0 => {}
                 1 => {
                     let index = trip.ops.start;
-                    let statement = ready.prepared(&self.driver, &self.catalog, variant, index)?;
-                    let values = values_of(variant, index, &slots)?;
-                    let result = match &mut link {
-                        Link::Tx(tx) => self.driver.run(tx, statement, &values).await,
-                        Link::Once(begin, true) => self.driver.once_replica(*begin, statement, &values).await,
-                        Link::Once(begin, false) => self.driver.once(*begin, statement, &values).await,
-                    };
-                    let rows = result.map_err(|fault| self.named(&program.ops[index], fault))?;
-                    results[index] = Some(rows);
+                    results[index] = Some(self.one(ready, variant, &mut link, index, &slots).await?);
                 }
                 _ if let Link::Once(begin, replica) = &link => {
                     let found = variant.together.as_ref();
@@ -458,15 +458,7 @@ impl<D: Driver, P: Pause> Db<D, P> {
                     }
                 }
             }
-            for expect in &trip.expects {
-                if let Some(failure) = gate::expect(expect, &results, &slots)? {
-                    return Err(match failure {
-                        // Not in the log: a row that is not there is an answer, not trouble.
-                        Failure::Fault(fault) => self.name(&program.ops[expect.op], fault),
-                        named @ (Failure::Refused(_) | Failure::Marked(..)) => named,
-                    });
-                }
-            }
+            self.expected(program, &trip.expects, &results, &slots)?;
             for (node, refusal) in &trip.gates {
                 if !gate::holds(node, &slots)? {
                     return Err(Failure::Refused(refusal.clone()));

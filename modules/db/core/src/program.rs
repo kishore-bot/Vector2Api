@@ -81,6 +81,10 @@ pub struct Trip {
     pub gates: Vec<(Gate, Refusal)>,
     /// Checked after the fills, before any statement of the trip runs.
     pub checks: Vec<Check>,
+    /// The checks of the reads that were joined to the trip, each with the place of its
+    /// first statement in [`Program::ops`]. When one fails, only the statements before
+    /// that place run, and what is expected of them is told first.
+    pub late: Vec<(usize, Vec<Check>)>,
 }
 
 /// A value that is checked after its trip fills it. A failed check is answered
