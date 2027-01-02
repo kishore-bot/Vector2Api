@@ -3,7 +3,8 @@
 Write typed Python classes. A Rust engine serves them over HTTP/1.1, HTTP/2 and HTTP/3.
 
 > **2.0.0b4 is a test version.** The API may still change. Without `==2.0.0b4` pip and uv
-> give you an older version that works in another way.
+> give you an older version that works in another way. The stable 2.0.0 is planned for
+> 5 January 2027.
 
 ```sh
 uv venv --python 3.15

@@ -13,10 +13,9 @@ uv venv --python 3.15
 uv pip install "vector2api==2.0.0b4"
 ```
 
-This is a test version; [PyPI](https://pypi.org/project/vector2api/#history) shows whether
-it is out. Without the exact number uv and pip give you an older version that works in
-another way. Run the commands below with `uv run --no-project vector2 ...`, or
-activate `.venv` first.
+This is a test version. The stable 2.0.0 is planned for 5 January 2027. Without the exact
+number uv and pip give you an older version that works in another way. Run the commands
+below with `uv run --no-project vector2 ...`, or activate `.venv` first.
 
 3.15 is the best choice for a new app. On the older two:
 

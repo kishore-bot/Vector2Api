@@ -2,7 +2,8 @@
 
 What is new, and what you must know before you update. The newest version is at the top.
 When versions come and how long they get corrections: [SECURITY.md](SECURITY.md) and
-[Releases & support](https://vector2api-docs.vercel.app/releases.html).
+[Releases & support](https://vector2api-docs.vercel.app/releases.html). The stable 2.0.0 is
+planned for 5 January 2027.
 
 ## 2.0.0b4
 

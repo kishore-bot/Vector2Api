@@ -13,7 +13,7 @@
 </p>
 
 > [!IMPORTANT]
-> **2.0.0b4 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b4"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
+> **2.0.0b4 is a test version** and the API may still change. The stable 2.0.0 is planned for Tuesday, 5 January 2027. Until then, install the exact number: `uv pip install "vector2api==2.0.0b4"`. Without it uv and pip give you an older version that works in another way.
 
 ## From nothing to a running app
 
@@ -103,13 +103,13 @@ The engine is small. Everything else is a module that you add when you need it, 
 
 | | |
 | --- | --- |
-| **Web** | [Routes, streams](docs/handlers.md), [WebSocket](docs/sessions_live.md), [uploads](docs/uploads.md), [languages](docs/languages.md), [OpenAPI](docs/openapi.md) |
-| **Data** | [PostgreSQL, SQLite, MySQL, MongoDB, Neo4j](docs/database.md), [audit log](docs/audit.md), [read copies](docs/replicas.md), [row security](docs/row-security.md), [files](docs/files.md) |
-| **Access** | [Permissions and roles](docs/roles.md), [guards](docs/guard.md), [browser sessions](docs/sessions.md), [personal data](docs/userdata.md) |
-| **Background** | [Events](docs/events.md), [batches](docs/batches.md), [sagas](docs/sagas.md), [brokers](docs/brokers.md), [locks](docs/locks.md), [flags](docs/flags.md) |
-| **AI** | [Agent memory](docs/agent-memory.md), [sandbox](docs/sandbox.md), [evals](docs/evals.md), [A2A](docs/a2a.md), [MCP tools](docs/mcp_client.md), [LangChain](docs/langchain.md) |
+| **Web** | [Routes, streams](docs/handlers.md), [WebSocket](docs/sessions_live.md), [uploads](docs/uploads.md), [file sharing](docs/files.md), [languages](docs/languages.md), [OpenAPI](docs/openapi.md) |
+| **Data** | [PostgreSQL, SQLite, MySQL, MongoDB, Neo4j](docs/database.md), [files](docs/storage.md), [cache](docs/cache.md), [audit log](docs/audit.md), [read copies](docs/replicas.md), [row security](docs/row-security.md) |
+| **Access** | [Accounts and login](docs/login.md), [login with Google, Keycloak, Entra](docs/oidc.md), [your app as a login server](docs/oauth.md), [permissions and roles](docs/roles.md), [guards](docs/guard.md), [browser sessions](docs/sessions.md), [personal data](docs/userdata.md) |
+| **Background** | [Jobs and schedules](docs/jobs.md), [events](docs/events.md), [batches](docs/batches.md), [sagas](docs/sagas.md), [brokers](docs/brokers.md), [locks](docs/locks.md), [flags](docs/flags.md) |
+| **AI** | [Models and agents](docs/ai.md), [RAG](docs/rag.md), [your routes as MCP tools](docs/mcp.md), [agent memory](docs/agent-memory.md), [sandbox](docs/sandbox.md), [evals](docs/evals.md), [A2A](docs/a2a.md), [tools of other MCP servers](docs/mcp_client.md), [LangChain](docs/langchain.md) |
 | **Connect** | [HTTP](docs/http.md), [gRPC](docs/grpc.md), [GraphQL](docs/graphql.md), [MQTT](docs/mqtt.md), [webhooks](docs/webhooks.md), [mail, SMS, push](docs/notify.md), [payments](docs/payments.md) |
-| **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [update](docs/modules.md#update), [doctor and audit](docs/doctor.md), [profiler](docs/profiler.md), [build](docs/build.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
+| **Tools** | [Test](docs/testing.md), [check](docs/check.md), [format](docs/format.md), [update](docs/modules.md#update), [doctor and audit](docs/doctor.md), [debugger](docs/debugger.md), [profiler](docs/profiler.md), [build](docs/build.md), [dashboard](docs/dashboard.md), [VS Code](docs/vscode.md) |
 
 ## One code base, three shapes
 

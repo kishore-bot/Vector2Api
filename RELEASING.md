@@ -28,6 +28,9 @@ upload from another repository.
    cargo update --workspace --offline     # Cargo.lock follows
    ```
 
+   For a stable version, also take out by hand what is said of the test version and of the
+   planned day: `README.md`, `SECURITY.md`, `CHANGELOG.md`, `docs/start.md`, `docs/pypi.md`.
+
 3. **Change notes.** Add `## 2.0.0b4` at the top of [CHANGELOG.md](CHANGELOG.md): first what
    people must do before they update, then what is new, then what was repaired. A hole that
    was closed is named with the version that had it. The release on GitHub shows this text.
