@@ -183,7 +183,7 @@ short runs), against the defaults of PostgreSQL. Below 3 % is noise.
 | `wal_sync_method = open_datasync` | no difference | no difference |
 | `io_method = sync` | no difference | no difference |
 | `jit = off` | no difference | no difference |
-| `plan_cache_mode = force_generic_plan` | no difference | no difference |
+| `plan_cache_mode = force_generic_plan` | no difference | no difference (leave it: PostgreSQL keeps the plans of our writes by itself) |
 | `synchronous_commit = off` | no difference | 15 % faster with 1 worker, 38 % with 4 |
 
 - **Leave `synchronous_commit` on.** Without it a power cut can take the last
@@ -220,7 +220,8 @@ of `find` (`limit=` gives the first rows). A list holds no further lists.
 It is one `get`, then one read for each list and number. On PostgreSQL a
 function that writes and locks nothing sends them as ONE statement, without a
 transaction; `statement_timeout` then limits the whole load. MySQL, SQLite,
-MongoDB and Neo4j run the reads one after another.
+MongoDB and Neo4j run the reads one after another. Every `@db` function that only
+reads is sent like this, when no read needs a value of the one before it.
 
 ### The cursor of a page
 
@@ -414,6 +415,10 @@ Use `get(..., lock=True)` when only the callers of one row must wait, and a
 The answer of a function may hold made objects and lists of them. All the
 `count(...)` of the answer are one statement, and a route that hands the answer
 on is answered without Python.
+
+Several numbers over the same rows: write them as `count(...)`, each with its own
+`where`. The database reads the rows once for all of them. Each `group(...)` reads
+them again, so use it when the groups are not known before.
 
 ```toml
 [modules]
