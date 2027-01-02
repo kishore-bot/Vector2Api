@@ -99,7 +99,7 @@ impl<'py> Names<'py> {
                 continue;
             }
             // `<lazy_import 'a.b.C'>`: the only way to know the name and not load it.
-            let shown = value.repr()?.to_string();
+            let shown = value.repr()?.to_string_lossy().into_owned();
             let Some(name) = shown.split('\'').nth(1).map(str::to_owned) else { continue };
             match self.leads(names.py(), &name)? {
                 Leads::Library => {}

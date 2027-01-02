@@ -75,6 +75,7 @@ update. Update all processes of an app together, and run `vector2 migrate` first
   migrations that was stopped could not go on.
 - On Windows more than 500 connections of Python stopped the loop.
 - Code in the sandbox could go on alone when the server was killed in the moment it started.
+- Ctrl+C in the moment an app was declared could be lost, or told as a mistake of the app.
 - A handler that never returns kept the server from ever stopping. It is ended after the time
   of a clean stop, and the log names the handler while it hangs.
 - One tenant could use only a quarter of `max_inflight` at a time, also on a server with no

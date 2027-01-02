@@ -24,7 +24,7 @@ pub(crate) fn read(given: &Bound<'_, PyAny>, place: &str) -> PyResult<Vec<Raised
         let Some(class) = class.cast::<PyType>().ok().filter(|one| one.is_subclass(&base).unwrap_or(false)) else {
             stop!("{place}: errors= lists classes of VectorError, such as NotFound, not {}", class.repr()?);
         };
-        let name = class.name()?.to_string();
+        let name = class.name()?.to_string_lossy().into_owned();
         let status: u16 = class.getattr("status")?.extract()?;
         let code: String = class.getattr("code")?.extract()?;
         if !(400..600).contains(&status) {

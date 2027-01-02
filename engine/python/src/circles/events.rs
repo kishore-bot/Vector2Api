@@ -113,7 +113,7 @@ pub(crate) fn events<'a, 'py>(
             if let WorkArg::Injected(from) = &one.from
                 && let Some(at) = at_of(from)
             {
-                given.insert(one.name.bind(world.tools.py).to_string(), at);
+                given.insert(one.name.bind(world.tools.py).to_string_lossy().into_owned(), at);
             }
         }
         let parameters: Vec<String> = given.keys().cloned().collect();

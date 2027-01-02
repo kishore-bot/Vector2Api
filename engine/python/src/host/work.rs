@@ -145,7 +145,7 @@ impl Server {
         let response = match known.then(|| public(&error, py, &self.encoder)) {
             Some(Ok(response)) => response,
             _ => {
-                let class = error.get_type(py).name()?.to_string();
+                let class = error.get_type(py).name()?.to_string_lossy().into_owned();
                 error_response(StatusCode::INTERNAL_SERVER_ERROR, &class, UNKNOWN, &[])
             }
         };

@@ -15,7 +15,7 @@ pub(crate) fn put_mark<'py>(target: Bound<'py, PyAny>, name: &str, mark: Bound<'
     // `@raw("/echo")`: the path stands where the method belongs.
     let method = route.then(|| mark.getattr("method").and_then(|one| one.extract::<String>()).ok()).flatten();
     let path = match target.cast::<PyString>() {
-        Ok(path) if route || name == "__vector_unit__" => Some(path.repr()?.to_string()),
+        Ok(path) if route || name == "__vector_unit__" => Some(path.repr()?.to_string_lossy().into_owned()),
         _ => None,
     };
     let raw = method.filter(|one| one.starts_with('/'));

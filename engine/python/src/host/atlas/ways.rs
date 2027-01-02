@@ -95,7 +95,7 @@ fn works<'py>(
         let at = at.unwrap_or_default();
         let py = made.world.tools.py;
         let given = method.args.iter().filter_map(|one| match &one.from {
-            WorkArg::Injected(from) => Some((one.name.bind(py).to_string(), graph.behind(*from, request)?)),
+            WorkArg::Injected(from) => Some((one.name.bind(py).to_string_lossy().into_owned(), graph.behind(*from, request)?)),
             _ => None,
         });
         let root = Root { node: this, method: method.function.clone(), given: given.collect() };

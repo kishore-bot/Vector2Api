@@ -149,7 +149,8 @@ impl App {
         json_names: Option<&str>,
     ) -> PyResult<Self> {
         MADE.store(true, Relaxed);
-        read::app(units, provide, replace, tokens, config, (guards, around), answer, json_names)
+        let read = || read::app(units, provide, replace, tokens, config, (guards, around), answer, json_names);
+        crate::interrupt::after(units.py(), read)
     }
 
     /// Serves until the block ends: `async with app.serve() as server`. Port 0

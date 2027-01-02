@@ -40,7 +40,7 @@ impl<'py> Tools<'py> {
             let key: Bound<'py, PyString> = field.getattr("name")?.cast_into()?;
             let hint = hints.get_item(&key)?.expect("a field has a type");
             let hint = self.bound(&hint, bound)?;
-            let place = format!("{name}.{key}");
+            let place = format!("{name}.{}", key.to_string_lossy());
             if self.placed(&hint, &place)?.is_some() {
                 stop!(
                     "{place}: Header(), Cookie() and Query() stand on a parameter of a handler, \

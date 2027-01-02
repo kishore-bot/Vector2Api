@@ -17,6 +17,7 @@ mod event_loop;
 mod flows;
 mod host;
 mod imports;
+mod interrupt;
 mod values;
 
 /// What `import vector2` finds.

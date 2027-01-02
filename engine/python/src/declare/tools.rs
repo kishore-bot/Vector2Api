@@ -264,12 +264,15 @@ impl<'py> Tools<'py> {
 }
 
 /// The name of a class, or the text of any other type hint.
+///
+/// Not `to_string()`, here and where a decorator runs: it calls `str()`, which takes a
+/// waiting Ctrl+C, prints it as "Exception ignored in" and loses it.
 pub(crate) fn type_name(value: &Bound<'_, PyAny>) -> String {
     let name = match value.cast::<PyType>() {
-        Ok(class) => class.name().map(|name| name.to_string()),
-        Err(_) => value.str().map(|text| text.to_string()),
+        Ok(class) => class.name(),
+        Err(_) => value.str(),
     };
-    name.unwrap_or_else(|_| "?".into())
+    name.map_or_else(|_| "?".into(), |name| name.to_string_lossy().into_owned())
 }
 
 /// A value from the own dictionary of a class, not from what it extends.

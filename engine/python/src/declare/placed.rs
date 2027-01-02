@@ -281,7 +281,7 @@ fn filter<'py>(
     let hints = tools.hints(class.bind(tools.py), here)?;
     for (field, (key, _)) in fields.iter_mut().zip(&builders) {
         let key: &Bound<'py, PyString> = key.bind(tools.py);
-        let place = format!("{here}, field {key}");
+        let place = format!("{here}, field {}", key.to_string_lossy());
         if matches!(field.ty.unwrapped(), Type::Object(_) | Type::Tuple(_) | Type::Union(_)) {
             stop!("{place}: a field of a filter is one value or a list of one type");
         }
@@ -296,7 +296,7 @@ fn filter<'py>(
     for (key, builder) in &builders {
         // A secret would end up in the logs of addresses.
         if builder.has_secret() {
-            let place = format!("{here}, field {}", key.bind(tools.py));
+            let place = format!("{here}, field {}", key.bind(tools.py).to_string_lossy());
             stop!("{place} is a Secret. Addresses end up in logs, so take it in the body.");
         }
     }

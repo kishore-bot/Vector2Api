@@ -110,8 +110,8 @@ impl OnPool {
     fn __call__<'py>(&self, function: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let (py, pool) = (function.py(), self.0);
         let place = match function.getattr_opt("__qualname__")? {
-            Some(name) => name.to_string(),
-            None => function.repr()?.to_string(),
+            Some(name) => name.str()?.to_string_lossy().into_owned(),
+            None => function.repr()?.to_string_lossy().into_owned(),
         };
         let inspect = py.import("inspect")?;
         let is = |what: &str| inspect.call_method1(what, (function,))?.is_truthy();

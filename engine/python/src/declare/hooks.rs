@@ -50,7 +50,7 @@ fn marked<'py>(class: &Bound<'py, PyAny>) -> PyResult<Vec<(String, Bound<'py, Py
     let mut found = Vec::new();
     for (name, member) in members.iter() {
         // Nothing else is looked into: no property of the app runs here.
-        let kind = member.get_type().name()?.to_string();
+        let kind = member.get_type().name()?.to_string_lossy().into_owned();
         let function = match &*kind {
             "function" => member.clone(),
             "staticmethod" | "classmethod" => member.getattr("__func__")?,
