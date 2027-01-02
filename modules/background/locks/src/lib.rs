@@ -1,5 +1,6 @@
 //! Renewable application leases. All ownership changes use the database clock.
 
+mod line;
 mod service;
 mod store;
 
@@ -32,6 +33,7 @@ impl Settings for Config {
 pub struct State {
     store: Store,
     global: bool,
+    lines: line::Lines,
     /// Leases that the database may have taken although their caller got an error.
     owed: Mutex<Vec<service::Owed>>,
 }
@@ -44,6 +46,10 @@ impl Module for Locks {
 
     const NAME: &'static str = "locks";
     const RELEASE: &'static str = env!("CARGO_PKG_VERSION");
+    /// Most of them only wait for a lock, for up to a minute, and ask the database
+    /// nothing meanwhile. `line::MOST` keeps a part free, so that a renewal and a
+    /// release never stand behind them.
+    const RUNNING: usize = 4096;
     const SERVICES: &'static [Service<Arc<State>>] = &[
         Service::later("locks.load/1", service::load),
         Service::later("locks.ready/1", service::ready),
@@ -55,7 +61,7 @@ impl Module for Locks {
 
     fn open(config: Config, host: &Host) -> Result<Arc<State>, Error> {
         let store = Store::open(host.uses(), 0, &config.database, Self::NAME, &store::tables(), &store::plans())?;
-        Ok(Arc::new(State { store, global: config.global, owed: Mutex::default() }))
+        Ok(Arc::new(State { store, global: config.global, lines: line::Lines::default(), owed: Mutex::default() }))
     }
 }
 

@@ -34,6 +34,10 @@ fn timed_out() -> Error {
     Error::refused("E_UNAVAILABLE", "the database did not confirm the lock in time")
 }
 
+fn held() -> Error {
+    Error::refused("E_CONFLICT", "the named lease is held")
+}
+
 fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(2 * bytes.len());
     for byte in bytes {
@@ -117,6 +121,11 @@ pub(crate) fn acquire(call: Call<Arc<State>>) -> Work {
         let started = Instant::now();
         let deadline = started + Duration::from_millis(wait.unsigned_abs());
         let per_try = Duration::from_millis((seconds.unsigned_abs() * 250).min(5000));
+        let Some(place) = state.lines.stand(&key) else {
+            return Err(Error::refused("E_UNAVAILABLE", "too many calls wait for locks, try again later"));
+        };
+        // Somebody of this process takes it at this moment: it is not free for us.
+        let Some(_turn) = place.turn((wait > 0).then_some(deadline)).await else { return Err(held()) };
         loop {
             let now = Instant::now();
             let limit = if wait == 0 { now + per_try } else { deadline.min(now + per_try) };
@@ -131,14 +140,14 @@ pub(crate) fn acquire(call: Call<Arc<State>>) -> Work {
                 Err(error) => {
                     // Written or not, nobody here can know: a commit is not taken back.
                     let ends = Instant::now() + Duration::from_secs(seconds.unsigned_abs());
-                    owe(state, Owed { key, token, ends });
+                    owe(state, Owed { key: key.clone(), token, ends });
                     return Err(error);
                 }
             }
             if wait == 0 || Instant::now() + POLL >= deadline {
-                return Err(Error::refused("E_CONFLICT", "the named lease is held"));
+                return Err(held());
             }
-            sleep_until(Instant::now() + POLL).await;
+            place.rest(Instant::now() + POLL).await;
         }
     })
 }
@@ -163,6 +172,7 @@ pub(crate) fn settle(call: Call<Arc<State>>) -> Work {
                 let limit = one.ends.min(Instant::now() + SETTLE);
                 // A change that waits for the late commit of the lease comes after it.
                 if let Ok(Ok(_)) = timeout_at(limit, state.store.run(GIVE_BACK, None, None, &values)).await {
+                    state.lines.freed(&one.key);
                     break;
                 }
                 sleep_until(Instant::now() + SETTLE_AGAIN).await;
@@ -199,8 +209,9 @@ pub(crate) fn release(call: Call<Arc<State>>) -> Work {
         let args = call.args()?;
         let key = target(state, &args)?;
         let (token, fence) = owner(&args)?;
-        let values = [key.into(), token.into(), fence.into()];
+        let values = [key.as_str().into(), token.into(), fence.into()];
         let released = state.store.run(RELEASE, None, None, &values).await?.count()?;
+        state.lines.freed(&key);
         Ok(Val::Bool(released == 1).into())
     })
 }
