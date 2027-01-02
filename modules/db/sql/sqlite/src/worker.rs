@@ -2,7 +2,7 @@
 //! never on the async runtime. A job is a closure; its answer goes back on a oneshot.
 //! The statement limit is a progress handler that reads a deadline set per job.
 
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,36 @@ fn nanos(time: Duration) -> u64 {
     u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// How many connections of a lane are open, until the thread of each has closed it.
+#[derive(Default)]
+pub(crate) struct Open {
+    count: Mutex<usize>,
+    closed: Condvar,
+}
+
+impl Open {
+    fn one(self: &Arc<Self>) -> Opened {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Opened(Arc::clone(self))
+    }
+
+    /// Waits until all are closed, at most for `patience`.
+    pub(crate) fn wait(&self, patience: Duration) {
+        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.closed.wait_timeout_while(count, patience, |count| *count > 0));
+    }
+}
+
+/// One of them. Dropped: it is closed.
+struct Opened(Arc<Open>);
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        *self.0.count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.closed.notify_all();
+    }
+}
+
 /// A thread that owns a connection. Clones share the same thread.
 #[derive(Clone)]
 pub(crate) struct Worker {
@@ -66,12 +96,16 @@ impl Worker {
         target: Target,
         reader: bool,
         wait: Duration,
+        open_now: &Arc<Open>,
     ) -> Result<Self, Fault> {
+        let counted = open_now.one();
         let (jobs, inbox) = mpsc::channel::<Job>(QUEUE);
         let (ready, opened) = oneshot::channel::<Result<(), String>>();
         std::thread::Builder::new()
             .name("vector2-sqlite".into())
             .spawn(move || {
+                // First here, so last to go: after the connection.
+                let _counted = counted;
                 let mut conn = match open(&target, reader, wait) {
                     Ok(conn) => conn,
                     Err(error) => {

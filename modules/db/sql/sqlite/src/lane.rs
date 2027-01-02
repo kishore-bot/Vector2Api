@@ -10,7 +10,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use v2_db::driver::Fault;
 
 use crate::settings::Target;
-use crate::worker::Worker;
+use crate::worker::{Open, Worker};
 
 /// The tables of `:memory:`. A load can add to them while connections are open.
 #[derive(Default)]
@@ -37,6 +37,10 @@ impl Schema {
     }
 }
 
+/// How long the end of a lane waits for its connections to close. A statement that
+/// nobody waits for may still run on one.
+const CLOSING: Duration = Duration::from_secs(2);
+
 pub(crate) struct Lane {
     target: Target,
     reader: bool,
@@ -45,6 +49,7 @@ pub(crate) struct Lane {
     /// How many connections stay, at most.
     size: usize,
     idle: Mutex<Vec<Worker>>,
+    open: Arc<Open>,
     /// Statements that a new connection runs first: the tables of `:memory:`.
     schema: Option<Arc<Schema>>,
 }
@@ -59,6 +64,7 @@ impl Lane {
             permits: Arc::new(Semaphore::new(size)),
             size,
             idle: Mutex::new(Vec::with_capacity(size)),
+            open: Arc::default(),
             schema: None,
         }
     }
@@ -78,7 +84,7 @@ impl Lane {
         let idle = self.free();
         let mut worker = match idle {
             Some(worker) => worker,
-            None => Worker::start(self.target.clone(), self.reader, self.wait).await?,
+            None => Worker::start(self.target.clone(), self.reader, self.wait, &self.open).await?,
         };
         if let Some(schema) = &self.schema {
             worker.keep_schema(schema).await?;
@@ -116,6 +122,15 @@ impl Lane {
             Ok(Err(_)) => Err(Fault::Broken("the connection pool is closed".into())),
             Ok(Ok(permit)) => Ok(permit),
         }
+    }
+}
+
+impl Drop for Lane {
+    /// The last connection removes the `-wal` and `-shm` of the file by their names. Who
+    /// closed a database may make a new one with that name, so it is not closed before.
+    fn drop(&mut self) {
+        self.idle.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
+        self.open.wait(CLOSING);
     }
 }
 
