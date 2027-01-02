@@ -312,6 +312,23 @@ fn put_after(text: &str, path: &[String], index: usize, value: &str) -> Result<S
     Ok(insert(text, &array, &escaped(value), eol_of(text)))
 }
 
+/// The text without the lines of these packages, in every list of needs.
+///
+/// # Errors
+/// The text is not TOML.
+pub fn take_out(text: &str, dists: &[String]) -> Result<String, String> {
+    let gone: Vec<String> = dists.iter().map(|dist| plain_name(dist)).collect();
+    let mut text = text.to_owned();
+    loop {
+        let found = lists(&text)?.into_iter().filter(List::is_of_needs).find_map(|list| {
+            let at = list.needs.iter().position(|need| need.as_ref().is_some_and(|need| gone.contains(&need.name)))?;
+            Some((list, at))
+        });
+        let Some((list, at)) = found else { return Ok(text) };
+        text = remove(&text, &list.array, at);
+    }
+}
+
 /// The text with the lines `specs` beside the line of the package `beside`, in the
 /// first list that has it. Without such a list nothing changes.
 ///
