@@ -5,5 +5,6 @@
 pub mod array;
 pub mod file;
 pub mod project;
+pub mod requirements;
 pub mod spot;
 pub mod text;
