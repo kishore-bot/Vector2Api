@@ -8,7 +8,7 @@ The extension works with the `vector2` command of the project's own `.venv`. It 
 
 - VS Code 1.151 or newer.
 - A folder with `vector.toml` (also one or two folders below the one you open).
-- Vector2API 2.0 installed in the project's `.venv`. Version 2.0 is in development and not on PyPI yet, so you install it from a wheel file. The command **Vector2API: Set up .venv** types the commands into a terminal; you add the path of the wheel and press Enter yourself.
+- Vector2API 2.0 installed in the project's `.venv`. The command **Vector2API: Set up .venv** types the two commands for it into a terminal, with the version of this extension; you read them and press Enter yourself.
 - A trusted folder. In a folder you do not trust the extension is off.
 - On Windows with a project in WSL: open the folder in a WSL window.
 

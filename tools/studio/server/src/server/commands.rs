@@ -9,7 +9,11 @@ use crate::features::hover;
 use crate::features::names::route_id;
 use crate::project::argv;
 
-const SETUP: &str = "uv venv --python 3.15; uv pip install PATH_OF_THE_VECTOR2_WHEEL";
+const SETUP: &str = concat!(
+    "uv venv --python 3.15; uv pip install \"vector2api==",
+    env!("CARGO_PKG_VERSION"),
+    "\""
+);
 
 impl Server {
     pub(super) fn route(&self, id: &str) -> Option<&Route> {
@@ -108,5 +112,14 @@ impl Server {
             "text": text,
             "message": "Copied. The token is read from VECTOR_TOKEN. curl needs HTTP/3, or http_tcp = true in [server].",
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn setup_installs_the_version_of_the_extension_from_pypi() {
+        let wanted = format!("uv pip install \"vector2api=={}\"", env!("CARGO_PKG_VERSION"));
+        assert!(super::SETUP.ends_with(&wanted), "{}", super::SETUP);
     }
 }
