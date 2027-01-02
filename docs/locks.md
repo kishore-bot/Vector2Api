@@ -22,7 +22,9 @@ Locks are per tenant, so the caller must be signed in. Set `global = true` in
 `[locks]` to share each name across tenants. Then a scheduled job, which has no
 caller, can take a lock too. Set `database` there to use a named database entry. Acquire the lock
 before starting long work. Lock names are limited to 256 bytes, leases last 1 to
-3600 seconds, and a wait for a held lock is limited to 60 seconds.
+3600 seconds, and a wait for a held lock is limited to 60 seconds. In one process only the
+first who waits for a lock asks the database, ten times a second; the others stand in line
+behind it, first come, first served.
 
 The database clock decides when the lease ends. The context renews it while
 running. If renewal fails or the lease is lost, the context cancels the task

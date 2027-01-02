@@ -3,6 +3,7 @@ tenants from a job without a caller."""
 
 import asyncio
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -81,3 +82,39 @@ async def test_a_scheduled_job_takes_a_lock_of_all_tenants(serving, tmp_path):
         assert FENCES and FENCES[0] == 1
         reply = await client.call("POST", "/reports/wait", headers=client.bearer("bob"))
         assert reply.status == 200 and reply.json > FENCES[0]
+
+
+@unit(path="/crowd")
+class Crowd:
+    locks: Locks
+
+    @command(path="/hold")
+    async def hold(self, name: str, take: float, wait: int = 0) -> str:
+        async with self.locks.hold(name, seconds=3, wait=wait):
+            await asyncio.sleep(take)
+        return "done"
+
+
+async def test_many_who_wait_stop_neither_the_holder_nor_another_lock(serving, tmp_path):
+    """Each waiting call was one of the 64 that the module runs at once: the renewal and
+    the release of the holder stood behind them, and it lost its lock."""
+    options = {"config": config(tmp_path), "tokens": {"ana": Caller("one", "ana")}}
+    await make_tables(App(Crowd, **options), tmp_path)
+    async with serving(App(Crowd, **options)) as (client, _):
+        ana = client.bearer("ana")
+        # The client has a thread for each call that is open.
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(120))
+
+        def ask(query):
+            return asyncio.create_task(client.call("POST", f"/crowd/hold?{query}", headers=ana))
+
+        # Longer than the lock lasts without a renewal.
+        holder = ask("name=report&take=4.5")
+        await asyncio.sleep(0.3)
+        crowd = [ask("name=report&take=0&wait=8") for _ in range(90)]
+        await asyncio.sleep(0.7)
+        async with asyncio.timeout(2):
+            other = await ask("name=other&take=0")
+        assert other.status == 200, other.text
+        assert (await holder).status == 200, (await holder).text
+        assert {reply.status for reply in await asyncio.gather(*crowd)} == {200}
