@@ -11,8 +11,9 @@ const WORDS: [&str; 10] =
     ["auth", "authorization", "cookie", "credential", "credentials", "dsn", "keys", "pass", "passwd", "pwd"];
 /// The ends of a word that do the same, such as `secretKey` or `access_token`.
 const ENDS: [&str; 3] = ["key", "token", "tokens"];
-/// A word that holds one of these is a secret, also as a number or a flag.
-const ALWAYS: [&str; 4] = ["passphrase", "passwd", "password", "secret"];
+/// A word that holds one of these is a secret, also as a number or a flag. `passw`
+/// also finds a misspelled `password`.
+const ALWAYS: [&str; 3] = ["passphrase", "passw", "secret"];
 /// Settings of the engine with such a word that hold no secret: a length, the path
 /// of a file and the name of a cookie.
 const OPEN: [&str; 3] = ["limits.once_key", "server.key", "security.session_cookie"];
@@ -117,7 +118,7 @@ mod tests {
         for path in [
             "db.password", "db.logs.passwd", "mail.smtp_pwd", "shop.api_key", "shop.apikey", "shop.client_secret",
             "shop.access_token", "db.encryption_key", "db.dsn", "webhooks.x.signing_keys", "s.headers.Authorization",
-            "s.passphrase", "s.secretKey", "s.accessKey", "s.privateKey", "s.client_secret_old",
+            "s.passphrase", "s.secretKey", "s.accessKey", "s.privateKey", "s.client_secret_old", "db.passwort", "db.passwrod",
         ] {
             assert_eq!(shown(path, &json!("hunter2hunter2")), "<REDACTED>", "{path}");
         }

@@ -24,8 +24,8 @@ const SECRET: [&str; 13] = [
     "password", "passwords", "passwd", "pwd", "secret", "secrets", "token", "tokens", "hash", "salt", "otp", "pin",
     "passphrase",
 ];
-/// And one that holds one of these anywhere.
-const SECRET_PART: [&str; 6] = ["password", "secret", "token", "apikey", "api_key", "private_key"];
+/// And one that holds one of these anywhere. `passw`: also a misspelled `password`.
+const SECRET_PART: [&str; 6] = ["passw", "secret", "token", "apikey", "api_key", "private_key"];
 const NOT_HERE: &str = "vector2 db rows is not for this database (a :memory: database, MongoDB or Neo4j)";
 
 /// The words after `rows`.
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn secret_names_and_names_in_json_are_hidden() {
-        for name in ["password_hash", "api_key", "refreshtoken", "otp", "client_secret", "salt"] {
+        for name in ["password_hash", "api_key", "refreshtoken", "otp", "client_secret", "salt", "passwort"] {
             assert!(secret(name), "{name}");
         }
         for name in ["pinned", "hashtag", "title", "key", "author"] {

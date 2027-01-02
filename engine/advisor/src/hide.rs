@@ -103,9 +103,10 @@ pub(crate) fn at_of(text: &str, at: usize) -> u8 {
     text.as_bytes().get(at).copied().unwrap_or(0)
 }
 
-/// Parts of a name, lower case and with `_` for `-`, that make it a secret.
-const NAMES: [&str; 26] = [
-    "password", "passwd", "pwd", "passphrase", "passcode", "session_id", "sessionid", "jwt", "secret", "token", "api_key", "apikey",
+/// Parts of a name, lower case and with `_` for `-`, that make it a secret. `passw`
+/// also finds a misspelled `password`.
+const NAMES: [&str; 25] = [
+    "passw", "pwd", "passphrase", "passcode", "session_id", "sessionid", "jwt", "secret", "token", "api_key", "apikey",
     "private_key", "privatekey", "credential", "access_key", "accesskey", "secretkey",
     "signing_key", "signingkey", "encryption_key", "encryptionkey", "authorization", "bearer",
     "cookie", "dsn",
@@ -192,6 +193,14 @@ mod tests {
         ] {
             let text = hide(&format!("shelf = \"{secret}\"\n"), true);
             assert!(!text.contains(secret), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_misspelled_password_is_hidden_too() {
+        for name in ["password", "passwort", "db_passwrod"] {
+            let text = hide(&format!("{name} = \"hunter2\"\n"), true);
+            assert!(!text.contains("hunter2"), "{text}");
         }
     }
 
