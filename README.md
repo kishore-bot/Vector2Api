@@ -13,7 +13,7 @@
 </p>
 
 > [!IMPORTANT]
-> **2.0.0b3 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b3"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
+> **2.0.0b4 is a test version** and the API may still change. Install it with its exact number: `uv pip install "vector2api==2.0.0b4"`. [PyPI](https://pypi.org/project/vector2api/#history) shows whether it is out. The stable version is 1.0.0.
 
 ## From nothing to a running app
 
